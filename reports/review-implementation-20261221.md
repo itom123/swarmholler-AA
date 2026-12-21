@@ -105,12 +105,6 @@ All implementation work packages were applied to the local branch `review-implem
 - Worker deploy tool tests: local hash/LF normalisation, alias validation, log append, dirty-tree gate pass; read-only remote check executed and correctly reported mismatch.
 - Live job DB checked read-only before/after: no nonterminal rows; mtime untouched by implementation tests. No mirror/remote writes by implementation agents.
 
-## Owner-gated not performed
+## Deployment follow-up
 
-1. **Restart live service** — needed to load Python changes. Service is still running the previous loaded code; check queue has no active jobs, then restart scheduled task per `docs/OPERATIONS.md`.
-2. **Deploy UI** — run `python tools\deploy_ui.py` after reviewing root backup/rollback; then complete manual PC/phone browser checks in `docs/UI.md` (clipboard, touch, multi-file handoff, screen reader).
-3. **Deploy worker** — local `sg_worker.py` differs from remote; use `tools\deploy_worker.py --deploy --host sg-01` after review/approval. All worker edits should go in one deployment.
-4. **Dedicated non-root forced-command SSH account** — code supports `SWARMHOLLER_WORKER_FORCED=1`; creating the key/authorized_keys account and editing owner's SSH config remains owner-coordinated.
-5. **Restart mirror** — running mirror still uses its previously loaded code; edits apply next start. Do not start another writer or restart without checking its state.
-6. **Push** — local commits/tags only; no push to GitHub.
-7. **Existing orphan files and old `manifests/tmp*`** — not manually deleted; new sweeps handle eligible files on next service start; zero-byte `scimag.db` remains untouched.
+The owner subsequently approved and the deployment executed: UI atomic deploy, remote worker deploy, dedicated non-root forced-command SSH account and default runtime alias, live service restart on the new code, hardened mirror pass, and zero-byte stray DB cleanup. See [deployment-20261221.md](deployment-20261221.md) for observed hashes, checks, and the one elevation-gated item (installing the below-normal-priority task wrapper).
