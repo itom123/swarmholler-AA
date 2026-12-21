@@ -227,35 +227,28 @@ def download(path, hit, folder, timeout=600, *, local=False):
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"Already exists: {target}")
     if hit.get("byteoffset"):
-        size = int(hit["size"])
-        budget = torrent_timeout(size, timeout)
+        size = int(hit.get("size") or 0)
+        budget = torrent_timeout(max(size, 8 * 1024 * 1024), timeout)
         job_progress.emit("prepared", 0, size, "Torrent byte range selected")
         folder.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(folder).free < size + 512 * 1024**2:
             raise OSError("Insufficient space for this file and 512 MiB of headroom")
         with tempfile.TemporaryDirectory(dir=folder, prefix=".swarmholler-") as tmp:
             stage = Path(tmp).resolve()
-            payload = transfer_range(
+            import byteoffset_fetch
+
+            published = byteoffset_fetch.fetch_file(
+                hit["md5"],
                 path,
-                int(hit["index"]),
-                int(hit["byte_start"]),
-                size,
+                hit["btih"],
+                target,
                 stage,
                 budget,
+                hint_size=size,
             )
+            if published is None:
+                raise ValueError("Byte-offset range did not yield the catalogued PDF")
             job_progress.emit("verifying", size, size, "Checking size and catalog hash")
-            if (
-                payload.is_symlink()
-                or not payload.is_file()
-                or payload.stat().st_size != size
-            ):
-                raise ValueError("Selected byte range missing or wrong size")
-            with payload.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "md5").hexdigest()
-            if digest != hit["md5"]:
-                raise ValueError("Catalog MD5 mismatch. Download discarded.")
-            payload.chmod(0o600)
-            fsutil.publish(payload, target)
             job_progress.emit("finalizing", size, size, "Transfer verified")
         return target
     index, size = select(path, hit)

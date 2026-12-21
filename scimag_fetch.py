@@ -10,6 +10,7 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 import archive_map
+import byteoffset_fetch
 import byteoffset_index
 import fsutil
 import gather_manifests
@@ -131,33 +132,16 @@ def _download_ranged(doi, hit, manifest, btih, index, size, target, stage, budge
 
 def _download_byteoffset(hit, manifest, btih, target, stage, budget):
     """Direct range fetch when the byte-offset metadata locates this exact PDF."""
-    length = int(hit.get("filesize") or 0)
-    if length <= 0:
-        return None
     try:
-        located = byteoffset_index.locate(hit["md5"])
-        if not located or located["btih"] != btih:
-            return None
-        remaining = budget
-        retrieval.transfer_range(
+        return byteoffset_fetch.fetch_file(
+            hit["md5"],
             manifest,
-            located["index"],
-            located["offset"],
-            length,
+            btih,
+            target,
             stage,
-            remaining,
+            budget,
+            hint_size=int(hit.get("filesize") or 0),
         )
-        data = (stage / "book").read_bytes()
-        if len(data) != length or hashlib.md5(data).hexdigest() != hit["md5"]:
-            return None
-        if not data.startswith(b"%PDF-"):
-            return None
-        payload = stage / "paper"
-        payload.write_bytes(data)
-        payload.chmod(0o600)
-        fsutil.publish(payload, target)
-        job_progress.emit("finalizing", length, length, "PDF verified from byte-offset range")
-        return target
     except Exception:
         return None
 

@@ -245,13 +245,13 @@ class Retrieval(unittest.TestCase):
         }
 
         def fake_range(path, index, offset, length, stage, timeout):
-            self.assertEqual((index, offset, length), (7, 1234, len(content)))
+            self.assertEqual((index, offset, length), (7, 1234, 50000))
             (stage / "book").write_bytes(content)
             return stage / "book"
 
         with (
             patch("retrieval.transfer_range", side_effect=fake_range),
-            patch("retrieval.select", side_effect=AssertionError("must not list the torrent")),
+            patch("byteoffset_index.locate", return_value={"btih": "b" * 40, "index": 7, "offset": 1234, "window": 50000}),
         ):
             saved = download(self.path, hit, self.out)
         self.assertEqual(saved.read_bytes(), content)

@@ -64,7 +64,7 @@ class ScimagRangeTests(unittest.TestCase):
         }
 
         def fake_transfer_range(manifest, index, offset, length, stage, timeout):
-            self.assertEqual((index, offset, length), (7, 42, len(self.pdf)))
+            self.assertEqual((index, offset, length), (7, 42, 123456))
             (stage / "book").write_bytes(self.pdf)
             return stage / "book"
 
@@ -78,7 +78,7 @@ class ScimagRangeTests(unittest.TestCase):
             patch.object(
                 scimag_fetch.byteoffset_index,
                 "locate",
-                return_value={"btih": "a" * 40, "index": 7, "offset": 42},
+                return_value={"btih": "a" * 40, "index": 7, "offset": 42, "window": 123456},
             ),
             patch.object(scimag_fetch.retrieval, "transfer_range", side_effect=fake_transfer_range),
             patch.object(scimag_fetch.sg_tunnel, "fetch_torrent_range", side_effect=AssertionError("central directory must not be read")),
