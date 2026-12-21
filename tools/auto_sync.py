@@ -414,7 +414,6 @@ def sync_branches(head: str) -> tuple[list[str], list[str]]:
         remote_after = git("ls-remote", "origin", "refs/heads/%s" % target).split()[0]
         if remote_after != head:
             raise RuntimeError("remote readback mismatch for %s" % target)
-        git("update-ref", "refs/remotes/origin/%s" % target, head, remote_sha)
         pushed.append(target)
     return pushed, backups
 
