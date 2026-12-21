@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import byteoffset_index
+import byteoffset_fetch
 
 
 def encode(value):
@@ -54,6 +55,16 @@ class ByteoffsetIndexTests(unittest.TestCase):
         self.assertEqual(byteoffset_index.locate("1" * 32, self.cache, self.db)["index"], 1)
         self.assertIsNone(byteoffset_index.locate("f" * 32, self.cache, self.db))
         self.assertEqual(byteoffset_index.status(self.db)["count"], 3)
+
+    def test_generic_length_detection_for_tar_padded_epub(self):
+        import hashlib
+
+        book = b"PK\x03\x04" + b"epub payload" * 100
+        padded = book + b"\x00" * 512
+        digest = hashlib.md5(book).hexdigest()
+        self.assertEqual(byteoffset_fetch.verified_length(padded, digest), len(book))
+        self.assertEqual(byteoffset_fetch.verified_length(padded, digest, hint=len(book)), len(book))
+        self.assertIsNone(byteoffset_fetch.verified_length(padded, "0" * 32, hint=len(book)))
 
 
 if __name__ == "__main__":

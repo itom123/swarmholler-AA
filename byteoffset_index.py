@@ -71,6 +71,9 @@ def build(metadata_path, inventory_path=INVENTORY, db_path=DB, limit=None):
                    ) without rowid;
                    create table meta(k text primary key, v text);"""
             )
+            db.execute(
+                "create index offset_torrent on byteoffsets(btih,byte_start)"
+            )
             batch = []
             count = unmatched = seen = 0
             started = time.monotonic()
@@ -171,12 +174,23 @@ def locate(md5, cache_dir=CACHE, db_path=DB):
     if start < 0 or start >= total:
         return None
     index = bisect.bisect_right(starts, start) - 1
+    next_row = None
+    try:
+        with closing(_connect(Path(db_path))) as db:
+            next_row = db.execute(
+                "select min(byte_start) from byteoffsets where btih=? and byte_start>?",
+                (bytes.fromhex(btih), start),
+            ).fetchone()[0]
+    except sqlite3.Error:
+        next_row = None
     return {
         "md5": row["md5"],
         "btih": btih,
         "byte_start": start,
         "index": index + 1,
         "offset": start - starts[index],
+        "next_start": next_row,
+        "window": (int(next_row) - start) if next_row is not None else None,
     }
 
 

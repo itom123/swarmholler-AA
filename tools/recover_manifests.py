@@ -69,8 +69,28 @@ def _run_locked(records, hosts, args):
                 and row.get("group_name") != "r_collection"
                 and not is_parked(row)
             ]
+        if not getattr(args, "allow_r_collection", False):
+            allowed = [
+                h
+                for h in missing
+                if records[h].get("group_name") != "r_collection"
+                and not is_parked(records[h])
+            ]
+            if len(allowed) != len(missing):
+                print(
+                    "parked or r_collection skipped",
+                    len(missing) - len(allowed),
+                    flush=True,
+                )
+            missing = allowed
         if args.reverse:
             missing.reverse()
+        state_path = ROOT / "recovery_state.txt"
+        seen = set()
+        if state_path.is_file():
+            seen = {line.strip() for line in state_path.read_text().splitlines() if line.strip()}
+        if seen and not getattr(args, "ignore_state", False):
+            missing = [h for h in missing if h not in seen]
         print("missing", len(missing), "hosts", hosts, flush=True)
         recovered = failures = processed = 0
         for h in missing:
@@ -175,6 +195,8 @@ def _run_locked(records, hosts, args):
                     break
             if not ok:
                 failures += 1
+                with state_path.open("a", encoding="ascii") as state:
+                    state.write(h + "\n")
                 print("NOCAPTURE", h, row["group_name"], row["display_name"], flush=True)
         print(
             "processed",
@@ -198,6 +220,12 @@ def main():
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--reverse", action="store_true", help="walk the missing list from the end")
     parser.add_argument("--hashes-file", type=Path, help="process only these infohashes, one per line, in order")
+    parser.add_argument(
+        "--allow-r-collection",
+        action="store_true",
+        help="override the parking policy for a deliberate r_collection recovery audit",
+    )
+    parser.add_argument("--ignore-state", action="store_true")
     args = parser.parse_args()
     hosts = [h for h in args.hosts.split(",") if h and h != "annas-archive.gl"]
     records = mirror.releases(mirror.INVENTORY)

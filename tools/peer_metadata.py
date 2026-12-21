@@ -51,7 +51,7 @@ def main():
             for row in candidates:
                 btih = row["btih"].lower()
                 target = CACHE / (btih + ".torrent")
-                with tempfile.TemporaryDirectory(prefix=".swarmholler-build-") as tmp:
+                with tempfile.TemporaryDirectory(prefix=".swarmholler-build-", dir=CACHE) as tmp:
                     staged = Path(tmp) / (btih + ".torrent")
                     try:
                         sg_tunnel.fetch_metadata(btih, staged, args.timeout)
