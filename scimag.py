@@ -182,15 +182,18 @@ def older_lookup(doi):
     return rows
 
 
-def reference(num, digest):
+def reference(num, digest, filesize=0):
     start = num // 100000 * 100000
     z = num // 1000 * 1000
-    return dict(
+    value = dict(
         scimag_id=num,
         md5=digest,
         name=f"sm_{start:08d}-{start + 99999:08d}.torrent",
         zip_name=f"libgen.scimag{z:08d}-{z + 999:08d}.zip",
     )
+    if filesize:
+        value["filesize"] = int(filesize)
+    return value
 
 
 def lookup(doi):
@@ -204,7 +207,7 @@ def lookup(doi):
         for row in search(doi):
             if not (row.get("scimag_id") and row.get("md5")):
                 continue
-            entry = reference(row["scimag_id"], row["md5"])
+            entry = reference(row["scimag_id"], row["md5"], row.get("filesize"))
             if entry not in matches:
                 matches.append(entry)
     return matches

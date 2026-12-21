@@ -1382,11 +1382,11 @@ class JobManager:
         self._cleanup_intermediates(job_id, intermediates)
         size = path.stat().st_size
         if converted:
-            message = "EPUB ready on this PC — ready to send"
+            message = "EPUB ready on the library host — ready to send"
         elif reused:
-            message = "Already on this PC — ready to send"
+            message = "Already on the library host — ready to send"
         else:
-            message = "Ready on this PC"
+            message = "Ready on the library host"
         now = time.time()
         timings = self._timing_snapshot(state) if state is not None else {}
         self._update(
@@ -1426,6 +1426,20 @@ class JobManager:
         for root in sorted(roots, key=len, reverse=True):
             if root:
                 text = re.sub(re.escape(root), "downloads", text, flags=re.I)
+        # Job errors are shown on the public page and returned by the API. Remove region codes,
+        # endpoint aliases, account/role names and stale "this PC" wording that a worker or SSH
+        # diagnostic may carry; describe the remote side only by what it does.
+        for pattern, replacement in (
+            (r"\bSG[-\s]?0?1\b", "Remote"),
+            (r"\bSG\b", "Remote"),
+            (r"\bUK[-\s]?0?3\b", "library host"),
+            (r"\bUK\b", "library host"),
+            (r"\bswarmholler-worker\b", "remote worker"),
+            (r"\bsg_worker(?:\.py)?\b", "worker"),
+            (r"\bthis PC\b", "the library host"),
+            (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "an address"),
+        ):
+            text = re.sub(pattern, replacement, text, flags=re.I)
         return text[:1000]
 
     def _fail(self, job_id, reason, *, state=None, fail_stage=None):

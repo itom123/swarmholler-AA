@@ -20,8 +20,10 @@ from pathlib import Path
 
 import fsutil
 
-DB = Path(__file__).resolve().with_name("archive_map.db")
-LOCK = Path(__file__).resolve().parent / "manifests" / "mirror.lock"
+ROOT = Path(__file__).resolve().parent
+DB = ROOT / "archive_map.db"
+LOCK = ROOT / "manifests" / "mirror.lock"
+INVENTORY = ROOT / "aa-index" / "torrents.json"
 HASH = re.compile(rb"(?<![0-9a-f])([0-9a-f]{32})(?![0-9a-f])", re.IGNORECASE)
 FILE = re.compile(rb"^ *([0-9]+)\|\./(.+)$")
 SIZE = re.compile(rb"^ *\|[^\r\n]*\(([0-9,]+)\)$")
@@ -107,9 +109,13 @@ def lookup(md5):
             dict(row)
             for row in db.execute(
                 """
-            select btih,name,idx as "index",size,lower(hex(md5)) as md5,group_name,url,extension
+            select releases.btih as btih,releases.name as name,idx as "index",size,lower(hex(md5)) as md5,
+            releases.group_name as group_name,releases.url as url,files.extension as extension
+            ,coalesce(s.seeders,0) as seeders,coalesce(s.embargo,0) as embargo,
+            coalesce(s.added_at,'') as added_at,coalesce(s.obsolete,0) as obsolete
             from files join releases on releases.id=files.release
-            where md5=? order by name,idx
+            left join release_stats s on s.btih=releases.btih
+            where md5=? order by coalesce(s.seeders,0) desc,name,idx
         """,
                 (bytes.fromhex(md5),),
             )
@@ -132,6 +138,91 @@ def inventory(path):
             if mapping.setdefault(key, ref) != ref:
                 mapping[key] = None
     return mapping
+
+
+STATS_SCHEMA = """
+create table if not exists release_stats(
+    btih text primary key,
+    display_name text not null default '',
+    group_name text not null default '',
+    seeders integer not null default 0,
+    leechers integer not null default 0,
+    completed integer not null default 0,
+    embargo integer not null default 0,
+    obsolete integer not null default 0,
+    partially_broken integer not null default 0,
+    added_at text not null default '',
+    stats_scraped_at text not null default '',
+    data_size integer not null default 0,
+    num_files integer not null default 0
+);
+create index if not exists release_stats_seeders on release_stats(seeders);
+"""
+
+
+def sync_stats(inventory_path=INVENTORY, db_path=DB):
+    """Load the already-scraped per-torrent seeder/embargo state into SQLite."""
+    records = json.loads(Path(inventory_path).read_bytes())
+    with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        db.execute("pragma journal_mode=wal")
+        db.executescript(STATS_SCHEMA)
+        with db:
+            db.executemany(
+                """insert into release_stats(btih,display_name,group_name,seeders,leechers,
+                       completed,embargo,obsolete,partially_broken,added_at,stats_scraped_at,
+                       data_size,num_files)
+                   values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   on conflict(btih) do update set display_name=excluded.display_name,
+                       group_name=excluded.group_name,seeders=excluded.seeders,
+                       leechers=excluded.leechers,completed=excluded.completed,
+                       embargo=excluded.embargo,obsolete=excluded.obsolete,
+                       partially_broken=excluded.partially_broken,added_at=excluded.added_at,
+                       stats_scraped_at=excluded.stats_scraped_at,
+                       data_size=excluded.data_size,num_files=excluded.num_files""",
+                [
+                    (
+                        str(r["btih"]).lower(),
+                        str(r.get("display_name") or ""),
+                        str(r.get("group_name") or ""),
+                        int(r.get("seeders") or 0),
+                        int(r.get("leechers") or 0),
+                        int(r.get("completed") or 0),
+                        1 if r.get("embargo") else 0,
+                        1 if r.get("obsolete") else 0,
+                        1 if r.get("partially_broken") else 0,
+                        str(r.get("added_to_torrents_list_at") or "")[:10],
+                        str(r.get("stats_scraped_at") or ""),
+                        int(r.get("data_size") or 0),
+                        int(r.get("num_files") or 0),
+                    )
+                    for r in records
+                ],
+            )
+    return len(records)
+
+
+def release_meta(btih, db_path=DB):
+    if not btih:
+        return None
+    path = Path(db_path).resolve()
+    if not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                "select * from release_stats where btih=?", (str(btih).lower(),)
+            ).fetchone()
+        return dict(row) if row else None
+    except sqlite3.Error:
+        return None
+
+
+def is_parked_btih(btih, db_path=DB):
+    from release_policy import is_parked
+
+    meta = release_meta(btih, db_path)
+    return bool(meta and is_parked(meta))
 
 
 def add(db, path, ref):
@@ -162,6 +253,7 @@ def build(source, paths):
             create table if not exists releases(id integer primary key,btih text unique,name text,group_name text,url text);
             create table if not exists files(md5 blob,release integer,idx integer,size integer,extension text,primary key(md5,release,idx)) without rowid;
         """)
+        db.executescript(STATS_SCHEMA)
         for arg in paths:
             for path in arg.rglob("*.torrent") if arg.is_dir() else [arg]:
                 ref = names.get(path.name)
@@ -184,9 +276,13 @@ if __name__ == "__main__":
     cmd.add_argument("inventory", type=Path)
     cmd.add_argument("paths", nargs="+", type=Path)
     subs.add_parser("lookup").add_argument("md5")
+    cmd = subs.add_parser("stats")
+    cmd.add_argument("inventory", type=Path, nargs="?", default=INVENTORY)
     args = parser.parse_args()
     if args.action == "lookup":
         print(json.dumps(lookup(args.md5), indent=2))
+    elif args.action == "stats":
+        print("synced release stats", sync_stats(args.inventory))
     else:
         try:
             with fsutil.manifest_lock(LOCK):

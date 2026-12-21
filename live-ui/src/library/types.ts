@@ -57,6 +57,8 @@ export type LibraryRecord = {
   batch?: string
   /** File mapped (true) or not (false). */
   fileMapped: boolean
+  /** Last scraped peer count for the mapped release. */
+  seeders?: number
   checksum?: string
   note?: string
   actions: Action[]

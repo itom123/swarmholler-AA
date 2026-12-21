@@ -105,7 +105,7 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     kind: 'remote',
     queryLabel: 'Title, author, DOI, ISBN or MD5',
     placeholder: 'Search remote lookup',
-    description: 'Runs a remote lookup only when you press Search. Query terms leave this PC and may use account credits.',
+    description: 'Runs a remote lookup only when you press Search. Query terms leave the library host and may use account credits.',
     examples: [],
   },
   iacr: {
@@ -332,6 +332,8 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
   const type = text(row.content_type).replace(/_/g, ' ')
   const batch = text(row.snapshot)
   const fileMapped = Boolean(row.has_file === true || hasFileAction || localUrl)
+  const seederValue = Number(row.seeders)
+  const seeders = Number.isFinite(seederValue) && seederValue >= 0 ? Math.floor(seederValue) : undefined
 
   return {
     key,
@@ -345,6 +347,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
     type: type || undefined,
     batch: batch || undefined,
     fileMapped,
+    seeders,
     checksum: digest || undefined,
     note,
     actions,
@@ -353,6 +356,29 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
 }
 
 /* ------------------------------------------------------------- job mapping */
+
+/**
+ * The service and its download worker sometimes put endpoint, region or infrastructure names into
+ * job text. Readers see none of that: those words are replaced with neutral descriptions before
+ * anything reaches the page. Order matters: the specific codes are replaced before bare SG / UK.
+ */
+const PRIVATE_WORDING: Array<[RegExp, string]> = [
+  [/\bSG[-\s]?0?1\b/gi, 'Remote'],
+  [/\bSG\b/gi, 'Remote'],
+  [/\bUK[-\s]?0?3\b/gi, 'library host'],
+  [/\bUK\b/gi, 'library host'],
+  [/\bswarmholler-worker\b/gi, 'remote worker'],
+  [/\bsg_worker(?:\.py)?\b/gi, 'worker'],
+  [/\bthis PC\b/gi, 'the library host'],
+  [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, 'an address'],
+]
+
+/** Neutral, location-free wording for text that originated outside the page. */
+export function publicWording(value: string): string {
+  let text = value
+  for (const [pattern, replacement] of PRIVATE_WORDING) text = text.replace(pattern, replacement)
+  return text
+}
 
 const JOB_STATUSES = new Set<JobStatus>(['queued', 'preparing', 'downloading', 'verifying', 'converting', 'ready', 'failed', 'expired'])
 
@@ -385,8 +411,8 @@ function mapJob(raw: RawJob): Job {
     loaded,
     speed: speedRaw > 0 ? speedRaw : undefined,
     eta_s: etaRaw == null ? undefined : Math.max(0, finite(etaRaw)),
-    message: text(raw.message) || undefined,
-    error: text(raw.error) || undefined,
+    message: publicWording(text(raw.message)) || undefined,
+    error: publicWording(text(raw.error)) || undefined,
     clears_at: expiresRaw == null || !Number.isFinite(Number(expiresRaw)) ? null : Math.round(Number(expiresRaw) * 1000),
     file_url: text(raw.file_url) || undefined,
     filename: text(raw.filename) || undefined,
@@ -409,7 +435,7 @@ async function readJson(res: Response): Promise<unknown> {
 
 function errorMessage(data: unknown, fallback: string): string {
   if (data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
-    return (data as { error: string }).error
+    return publicWording((data as { error: string }).error)
   }
   return fallback
 }
@@ -447,7 +473,7 @@ export function createLiveAdapter(): Adapter {
       })
       data = await readJson(res)
     } catch {
-      throw fail('OFFLINE', 'The local service is offline.')
+      throw fail('OFFLINE', 'The library service is offline.')
     } finally {
       t.done()
     }
@@ -493,11 +519,11 @@ export function createLiveAdapter(): Adapter {
         }
       } catch (err) {
         if (err && typeof err === 'object' && (err as LibraryError).code === 'OFFLINE') throw err
-        throw fail('OFFLINE', 'The local service is offline.')
+        throw fail('OFFLINE', 'The library service is offline.')
       } finally {
         t.done()
       }
-      if (!Array.isArray(keys)) throw fail('OFFLINE', 'The local service returned no source list.')
+      if (!Array.isArray(keys)) throw fail('OFFLINE', 'The library service returned no source list.')
 
       const seen = new Set<string>()
       const sources: Source[] = []
@@ -536,7 +562,7 @@ export function createLiveAdapter(): Adapter {
           })
         } catch (err) {
           if (isAbort(err)) throw err
-          throw fail('OFFLINE', 'The local service is offline.')
+          throw fail('OFFLINE', 'The library service is offline.')
         }
         if (!res.ok) {
           const data = await readJson(res)
@@ -577,7 +603,7 @@ export function createLiveAdapter(): Adapter {
         })
       } catch (err) {
         if (isAbort(err)) throw err
-        throw fail('OFFLINE', 'The local service is offline.')
+        throw fail('OFFLINE', 'The library service is offline.')
       }
       if (!res.ok) {
         const data = await readJson(res)
@@ -624,7 +650,7 @@ export function createLiveAdapter(): Adapter {
           body: JSON.stringify(body),
         })
       } catch {
-        throw fail('OFFLINE', 'The local service is offline.')
+        throw fail('OFFLINE', 'The library service is offline.')
       }
       const data = await readJson(res)
       if (!res.ok) {
@@ -632,7 +658,7 @@ export function createLiveAdapter(): Adapter {
       }
       const job = data && typeof data === 'object' ? (data as { job?: RawJob }).job : undefined
       if (!job || typeof job.id !== 'string') {
-        throw fail('QUEUE_FAILED', 'The local service did not return a job.')
+        throw fail('QUEUE_FAILED', 'The library service did not return a job.')
       }
       return { job_id: job.id, already: job.status === 'ready' && job.available !== false }
     },
@@ -685,7 +711,7 @@ export function createLiveAdapter(): Adapter {
         })
         data = await readJson(res)
       } catch {
-        throw fail('OFFLINE', 'The local service is offline.')
+        throw fail('OFFLINE', 'The library service is offline.')
       } finally {
         t.done()
       }
@@ -715,7 +741,7 @@ export function createLiveAdapter(): Adapter {
         })
         data = await readJson(res)
       } catch {
-        throw fail('OFFLINE', 'The local service is offline.')
+        throw fail('OFFLINE', 'The library service is offline.')
       } finally {
         t.done()
       }

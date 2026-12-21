@@ -47,6 +47,8 @@ def torrent_timeout(size, configured):
 
 
 def select(path, hit):
+    if hit.get("archive_index") and hit.get("index") and hit.get("size"):
+        return int(hit["index"]), int(hit["size"])
     if hit.get("match_hash"):
         from archive_map import entries
 
@@ -207,10 +209,55 @@ def transfer(path, index, stage, timeout, local=False, expected_size=None):
     return payload
 
 
+def transfer_range(path, index, offset, length, stage, timeout):
+    """Fetch only pieces overlapping a byte range from the remote worker."""
+    stage = stage.resolve()
+    payload = stage / "book"
+    host = sg_tunnel.tunnel_host()
+    if not host:
+        raise ValueError("Ranged piece transfer requires the remote worker tunnel")
+    sg_tunnel.fetch_torrent_range(
+        path, index, offset, length, payload, timeout, host
+    )
+    return payload
+
+
 def download(path, hit, folder, timeout=600, *, local=False):
     target = destination(hit, folder)
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"Already exists: {target}")
+    if hit.get("byteoffset"):
+        size = int(hit["size"])
+        budget = torrent_timeout(size, timeout)
+        job_progress.emit("prepared", 0, size, "Torrent byte range selected")
+        folder.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(folder).free < size + 512 * 1024**2:
+            raise OSError("Insufficient space for this file and 512 MiB of headroom")
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".swarmholler-") as tmp:
+            stage = Path(tmp).resolve()
+            payload = transfer_range(
+                path,
+                int(hit["index"]),
+                int(hit["byte_start"]),
+                size,
+                stage,
+                budget,
+            )
+            job_progress.emit("verifying", size, size, "Checking size and catalog hash")
+            if (
+                payload.is_symlink()
+                or not payload.is_file()
+                or payload.stat().st_size != size
+            ):
+                raise ValueError("Selected byte range missing or wrong size")
+            with payload.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "md5").hexdigest()
+            if digest != hit["md5"]:
+                raise ValueError("Catalog MD5 mismatch. Download discarded.")
+            payload.chmod(0o600)
+            fsutil.publish(payload, target)
+            job_progress.emit("finalizing", size, size, "Transfer verified")
+        return target
     index, size = select(path, hit)
     budget = torrent_timeout(size, timeout)
     job_progress.emit("prepared", 0, size, "Torrent selected")

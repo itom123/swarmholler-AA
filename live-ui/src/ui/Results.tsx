@@ -291,6 +291,9 @@ export const RecordCard = memo(function RecordCard({
             {rec.fileMapped ? <CheckIcon className="size-3.5" /> : <DashIcon className="size-3.5" />}
             {rec.fileMapped ? T.fileMapped : T.noFile}
           </li>
+          {typeof rec.seeders === 'number' && (
+            <li className="chip">{rec.seeders} {rec.seeders === 1 ? 'seed' : 'seeds'}</li>
+          )}
           {rec.source === 'D6' ? (
             <li className="chip chip--remote">
               <GlobeIcon className="size-3.5" />

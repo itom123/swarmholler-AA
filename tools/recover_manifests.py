@@ -26,6 +26,7 @@ import archive_map  # noqa: E402
 import fsutil  # noqa: E402
 import mirror_manifests as mirror  # noqa: E402
 from gather_manifests import CACHE, write_backoff  # noqa: E402
+from release_policy import is_parked  # noqa: E402
 
 
 def verified(records):
@@ -55,7 +56,19 @@ def _run_locked(records, hosts, args):
             "create table if not exists backoff (key text primary key, until real)"
         )
         done = mirror.prepare(db, records, mirror.INVENTORY, cache=CACHE)
-        missing = [h for h in records if h not in done]
+        if getattr(args, "hashes_file", None):
+            wanted = [line.strip().lower() for line in args.hashes_file.read_text().splitlines() if line.strip()]
+            missing = [h for h in wanted if h in records and h not in done]
+        else:
+            # r_collection was added after the catalog snapshot and Wayback has
+            # no captures for it; other post-snapshot unseeded releases wait too.
+            missing = [
+                h
+                for h, row in records.items()
+                if h not in done
+                and row.get("group_name") != "r_collection"
+                and not is_parked(row)
+            ]
         if args.reverse:
             missing.reverse()
         print("missing", len(missing), "hosts", hosts, flush=True)
@@ -184,6 +197,7 @@ def main():
     )
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--reverse", action="store_true", help="walk the missing list from the end")
+    parser.add_argument("--hashes-file", type=Path, help="process only these infohashes, one per line, in order")
     args = parser.parse_args()
     hosts = [h for h in args.hosts.split(",") if h and h != "annas-archive.gl"]
     records = mirror.releases(mirror.INVENTORY)

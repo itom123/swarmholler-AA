@@ -5,10 +5,12 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 import archive_map
+import byteoffset_index
 import fsutil
 import gather_manifests
 import job_progress
@@ -16,6 +18,7 @@ import net
 import retrieval
 import scimag
 import sg_tunnel
+import ziprange
 from manifests import verify
 
 RESERVE = 512 * 1024**2
@@ -89,6 +92,76 @@ def _manifest(hit):
     return path, btih
 
 
+def _download_ranged(doi, hit, manifest, btih, index, size, target, stage, budget):
+    """Fetch only central-directory/member pieces; return None to allow fallback."""
+    deadline = time.monotonic() + budget
+    try:
+        entries = ziprange.directory(
+            manifest, index, size, btih, max(1.0, deadline - time.monotonic())
+        )
+        picks = ziprange.candidate_members(
+            entries, doi=doi, expected_size=hit.get("filesize") or None
+        )
+        for entry in picks[:3]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            data, _crc = ziprange.fetch_member(
+                manifest,
+                index,
+                size,
+                entry,
+                stage,
+                max(1.0, remaining),
+            )
+            if hashlib.md5(data).hexdigest() != hit["md5"]:
+                continue
+            if not data.startswith(b"%PDF-"):
+                continue
+            payload = stage / "paper"
+            payload.write_bytes(data)
+            payload.chmod(0o600)
+            fsutil.publish(payload, target)
+            job_progress.emit("finalizing", len(data), len(data), "PDF verified from ranged member")
+            return target
+    except Exception:
+        return None
+    return None
+
+
+def _download_byteoffset(hit, manifest, btih, target, stage, budget):
+    """Direct range fetch when the byte-offset metadata locates this exact PDF."""
+    length = int(hit.get("filesize") or 0)
+    if length <= 0:
+        return None
+    try:
+        located = byteoffset_index.locate(hit["md5"])
+        if not located or located["btih"] != btih:
+            return None
+        remaining = budget
+        retrieval.transfer_range(
+            manifest,
+            located["index"],
+            located["offset"],
+            length,
+            stage,
+            remaining,
+        )
+        data = (stage / "book").read_bytes()
+        if len(data) != length or hashlib.md5(data).hexdigest() != hit["md5"]:
+            return None
+        if not data.startswith(b"%PDF-"):
+            return None
+        payload = stage / "paper"
+        payload.write_bytes(data)
+        payload.chmod(0o600)
+        fsutil.publish(payload, target)
+        job_progress.emit("finalizing", length, length, "PDF verified from byte-offset range")
+        return target
+    except Exception:
+        return None
+
+
 def download(doi, folder, timeout=600):
     hits = [h for h in scimag.lookup(doi) if re.fullmatch("[a-f0-9]{32}", h["md5"])]
     if len(hits) != 1:
@@ -104,12 +177,23 @@ def download(doi, folder, timeout=600):
     budget = retrieval.torrent_timeout(size, timeout)
     job_progress.emit("prepared", 0, size, "SciMag archive selected")
     target.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(target.parent).free < size + RESERVE:
-        raise OSError("Insufficient disk space for scimag ZIP")
     stage = Path(
         tempfile.mkdtemp(dir=target.parent, prefix=".swarmholler-")
     ).resolve()
     try:
+        if sg_tunnel.enabled() and os.environ.get("SWARMHOLLER_RANGE_FETCH", "1") != "0":
+            job_progress.emit("downloading", 0, size, "Checking byte-offset map")
+            direct = _download_byteoffset(hit, path, btih, target, stage, budget)
+            if direct is not None:
+                return direct
+            job_progress.emit("downloading", 0, size, "Reading ZIP directory and selected member")
+            ranged = _download_ranged(
+                doi, hit, path, btih, idx, size, target, stage, budget
+            )
+            if ranged is not None:
+                return ranged
+        if shutil.disk_usage(target.parent).free < size + RESERVE:
+            raise OSError("Insufficient disk space for scimag ZIP")
         archive = stage / "book"
         # The archive is an intermediate, never the device download. Register it
         # before transfer so the job manager can also remove a partial archive
@@ -131,5 +215,5 @@ def download(doi, folder, timeout=600):
         fsutil.remove_with_retry(stage, total_seconds=30.0)
     if stage.exists():
         raise OSError("Source archive staging directory was not removed")
-    job_progress.emit("finalizing", size, size, "PDF verified on this PC")
+    job_progress.emit("finalizing", size, size, "PDF verified on the library host")
     return published

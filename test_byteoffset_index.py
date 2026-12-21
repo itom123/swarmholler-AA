@@ -1,0 +1,60 @@
+import compression.zstd as zstd
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import byteoffset_index
+
+
+def encode(value):
+    if isinstance(value, int):
+        return b"i" + str(value).encode() + b"e"
+    if isinstance(value, bytes):
+        return str(len(value)).encode() + b":" + value
+    if isinstance(value, list):
+        return b"l" + b"".join(map(encode, value)) + b"e"
+    return b"d" + b"".join(encode(k) + encode(v) for k, v in sorted(value.items())) + b"e"
+
+
+class ByteoffsetIndexTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cache = self.root / "cache"
+        self.cache.mkdir()
+        info = {
+            b"name": b"pack",
+            b"piece length": 16384,
+            b"pieces": b"x" * 20,
+            b"files": [
+                {b"length": 100, b"path": [b"one"]},
+                {b"length": 200, b"path": [b"two"]},
+            ],
+        }
+        self.btih = hashlib.sha1(encode(info)).hexdigest()
+        (self.cache / (self.btih + ".torrent")).write_bytes(encode({b"info": info}))
+        self.inventory = self.root / "torrents.json"
+        self.inventory.write_text(json.dumps([{"display_name": "pack.torrent", "btih": self.btih}]))
+        lines = []
+        for digest, start in (("1" * 32, 50), ("2" * 32, 150), ("3" * 32, 400)):
+            lines.append(json.dumps({"metadata": {"md5": digest, "torrent_filename": "pack.torrent", "byte_start": start}}) + "\n")
+        self.meta = self.root / "offsets.zst"
+        self.meta.write_bytes(zstd.compress("".join(lines).encode()))
+        self.db = self.root / "offsets.db"
+
+    def test_build_lookup_and_locate(self):
+        result = byteoffset_index.build(self.meta, self.inventory, self.db)
+        self.assertEqual(result["count"], 3)
+        found = byteoffset_index.locate("2" * 32, self.cache, self.db)
+        self.assertEqual(found["btih"], self.btih)
+        self.assertEqual((found["index"], found["offset"]), (2, 50))
+        self.assertEqual(byteoffset_index.locate("1" * 32, self.cache, self.db)["index"], 1)
+        self.assertIsNone(byteoffset_index.locate("f" * 32, self.cache, self.db))
+        self.assertEqual(byteoffset_index.status(self.db)["count"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

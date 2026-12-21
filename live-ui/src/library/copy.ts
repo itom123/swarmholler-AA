@@ -5,7 +5,7 @@
  */
 export const T = {
   /* B1–B5 · search */
-  eyebrow: 'Local index',
+  eyebrow: 'The Library of Babel',
   eyebrowRemote: 'Remote lookup', // NEW: eyebrow while D6 is selected
   heading: 'Search local records',
   headingRemote: 'Search remote records', // NEW: heading while D6 is selected (keeps the layout still)
@@ -14,7 +14,7 @@ export const T = {
   hintAfter: ' after a stem for prefix search, or paste a full checksum.',
   sourceLabel: 'Source',
   remoteNotice: 'This lookup is not local. Running a search sends the query to a remote service and may use account credits.',
-  remoteHead: 'Leaves this PC · may use credits', // NEW: heading of the D6 notice
+  remoteHead: 'Leaves this library · may use credits', // NEW: heading of the D6 notice
   collection: 'Collection',
   format: 'Format',
   title: 'Title',
@@ -44,18 +44,18 @@ export const T = {
   },
 
   /* B10 · connection (moved into the frozen bar) */
-  online: 'Local service online',
-  offline: 'Local service offline',
+  online: 'Library online',
+  offline: 'Library offline',
   onlineShort: 'Online', // NEW: phones
   offlineShort: 'Offline', // NEW: phones
   chipA11y: 'Downloads: {a} active, {r} recent. Show Downloads', // NEW
 
   /* B9 · downloads */
   downloads: 'Downloads',
-  intro: 'Files download to this PC first. The bar below is live; when it’s full, the same file is sent to your device.',
+  intro: 'Files are saved to the library host first. The bar below is live; when it’s full, the same file is sent to your device.',
   torrentNotice: 'Torrent downloads come from other people’s copies, so speed rises and falls with how many seeds are online. ETA is only an estimate; larger files automatically get more time before a timeout. You can keep using this page while it runs.', // NEW: shown while a torrent job is active
   torrentStage: 'Shared torrent · speed varies with seeders online', // NEW: stage line under an active torrent's detail
-  stages: ['This PC', 'Your device'], // NEW: the two-stage route drawn above the jobs
+  stages: ['Library host', 'Your device'], // NEW: the two-stage route drawn above the jobs
   jobsEmpty: 'Nothing queued yet. Pick a record and its progress will appear here.',
   jobsEmptyTitle: 'Nothing queued yet', // NEW: the empty state's title line
   jobsEmptyText: 'Pick a record and its progress will appear here.',
@@ -70,8 +70,8 @@ export const T = {
   cancel: 'Cancel', // NEW: stops one queued or active transfer
   cancelling: 'Cancelling…', // NEW
   clearConfirmTitle: 'Remove finished downloads?', // NEW: shown when a ready file was never saved to a device
-  clearConfirmText: 'This removes {n} finished entries from Downloads. {u} ready files have not been saved to a device and will be deleted from this PC too.', // NEW
-  clearConfirmTextOne: 'This removes {n} finished entries from Downloads. 1 ready file has not been saved to a device and will be deleted from this PC too.', // NEW
+  clearConfirmText: 'This removes {n} finished entries from Downloads. {u} ready files have not been saved to a device and will be deleted from the library host too.', // NEW
+  clearConfirmTextOne: 'This removes {n} finished entries from Downloads. 1 ready file has not been saved to a device and will be deleted from the library host too.', // NEW
   clearConfirmYes: 'Remove finished', // NEW
   clearConfirmNo: 'Keep them', // NEW
   untitled: 'Untitled record',
@@ -86,28 +86,28 @@ export const T = {
     expired: 'Cleared',
   },
   detail: {
-    queued: 'Queued on this PC',
+    queued: 'Queued on the library host',
     preparing: 'Preparing the transfer',
     downloading: '{done} MB / {total} MB · {speed} MB/s · {eta}',
-    alternateDownloading: 'Working on this PC · {pct} — only the finished PDF is sent to your device', // NEW
+    alternateDownloading: 'Working on the library host · {pct} — only the finished PDF is sent to your device', // NEW
     verifying: 'Verifying the file',
     converting: 'Converting for the device',
-    ready: 'Ready on this PC · auto-clears in {left}',
-    readyKeep: 'Ready on this PC', // NEW: retention off
-    readyAlternate: 'PDF ready on this PC · {size} MB · auto-clears in {left}', // NEW
-    readyAlternateKeep: 'PDF ready on this PC · {size} MB', // NEW
+    ready: 'Ready on the library host · auto-clears in {left}',
+    readyKeep: 'Ready on the library host', // NEW: retention off
+    readyAlternate: 'PDF ready on the library host · {size} MB · auto-clears in {left}', // NEW
+    readyAlternateKeep: 'PDF ready on the library host · {size} MB', // NEW
     failed: 'Transfer failed',
-    expired: 'Removed from this PC',
+    expired: 'Removed from the library host',
   },
   removed: 'Removed',
   saveFile: 'Save file',
   demoSave: 'Prototype: no file is written.', // prototype only
-  retention: 'Ready files are served from downloads on this PC and auto-clear 24 hours after the last completed device download. Large files can resume if the connection drops.',
-  retentionHours: 'Ready files are served from downloads on this PC and auto-clear {h} hours after the last completed device download. Large files can resume if the connection drops.',
-  retentionOff: 'Ready files are served from downloads on this PC and stay until you remove them. Large files can resume if the connection drops.',
-  retentionAlt: 'Alternate copies are downloaded and unpacked on this PC. The large source archive is deleted immediately after extraction and is never offered to devices; the extracted PDF then follows the 24-hour device-download cleanup rule.',
-  retentionAltHours: 'Alternate copies are downloaded and unpacked on this PC. The large source archive is deleted immediately after extraction and is never offered to devices; the extracted PDF then follows the {h}-hour device-download cleanup rule.',
-  retentionAltOff: 'Alternate copies are downloaded and unpacked on this PC. The large source archive is deleted immediately after extraction and is never offered to devices; the extracted PDF stays until you remove it.',
+  retention: 'Ready files are served from downloads on the library host and auto-clear 24 hours after the last completed device download. Large files can resume if the connection drops.',
+  retentionHours: 'Ready files are served from downloads on the library host and auto-clear {h} hours after the last completed device download. Large files can resume if the connection drops.',
+  retentionOff: 'Ready files are served from downloads on the library host and stay until you remove them. Large files can resume if the connection drops.',
+  retentionAlt: 'Alternate copies are downloaded and unpacked on the library host. The large source archive is deleted immediately after extraction and is never offered to devices; the extracted PDF then follows the 24-hour device-download cleanup rule.',
+  retentionAltHours: 'Alternate copies are downloaded and unpacked on the library host. The large source archive is deleted immediately after extraction and is never offered to devices; the extracted PDF then follows the {h}-hour device-download cleanup rule.',
+  retentionAltOff: 'Alternate copies are downloaded and unpacked on the library host. The large source archive is deleted immediately after extraction and is never offered to devices; the extracted PDF stays until you remove it.',
 
   /* B7 · results */
   results: 'Results',
@@ -120,12 +120,12 @@ export const T = {
   noneText: 'Try fewer words, a different spelling, an author-only search, or a prefix such as sample*.',
   noneArt: ['NO MATCH', '0 RESULTS'], // NEW: the ASCII glitch (decorative)
   clearSearch: 'Clear search', // NEW
-  failTitle: 'The local search did not answer.',
-  failText: 'Check that the local service is running, then try again.',
-  rejectedTitle: 'The local search could not run.', // NEW: the service answered 4xx; its own message is shown below
+  failTitle: 'The library search did not answer.',
+  failText: 'Check your connection, then try again.',
+  rejectedTitle: 'The library search could not run.', // NEW: the service answered 4xx; its own message is shown below
   rejectedText: 'The service rejected the query.', // NEW: fallback when the service gives no reason
-  offlineTitle: 'The local service is offline.',
-  offlineText: 'Reconnect to search or transfer files.',
+  offlineTitle: 'The library service is offline.',
+  offlineText: 'Check your connection, then search or transfer files again.',
   remoteTitle: 'The remote lookup did not answer.', // NEW
   remoteText: 'Local sources still work. Try again, or search All local instead.', // NEW
   retry: 'Try again', // NEW
@@ -146,13 +146,13 @@ export const T = {
   copied: 'Copied', // NEW
   queuing: 'Queuing…',
   note: {
-    sending: 'Sending this download to the PC…',
+    sending: 'Sending this download to the library host…',
     queued: 'Queued. Live progress is in Downloads; the file follows automatically when ready.',
-    already: 'Already on this PC. Find it in Downloads.', // NEW
+    already: 'Already on the library host. Find it in Downloads.', // NEW
   },
   toast: {
     queued: 'Queued',
-    ready: 'Ready on this PC',
+    ready: 'Ready on the library host',
     failed: 'Transfer failed',
     show: 'Show',
     notQueued: 'Not queued',
@@ -160,8 +160,8 @@ export const T = {
     clearedActive: 'Finished downloads cleared; active transfers are still running.', // NEW
     clearedDescOne: 'Removed 1 finished entry from Downloads.', // NEW
     clearedDesc: 'Removed {n} finished entries from Downloads.', // NEW
-    clearedDeletedOne: '1 ready file deleted from this PC.', // NEW: from the service's files_removed
-    clearedDeleted: '{f} ready files deleted from this PC.', // NEW
+    clearedDeletedOne: '1 ready file deleted from the library host.', // NEW: from the service's files_removed
+    clearedDeleted: '{f} ready files deleted from the library host.', // NEW
     clearedRemain: '{r} entries remain in Downloads.', // NEW: from the service's remaining
     clearFailed: 'Could not clear Downloads', // NEW
     cancelled: 'Transfer cancelled', // NEW
@@ -170,8 +170,8 @@ export const T = {
   }, // NEW
 
   /* B11 · footer */
-  footLeft: 'Runs locally on this PC. Keep the launcher window open while transfers are active.',
-  footRight: 'Devices must be on the same local network.',
+  footLeft: 'Runs as a background service on the library host. No launcher window needs to stay open while transfers are active.',
+  footRight: 'Reach it over HTTPS at https://library.a-v-a-n-t-g-a-r-d-e.com/ from anywhere. On the private network, use the HTTPS gateway on port 8443. Both ask for the shared library sign-in.',
 
 } as const
 
