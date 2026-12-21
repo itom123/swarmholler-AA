@@ -1,0 +1,283 @@
+import { useEffect, useRef } from 'react'
+import type { SVGProps } from 'react'
+import { GlassButton } from '@/components/liquid-glass'
+import { LZ } from '@/library/live-copy'
+import type { LiveRow } from '@/library/live-types'
+import type { LiveLookup } from '@/library/useLiveZ'
+import { AlertIcon, CheckIcon, CloseIcon, DashIcon, DownloadIcon, GlobeIcon, InfoIcon } from './icons'
+
+const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
+const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
+const ZLIB_BTN = 'bg-[#0a84ff] text-white sz-btn-glow'
+
+const RefreshIcon = (props: SVGProps<SVGSVGElement>) => (
+  <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 8.5A7.5 7.5 0 1 0 20 14" /><path d="M19 4.5v4h-4" /></svg>
+)
+
+type Props = {
+  lookup: LiveLookup
+  onQueued?: (jobId: string, title: string, already?: boolean) => void
+  onOpenDownloads?: () => void
+}
+
+function ageLabel(value: string | null | undefined): string {
+  if (!value) return LZ.justNow
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed)) return LZ.unknownAge
+  const minutes = Math.max(0, Math.floor((Date.now() - parsed) / 60000))
+  if (minutes < 1) return LZ.justNow
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return `${hours} h`
+  return `${Math.floor(hours / 24)} d`
+}
+
+function formatSize(row: LiveRow): string {
+  if (row.size_text) return row.size_text
+  if (row.size_bytes == null) return 'Size not provided'
+  return `${(row.size_bytes / 1048576).toFixed(1)} MB`
+}
+
+function localLabel(row: LiveRow): string {
+  switch (row.local.state) {
+    case 'verified': return LZ.localVerified
+    case 'catalogue': return LZ.localCatalogue
+    case 'possible': return LZ.localPossible
+    default: return ''
+  }
+}
+
+function statusMessage(lookup: LiveLookup): string | null {
+  const code = lookup.error?.code ?? (lookup.result?.notice as string | null | undefined) ?? null
+  if (code) {
+    switch (code) {
+      case 'signed_out': return LZ.signedOut
+      case 'network': return LZ.network
+      case 'rate_limited': return LZ.rateLimited
+      case 'circuit_open': return LZ.circuit
+      case 'timeout': return LZ.timeout
+      case 'busy': return LZ.busy
+      case 'disabled': return LZ.off
+      case 'not_installed': case 'bad_output': case 'unavailable': return LZ.unavailable
+      default: break
+    }
+  }
+  if (lookup.status?.available === 'signed_out') return LZ.signedOut
+  if (lookup.status?.available === 'unavailable') return LZ.unavailable
+  if (lookup.status?.available === 'busy') return LZ.busy
+  return null
+}
+
+function gateReason(lookup: LiveLookup, row: LiveRow): string | null {
+  if (row.local.state === 'verified') return null
+  if (lookup.status?.downloads_enabled !== true) return LZ.downloadsOff
+  if (lookup.status?.available === 'signed_out') return LZ.signedOutAction
+  if (lookup.status?.quota === 'exhausted') return LZ.quotaOut
+  if (lookup.status?.available !== 'ready') return statusMessage(lookup) ?? LZ.unavailable
+  return null
+}
+
+function queueErrorText(code: string): string {
+  switch (code) {
+    case 'quota_exhausted': return LZ.quotaExhaustedShort
+    case 'client_cap': return LZ.quotaExceeded
+    case 'signed_out': return LZ.signedOut
+    case 'busy': return LZ.existingJob
+    case 'disabled': return LZ.downloadsOff
+    case 'invalid_id': case 'unknown_book': return LZ.unavailable
+    default: return LZ.unavailable
+  }
+}
+
+export function LiveZ({ lookup, onQueued, onOpenDownloads }: Props) {
+  const previousQueue = useRef<string | null>(null)
+  useEffect(() => {
+    if (!lookup.queued || lookup.queued.job_id === previousQueue.current) return
+    previousQueue.current = lookup.queued.job_id
+    onQueued?.(lookup.queued.job_id, lookup.queued.title, lookup.queued.already)
+  }, [lookup.queued, onQueued])
+
+  return (
+    <div className="sz-live">
+      {lookup.showPrivacy && (
+        <aside className="sz-privacy" role="note" aria-label="Live search privacy notice">
+          <InfoIcon className="size-5 shrink-0" /><p>{LZ.privacy}</p>
+          <GlassButton size="sm" material="tinted" className={SOFT} onClick={lookup.dismissPrivacy}>{LZ.gotIt}</GlassButton>
+        </aside>
+      )}
+      {lookup.started && <LivePanel lookup={lookup} onOpenDownloads={onOpenDownloads} />}
+      {lookup.selected && <DetailDrawer lookup={lookup} onOpenDownloads={onOpenDownloads} />}
+      {lookup.confirming && <ConfirmDownload lookup={lookup} row={lookup.confirming} />}
+    </div>
+  )
+}
+
+function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDownloads?: () => void }) {
+  const result = lookup.result
+  const message = statusMessage(lookup)
+  const stale = result?.state === 'stale'
+  const count = result?.rows.length ?? 0
+  const age = ageLabel(result?.cached_at)
+  return (
+    <section className="sz-zlib" aria-labelledby="sz-live-title" aria-live="polite" data-state={lookup.loading && !result ? 'loading' : count ? 'results' : 'empty'}>
+      <header className="sz-zlib__head">
+        <div className="sz-zlib__heading">
+          <span className="sz-zlib__orb" aria-hidden><GlobeIcon /></span>
+          <div>
+            <h3 id="sz-live-title" className="sz-zlib__title">{LZ.title}</h3>
+            <p className="sz-zlib__meta">
+              {result ? `${count} ${count === 1 ? 'result' : 'results'} · page ${result.page} of ${result.total_pages} · ${result.state === 'stale' ? 'may be stale' : result.state === 'cached' ? LZ.cachedAge(age) : LZ.justNow}` : lookup.loading ? LZ.searching : ''}
+            </p>
+          </div>
+        </div>
+        <div className="sz-zlib__actions">
+          {lookup.queued && onOpenDownloads && <GlassButton size="sm" material="tinted" className={SOFT} onClick={onOpenDownloads}>{LZ.openDownloads}</GlassButton>}
+          <GlassButton size="sm" material="tinted" className={SOFT} icon={<RefreshIcon />} onClick={lookup.refresh} disabled={lookup.loading || lookup.refreshing} aria-label="Refresh live catalogue results">
+            {lookup.refreshing ? LZ.refreshing : LZ.refresh}
+          </GlassButton>
+        </div>
+      </header>
+      {stale && <p className="sz-note sz-note--warn"><AlertIcon className="size-4 shrink-0" />{result?.cached_at ? LZ.staleNote(age) : LZ.staleUnknown}</p>}
+      {message && <div className="sz-state" role="status"><AlertIcon className="size-5 shrink-0" /><p>{message}</p><GlassButton size="sm" material="tinted" className={SOFT} onClick={lookup.refresh}>{LZ.tryAgain}</GlassButton></div>}
+      {lookup.queued && (
+        <p className="sz-banner sz-banner--ok" role="status"><CheckIcon className="size-4 shrink-0" />{lookup.queued.already ? LZ.alreadyLocal : LZ.jobQueued}{onOpenDownloads && <button type="button" className="sz-link" onClick={onOpenDownloads}>{LZ.openDownloads}</button>}</p>
+      )}
+      {lookup.queueError && <p className="sz-banner sz-banner--error" role="alert"><AlertIcon className="size-4 shrink-0" />{queueErrorText(lookup.queueError.code)}</p>}
+      {lookup.loading && !result && <div className="sz-skeleton" aria-label="Live catalogue results loading">{[0, 1, 2].map((n) => <div className="sz-skeleton__row" key={n}><span /><span /><span /></div>)}</div>}
+      {!lookup.loading && !message && result && count === 0 && (
+        <div className="sz-state sz-state--empty" role="status"><CheckIcon className="size-5 shrink-0" /><div><p>{LZ.empty}</p><p>{LZ.emptyHint}</p></div></div>
+      )}
+      {result && count > 0 && (
+        <ol className="recs recs--zlib">
+          {lookup.rows.map((row) => <LiveRowCard key={row.id} row={row} lookup={lookup} />)}
+        </ol>
+      )}
+      {lookup.error && result && result.rows.length > 0 && <p className="sz-note sz-note--warn"><AlertIcon className="size-4 shrink-0" />{LZ.partialFail}</p>}
+      {result && result.page < result.total_pages && (
+        <footer className="sz-zlib__foot">
+          <GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.loadMore} disabled={lookup.loadingMore}>{lookup.loadingMore ? LZ.loadingMore : LZ.loadMore}</GlassButton>
+        </footer>
+      )}
+      <p className="sz-caveat">{LZ.fetchCaveat}</p>
+    </section>
+  )
+}
+
+function LiveRowCard({ row, lookup }: { row: LiveRow; lookup: LiveLookup }) {
+  const verified = row.local.state === 'verified'
+  const reason = gateReason(lookup, row)
+  const busy = lookup.openingLocal
+  const primaryLabel = verified ? (row.local.job_id ? LZ.openSaved : LZ.openLocal) : LZ.download
+  const primaryAction = () => { if (verified) void lookup.openLocal(row); else lookup.askFetch(row) }
+  return (
+    <li className="rec rec--zlib" data-source="ZLIB">
+      <span className="rec__n rec__n--zlib" aria-hidden>Z</span>
+      <div className="rec__body">
+        <h4 className="rec__title">
+          <button type="button" className="sz-row__title" onClick={() => void lookup.openRow(row)}>{row.title}</button>
+        </h4>
+        <p className="rec__by" data-missing={row.authors.length ? undefined : ''}>{row.authors.length ? row.authors.join(' · ') : LZ.unknownAuthor}</p>
+        <ul className="chips">
+          {row.year != null && <li className="chip">{row.year}</li>}
+          {row.language && <li className="chip">{row.language}</li>}
+          {row.extension && <li className="chip chip--format">{row.extension}</li>}
+          {row.publisher && <li className="chip sz-chip-publisher">{row.publisher}</li>}
+          {(row.size_text || row.size_bytes != null) && <li className="chip">{formatSize(row)}</li>}
+          {row.local.state !== 'none' && (
+            <li className={`chip ${verified ? 'chip--file' : 'chip--nofile'}`}>
+              {verified ? <CheckIcon className="size-3.5" /> : <DashIcon className="size-3.5" />}
+              {localLabel(row)}
+            </li>
+          )}
+          <li className="chip chip--zlib" aria-label={LZ.badgeAria}>
+            <GlobeIcon className="size-3.5" />
+            <span className="mono">ZLIB</span>
+          </li>
+        </ul>
+      </div>
+      <div className="rec__side">
+        <div className="acts">
+          <GlassButton
+            size="md"
+            material="tinted"
+            className={verified ? SOFT : ZLIB_BTN}
+            icon={verified ? <CheckIcon /> : <DownloadIcon />}
+            iconPosition="start"
+            disabled={(!verified && !!reason) || busy || lookup.queueing}
+            onClick={primaryAction}
+          >
+            {verified ? primaryLabel : LZ.download}
+          </GlassButton>
+        </div>
+        <button type="button" className="sz-details-link" onClick={() => void lookup.openRow(row)}>{LZ.details} →</button>
+        {!verified && reason && <p className="sz-row-reason">{reason}</p>}
+      </div>
+    </li>
+  )
+}
+
+function ConfirmDownload({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) {
+  const format = row.extension || 'format unknown'
+  return (
+    <div className="sz-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) lookup.cancelFetch() }}>
+      <div className="sz-confirm" role="alertdialog" aria-modal="true" aria-labelledby="sz-confirm-title">
+        <h3 id="sz-confirm-title">{LZ.confirmTitle}</h3>
+        <p>{LZ.confirmBody(row.title, format, formatSize(row))}</p>
+        <p>{LZ.quotaLine}</p>
+        {lookup.status?.quota === 'unknown' && <p className="sz-confirm__warn">{LZ.quotaUnknownWarn}</p>}
+        <div><GlassButton size="md" material="tinted" className={ZLIB_BTN} icon={<DownloadIcon />} iconPosition="start" onClick={() => void lookup.confirmFetch()} disabled={lookup.queueing}>{lookup.queueing ? LZ.queueing : LZ.confirm}</GlassButton><GlassButton size="md" material="tinted" className="sz-btn-cancel" onClick={lookup.cancelFetch} disabled={lookup.queueing}>{LZ.cancel}</GlassButton></div>
+      </div>
+    </div>
+  )
+}
+
+function DetailDrawer({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDownloads?: () => void }) {
+  const row = lookup.selected!
+  const closeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    closeButton.current?.focus()
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') lookup.closeRow() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lookup])
+  const verified = row.local.state === 'verified'
+  const reason = gateReason(lookup, row)
+  const primaryLabel = verified ? (row.local.job_id ? LZ.openSaved : LZ.openLocal) : LZ.download
+  return (
+    <div className="sz-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) lookup.closeRow() }}>
+      <aside className="sz-drawer" role="dialog" aria-modal="true" aria-label="Live catalogue result details" aria-labelledby="sz-detail-title">
+        <header className="sz-drawer__head">
+          <div><p className="sz-eyebrow">{LZ.detailHeading}</p><h2 id="sz-detail-title">{row.title}</h2></div>
+          <button ref={closeButton} type="button" className="sz-close" onClick={lookup.closeRow} aria-label={LZ.close}><CloseIcon /></button>
+        </header>
+        <p className="sz-drawer__authors">{row.authors.length ? row.authors.join(' · ') : LZ.unknownAuthor}</p>
+        <dl className="sz-details">
+          <Detail label={LZ.publisher} value={row.publisher || null} />
+          <Detail label={LZ.year} value={row.year == null ? null : String(row.year)} />
+          <Detail label={LZ.language} value={row.language || null} />
+          <Detail label={LZ.format} value={row.extension || null} />
+          <Detail label={LZ.size} value={row.size_text || (row.size_bytes == null ? null : formatSize(row))} />
+          <Detail label={LZ.rating} value={row.rating == null ? null : String(row.rating)} />
+          <Detail label={LZ.isbn} value={row.isbns.length ? row.isbns.join(', ') : null} />
+        </dl>
+        {lookup.detailLoading && <p className="sz-drawer__note">Loading details…</p>}
+        {lookup.detailUnavailable && <p className="sz-drawer__note">{LZ.noDetail}</p>}
+        <p className="sz-drawer__provenance"><GlobeIcon className="size-4 shrink-0" />{LZ.localExpl[row.local.state]} {LZ.provenance}</p>
+        {lookup.queued && (
+          <p className="sz-drawer__success" role="status"><CheckIcon className="size-4" />{lookup.queued.already ? LZ.alreadyLocal : LZ.jobQueued} {onOpenDownloads && <button type="button" className="sz-link" onClick={onOpenDownloads}>{LZ.openDownloads}</button>}</p>
+        )}
+        {lookup.queueError && <p className="sz-drawer__error" role="alert"><AlertIcon className="size-4" />{queueErrorText(lookup.queueError.code)}</p>}
+        <div className="sz-drawer__action">
+          <GlassButton size="lg" material="tinted" className={verified ? SOFT : ZLIB_BTN} icon={verified ? <CheckIcon /> : <DownloadIcon />} iconPosition="start" disabled={(!verified && !!reason) || lookup.queueing || lookup.openingLocal} onClick={() => { if (verified) void lookup.openLocal(row); else lookup.askFetch(row) }}>{primaryLabel}</GlassButton>
+          {!verified && reason && <p>{reason}</p>}
+          {!verified && !reason && lookup.status?.quota === 'unknown' && <p>{LZ.quotaUnknownWarn}</p>}
+          {!verified && !reason && lookup.status?.quota === 'available' && <p>{LZ.quotaLine}</p>}
+        </div>
+      </aside>
+    </div>
+  )
+}
+
+function Detail({ label, value }: { label: string; value: string | null }) {
+  return <><dt>{label}</dt><dd>{value == null || value === '' ? '—' : value}</dd></>
+}

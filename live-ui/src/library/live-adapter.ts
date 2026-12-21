@@ -14,6 +14,7 @@
  * Public labels stay anonymous (All local, D1–D7); anything the underlying
  * rows carry is mapped into the neutral LibraryRecord shape before rendering.
  */
+import { T } from './copy.ts'
 import type {
   Action,
   Adapter,
@@ -24,6 +25,14 @@ import type {
   JobStatus,
   LibraryError,
   LibraryRecord,
+  LiveAdmin,
+  LiveBook,
+  LiveError,
+  LiveErrorCode,
+  LiveNotice,
+  LiveRow,
+  LiveSearchResult,
+  LiveStatus,
   QueueResult,
   RecordLink,
   RemoteOptions,
@@ -37,6 +46,9 @@ const REMOTE_LIMIT = 60
 const REQUEST_TIMEOUT_MS = 8000
 const CLIENT_KEY = 'swarmholler.client'
 const LEGACY_FORMATS = new Set(['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'])
+const ZLIB_ID = /^[0-9]+:[A-Za-z0-9]+$/
+const LIVE_TIMEOUT_MS = 30000
+const LIVE_ADMIN_TIMEOUT_MS = 12000
 
 type RawRow = Record<string, unknown>
 type RawJob = Record<string, unknown>
@@ -385,6 +397,7 @@ const JOB_STATUSES = new Set<JobStatus>(['queued', 'preparing', 'downloading', '
 function jobMode(value: unknown): JobMode {
   const mode = text(value).toLowerCase()
   if (mode === 'scimag') return 'Alternate'
+  if (mode === 'zlive' || mode === 'z-library live' || mode === 'z-library') return 'Z-Library live'
   if (mode === 'open') return 'Open file'
   return 'File'
 }
@@ -440,10 +453,175 @@ function errorMessage(data: unknown, fallback: string): string {
   return fallback
 }
 
-/* ------------------------------------------------------------------- adapter */
+function liveError(code: LiveErrorCode, status: number | undefined, retryAfter: number | undefined): LiveError {
+  const err = new Error(liveMemberMessage(code)) as LiveError
+  err.liveCode = code
+  err.status = status
+  err.retryAfter = retryAfter
+  return err
+}
+
+function liveMemberMessage(code: LiveErrorCode): string {
+  switch (code) {
+    case 'disabled': return T.live.off
+    case 'signed_out': return T.live.signedOut
+    case 'not_installed': return T.live.unavailable
+    case 'network': return T.live.network
+    case 'rate_limited': return T.live.rateLimited
+    case 'circuit_open': return T.live.circuit
+    case 'timeout': return T.live.timeout
+    case 'busy': return T.live.busy
+    case 'quota_exhausted': return T.live.quotaOut
+    default: return T.live.unavailable
+  }
+}
+
+function liveCodeFrom(value: unknown, status: number): LiveErrorCode {
+  const code = value && typeof value === 'object' && typeof (value as { error?: unknown }).error === 'object'
+    ? (value as { error: { code?: unknown } }).error.code
+    : value && typeof value === 'object' ? (value as { code?: unknown }).code : undefined
+  const candidate = typeof code === 'string' ? code as LiveErrorCode : null
+  if (candidate) return candidate
+  if (status === 403) return 'disabled'
+  if (status === 429) return 'rate_limited'
+  if (status === 503) return 'unavailable' as LiveErrorCode
+  return 'upstream'
+}
+
+function numberOrNull(value: unknown): number | null {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
+function normaliseLiveBook(value: unknown): LiveBook | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as RawRow
+  const id = text(raw.id)
+  const title = compactTitle(raw.title)
+  if (!ZLIB_ID.test(id) || !title) return null
+  const authorsRaw = raw.authors
+  const authors = Array.isArray(authorsRaw) ? authorsRaw.map(text).filter(Boolean) : text(authorsRaw) ? [text(authorsRaw)] : []
+  const yearNum = numberOrNull(raw.year)
+  const size = numberOrNull(raw.size_bytes ?? raw.size)
+  const isbns = Array.isArray(raw.isbns) ? raw.isbns.map(text).filter(Boolean) : text(raw.isbn) ? [text(raw.isbn)] : []
+  return {
+    id,
+    title,
+    authors,
+    publisher: text(raw.publisher) || null,
+    year: yearNum == null ? null : Math.trunc(yearNum),
+    language: text(raw.language ?? raw.lang) || null,
+    extension: text(raw.extension ?? raw.ext ?? raw.format).replace(/^\\./, '').toUpperCase() || null,
+    size_bytes: size,
+    size_text: text(raw.size_text) || (size == null ? null : `${(size / 1048576).toFixed(1)} MB`),
+    rating: numberOrNull(raw.rating),
+    isbns,
+    first_seen: text(raw.first_seen) || undefined,
+    last_seen: text(raw.last_seen) || undefined,
+  }
+}
+
+function normaliseLiveRow(value: unknown): LiveRow | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as RawRow
+  const book = normaliseLiveBook(raw)
+  if (!book) return null
+  const localRaw = raw.local && typeof raw.local === 'object' ? raw.local as RawRow : {}
+  const localState = ['verified', 'catalogue', 'possible', 'none'].includes(text(localRaw.state)) ? text(localRaw.state) as LiveRow['local']['state'] : 'none'
+  return { ...book, local: { state: localState, md5: text(localRaw.md5) || null, source_id: text(localRaw.source_id) || null, job_id: text(localRaw.job_id) || null } }
+}
+
+export function mapLiveRow(row: LiveRow): LibraryRecord {
+  const format = row.extension || undefined
+  const localAction = row.local.state === 'verified' && row.local.source_id && row.local.md5
+    ? { id: 'local', kind: 'queue' as const, variant: 'secondary' as const, label: T.live.openLocal, mode: 'File' as const }
+    : undefined
+  if (localAction) {
+    actionPayloads.set(`live:${row.id}|${localAction.id}`, { mode: 'file', md5: row.local.md5!, id: row.local.source_id! })
+  }
+  return {
+    key: `live:${row.id}`,
+    source: 'LIVE',
+    title: row.title,
+    authors: row.authors,
+    year: row.year == null ? undefined : String(row.year),
+    language: row.language || undefined,
+    format,
+    fileMapped: row.local.state === 'verified',
+    checksum: row.local.md5 || undefined,
+    actions: localAction ? [localAction] : [],
+    links: [],
+    live: row,
+  }
+}
+
+function liveFetchOptions(signal?: AbortSignal): RequestInit {
+  return { cache: 'no-store', credentials: 'same-origin', signal, headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID } }
+}
+
+async function liveJson(path: string, init?: RequestInit, timeout = LIVE_TIMEOUT_MS): Promise<{ response: Response; data: unknown }> {
+  const t = timed(timeout)
+  const signal = init?.signal ?? t.signal
+  try {
+    const base = liveFetchOptions(signal)
+    // Settings calls (and the status call that decides whether to show the settings link) carry
+    // X-Swarmholler-Admin. The service honours it only from a browser on the library host itself,
+    // and the Library of Babel server's forwarder does not pass it on, so forwarded members never get admin.
+    const adminHeader: Record<string, string> = path.startsWith('/api/admin/live') || path.startsWith('/api/live/status') ? { 'X-Swarmholler-Admin': '1' } : {}
+    const response = await fetch(path, { ...base, ...init, signal, headers: { ...(base.headers as Record<string, string>), ...adminHeader, ...((init?.headers as Record<string, string> | undefined) ?? {}) } })
+    const data = await readJson(response)
+    return { response, data }
+  } catch (err) {
+    if (isAbort(err)) throw liveError('timeout', undefined, undefined)
+    throw liveError('network', undefined, undefined)
+  } finally {
+    t.done()
+  }
+}
+
+async function liveRequest(path: string, init?: RequestInit, timeout = LIVE_TIMEOUT_MS): Promise<unknown> {
+  const { response, data } = await liveJson(path, init, timeout)
+  if (!response.ok) {
+    const retryAfter = Number(response.headers.get('Retry-After'))
+    throw liveError(liveCodeFrom(data, response.status), response.status, Number.isFinite(retryAfter) ? retryAfter : undefined)
+  }
+  return data
+}
+
+function liveSearchBody(data: unknown, requestedPage: number): LiveSearchResult {
+  const body = data && typeof data === 'object' ? data as RawRow : {}
+  const rowsRaw = Array.isArray(body.rows) ? body.rows : []
+  const rows = rowsRaw.map(normaliseLiveRow).filter((v): v is LiveRow => v !== null)
+  const state = ['fresh', 'cached', 'stale'].includes(text(body.state)) ? text(body.state) as LiveSearchResult['state'] : 'fresh'
+  return { state, cached_at: text(body.cached_at) || null, page: Math.max(1, Math.trunc(numberOrNull(body.page) ?? requestedPage)), total_pages: Math.max(1, Math.trunc(numberOrNull(body.total_pages) ?? 1)), rows, notice: (text(body.notice) || null) as LiveNotice }
+}
+function normaliseLiveAdmin(value: unknown): LiveAdmin {
+  const raw = value && typeof value === 'object' ? value as RawRow : {}
+  const quota = raw.quota && typeof raw.quota === 'object' ? raw.quota as RawRow : {}
+  const cache = raw.cache && typeof raw.cache === 'object' ? raw.cache as RawRow : {}
+  const doctor = raw.last_doctor && typeof raw.last_doctor === 'object' ? raw.last_doctor as RawRow : null
+  const circuit = raw.circuit && typeof raw.circuit === 'object' ? raw.circuit as RawRow : {}
+  const events = Array.isArray(raw.events) ? raw.events.filter((event): event is RawRow => Boolean(event && typeof event === 'object')).map((event) => ({ at: text(event.at), operation: text(event.operation), outcome: text(event.outcome), duration_ms: numberOrNull(event.duration_ms) ?? undefined, result_count: numberOrNull(event.result_count) ?? undefined })) : []
+  return {
+    search_enabled: raw.search_enabled === true,
+    downloads_enabled: raw.downloads_enabled === true,
+    auto_fallback: raw.auto_fallback === true,
+    per_client_daily_downloads: Math.max(0, Math.trunc(numberOrNull(raw.per_client_daily_downloads) ?? 5)),
+    version: text(raw.version) || null,
+    binary_found: raw.binary_found === true,
+    signed_in: raw.signed_in === true,
+    last_doctor: doctor ? { working_domains: numberOrNull(doctor.working_domains), checked_at: text(doctor.checked_at) || null } : null,
+    quota: { known: quota.known === true, remaining: numberOrNull(quota.remaining), limit: numberOrNull(quota.limit) },
+    cache: { books: Math.max(0, Math.trunc(numberOrNull(cache.books) ?? 0)), queries: Math.max(0, Math.trunc(numberOrNull(cache.queries) ?? 0)), size_bytes: Math.max(0, Math.trunc(numberOrNull(cache.size_bytes) ?? 0)), oldest: text(cache.oldest) || null, newest: text(cache.newest) || null },
+    circuit: { open: circuit.open === true, until: text(circuit.until) || null },
+    events,
+  }
+}
 
 export function createLiveAdapter(): Adapter {
   let retentionHours = 24
+  let liveRows = new Map<string, LiveRow>()
+  let lastLiveStatus: LiveStatus | null = null
   // No per-id workaround for jobs deduplicated to another browser's entry: JobManager.submit
   // subscribes this client to the existing job (job_clients), so GET /api/jobs lists it.
   //
@@ -498,6 +676,84 @@ export function createLiveAdapter(): Adapter {
   }
 
   return {
+    async liveStatus(): Promise<LiveStatus> {
+      const data = await liveRequest('/api/live/status', undefined, LIVE_ADMIN_TIMEOUT_MS)
+      const raw = data && typeof data === 'object' ? data as RawRow : {}
+      const status: LiveStatus = {
+        search_enabled: raw.search_enabled === true,
+        downloads_enabled: raw.downloads_enabled === true,
+        available: ['ready', 'off', 'signed_out', 'unavailable', 'busy'].includes(text(raw.available)) ? text(raw.available) as LiveStatus['available'] : 'unavailable',
+        quota: ['available', 'exhausted', 'unknown'].includes(text(raw.quota)) ? text(raw.quota) as LiveStatus['quota'] : 'unknown',
+        admin: raw.admin === true,
+      }
+      lastLiveStatus = status
+      return status
+    },
+
+    async liveSearch(req: { q: string; page: number; refresh?: boolean; signal?: AbortSignal }): Promise<LiveSearchResult> {
+      const params = new URLSearchParams({ q: req.q, page: String(Math.max(1, req.page)) })
+      if (req.refresh) params.set('refresh', '1')
+      const data = await liveRequest('/api/live/search?' + params.toString(), { signal: req.signal }, LIVE_TIMEOUT_MS)
+      const result = liveSearchBody(data, req.page)
+      for (const row of result.rows) liveRows.set(row.id, row)
+      return result
+    },
+
+    async liveBook(id: string): Promise<LiveRow> {
+      if (!ZLIB_ID.test(id)) throw liveError('upstream', 400, undefined)
+      const cached = liveRows.get(id)
+      if (cached) return cached
+      const data = await liveRequest('/api/live/book?id=' + encodeURIComponent(id), undefined, LIVE_ADMIN_TIMEOUT_MS)
+      const row = normaliseLiveRow(data)
+      if (!row) throw liveError('bad_output', 200, undefined)
+      liveRows.set(row.id, row)
+      return row
+    },
+
+    async queueLive(row: LiveRow): Promise<QueueResult> {
+      if (!ZLIB_ID.test(row.id)) throw liveError('upstream', 400, undefined)
+      const body = { mode: 'zlive', id: row.id, confirm: true, client: CLIENT_ID }
+      const { response, data } = await liveJson('/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID },
+        body: JSON.stringify(body),
+      }, LIVE_TIMEOUT_MS)
+      if (!response.ok) {
+        const retryAfter = Number(response.headers.get('Retry-After'))
+        throw liveError(liveCodeFrom(data, response.status), response.status, Number.isFinite(retryAfter) ? retryAfter : undefined)
+      }
+      const raw = data && typeof data === 'object' ? data as RawRow : {}
+      const job = raw.job && typeof raw.job === 'object' ? raw.job as RawRow : raw
+      if (!text(job.id)) throw liveError('bad_output', response.status, undefined)
+      return { job_id: text(job.id), already: raw.reused === true || (text(job.status) === 'ready' && job.available !== false) }
+    },
+
+    async queueLocal(row: LiveRow): Promise<QueueResult> {
+      if (!row.local.source_id || !row.local.md5) throw fail('QUEUE_FAILED', 'This local copy is no longer available. Run the search again.')
+      const key = `live:${row.id}`
+      return this.queue({ ...mapLiveRow(row), key }, { id: 'local', kind: 'queue', variant: 'secondary', label: T.live.openLocal, mode: 'File' })
+    },
+
+    async adminLive(): Promise<LiveAdmin> {
+      const data = await liveRequest('/api/admin/live', undefined, LIVE_ADMIN_TIMEOUT_MS)
+      return normaliseLiveAdmin(data)
+    },
+
+    async updateLiveSettings(settings): Promise<LiveAdmin> {
+      const data = await liveRequest('/api/admin/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }, LIVE_ADMIN_TIMEOUT_MS)
+      return normaliseLiveAdmin(data)
+    },
+
+    async checkLive(): Promise<LiveAdmin> {
+      const data = await liveRequest('/api/admin/live/check', { method: 'POST' }, LIVE_ADMIN_TIMEOUT_MS)
+      return normaliseLiveAdmin(data)
+    },
+
+    async clearLiveCache(): Promise<LiveAdmin> {
+      const data = await liveRequest('/api/admin/live/clear-cache', { method: 'POST' }, LIVE_ADMIN_TIMEOUT_MS)
+      return normaliseLiveAdmin(data)
+    },
+
     async sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions; retention_hours: number }> {
       // /api/info is read here once at load; jobs() does not refetch it on every poll.
       const t = timed()

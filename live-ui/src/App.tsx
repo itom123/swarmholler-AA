@@ -7,11 +7,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 import { createToaster, GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { T, fill } from '@/library/copy'
 import type { PreviewPlan } from '@/library/preview'
-import type { Action, Adapter, LibraryError, LibraryRecord } from '@/library/types'
+import type { Action, Adapter, LibraryError, LibraryRecord, LiveRow } from '@/library/types'
+import { mapLiveRow } from '@/library/live-adapter'
+import { useLive } from '@/library/useLive'
 import { isActive, useLibrary, type Library } from '@/library/useLibrary'
 import { Downloads } from '@/ui/Downloads'
 import { Results } from '@/ui/Results'
 import { DownloadChip, SearchBar, SearchTop } from '@/ui/SearchArea'
+import { LiveLookup } from '@/ui/LiveLookup'
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
@@ -35,6 +38,8 @@ function readStoredIds(key: string): string[] {
 /** `preview` and `Dock` come from main.tsx in prototype builds only; the live build passes neither. */
 export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: PreviewPlan | null; Dock?: ComponentType<DockProps> }) {
   const lib = useLibrary(adapter)
+  const liveQuery = lib.form.q || lib.form.title || lib.form.author
+  const live = useLive(adapter, liveQuery, preview?.name)
   const { queue: queueJob, clearJobs: clearDownloads, cancelJob: cancelJobRequest, setForm, submit, selectSource } = lib
   const [fieldsOpen, setFieldsOpen] = useState(false)
   const [jobsOpen, setJobsOpen] = useState(false)
@@ -116,6 +121,33 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     },
     [setForm, pressSearch],
   )
+
+  const onLiveQueueStarted = useCallback(
+    (jobId: string, title: string, already?: boolean) => {
+      if (!already && !adapter.demo) {
+        autoPending.current.add(jobId)
+        persistPending()
+      }
+      lib.poll()
+      toast(already ? T.note.already : T.toast.queued, { description: title, action: { label: T.toast.show, onAction: () => scrollTo(downloads.current) } })
+    },
+    [adapter.demo, lib, persistPending, scrollTo, toast],
+  )
+
+  const onOpenLiveLocal = useCallback(
+    (row: LiveRow) => {
+      if (!adapter.queueLocal) return
+      adapter.queueLocal(row).then(
+        (res) => {
+          lib.poll()
+          toast(res.already ? T.note.already : T.toast.queued, { description: row.title, action: { label: T.toast.show, onAction: () => scrollTo(downloads.current) } })
+        },
+        (err: LibraryError) => toast.error(T.toast.notQueued, { description: err?.message }),
+      )
+    },
+    [adapter, lib, scrollTo, toast],
+  )
+
 
   const onQueue = useCallback(
     (rec: LibraryRecord, a: Action) => {
@@ -365,7 +397,8 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           savedDemo={savedDemo}
           onSaveDemo={setSavedDemo}
         />
-        <Results ref={results} lib={lib} demo={!!adapter.demo} stillGlitch={!!preview?.still} onTry={onTry} onRetry={pressSearch} onQueue={onQueue} onLocal={() => onSource('D0')} />
+        <Results ref={results} lib={lib} demo={!!adapter.demo} stillGlitch={!!preview?.still} onTry={onTry} onRetry={pressSearch} onQueue={onQueue} onLocal={() => onSource('D0')} liveQuery={liveQuery} liveEnabled={live.status?.search_enabled === true} onLive={live.begin} />
+        <LiveLookup lookup={live} onQueueStarted={onLiveQueueStarted} onOpenLocal={onOpenLiveLocal} />
         <footer className="foot col" data-box="B11">
           <p>{T.footLeft}</p>
           <p>{T.footRight}</p>

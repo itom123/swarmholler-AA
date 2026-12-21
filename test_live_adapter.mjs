@@ -205,3 +205,32 @@ test('a JSON error from a search carries the HTTP status for the view', async ()
     (err) => err.code === 'SEARCH_FAILED' && err.status === 400 && err.message === 'Try narrower search terms',
   )
 })
+
+test('live status, search normalisation, book detail and zlive queue use the binding API', async () => {
+  const row = {
+    id: '9000001:abc123def', title: 'Sample record 01 — placeholder', authors: 'Contributor A', publisher: 'Placeholder press', year: '2024', language: 'English', extension: 'epub', size: '2097152', isbns: ['9780000000001'],
+    local: { state: 'none', md5: null, source_id: null, job_id: null },
+  }
+  const calls = []
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input), 'http://127.0.0.1')
+    calls.push({ url, init })
+    if (url.pathname === '/api/live/status') return json({ search_enabled: true, downloads_enabled: true, available: 'ready', quota: 'unknown', admin: true })
+    if (url.pathname === '/api/live/search') return json({ state: 'fresh', cached_at: null, page: 1, total_pages: 1, rows: [row], notice: null })
+    if (url.pathname === '/api/live/book') return json(row)
+    if (url.pathname === '/api/jobs' && init.method === 'POST') return json({ job: { id: A, status: 'queued' } })
+    return new Response('{}', { status: 404 })
+  }
+  const adapter = createLiveAdapter()
+  assert.deepEqual(await adapter.liveStatus(), { search_enabled: true, downloads_enabled: true, available: 'ready', quota: 'unknown', admin: true })
+  const search = await adapter.liveSearch({ q: 'sample record', page: 1 })
+  assert.equal(search.rows[0].authors[0], 'Contributor A')
+  assert.equal(search.rows[0].extension, 'EPUB')
+  assert.equal(search.rows[0].size_bytes, 2097152)
+  const detail = await adapter.liveBook(row.id)
+  assert.equal(detail.id, row.id)
+  const queued = await adapter.queueLive(detail)
+  assert.deepEqual(queued, { job_id: A, already: false })
+  assert.equal(calls[1].url.searchParams.get('q'), 'sample record')
+  assert.equal(calls.at(-1).init.body, JSON.stringify({ mode: 'zlive', id: row.id, confirm: true, client: calls.at(-1).init.headers['X-Swarmholler-Client'] }))
+})

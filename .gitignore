@@ -29,3 +29,14 @@ live-ui/releases/
 topology-handover-*/claude-review-output/
 bench/qbt-fit/results.json
 reports/qbt-nox-framework-fit-2026-12-21.md
+
+# Z-Library live lookup: runtime flags (operator state) and the disposable metadata cache (*.db* above)
+zlib_live.json
+
+# Local-only working material — not part of the publishable project
+connectors/
+incognito-*/
+recovery_*.txt
+tools/recover_supervisor.ps1
+/file
+**/node_modules/

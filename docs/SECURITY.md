@@ -38,3 +38,10 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Archive/converter parsers are complex C/Python surfaces; only the archive parser is tightly constrained by a pinned release.
 - Job-store cleanup and remote worker lifecycle are designed for one trusted operator, not hostile local users.
 - Runtime payload jobs use the unprivileged `swarmholler-worker` forced-command key. The administrative `sg-01` alias still exists for explicit deploy/rollback operations and its credential should remain tightly controlled.
+
+## Z-Library live lookup
+
+- The CLI runs with fixed argument arrays (`shell=False`, no stdin); queries starting with `-` and malformed book ids are refused before any process starts.
+- Members receive normalised rows only: upstream `url`, `cover` and `download_url`, profile identity fields, mirror domains, paths and raw errors are dropped or redacted server-side. Admin routes are loopback-only.
+- Downloads land in a private staging folder; the path must resolve inside it, the size must match, the extension must be on the allowlist with matching magic bytes, and SHA-256 is recorded before atomic publish.
+- No raw query text is logged; live events keep a query hash, result count, duration and exit class.

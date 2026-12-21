@@ -1,0 +1,534 @@
+-- The Library of Babel — final schema for the NEW user/library database only.
+-- SQLite 3 + JSON1 + FTS5. No catalogue store is attached or referenced here.
+-- Binary content remains outside SQLite under <DATA_DIR>/vault.
+
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+
+-- -------------------------------------------------------------------------
+-- Accounts, waiting list, opaque credentials and sessions
+
+CREATE TABLE IF NOT EXISTS users (
+  id                   INTEGER PRIMARY KEY,
+  username             TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  email                TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  display_name         TEXT NOT NULL,
+  password_hash        TEXT NOT NULL,
+  role                 TEXT NOT NULL DEFAULT 'member'
+                       CHECK (role IN ('member', 'admin')),
+  status               TEXT NOT NULL DEFAULT 'active'
+                       CHECK (status IN ('active', 'suspended')),
+  bio                  TEXT,
+  show_on_public_items INTEGER NOT NULL DEFAULT 1
+                       CHECK (show_on_public_items IN (0, 1)),
+  created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  last_login_at        TEXT,
+  suspended_at         TEXT,
+  suspended_by         INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS users_status_role ON users(status, role);
+CREATE INDEX IF NOT EXISTS users_created ON users(created_at DESC);
+
+-- Resumable upload state. The temporary key is server-generated and never
+-- returned as a filesystem path. The row is deleted after completion or purge.
+CREATE TABLE IF NOT EXISTS upload_sessions (
+  id                    TEXT PRIMARY KEY,
+  owner_id              INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind                  TEXT NOT NULL CHECK (kind IN ('book', 'journal')),
+  original_filename     TEXT NOT NULL,
+  declared_size_bytes   INTEGER NOT NULL CHECK (declared_size_bytes > 0),
+  received_bytes        INTEGER NOT NULL DEFAULT 0
+                        CHECK (received_bytes >= 0 AND received_bytes <= declared_size_bytes),
+  chunk_size_bytes      INTEGER NOT NULL CHECK (chunk_size_bytes > 0),
+  temp_storage_key      TEXT NOT NULL UNIQUE,
+  metadata_json         TEXT NOT NULL DEFAULT '{}'
+                        CHECK (json_valid(metadata_json) AND json_type(metadata_json) = 'object'),
+  visibility            TEXT NOT NULL DEFAULT 'private'
+                        CHECK (visibility IN ('private', 'public')),
+  state                 TEXT NOT NULL DEFAULT 'initiated'
+                        CHECK (state IN ('initiated', 'uploading', 'completing', 'completed', 'aborted', 'expired', 'failed')),
+  expires_at            TEXT NOT NULL,
+  item_id              TEXT,
+  created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  completed_at          TEXT,
+  FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS upload_sessions_owner_state
+  ON upload_sessions(owner_id, state, created_at DESC);
+CREATE INDEX IF NOT EXISTS upload_sessions_expiry
+  ON upload_sessions(expires_at) WHERE state IN ('initiated', 'uploading', 'completing');
+CREATE UNIQUE INDEX IF NOT EXISTS upload_sessions_one_active_per_owner_file
+  ON upload_sessions(owner_id, original_filename, declared_size_bytes)
+  WHERE state IN ('initiated', 'uploading', 'completing');
+
+CREATE TABLE IF NOT EXISTS waitlist_requests (
+  id                INTEGER PRIMARY KEY,
+  display_name      TEXT NOT NULL,
+  email             TEXT NOT NULL COLLATE NOCASE,
+  desired_username  TEXT NOT NULL COLLATE NOCASE,
+  note              TEXT,
+  email_verified    INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1)),
+  status            TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn', 'registered', 'expired')),
+  created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  reviewed_by       INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at       TEXT,
+  decision_note     TEXT,
+  invite_sent_at    TEXT,
+  registered_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- There is at most one open request per normalised email. Historical rejected,
+-- withdrawn, expired and registered requests remain available to admins.
+CREATE UNIQUE INDEX IF NOT EXISTS waitlist_one_open_per_email
+  ON waitlist_requests(email) WHERE status IN ('pending', 'approved');
+CREATE INDEX IF NOT EXISTS waitlist_status_created
+  ON waitlist_requests(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS waitlist_email ON waitlist_requests(email);
+
+-- Raw verification/status tokens are returned only once over HTTPS. Only their
+-- SHA-256 hashes are persisted. Status tokens are read-only and may be used
+-- repeatedly until expiry; verification tokens are single-use.
+CREATE TABLE IF NOT EXISTS waitlist_tokens (
+  id          INTEGER PRIMARY KEY,
+  waitlist_id INTEGER NOT NULL REFERENCES waitlist_requests(id) ON DELETE CASCADE,
+  purpose     TEXT NOT NULL CHECK (purpose IN ('email_verification', 'status')),
+  token_hash  TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+  expires_at  TEXT NOT NULL,
+  used_at     TEXT,
+  last_used_at TEXT,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS waitlist_tokens_lookup
+  ON waitlist_tokens(purpose, token_hash, expires_at);
+CREATE INDEX IF NOT EXISTS waitlist_tokens_request
+  ON waitlist_tokens(waitlist_id, purpose);
+
+CREATE TABLE IF NOT EXISTS invitations (
+  id            INTEGER PRIMARY KEY,
+  waitlist_id   INTEGER NOT NULL REFERENCES waitlist_requests(id) ON DELETE CASCADE,
+  email         TEXT NOT NULL COLLATE NOCASE,
+  token_hash    TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+  expires_at    TEXT NOT NULL,
+  used_at       TEXT,
+  revoked_at    TEXT,
+  created_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  supersedes_id INTEGER REFERENCES invitations(id) ON DELETE SET NULL,
+  send_count    INTEGER NOT NULL DEFAULT 0 CHECK (send_count >= 0),
+  last_sent_at  TEXT,
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS invitations_waitlist ON invitations(waitlist_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS invitations_expiry ON invitations(expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS invitations_one_active_per_request
+  ON invitations(waitlist_id)
+  WHERE used_at IS NULL AND revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id                  INTEGER PRIMARY KEY,
+  user_id             INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash          TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+  created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  expires_at          TEXT NOT NULL,
+  absolute_expires_at TEXT NOT NULL,
+  last_seen_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  user_agent          TEXT,
+  revoked_at          TEXT
+);
+
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at, absolute_expires_at);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash  TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+  expires_at  TEXT NOT NULL,
+  used_at     TEXT,
+  revoked_at  TEXT,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS password_reset_user ON password_reset_tokens(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS password_reset_expiry ON password_reset_tokens(expires_at);
+
+CREATE TABLE IF NOT EXISTS email_change_requests (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  old_email   TEXT NOT NULL COLLATE NOCASE,
+  new_email   TEXT NOT NULL COLLATE NOCASE,
+  token_hash  TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+  status      TEXT NOT NULL DEFAULT 'pending'
+              CHECK (status IN ('pending', 'verified', 'applied', 'expired', 'revoked')),
+  expires_at  TEXT NOT NULL,
+  verified_at TEXT,
+  applied_at  TEXT,
+  revoked_at  TEXT,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS email_change_one_pending_per_user
+  ON email_change_requests(user_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS email_change_token_expiry
+  ON email_change_requests(token_hash, expires_at);
+
+-- -------------------------------------------------------------------------
+-- Uploaded library items and their files
+
+CREATE TABLE IF NOT EXISTS items (
+  id                TEXT PRIMARY KEY,
+  owner_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  kind              TEXT NOT NULL CHECK (kind IN ('book', 'journal')),
+  title             TEXT,
+  subtitle          TEXT,
+  authors           TEXT NOT NULL DEFAULT '[]'
+                    CHECK (json_valid(authors) AND json_type(authors) = 'array'),
+  language          TEXT,
+  year              INTEGER CHECK (year IS NULL OR (year BETWEEN 1000 AND 2100)),
+  publisher         TEXT,
+  isbn              TEXT,
+  journal_name      TEXT,
+  issn              TEXT,
+  volume            TEXT,
+  issue             TEXT,
+  pages             TEXT,
+  doi               TEXT,
+  abstract          TEXT,
+  keywords          TEXT NOT NULL DEFAULT '[]'
+                    CHECK (json_valid(keywords) AND json_type(keywords) = 'array'),
+  subjects          TEXT NOT NULL DEFAULT '[]'
+                    CHECK (json_valid(subjects) AND json_type(subjects) = 'array'),
+  description       TEXT,
+  extra             TEXT NOT NULL DEFAULT '{}'
+                    CHECK (json_valid(extra) AND json_type(extra) = 'object'),
+  visibility        TEXT NOT NULL DEFAULT 'private'
+                    CHECK (visibility IN ('private', 'public')),
+  metadata_state    TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (metadata_state IN ('draft', 'queued', 'enriching', 'review', 'ready', 'failed')),
+  published_at      TEXT,
+  created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  deleted_at        TEXT,
+  deleted_by        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  moderated_at      TEXT,
+  moderation_note   TEXT,
+  purge_after       TEXT
+);
+
+CREATE INDEX IF NOT EXISTS items_owner_created
+  ON items(owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS items_public_published
+  ON items(visibility, published_at DESC) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS items_metadata_state
+  ON items(metadata_state, updated_at DESC) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS items_purge_after
+  ON items(purge_after) WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL;
+CREATE INDEX IF NOT EXISTS items_moderated
+  ON items(moderated_at DESC) WHERE moderated_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS item_files (
+  id                 TEXT PRIMARY KEY,
+  item_id            TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
+  storage_key        TEXT NOT NULL UNIQUE,
+  original_filename  TEXT NOT NULL,
+  extension          TEXT NOT NULL CHECK (extension IN ('pdf', 'epub', 'mobi', 'azw3', 'fb2', 'djvu', 'txt')),
+  mime_type          TEXT NOT NULL,
+  size_bytes         INTEGER NOT NULL CHECK (size_bytes > 0),
+  sha256             TEXT NOT NULL CHECK (length(sha256) = 64),
+  page_count         INTEGER CHECK (page_count IS NULL OR page_count >= 0),
+  cover_key          TEXT,
+  cover_mime_type    TEXT,
+  cover_size_bytes   INTEGER CHECK (cover_size_bytes IS NULL OR cover_size_bytes > 0),
+  cover_sha256       TEXT CHECK (cover_sha256 IS NULL OR length(cover_sha256) = 64),
+  cover_width        INTEGER CHECK (cover_width IS NULL OR cover_width > 0),
+  cover_height       INTEGER CHECK (cover_height IS NULL OR cover_height > 0),
+  cover_created_at   TEXT,
+  created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS item_files_sha256 ON item_files(sha256);
+CREATE INDEX IF NOT EXISTS item_files_item ON item_files(item_id);
+
+-- -------------------------------------------------------------------------
+-- Local enrichment worker
+
+CREATE TABLE IF NOT EXISTS enrichment_jobs (
+  id                INTEGER PRIMARY KEY,
+  item_id           TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  status            TEXT NOT NULL DEFAULT 'queued'
+                    CHECK (status IN ('queued', 'running', 'succeeded', 'needs_review', 'failed', 'cancelled')),
+  phase             TEXT NOT NULL DEFAULT 'extract'
+                    CHECK (phase IN ('extract', 'enrich')),
+  progress          INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
+  attempts          INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  max_attempts      INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts >= 1),
+  worker_id         TEXT,
+  lease_expires_at  TEXT,
+  last_heartbeat_at TEXT,
+  available_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  last_error_code   TEXT CHECK (last_error_code IS NULL OR last_error_code IN (
+                      'extract_empty', 'unsupported_format', 'file_missing',
+                      'llm_disabled', 'llm_unavailable', 'llm_timeout',
+                      'llm_rate_limited', 'llm_auth', 'schema_invalid',
+                      'content_filtered', 'timeout', 'no_text_layer',
+                      'model_output_invalid'
+                    )),
+  last_error_text   TEXT,
+  model             TEXT,
+  prompt_version    TEXT,
+  input_chars       INTEGER CHECK (input_chars IS NULL OR input_chars >= 0),
+  input_tokens      INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+  output_tokens     INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+  created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  started_at        TEXT,
+  finished_at       TEXT
+);
+
+-- A retry reuses the job row; no item can have two queued/running jobs.
+CREATE UNIQUE INDEX IF NOT EXISTS enrichment_one_active_per_item
+  ON enrichment_jobs(item_id) WHERE status IN ('queued', 'running');
+CREATE INDEX IF NOT EXISTS enrichment_claim
+  ON enrichment_jobs(status, available_at, lease_expires_at);
+CREATE INDEX IF NOT EXISTS enrichment_item_history
+  ON enrichment_jobs(item_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS enrichment_suggestions (
+  item_id        TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+  job_id         INTEGER REFERENCES enrichment_jobs(id) ON DELETE SET NULL,
+  payload        TEXT NOT NULL CHECK (json_valid(payload) AND json_type(payload) = 'object'),
+  confidence     TEXT NOT NULL DEFAULT '{}'
+                 CHECK (json_valid(confidence) AND json_type(confidence) = 'object'),
+  source         TEXT NOT NULL CHECK (source IN ('model', 'local')),
+  model          TEXT,
+  prompt_version TEXT,
+  accepted_fields TEXT NOT NULL DEFAULT '[]'
+                 CHECK (json_valid(accepted_fields) AND json_type(accepted_fields) = 'array'),
+  generated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  accepted_at    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS worker_heartbeats (
+  worker_id      TEXT PRIMARY KEY,
+  version        TEXT NOT NULL,
+  model_label    TEXT NOT NULL,
+  last_seen      TEXT NOT NULL,
+  state          TEXT NOT NULL CHECK (state IN ('starting', 'idle', 'running', 'stopping', 'error', 'offline')),
+  current_job_id INTEGER REFERENCES enrichment_jobs(id) ON DELETE SET NULL,
+  updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS worker_heartbeats_seen ON worker_heartbeats(last_seen DESC);
+CREATE INDEX IF NOT EXISTS worker_heartbeats_state ON worker_heartbeats(state);
+
+-- -------------------------------------------------------------------------
+-- Admin settings. Values are JSON scalars; the keys are deliberately closed
+-- so a studio write cannot silently invent an unreviewed operational setting.
+
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY CHECK (key IN (
+             'upload_max_bytes', 'user_quota_bytes', 'cover_max_bytes',
+             'invite_ttl_hours', 'reset_ttl_minutes', 'delete_grace_days',
+             'reject_cooldown_days', 'registration_open', 'email_verification',
+             'mail_transport', 'llm_enabled', 'worker_concurrency'
+           )),
+  value      TEXT NOT NULL CHECK (json_valid(value)),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+
+INSERT OR IGNORE INTO settings(key, value) VALUES
+  ('upload_max_bytes',      '1073741824'),
+  ('user_quota_bytes',      '21474836480'),
+  ('cover_max_bytes',       '52428800'),
+  ('invite_ttl_hours',      '168'),
+  ('reset_ttl_minutes',     '60'),
+  ('delete_grace_days',     '7'),
+  ('reject_cooldown_days',  '30'),
+  ('registration_open',     'true'),
+  ('email_verification',    'true'),
+  ('mail_transport',        '"console"'),
+  ('llm_enabled',           'true'),
+  ('worker_concurrency',    '1');
+
+-- -------------------------------------------------------------------------
+-- Transactional mail and invitation delivery history
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id                   INTEGER PRIMARY KEY,
+  idempotency_key      TEXT NOT NULL UNIQUE,
+  template             TEXT NOT NULL CHECK (template IN (
+                         'waitlist_received', 'email_verification',
+                         'waitlist_approved', 'waitlist_rejected',
+                         'password_reset', 'welcome', 'admin_new_request',
+                         'email_change'
+                       )),
+  recipient            TEXT NOT NULL COLLATE NOCASE,
+  vars_json            TEXT NOT NULL DEFAULT '{}'
+                       CHECK (json_valid(vars_json) AND json_type(vars_json) = 'object'),
+  status               TEXT NOT NULL DEFAULT 'queued'
+                       CHECK (status IN ('queued', 'sending', 'sent', 'failed', 'cancelled')),
+  attempts             INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  max_attempts         INTEGER NOT NULL DEFAULT 5 CHECK (max_attempts >= 1),
+  provider_message_id  TEXT,
+  last_error           TEXT CHECK (last_error IS NULL OR last_error IN (
+                         'recipient_rejected', 'provider_unavailable',
+                         'rate_limited', 'timeout', 'invalid_request', 'cancelled'
+                       )),
+  created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  sent_at              TEXT,
+  next_attempt_at      TEXT,
+  lease_expires_at     TEXT,
+  claimed_by           TEXT,
+  invitation_id        INTEGER REFERENCES invitations(id) ON DELETE SET NULL,
+  password_reset_id    INTEGER REFERENCES password_reset_tokens(id) ON DELETE SET NULL,
+  email_change_id      INTEGER REFERENCES email_change_requests(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS email_outbox_claim
+  ON email_outbox(status, next_attempt_at, lease_expires_at);
+CREATE INDEX IF NOT EXISTS email_outbox_created
+  ON email_outbox(created_at DESC);
+CREATE INDEX IF NOT EXISTS email_outbox_template_status
+  ON email_outbox(template, status);
+
+CREATE TABLE IF NOT EXISTS invitation_sends (
+  id                   INTEGER PRIMARY KEY,
+  invitation_id        INTEGER NOT NULL REFERENCES invitations(id) ON DELETE CASCADE,
+  outbox_id            INTEGER REFERENCES email_outbox(id) ON DELETE SET NULL,
+  attempt_number       INTEGER NOT NULL CHECK (attempt_number >= 1),
+  status               TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'sent', 'failed', 'cancelled')),
+  provider_message_id  TEXT,
+  last_error           TEXT CHECK (last_error IS NULL OR last_error IN (
+                         'recipient_rejected', 'provider_unavailable',
+                         'rate_limited', 'timeout', 'invalid_request', 'cancelled'
+                       )),
+  created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  sent_at              TEXT
+);
+
+CREATE INDEX IF NOT EXISTS invitation_sends_history
+  ON invitation_sends(invitation_id, created_at DESC);
+
+-- -------------------------------------------------------------------------
+-- Redacted, append-only audit records
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id             INTEGER PRIMARY KEY,
+  actor_user_id  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  action         TEXT NOT NULL CHECK (action IN (
+                   'waitlist.submit', 'waitlist.verify', 'waitlist.approve',
+                   'waitlist.reject', 'waitlist.reopen',
+                   'invitation.create', 'invitation.resend', 'invitation.revoke',
+                   'invitation.use', 'registration.complete',
+                   'session.login', 'session.logout', 'password.change',
+                   'password.reset.request', 'password.reset.complete',
+                   'profile.update', 'email.change.request',
+                   'email.change.verify', 'email.change.apply',
+                   'item.upload', 'item.update', 'item.publish',
+                   'item.unpublish', 'item.delete', 'item.restore',
+                   'item.suggestion.accept', 'worker.retry',
+                   'user.bootstrap_admin', 'user.suspend', 'user.reactivate', 'user.grant_admin',
+                   'user.revoke_admin', 'user.send_reset',
+                   'item.moderate.unpublish', 'item.moderate.restore_public',
+                   'item.moderate.remove', 'settings.update',
+                   'outbox.retry', 'outbox.cancel', 'database.backup',
+                   'database.write',
+                   'live.fetch.request', 'live.fetch.ready', 'live.fetch.failed',
+                   'live.settings.update', 'live.cache.clear'
+                 )),
+  target_type    TEXT,
+  target_id      TEXT,
+  detail_json    TEXT NOT NULL DEFAULT '{}'
+                 CHECK (json_valid(detail_json) AND json_type(detail_json) = 'object'),
+  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS audit_created ON audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_actor ON audit_log(actor_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_target ON audit_log(target_type, target_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_action ON audit_log(action, created_at DESC);
+
+-- -------------------------------------------------------------------------
+-- Full-text search. This indexes all items, but every query MUST join items
+-- and apply visibility='public' AND deleted_at IS NULL (see final data model).
+
+CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+  title,
+  subtitle,
+  authors,
+  journal_name,
+  abstract,
+  keywords,
+  subjects,
+  description,
+  content = 'items',
+  content_rowid = 'rowid',
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS items_fts_after_insert AFTER INSERT ON items BEGIN
+  INSERT INTO items_fts(rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)
+  VALUES (new.rowid, new.title, new.subtitle, new.authors, new.journal_name, new.abstract, new.keywords, new.subjects, new.description);
+END;
+
+CREATE TRIGGER IF NOT EXISTS items_fts_after_delete AFTER DELETE ON items BEGIN
+  INSERT INTO items_fts(items_fts, rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)
+  VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description);
+END;
+
+CREATE TRIGGER IF NOT EXISTS items_fts_after_update AFTER UPDATE ON items BEGIN
+  INSERT INTO items_fts(items_fts, rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)
+  VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description);
+  INSERT INTO items_fts(rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)
+  VALUES (new.rowid, new.title, new.subtitle, new.authors, new.journal_name, new.abstract, new.keywords, new.subjects, new.description);
+END;
+
+-- -------------------------------------------------------------------------
+-- Timestamp maintenance. The WHEN clause avoids a write loop and preserves
+-- an explicitly supplied timestamp when a migration/import needs one.
+
+CREATE TRIGGER IF NOT EXISTS users_touch_updated_at AFTER UPDATE ON users
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE users SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS waitlist_touch_updated_at AFTER UPDATE ON waitlist_requests
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE waitlist_requests SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS email_change_touch_updated_at AFTER UPDATE ON email_change_requests
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE email_change_requests SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS items_touch_updated_at AFTER UPDATE ON items
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE items SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS email_outbox_touch_updated_at AFTER UPDATE ON email_outbox
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE email_outbox SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS worker_heartbeat_touch_updated_at AFTER UPDATE ON worker_heartbeats
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE worker_heartbeats SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE worker_id = NEW.worker_id;
+END;

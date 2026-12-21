@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "checked_at": "2026-12-21T22:46:19Z",
+  "upstreams": {
+    "heartleo/zlib": {
+      "url": "https://github.com/heartleo/zlib",
+      "license": "MIT",
+      "role": "External CLI dependency (not vendored): Z-Library live search and download runner",
+      "integration": [
+        "zlib_live.py",
+        "docs/ZLIB_LIVE.md"
+      ],
+      "installed": {
+        "version": "v0.0.18",
+        "source": "winget install --id heartleo.zlib --exact",
+        "binary": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\zlib.exe"
+      },
+      "watch": {
+        "latest_release": "v0.0.18",
+        "latest_release_published_at": "2026-12-20T11:58:30Z",
+        "main_commit": "fb692d64b1c671bf70df57b83d3e4d9161f798e7",
+        "main_commit_date": "2026-12-21T12:40:15Z"
+      },
+      "sync_policy": "Ship the latest stable release. Upgrade the CLI, run test_zlib_live, refresh /api/admin/live/check, then run tools/check_upstreams.py --refresh-lock."
+    },
+    "bilalgursen/liquid-glass": {
+      "url": "https://github.com/bilalgursen/liquid-glass",
+      "license": "MIT",
+      "role": "Vendored React/WebGL glass controls (two identical copies: live-ui and babel/frontend)",
+      "version": "3.4.26",
+      "pinned_commit": "eb79ea775ff7f099145a2731c4468dc756337fbf",
+      "pinned_tree": "f1b4abf107391be99d7f13779335d2ecc3b1b0ea",
+      "paths": [
+        "live-ui/src/components/liquid-glass",
+        "babel/frontend/src/components/liquid-glass"
+      ],
+      "license_files": [
+        "live-ui/src/components/liquid-glass.LICENSE",
+        "babel/frontend/src/components/liquid-glass.LICENSE"
+      ],
+      "watch": {
+        "main_commit": "eb79ea775ff7f099145a2731c4468dc756337fbf",
+        "main_commit_date": "2026-12-15T21:38:09Z"
+      },
+      "sync_policy": "Re-vendor only on a reviewed upstream commit. Copy src/components/liquid-glass/ and LICENSE into both copies, rebuild both frontends, run tools/check_upstreams.py, then update pinned_commit/pinned_tree/watch."
+    }
+  }
+}

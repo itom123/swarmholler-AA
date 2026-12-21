@@ -5,7 +5,7 @@
  * what a person would do, so the picture is real behaviour. The live build never imports this file.
  */
 import { createDemoService, type DemoOptions } from './demo-service'
-import type { Adapter, Job } from './types'
+import type { Adapter, Job, LiveRow } from './types'
 
 export const PREVIEWS: { name: string; label: string; pack?: true }[] = [
   { name: 'default', label: 'Default / empty', pack: true },
@@ -24,10 +24,27 @@ export const PREVIEWS: { name: string; label: string; pack?: true }[] = [
   { name: 'remote-results', label: 'D6 results' },
   { name: 'remote-down', label: 'D6 unavailable' },
   { name: 'keep', label: 'Retention off' },
-  { name: 'scrolled', label: 'Frozen bar + chip' },
+  { name: 'live-results', label: 'Z-Library live results' },
+  { name: 'live-empty', label: 'Z-Library live empty' },
+  { name: 'live-signed-out', label: 'Z-Library signed out' },
+  { name: 'live-unavailable', label: 'Z-Library unavailable' },
+  { name: 'live-stale', label: 'Z-Library stale cache' },
+  { name: 'live-quota-out', label: 'Z-Library quota used up' },
+  { name: 'live-detail', label: 'Z-Library detail' },
+  { name: 'live-confirm', label: 'Z-Library confirmation' },
+  { name: 'live-job', label: 'Z-Library job' },
+  { name: 'live-admin', label: 'Z-Library admin' },
+  { name: 'live-off', label: 'Z-Library off' },
+
 ]
 
 const MB = 1048576
+
+const LIVE_PREVIEW_ROWS: LiveRow[] = Array.from({ length: 6 }, (_, i) => ({
+  id: `${9000001 + i}:abc123def${i}`,
+  title: `Sample record 0${i + 1} — placeholder`,
+  authors: [`Contributor ${String.fromCharCode(65 + (i % 3))}`], publisher: 'Placeholder press', year: 2024 - (i % 3), language: 'English', extension: i % 2 ? 'PDF' : 'EPUB', size_bytes: (i + 2) * MB, size_text: `${i + 2}.0 MB`, rating: 4 + (i % 2) / 10, isbns: [`97800000000${i}`], first_seen: new Date(Date.now() - i * 86400000).toISOString(), last_seen: new Date(Date.now() - i * 3600000).toISOString(), local: { state: i === 0 ? 'verified' : i === 1 ? 'catalogue' : i === 2 ? 'possible' : 'none', md5: i === 0 ? `placeholdermd5${i}` : null, source_id: i === 0 ? `placeholder-source-${i}` : null, job_id: null },
+}))
 
 function readyFailedCleared(keep = false): Job[] {
   const now = Date.now()
@@ -55,6 +72,12 @@ export function previewService(name: string, d7: boolean): Adapter {
   if (name === 'keep') {
     o.retentionHours = 0
     o.fixedJobs = readyFailedCleared(true)
+  }
+  if (name.startsWith('live-')) {
+    o.live = { search_enabled: name !== 'live-off', downloads_enabled: !['live-off', 'live-quota-out'].includes(name), available: name === 'live-signed-out' ? 'signed_out' : name === 'live-unavailable' ? 'unavailable' : 'ready', quota: name === 'live-quota-out' ? 'exhausted' : 'available', admin: name === 'live-admin' }
+    o.liveRows = name === 'live-empty' ? [] : LIVE_PREVIEW_ROWS
+    o.liveState = name === 'live-stale' ? 'stale' : name === 'live-results' ? 'fresh' : 'cached'
+    if (name === 'live-job') o.seedJobs = [['Sample record 01 — placeholder', 'Z-Library live', 1100]]
   }
   return createDemoService(o)
 }
@@ -98,8 +121,20 @@ export function previewScript(name: string): PreviewScript {
       return { source: 'D6', q: 'sample record', search: true }
     case 'keep':
       return { showAllJobs: true }
-    case 'scrolled':
-      return { q: 'sample record', search: true, then: 'scroll' }
+    case 'live-results':
+    case 'live-empty':
+    case 'live-signed-out':
+    case 'live-unavailable':
+    case 'live-stale':
+    case 'live-quota-out':
+    case 'live-detail':
+    case 'live-confirm':
+    case 'live-job':
+      return { q: 'sample record', search: false }
+    case 'live-admin':
+      return { q: 'sample record', search: false }
+    case 'live-off':
+      return { q: 'sample record', search: false }
     default:
       return {}
   }

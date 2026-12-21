@@ -29,6 +29,7 @@ from download_jobs import (
     JobManager,
     JobLimitExceeded,
 )
+import zlib_live
 
 ROOT = Path(__file__).resolve().parent
 MAX_JSON_BODY = 16384
@@ -198,6 +199,7 @@ class Application:
         cleanup_interval=DEFAULT_SWEEP_INTERVAL,
         allow_nets=None,
         status_ttl=600.0,
+        live=None,
     ):
         self.search = search
         self.downloads = Path(downloads_dir).resolve()
@@ -205,6 +207,9 @@ class Application:
         self.bind_host = bind_host
         self.timeout = int(timeout)
         self.workers = int(workers)
+        self.live = live or zlib_live.ZlibLive(local_search=search)
+        self._live_lock = threading.Lock()
+        self.live_admin_enabled = True
         self.jobs = JobManager(
             search,
             self.downloads,
@@ -213,6 +218,7 @@ class Application:
             workers=workers,
             retention_seconds=retention_seconds,
             cleanup_interval=cleanup_interval,
+            live=self.live,
         )
         self.local_url = ""
         self.lan_urls = []
@@ -411,6 +417,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(403, "Use this PC's LAN address or localhost")
         return False
 
+    def _is_loopback_client(self):
+        raw = str(self.client_address[0] or "").split("%", 1)[0]
+        if raw.startswith("::ffff:"):
+            raw = raw[7:]
+        try:
+            return ipaddress.ip_address(raw).is_loopback
+        except ValueError:
+            return False
+
+    def _is_live_admin_client(self):
+        """Z-Library live settings: a browser on this PC only.
+
+        Loopback alone is not enough: the Library of Babel server on this PC forwards member
+        requests to this service, so they also arrive from 127.0.0.1. Admin calls must carry
+        the X-Swarmholler-Admin header (sent by this service's own page; not forwarded by that
+        server's header allowlist) and no proxy markers.
+        """
+        if not self._is_loopback_client():
+            return False
+        if any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "Via", "X-Real-IP")):
+            return False
+        return self.headers.get("X-Swarmholler-Admin") == "1"
+
     def _same_origin(self):
         site = self.headers.get("Sec-Fetch-Site")
         if site and site.lower() not in ("same-origin", "none"):
@@ -519,12 +548,30 @@ class Handler(BaseHTTPRequestHandler):
         if content_type.lower() != "application/json":
             return self._json_error(415, "Expected application/json")
         path = urlsplit(self.path).path
-        if path not in ("/api/jobs", "/archive"):
+        if path not in ("/api/jobs", "/archive") and not path.startswith("/api/admin/live"):
             return self._json_error(404, "Not found")
         try:
             args = self._read_json()
         except ValueError as exc:
             return self._json_error(400, str(exc))
+
+        if path.startswith("/api/admin/live"):
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/live":
+                try:
+                    return self._json(self.app.live.config.save_flags(args))
+                except (TypeError, ValueError, OSError) as exc:
+                    return self._json_error(400, zlib_live.redact_text(exc))
+            if path == "/api/admin/live/check":
+                try:
+                    return self._json(self.app.live.admin_check())
+                except Exception:
+                    return self._json(self.app.live.status(admin=True))
+            if path == "/api/admin/live/clear-cache":
+                self.app.live.cache.clear()
+                return self._json({"ok": True})
+            return self._json_error(404, "Not found")
 
         if path == "/api/jobs":
             client = (
@@ -533,9 +580,36 @@ class Handler(BaseHTTPRequestHandler):
                 or ""
             )
             try:
+                if args.get("mode") == "zlive":
+                    client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
+                    try:
+                        admission = self.app.live.check_download_admission(
+                            args.get("id"), client, confirm=bool(args.get("confirm")), reserve_slot=False
+                        )
+                    except zlib_live.LiveError as exc:
+                        status = 412 if exc.code == "confirm_required" else 409 if exc.code == "busy" else 429 if exc.code in ("quota_exhausted", "client_cap") else 403 if exc.code == "disabled" else 400 if exc.code in ("invalid_id", "unknown_book") else 503
+                        payload = {"error": {"code": exc.code, "message": exc.message}}
+                        if exc.retry_after is not None:
+                            payload["retry_after"] = exc.retry_after
+                        return self._json(payload, status=status)
+                    if admission.get("reused"):
+                        existing = admission["fetch"]
+                        existing_job = existing.get("job_id") if existing else None
+                        if existing_job:
+                            job = self.app.jobs.get_job(existing_job)
+                            if job:
+                                return self._json({"job": job, "reused": True}, status=202)
+                    job = self.app.jobs.submit(args, client)
+                    return self._json({"job": job, "reused": False}, status=202)
                 job = self.app.jobs.submit(args, client)
             except JobLimitExceeded as exc:
                 return self._json_error(429, str(exc))
+            except zlib_live.LiveError as exc:
+                status = 412 if exc.code == "confirm_required" else 409 if exc.code == "busy" else 429 if exc.code in ("quota_exhausted", "client_cap") else 403 if exc.code == "disabled" else 400 if exc.code in ("invalid_id", "unknown_book") else 503
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=status)
             except ValueError as exc:
                 return self._json_error(400, str(exc))
             LOG.info(
@@ -638,6 +712,51 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/health":
             return self._json({"ok": True, "tunnel": sg_tunnel.health()})
+
+        if path == "/api/live/status":
+            payload = self.app.live.status(admin=False)
+            payload["admin"] = self._is_live_admin_client()
+            return self._json(payload)
+        if path == "/api/live/search":
+            try:
+                rows = self.app.live.search(
+                    param("q"),
+                    page=int(param("page", "1") or "1"),
+                    extensions=params.get("ext", []),
+                    languages=params.get("lang", []),
+                    client=self.headers.get("X-Swarmholler-Client", self.client_address[0]),
+                    refresh=param("refresh", "0") in ("1", "true", "yes"),
+                )
+                return self._json({"state": rows["state"], "cached_at": rows.get("cached_at"), "page": rows["page"], "total_pages": rows["total_pages"], "rows": rows["rows"], "notice": rows.get("notice")})
+            except zlib_live.LiveError as exc:
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=429 if exc.code == "rate_limited" else 403 if exc.code == "disabled" else 503)
+            except (TypeError, ValueError) as exc:
+                return self._json_error(400, str(exc))
+        if path == "/api/live/book":
+            try:
+                book_id = zlib_live.validate_book_id(param("id"))
+            except ValueError:
+                return self._json_error(400, "invalid_id")
+            book = self.app.live.book(book_id)
+            return self._json(book) if book is not None else self._json_error(404, "Book not found in live cache")
+
+        if path.startswith("/api/admin/live"):
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/live":
+                return self._json(self.app.live.status(admin=True))
+            if path == "/api/admin/live/check":
+                try:
+                    return self._json(self.app.live.admin_check())
+                except Exception:
+                    return self._json(self.app.live.status(admin=True))
+            if path == "/api/admin/live/clear-cache":
+                self.app.live.cache.clear()
+                return self._json({"ok": True})
+            return self._json_error(404, "Not found")
 
         if path == "/api/jobs":
             client = param("client") or self.headers.get("X-Swarmholler-Client", "")
@@ -876,6 +995,7 @@ def build_server(
     cleanup_interval=DEFAULT_SWEEP_INTERVAL,
     allow_nets=None,
     status_ttl=600.0,
+    live=None,
 ):
     downloads = Path(downloads_dir or ROOT / "downloads").resolve()
     db_path = Path(jobs_db or ROOT / "swarmholler-jobs.db").resolve()
@@ -894,6 +1014,7 @@ def build_server(
             cleanup_interval=cleanup_interval,
             allow_nets=allow_nets,
             status_ttl=status_ttl,
+            live=live,
         )
     except BaseException:
         server.server_close()

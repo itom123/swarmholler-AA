@@ -24,7 +24,7 @@ export type Source = {
   examples: string[]
 }
 
-export type JobMode = 'File' | 'Alternate' | 'Open file'
+export type JobMode = 'File' | 'Alternate' | 'Open file' | 'Z-Library live'
 
 export type Action = {
   id: string
@@ -38,6 +38,72 @@ export type Action = {
 }
 
 export type RecordLink = { label: string; href: string; external: boolean }
+
+export type LocalMatchState = 'verified' | 'catalogue' | 'possible' | 'none'
+
+export type LiveLocalMatch = {
+  state: LocalMatchState
+  md5?: string | null
+  source_id?: string | null
+  job_id?: string | null
+}
+
+export type LiveBook = {
+  id: string
+  title: string
+  authors: string[]
+  publisher?: string | null
+  year?: number | null
+  language?: string | null
+  extension?: string | null
+  size_bytes?: number | null
+  size_text?: string | null
+  rating?: number | null
+  isbns: string[]
+  first_seen?: string
+  last_seen?: string
+}
+
+export type LiveRow = LiveBook & { local: LiveLocalMatch }
+
+export type LiveStatus = {
+  search_enabled: boolean
+  downloads_enabled: boolean
+  available: 'ready' | 'off' | 'signed_out' | 'unavailable' | 'busy'
+  quota: 'available' | 'exhausted' | 'unknown'
+  admin: boolean
+}
+
+export type LiveSearchState = 'fresh' | 'cached' | 'stale'
+export type LiveNotice = 'network' | 'signed_out' | 'unavailable' | 'busy' | 'rate_limited' | 'circuit_open' | 'timeout' | 'bad_output' | null
+
+export type LiveSearchResult = {
+  state: LiveSearchState
+  cached_at: string | null
+  page: number
+  total_pages: number
+  rows: LiveRow[]
+  notice: LiveNotice
+}
+
+export type LiveErrorCode = 'disabled' | 'not_installed' | 'usage' | 'signed_out' | 'network' | 'upstream' | 'timeout' | 'bad_output' | 'rate_limited' | 'circuit_open' | 'quota_exhausted' | 'busy' | 'unavailable'
+
+export type LiveError = Error & { liveCode?: LiveErrorCode; status?: number; retryAfter?: number }
+
+export type LiveAdmin = {
+  search_enabled: boolean
+  downloads_enabled: boolean
+  auto_fallback: boolean
+  per_client_daily_downloads: number
+  version: string | null
+  binary_found: boolean
+  signed_in: boolean
+  last_doctor: { working_domains: number | null; checked_at: string | null } | null
+  quota: { known: boolean; remaining: number | null; limit: number | null }
+  cache: { books: number; queries: number; size_bytes: number; oldest: string | null; newest: string | null }
+  circuit: { open: boolean; until: string | null }
+  events: Array<{ at: string; operation: string; outcome: string; duration_ms?: number; result_count?: number }>
+}
 
 export type LibraryRecord = {
   /** Unique per rendered card. */
@@ -67,6 +133,8 @@ export type LibraryRecord = {
   demoQueueError?: boolean
   /** Prototype only: the transfer fails at 62%. */
   demoJobFails?: boolean
+  /** Live lookup row, kept separate from the local record shape. */
+  live?: LiveRow
 }
 
 /** Status codes as the service sends them; `expired` reads "Cleared". */
@@ -160,4 +228,14 @@ export type Adapter = {
   clearJobs?(ids: string[]): Promise<ClearResult | void> | ClearResult | void
   /** Cancels one queued or active job that belongs to this browser. */
   cancelJob?(id: string): Promise<void>
+  /** Z-Library live lookup. Optional so the local-only adapter contract remains usable. */
+  liveStatus?(): Promise<LiveStatus>
+  liveSearch?(req: { q: string; page: number; refresh?: boolean; signal?: AbortSignal }): Promise<LiveSearchResult>
+  liveBook?(id: string): Promise<LiveRow>
+  queueLive?(row: LiveRow): Promise<QueueResult>
+  queueLocal?(row: LiveRow): Promise<QueueResult>
+  adminLive?(): Promise<LiveAdmin>
+  updateLiveSettings?(settings: Partial<Pick<LiveAdmin, 'search_enabled' | 'downloads_enabled' | 'auto_fallback' | 'per_client_daily_downloads'>>): Promise<LiveAdmin>
+  checkLive?(): Promise<LiveAdmin>
+  clearLiveCache?(): Promise<LiveAdmin>
 }
