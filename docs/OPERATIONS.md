@@ -5,7 +5,7 @@ This is the operator runbook for the Windows workstation service and the remote 
 ## Start and install
 
 - Manual LAN test: `Swarmholler.cmd --serve --host 0.0.0.0 --port 8743` (or `--host 127.0.0.1` for local-only).
-- Registered task: `ops\windows\install-task.ps1` registers `Swarmholler Library (loopback 8743)` using `ops\windows\run-server.cmd`. Use `-Lan` for wildcard bind or pass `-BindHost 0.0.0.0`; add `-AllowNet <LAN-CIDR>` for a non-default LAN.
+- Registered task: `ops\windows\install-task.ps1` registers `Swarmholler Library (loopback 8743)` using `ops\windows\run-server.cmd`. Run it from an elevated PowerShell; replacing an existing boot task requires administrator rights. Use `-Lan` for wildcard bind or pass `-BindHost 0.0.0.0`; add `-AllowNet <LAN-CIDR>` for a non-default LAN. The existing task can still be stopped/started by its owner without elevation.
 - The task starts at boot, runs at below-normal priority through the wrapper, restarts after failure, ignores duplicate launches, and writes the rotating server log.
 - Default direct client networks are loopback plus each local `/24`. `--allow-net CIDR` is repeatable and replaces that LAN default for non-loopback clients.
 
