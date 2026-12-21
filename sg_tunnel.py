@@ -23,7 +23,7 @@ from pathlib import Path
 import job_progress
 
 LOG = logging.getLogger(__name__)
-DEFAULT_HOST = "sg-01"
+DEFAULT_HOST = "swarmholler-worker"
 REMOTE_WORKER = "/usr/local/lib/swarmholler/sg_worker.py"
 REMOTE_USER = "swarmholler"
 EVENT_PREFIX = "@@SWARMHOLLER@@ "
@@ -114,7 +114,9 @@ def worker_argv(host):
         "--",
         host,
     ]
-    if os.environ.get("SWARMHOLLER_WORKER_FORCED", "").lower() in {
+    if host == "swarmholler-worker" or os.environ.get(
+        "SWARMHOLLER_WORKER_FORCED", ""
+    ).lower() in {
         "1",
         "true",
         "yes",

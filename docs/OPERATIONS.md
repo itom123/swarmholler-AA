@@ -50,7 +50,7 @@ The worker is a one-shot Python program at `/usr/local/lib/swarmholler/sg_worker
 
 `--check` is read-only and exits non-zero on hash mismatch. `--deploy` refuses a dirty `sg_worker.py`, stores the current file as `.prev`, atomically installs the new copy, re-checks the SHA-256, and appends to `docs/worker-deployments.md`. `--rollback` restores `.prev` and verifies its hash.
 
-The forced-command SSH account is the preferred end state. Once the remote account's `authorized_keys` contains the worker command, set `SWARMHOLLER_WORKER_FORCED=1` for the workstation service; `worker_argv()` then sends only the validated alias and no `runuser`. Until that account is set up and tested, the existing configured alias remains required.
+Runtime jobs default to the unprivileged `swarmholler-worker` forced-command alias; `worker_argv()` sends only the validated alias and no remote `runuser`. `SWARMHOLLER_WORKER_FORCED=1` applies the same direct argv to another forced-command alias. The administrative `sg-01` alias is used only by `tools/deploy_worker.py` for check/deploy/rollback.
 
 ## Manifest mirror and importer caution
 

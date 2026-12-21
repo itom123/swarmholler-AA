@@ -37,4 +37,4 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Same-user maintenance scripts can write stores and media directly.
 - Archive/converter parsers are complex C/Python surfaces; only the archive parser is tightly constrained by a pinned release.
 - Job-store cleanup and remote worker lifecycle are designed for one trusted operator, not hostile local users.
-- Root SSH login through a jump host remains until the forced-command account is configured and tested.
+- Runtime payload jobs use the unprivileged `swarmholler-worker` forced-command key. The administrative `sg-01` alias still exists for explicit deploy/rollback operations and its credential should remain tightly controlled.

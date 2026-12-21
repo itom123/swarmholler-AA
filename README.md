@@ -42,18 +42,17 @@ Active HTTP responses hold a lease, so cleanup skips a final file while it is st
 
 ## Dedicated SG-01 download tunnel
 
-All payload transfers use the `sg-01` SSH alias by default. The local side invokes:
+All payload transfers use the unprivileged `swarmholler-worker` SSH alias by default. The remote `authorized_keys` entry forces the worker program, so the local side invokes only:
 
 ```text
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 sg-01 \
-  runuser -u swarmholler -- python3 -u /usr/local/lib/swarmholler/sg_worker.py
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -- swarmholler-worker
 ```
 
 The SG-01 side is installed at `/usr/local/lib/swarmholler/sg_worker.py` and needs `aria2c` and `curl`. The worker creates private per-job directories under the system temp root, removes them after each job (and sweeps stale ones at startup), and exposes no control port. Each aria2c run uses `--bt-max-peers=128 --bt-max-open-files=256 --bt-request-peer-speed-limit=10M --bt-tracker-interval=30` to seek more peers when the swarm is slow, and the worker terminates its aria2c child on every exit path (including a dropped SSH channel) so a timed-out job cannot leave an orphan downloader behind. For peer availability, `aria2c` listens on SG-01 TCP/UDP `51413-51420`; those are the only ports added to SG-01's UFW rules for this worker. It uses SG-01's normal outbound network, so all tracker, DHT, peer, OpenAlex, and publisher traffic for a job originates from SG-01, not the household IP. The local `downloads\` file, Calibre conversion, phone delivery, and 24-hour cleanup stay on this PC. See `docs/WORKER.md` for deployment, protocol, limits, and rollback.
 
 Configuration:
 
-- `--tunnel-host sg-01` (default) selects the SSH alias used for the dedicated per-job tunnel.
+- `--tunnel-host swarmholler-worker` (default) selects the unprivileged forced-command SSH alias used for the dedicated per-job tunnel. The `sg-01` root alias is retained only for the explicit deploy/rollback tool.
 - `--tunnel-host local` (or `SWARMHOLLER_TUNNEL_HOST=local`) bypasses the tunnel for local testing.
 - `SWARMHOLLER_TUNNEL_HOST` is the environment equivalent for processes started outside the launcher.
 - `SWARMHOLLER_SSH` overrides the SSH executable if needed.
@@ -67,7 +66,7 @@ Swarmholler.cmd --serve --port 8743
 Swarmholler.cmd --serve --output-dir "D:\Books"
 Swarmholler.cmd --serve --timeout 1800
 Swarmholler.cmd --serve --keep-hours 48
-Swarmholler.cmd --serve --tunnel-host sg-01
+Swarmholler.cmd --serve --tunnel-host swarmholler-worker
 Swarmholler.cmd --serve --host 127.0.0.1
 ```
 
@@ -75,7 +74,7 @@ Swarmholler.cmd --serve --host 127.0.0.1
 - `--output-dir` changes where the PC stores downloaded books; it defaults to `downloads\` beside the program.
 - `--timeout` is the base per-transfer limit in seconds (default `600`) for mapped files, alternate archives, and open-file jobs. Peer transfers also get a seed-friendly budget of `min(6 h, max(--timeout, 300 + 60 × size in MiB))` seconds (a 22 MiB book gets 1,620 s); set `SWARMHOLLER_MAX_TRANSFER_SECONDS` to change the cap. See `retrieval.torrent_timeout()`.
 - `--keep-hours` sets the final-file auto-clean window in hours (default `24`). A completed device download restarts the window. Use `0` to keep ready files until you remove them manually. It does not postpone the immediate deletion of alternate-copy source archives.
-- `--tunnel-host` selects the dedicated download server SSH alias (default `sg-01`). Use `local` only for local testing.
+- `--tunnel-host` selects the dedicated download server SSH alias (default `swarmholler-worker`). Use `local` only for local testing.
 - `--jobs-db` points the queue at a different SQLite file.
 
 The page validates the `Host` and same-origin `Origin` headers so a random public website cannot drive the local download queue. Clients must be on loopback or one of the local `/24` networks by default; use `--allow-net CIDR` to permit another LAN. It does not add user accounts. Job listings and cancellation require the browser's client token, while job-by-ID and file URLs remain capability links.
@@ -93,7 +92,7 @@ A router with client/AP isolation blocks phone-to-PC traffic even when the firew
 
 | Platform | Needed |
 |---|---|
-| Windows workstation (primary) | Python 3.11+ (measured on 3.14.7), `aria2c` on `PATH`, Windows OpenSSH plus the configured `sg-01` alias for remote payloads, Calibre `ebook-convert` for legacy formats, optional `pdfinfo` for stricter open-file validation, free disk for staging/finals |
+| Windows workstation (primary) | Python 3.11+ (measured on 3.14.7), `aria2c` on `PATH`, Windows OpenSSH plus the configured `swarmholler-worker` alias for remote payloads, Calibre `ebook-convert` for legacy formats, optional `pdfinfo` for stricter open-file validation, free disk for staging/finals |
 | macOS/Linux developer CLI | Python 3.11+ with SQLite FTS5, curl; `aria2c` for manifest inspection and peer transfers; optional DuckDB, `orjson`, `isal` from `requirements.txt` |
 | Remote worker node | Python 3, `aria2c`, `curl`; unprivileged account; TCP+UDP worker listen range allowed; optional `nice`/`ionice`; see `docs/WORKER.md` |
 
@@ -133,7 +132,7 @@ At this point you can unplug the network and keep searching. The starter catalog
 | Download open PDF | `open` | DOI resolved through OpenAlex and fetched from an open HTTPS location |
 | All local / D0 | `catalog=all` | Aggregate local search; D1–D5 and optional D7 are individual catalogs |
 | Alternate copy source | `intermediate_*` fields | PC-only archive staged, verified, then removed before ready |
-| SG-01 | `sg-01` SSH alias | Remote worker node reached over the configured SSH alias/jump path |
+| SG-01 | `swarmholler-worker` / deploy `sg-01` | Remote worker node; runtime uses the forced-command unprivileged alias, deploy tool uses admin alias |
 
 ## Why does a 200 kB paper need a 639 MB download?
 

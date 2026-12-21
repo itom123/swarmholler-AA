@@ -36,15 +36,15 @@ Never hand-edit the remote copy. From the workstation:
 
 ## Forced-command account
 
-Preferred end state: a dedicated SSH key for `swarmholler` whose `authorized_keys` entry has:
+Configured runtime account: the workstation alias `swarmholler-worker` logs in as the unprivileged `swarmholler` account using its own key. That account's `authorized_keys` entry is restricted to:
 
 ```text
 command="/usr/bin/python3 -u /usr/local/lib/swarmholler/sg_worker.py",restrict
 ```
 
-Then set `SWARMHOLLER_WORKER_FORCED=1` for the workstation service; `sg_tunnel.worker_argv()` sends only options, `--`, and the validated alias, with no remote `runuser` command. The worker file stays root-owned and non-writable by that account.
+`sg_tunnel.DEFAULT_HOST` is `swarmholler-worker`; `sg_tunnel.worker_argv()` sends only options, `--`, and the validated alias, with no remote `runuser` command. `SWARMHOLLER_WORKER_FORCED=1` remains available for any other alias that uses the same forced command. The worker file stays root-owned and non-writable by that account.
 
-Until this account is created, configured and tested, the existing alias (`sg-01`) remains the deployment path. The current review measured that alias as root-through-jump-host followed by `runuser`; changing the account or moving the worker to a dedicated node is an owner decision.
+The administrative `sg-01` alias remains only for `tools/deploy_worker.py`; it is not the runtime tunnel. Moving the worker to a dedicated node remains an owner capacity decision.
 
 ## Failure map
 
