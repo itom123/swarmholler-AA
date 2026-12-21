@@ -65,6 +65,7 @@ class TunnelErrorTests(unittest.TestCase):
             )
 
     def test_worker_argv_rejects_flag_like_alias(self):
+        self.assertEqual(sg_tunnel.DEFAULT_HOST, "swarmholler-worker")
         with self.assertRaises(ValueError):
             sg_tunnel.worker_argv("-oProxyCommand=bad")
         argv = sg_tunnel.worker_argv("sg-01")
@@ -74,6 +75,9 @@ class TunnelErrorTests(unittest.TestCase):
             forced = sg_tunnel.worker_argv("sg-01")
         self.assertEqual(forced[-1], "sg-01")
         self.assertNotIn("runuser", forced)
+        default_worker = sg_tunnel.worker_argv("swarmholler-worker")
+        self.assertEqual(default_worker[-1], "swarmholler-worker")
+        self.assertNotIn("runuser", default_worker)
 
 
 class WorkerRequestTests(unittest.TestCase):
