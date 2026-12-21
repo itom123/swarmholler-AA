@@ -156,7 +156,18 @@ def sources(book_search, digest, native_cache=None):
             source_id="file:" + r["btih"] + ":" + str(r["index"]), format=r["extension"]
         )
         hits.append(r)
-    return hits
+    viable = []
+    for hit in hits:
+        btih = str(hit.get("btih") or "").lower()
+        if not btih:
+            continue
+        if archive_map.is_parked_btih(btih):
+            continue
+        meta = archive_map.release_meta(btih) or {}
+        hit["seeders"] = int(meta.get("seeders") or hit.get("seeders") or 0)
+        hit["embargo"] = bool(meta.get("embargo") or hit.get("embargo") or False)
+        viable.append(hit)
+    return viable
 
 
 def enrich(rows, book_search):
@@ -191,13 +202,26 @@ def enrich(rows, book_search):
                 )
             candidates = candidate_cache[digest]
             if candidates:
-                choice = next(
+                preferred = next(
                     (c for c in candidates if c["source_id"] == row["source_id"]),
-                    candidates[0],
+                    None,
+                )
+                choice = max(
+                    candidates,
+                    key=lambda c: (
+                        int(c.get("seeders") or 0),
+                        c is preferred,
+                    ),
                 )
                 row.update(
                     name=choice["name"],
                     btih=choice["btih"],
                     download_id=choice["source_id"],
+                    seeders=choice.get("seeders", 0),
                 )
+        elif row.get("btih"):
+            import archive_map
+
+            meta = archive_map.release_meta(row["btih"]) or {}
+            row.setdefault("seeders", int(meta.get("seeders") or 0))
     return rows

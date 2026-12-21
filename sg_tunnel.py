@@ -31,6 +31,29 @@ _DIRECT = {"", "local", "direct", "off", "none", "0"}
 _HEALTH_LOCK = threading.Lock()
 _HEALTH = {"last_ok": None, "last_error": None}
 
+# Tunnel wording reaches job cards and /api/health. Never carry endpoint, region, account or
+# role names into it: call them by what they do instead. Specific codes go before bare SG / UK.
+_PRIVATE_WORDING = (
+    (re.compile(r"\bSG[-\s]?0?1\b", re.I), "Remote"),
+    (re.compile(r"\bSG\b", re.I), "Remote"),
+    (re.compile(r"\bUK[-\s]?0?3\b", re.I), "library host"),
+    (re.compile(r"\bUK\b", re.I), "library host"),
+    (re.compile(r"\bswarmholler-worker\b", re.I), "remote worker"),
+    (re.compile(r"\bsg_worker(?:\.py)?\b", re.I), "worker"),
+    (re.compile(r"\bthis PC\b", re.I), "the library host"),
+    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "an address"),
+)
+
+
+def public_wording(text, host=""):
+    """Return error text that is safe to show readers: no location or infrastructure names."""
+    out = str(text or "")
+    if host:
+        out = re.sub(re.escape(str(host)), "remote worker", out, flags=re.I)
+    for pattern, replacement in _PRIVATE_WORDING:
+        out = pattern.sub(replacement, out)
+    return out
+
 
 class TunnelUnavailable(subprocess.SubprocessError):
     """The SSH process could not start or exited before doing any work."""
@@ -147,7 +170,7 @@ def _run_request(header, blob, output_path, message, timeout, host):
             stderr=subprocess.PIPE,
         )
     except OSError as exc:
-        text = f"Could not start the {host} tunnel: {exc}"
+        text = f"Could not start the remote download tunnel: {exc}"
         _mark_error(text)
         raise TunnelUnavailable(text) from exc
 
@@ -247,12 +270,12 @@ def _run_request(header, blob, output_path, message, timeout, host):
                 pass
 
     if timed_out.is_set() and state["error"] is None:
-        text = f"{host} tunnel timed out"
+        text = "Remote download tunnel timed out"
         _mark_error(text)
         raise TimeoutError(text)
     error = state["error"]
     if error:
-        text = str(error.get("message") or f"{host} download failed")
+        text = public_wording(error.get("message") or "Remote download failed", host)
         kind = str(error.get("kind") or "")
         _mark_error(text)
         if kind == "timeout":
@@ -262,8 +285,8 @@ def _run_request(header, blob, output_path, message, timeout, host):
         raise WorkerError(kind or "worker", text)
     if returncode:
         detail = " | ".join(diagnostics[-3:]) if diagnostics else ""
-        text = f"{host} tunnel exited with code {returncode}" + (
-            f": {detail}" if detail else ""
+        text = f"Remote download tunnel exited with code {returncode}" + (
+            f": {public_wording(detail, host)}" if detail else ""
         )
         _mark_error(text)
         raise TunnelUnavailable(text)
@@ -275,12 +298,12 @@ def _run_request(header, blob, output_path, message, timeout, host):
         raise OSError(f"Could not write tunnel output: {error}")
     complete = state["complete"]
     if not isinstance(complete, dict):
-        text = f"{host} tunnel ended without a completion event"
+        text = "Remote download tunnel ended without a completion event"
         _mark_error(text)
         raise TunnelUnavailable(text)
     expected = complete.get("size")
     if expected is not None and output_path.stat().st_size != int(expected):
-        text = f"{host} tunnel output was truncated"
+        text = "Remote download tunnel output was truncated"
         _mark_error(text)
         raise subprocess.SubprocessError(text)
     hello = state.get("hello")
@@ -315,7 +338,7 @@ def fetch_torrent_file(
     """Download one selected torrent file through SG-01 into output_path."""
     host = host or tunnel_host()
     if not host:
-        raise ValueError("No SG tunnel host configured")
+        raise ValueError("No remote download tunnel host configured")
     blob = Path(manifest_path).read_bytes()
     if stall_seconds is None:
         try:
@@ -342,11 +365,67 @@ def fetch_torrent_file(
     )
 
 
+def fetch_torrent_range(
+    manifest_path,
+    index,
+    offset,
+    length,
+    output_path,
+    timeout,
+    host=None,
+    stall_seconds=None,
+):
+    """Fetch only pieces overlapping one relative byte range of one file."""
+    host = host or tunnel_host()
+    if not host:
+        raise ValueError("No SG tunnel host configured")
+    blob = Path(manifest_path).read_bytes()
+    if stall_seconds is None:
+        try:
+            stall_seconds = float(os.environ.get("SWARMHOLLER_STALL_SECONDS", "900"))
+        except ValueError:
+            stall_seconds = 900.0
+    header = {
+        "v": 1,
+        "mode": "range",
+        "index": int(index),
+        "offset": int(offset),
+        "length": int(length),
+        "timeout": float(timeout),
+        "manifest_len": len(blob),
+        "stall_seconds": max(0.0, float(stall_seconds)),
+    }
+    return _run_request(
+        header,
+        blob,
+        output_path,
+        f"Downloading ranged piece via {host} tunnel",
+        timeout,
+        host,
+    )
+
+
+def fetch_metadata(btih, output_path, timeout, host=None):
+    """Ask the worker to exchange only a torrent descriptor via DHT/peers."""
+    host = host or tunnel_host()
+    if not host:
+        raise ValueError("No SG tunnel host configured")
+    header = {"v": 1, "mode": "metadata", "btih": str(btih).lower(), "timeout": float(timeout)}
+    return _run_request(
+        header,
+        b"",
+        output_path,
+        f"Looking up descriptor via {host} tunnel",
+        timeout,
+        host,
+    )
+
+
 def fetch_http(url, output_path, max_filesize, timeout, host=None):
     """Fetch one HTTPS URL through SG-01; return curl status/redirect and size."""
     host = host or tunnel_host()
     if not host:
-        raise ValueError("No SG tunnel host configured")
+        raise ValueError("No remote download tunnel host configured")
     header = {
         "v": 1,
         "mode": "http",

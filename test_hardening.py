@@ -130,6 +130,33 @@ class WorkerRequestTests(unittest.TestCase):
         self.assertEqual(parsed["expected_size"], 10)
         self.assertEqual(parsed["stall_seconds"], 1.0)
 
+    def test_range_and_metadata_requests_validate(self):
+        raw = (
+            json.dumps(
+                {
+                    "mode": "range",
+                    "index": 2,
+                    "offset": 100,
+                    "length": 500,
+                    "manifest_len": 3,
+                    "timeout": 30,
+                }
+            ).encode()
+            + b"\nabc"
+        )
+        with patch.object(sg_worker.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(raw))):
+            parsed = sg_worker._request()
+        self.assertEqual(parsed["mode"], "range")
+        self.assertEqual((parsed["offset"], parsed["length"]), (100, 500))
+        meta = json.dumps({"mode": "metadata", "btih": "a" * 40, "timeout": 20}).encode() + b"\n"
+        with patch.object(sg_worker.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(meta))):
+            parsed = sg_worker._request()
+        self.assertEqual(parsed["btih"], "a" * 40)
+        bad = json.dumps({"mode": "metadata", "btih": "xyz", "timeout": 20}).encode() + b"\n"
+        with patch.object(sg_worker.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(bad))):
+            with self.assertRaises(ValueError):
+                sg_worker._request()
+
 
 class FilesystemTests(unittest.TestCase):
     def setUp(self):

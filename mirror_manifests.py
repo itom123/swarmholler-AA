@@ -83,10 +83,12 @@ def prepare(db, records, path, cache=None):
 
 
 def queue(records, done, cached, deferred, skip=()):
+    from release_policy import is_parked
+
     tasks = []
     position = Counter()
     for h, row in records.items():
-        if h in done or h in skip:
+        if h in done or h in skip or is_parked(row):
             continue
         when = 0 if h in cached else deferred.get(h, 0)
         # Rotate through collections rather than starving the largest files.
@@ -94,6 +96,7 @@ def queue(records, done, cached, deferred, skip=()):
         priority = (
             h not in cached,
             row["obsolete"],
+            -int(row.get("seeders") or 0),
             position[group],
             row["torrent_size"],
             h,
@@ -121,6 +124,11 @@ def run(path):
 def _run_locked(path, records):
     with closing(sqlite3.connect(archive_map.DB, timeout=60)) as db:
         archive_map.build(path, [])
+        archive_map.sync_stats(path, archive_map.DB)
+        if Path(archive_map.DB).resolve() == (archive_map.ROOT / "archive_map.db").resolve():
+            import aacid_index
+
+            aacid_index.build(path, CACHE, aacid_index.DB)
         db.execute(
             "create table if not exists backoff (key text primary key, until real)"
         )

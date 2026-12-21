@@ -25,7 +25,7 @@ export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProp
     <div className="col pt-7 sm:pt-10" data-box="B1">
       <div data-box="B2">
         <p className="eyebrow">
-          <span className="idx">01</span>
+          <span className="idx">261216</span>
           <span>{lib.remote ? T.eyebrowRemote : T.eyebrow}</span>
         </p>
         <div className="mt-2 grid items-end gap-x-10 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">

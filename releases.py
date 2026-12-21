@@ -45,14 +45,57 @@ def libgen_release(hit):
 
 
 def native_releases(hit):
+    import archive_map
+    import byteoffset_index
+
+    length = int(hit.get("filesize") or 0)
+    if length > 0:
+        located = byteoffset_index.locate(hit["md5"])
+        if located:
+            meta = archive_map.release_meta(located["btih"]) or {}
+            release = ref(located["btih"] + ".torrent") or {}
+            yield dict(
+                hit,
+                btih=located["btih"],
+                name=meta.get("display_name") or (located["btih"] + ".torrent"),
+                url=release.get("url", ""),
+                group_name=meta.get("group_name") or release.get("group_name") or "",
+                source_id=f"native:{hit['md5']}:byteoffset",
+                index=located["index"],
+                size=length,
+                byte_start=located["offset"],
+                byteoffset=True,
+                seeders=int(meta.get("seeders") or 0),
+            )
+            return
     for i, record in enumerate(hit.get("torrent_paths", [])):
         path = record.get("torrent_path")
         name = Path(path).name if isinstance(path, str) else ""
-        release = ref(path) or ref(name)
-        if not release or record.get("file_level2"):
+        if record.get("file_level2"):
             continue
         filename = record.get("file_level1")
         source_id = f"native:{hit['md5']}:{i}"
+        if isinstance(filename, str) and filename:
+            import aacid_index
+
+            indexed = aacid_index.lookup(Path(filename).name)
+            if indexed:
+                yield dict(
+                    hit,
+                    btih=indexed["btih"],
+                    name=indexed["torrent_name"],
+                    group_name=indexed["group_name"],
+                    source_id=source_id,
+                    native_file=filename,
+                    index=indexed["idx"],
+                    size=indexed["size"],
+                    archive_index=True,
+                    seeders=indexed["seeders"],
+                )
+                continue
+        release = ref(path) or ref(name)
+        if not release:
+            continue
         if isinstance(filename, str) and filename:
             yield dict(hit, **release, source_id=source_id, native_file=filename)
         elif release["group_name"].startswith(("libgen_li_", "libgen_rs_")):

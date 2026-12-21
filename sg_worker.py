@@ -93,7 +93,7 @@ def _request():
     if version not in (0, 1):
         raise ValueError(f"Unsupported tunnel protocol version {version}")
     mode = request.get("mode")
-    if mode == "torrent":
+    if mode in ("torrent", "range"):
         length = int(request.get("manifest_len") or 0)
         if not 0 < length <= MAX_MANIFEST:
             raise ValueError("Invalid manifest length")
@@ -101,6 +101,16 @@ def _request():
         index = int(request.get("index"))
         if index < 0:
             raise ValueError("Invalid torrent file index")
+        if mode == "range":
+            offset = int(request.get("offset") or -1)
+            wanted = int(request.get("length") or 0)
+            if offset < 0 or not 0 < wanted <= 512 * 1024**2:
+                raise ValueError("Invalid byte range")
+    elif mode == "metadata":
+        btih = str(request.get("btih") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", btih):
+            raise ValueError("Invalid infohash")
+        request["btih"] = btih
     elif mode == "http":
         url = request.get("url")
         parts = urlsplit(url) if isinstance(url, str) else None
@@ -214,6 +224,216 @@ def _stream_file(path):
     sys.stdout.buffer.flush()
 
 
+def _run_range(request, work, stop):
+    """Fetch only pieces overlapping one byte range of one file via libtorrent."""
+    try:
+        import libtorrent as lt
+    except ImportError:
+        emit("error", kind="worker", message="libtorrent is not installed on the worker")
+        return 1
+    manifest = work / "manifest.torrent"
+    manifest.write_bytes(request.pop("manifest"))
+    manifest.chmod(0o600)
+    payload = work / "payload"
+    storage = work / "range"
+    storage.mkdir()
+    session = None
+    handle = None
+    try:
+        info = lt.torrent_info(str(manifest))
+        files = info.files()
+        index = int(request["index"]) - 1
+        if index < 0 or index >= info.num_files():
+            emit("error", kind="transfer", message="Selected file index is outside the torrent")
+            return 1
+        file_size = files.file_size(index)
+        offset = int(request["offset"])
+        wanted = int(request["length"])
+        if offset < 0 or offset >= file_size or wanted <= 0:
+            emit("error", kind="transfer", message="Requested byte range is outside the selected file")
+            return 1
+        wanted = min(wanted, file_size - offset)
+        file_offset = files.file_offset(index)
+        piece_len = info.piece_length()
+        absolute_start = file_offset + offset
+        absolute_end = absolute_start + wanted
+        first_piece = absolute_start // piece_len
+        last_piece = (absolute_end - 1) // piece_len
+        required = list(range(first_piece, last_piece + 1))
+        params = lt.add_torrent_params()
+        params.ti = info
+        params.save_path = str(storage)
+        params.storage_mode = lt.storage_mode_t.storage_mode_sparse
+        params.flags &= ~lt.torrent_flags.auto_managed
+        params.flags |= lt.torrent_flags.paused
+        priorities = [0] * info.num_files()
+        priorities[index] = 4
+        params.file_priorities = priorities
+        settings = {
+            "listen_interfaces": "0.0.0.0:51413-51420",
+            "enable_dht": True,
+            "enable_lsd": False,
+            "enable_upnp": False,
+            "enable_natpmp": False,
+            "allow_multiple_connections_per_ip": True,
+            "upload_rate_limit": int(os.environ.get("SWARMHOLLER_LT_UPLOAD", str(1024**2))),
+        }
+        session = lt.session(settings)
+        handle = session.add_torrent(params)
+        for piece in required:
+            handle.piece_priority(piece, 7)
+            try:
+                handle.set_piece_deadline(piece, 500 + (piece - first_piece) * 25)
+            except Exception:
+                pass
+        handle.resume()
+        deadline = time.monotonic() + float(request["timeout"])
+        stall_seconds = float(request.get("stall_seconds") or 0)
+        last_done = -1
+        last_change = time.monotonic()
+        last_emit = 0.0
+        last_touch = last_change
+        last_space = last_change
+        while True:
+            if stop["signal"] is not None:
+                emit("error", kind="interrupted", message=f"Tunnel worker received signal {stop['signal']}")
+                return 143
+            now = time.monotonic()
+            if now >= deadline:
+                emit("error", kind="timeout", message="SG-01 ranged transfer timed out")
+                return 124
+            done = 0
+            for piece in required:
+                if handle.have_piece(piece):
+                    piece_start = piece * piece_len
+                    piece_end = piece_start + piece_len
+                    done += max(0, min(piece_end, absolute_end) - max(piece_start, absolute_start))
+            if done > last_done:
+                last_done = done
+                last_change = now
+            if stall_seconds > 0 and now - last_change >= stall_seconds and done < wanted:
+                emit("error", kind="stalled", message="No data arrived before the stall window elapsed")
+                return 125
+            if now - last_space >= 1.0:
+                if shutil.disk_usage(work.parent).free < MIN_FREE_BYTES:
+                    emit("error", kind="disk", message="SG-01 worker is low on free disk space")
+                    return 1
+                last_space = now
+            if now - last_touch >= 60.0:
+                try:
+                    os.utime(work, None)
+                except OSError:
+                    pass
+                last_touch = now
+            if now - last_emit >= 0.25:
+                emit("progress", done=min(done, wanted), total=wanted)
+                last_emit = now
+            if done >= wanted:
+                break
+            time.sleep(0.2)
+        part = storage / files.file_path(index)
+        if not part.is_file():
+            found = [str(p.relative_to(storage)) for p in storage.rglob("*") if p.is_file()]
+            emit(
+                "error",
+                kind="transfer",
+                message=f"Ranged storage missing {files.file_path(index)}; found {found[:5]}",
+            )
+            return 1
+        with part.open("rb") as stream:
+            stream.seek(offset)
+            data = stream.read(wanted)
+        if len(data) != wanted:
+            emit("error", kind="size", message=f"Ranged read produced {len(data)} bytes; expected {wanted}")
+            return 1
+        payload.write_bytes(data)
+        payload.chmod(0o600)
+        emit("complete", size=len(data))
+        _stream_file(payload)
+        return 0
+    finally:
+        if session is not None and handle is not None:
+            try:
+                session.remove_torrent(handle)
+            except Exception:
+                pass
+        session = None
+
+
+def _run_metadata(request, work, stop):
+    """Fetch only a torrent descriptor through DHT/peer metadata exchange."""
+    executable = os.environ.get("SWARMHOLLER_ARIA2") or shutil.which("aria2c")
+    if not executable:
+        raise RuntimeError("aria2c is not installed on the tunnel worker")
+    command = _polite(
+        [
+            executable,
+            "--no-conf",
+            "--bt-metadata-only=true",
+            "--bt-save-metadata=true",
+            "--enable-dht=true",
+            "--disable-ipv6=true",
+            "--seed-time=0",
+            "--summary-interval=0",
+            "--console-log-level=warn",
+            "--listen-port=51413-51420",
+            "--dht-listen-port=51413-51420",
+            "--dir=" + str(work),
+            "magnet:?xt=urn:btih:" + request["btih"],
+        ]
+    )
+    log_path = work / "metadata.log"
+    with log_path.open("wb") as log:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + float(request["timeout"])
+        try:
+            while process.poll() is None:
+                if stop["signal"] is not None:
+                    process.terminate()
+                    emit("error", kind="interrupted", message="Metadata fetch interrupted")
+                    return 143
+                if time.monotonic() >= deadline:
+                    process.terminate()
+                    try:
+                        process.wait(5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                    emit("error", kind="timeout", message="Peer metadata lookup timed out")
+                    return 124
+                time.sleep(0.2)
+            if process.returncode:
+                emit(
+                    "error",
+                    kind="transfer",
+                    message="Peer metadata lookup failed: " + _tail(log_path),
+                )
+                return 1
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+    found = [path for path in work.glob("*.torrent") if path.is_file()]
+    if len(found) != 1:
+        emit("error", kind="size", message="Peer metadata lookup produced no unique descriptor")
+        return 1
+    payload = work / "payload"
+    payload.write_bytes(found[0].read_bytes())
+    payload.chmod(0o600)
+    emit("complete", size=payload.stat().st_size)
+    _stream_file(payload)
+    return 0
+
+
 def _run(request, work):
     log_path = work / "worker.log"
     payload = work / "payload"
@@ -233,6 +453,10 @@ def _run(request, work):
     expected_size = int(request.get("expected_size") or 0)
     if shutil.disk_usage(work.parent).free < RESERVE + expected_size:
         raise RuntimeError("SG-01 worker has insufficient free disk space")
+    if mode == "range":
+        return _run_range(request, work, stop)
+    if mode == "metadata":
+        return _run_metadata(request, work, stop)
     if mode == "torrent":
         manifest = work / "manifest.torrent"
         manifest.write_bytes(request.pop("manifest"))

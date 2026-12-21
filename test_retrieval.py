@@ -162,6 +162,41 @@ class Retrieval(unittest.TestCase):
             finally:
                 proc.terminate()
 
+    def test_loopback_ranged_piece_fetch_through_worker(self):
+        bundle = Path(__file__).resolve().parent / ".venv-bundle" / "Scripts" / "python.exe"
+        if not bundle.is_file():
+            self.skipTest("bundle Python with libtorrent is not available")
+        threading.Thread(target=self.tracker.serve_forever, daemon=True).start()
+        self.addCleanup(self.tracker.shutdown)
+        worker_root = self.path.parent / "worker-range-tmp"
+        worker_script = Path(__file__).with_name("sg_worker.py")
+        with subprocess.Popen(
+            [
+                "aria2c", "--no-conf", "--disable-ipv6=true", "--enable-dht=false",
+                "--enable-dht6=false", "--enable-peer-exchange=false", "--interface=127.0.0.1",
+                "--check-integrity=true", "--seed-time=1", "--dir=" + str(self.seed), str(self.path),
+            ]
+        ) as proc:
+            try:
+                self.assertTrue(self.tracker.ready.wait(8))
+                out = self.out / "range.bin"
+                with (
+                    patch.object(sg_tunnel, "tunnel_host", return_value="range-test"),
+                    patch.object(
+                        sg_tunnel,
+                        "worker_argv",
+                        return_value=[str(bundle), "-u", str(worker_script)],
+                    ),
+                    patch.dict(os.environ, {"SWARMHOLLER_WORKER_TMP": str(worker_root)}),
+                ):
+                    sg_tunnel.fetch_torrent_range(
+                        self.path, 2, 100, 5000, out, timeout=25, host="range-test"
+                    )
+                self.assertEqual(out.read_bytes(), self.book[100:5100])
+                self.assertEqual(list(worker_root.glob("swarmholler-*")), [])
+            finally:
+                proc.terminate()
+
     def test_missing_and_space(self):
         with self.assertRaises(ValueError):
             select(self.path, dict(self.hit, source_id=42))
@@ -193,3 +228,31 @@ class Retrieval(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "MD5 mismatch"):
                 download(self.path, self.hit, self.out, local=True)
         self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_byteoffset_download_uses_ranged_fetch_and_md5(self):
+        content = b"%PDF-1.7 ranged payload\n" * 100
+        digest = hashlib.md5(content).hexdigest()
+        hit = {
+            "md5": digest,
+            "btih": "b" * 40,
+            "source_id": "native:" + digest + ":byteoffset",
+            "format": "pdf",
+            "name": "pack.torrent",
+            "index": 7,
+            "size": len(content),
+            "byte_start": 1234,
+            "byteoffset": True,
+        }
+
+        def fake_range(path, index, offset, length, stage, timeout):
+            self.assertEqual((index, offset, length), (7, 1234, len(content)))
+            (stage / "book").write_bytes(content)
+            return stage / "book"
+
+        with (
+            patch("retrieval.transfer_range", side_effect=fake_range),
+            patch("retrieval.select", side_effect=AssertionError("must not list the torrent")),
+        ):
+            saved = download(self.path, hit, self.out)
+        self.assertEqual(saved.read_bytes(), content)
+        self.assertEqual(list(self.out.iterdir()), [saved])
