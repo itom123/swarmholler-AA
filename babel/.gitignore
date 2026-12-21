@@ -1,0 +1,8 @@
+# Private runtime data and secrets - never commit
+data/
+logs/
+secrets.env
+.env
+frontend/node_modules/
+__pycache__/
+*.pyc

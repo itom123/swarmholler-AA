@@ -216,9 +216,9 @@ export function JobCard({
       detail = job.clears_at ? fill(T.detail.ready, { left: countdown(job.clears_at - now) }) : T.detail.readyKeep
     }
   }
-  if (job.status === 'failed') detail = job.error ?? T.detail.failed
+  if (job.status === 'failed') detail = job.mode === 'Z-Library live' && !job.error ? T.live.jobAmbiguous : job.error ?? T.detail.failed
   if (job.status === 'expired') detail = T.detail.expired
-  const label = T.statusLabel[job.status]
+  const label = job.mode === 'Z-Library live' ? T.live.jobLabel : T.statusLabel[job.status]
   const cancel = () => {
     if (!onCancel || cancelling) return
     setCancelling(true)
@@ -234,7 +234,7 @@ export function JobCard({
       <div className="job__main">
         <p className="job__title">{job.title || T.untitled}</p>
         <p className="job__mode">
-          {job.mode} · {label}
+          {label === T.live.jobLabel ? label : `${job.mode} · ${label}`}
         </p>
       </div>
       <span className="job__pct">{pct}</span>

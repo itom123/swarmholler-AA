@@ -16,10 +16,11 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `ebook_convert.py` — legacy format → EPUB conversion and validation.
 - `fsutil.py` — atomic publish (hard link → rename) and retrying removal.
 - `instance_lock.py` — per-queue OS lock.
+- `zlib_live.py` — Z-Library live lookup: bounded runner around the `heartleo/zlib` CLI, normaliser, cache-first search, quota/sign-in status, reconciliation, verified `zlive` downloads. Contract: [ZLIB_LIVE.md](ZLIB_LIVE.md).
 
 ## Stores
 
-- `*.db` SQLite catalogs and mappings; `archive_map.db` reverse member index (WAL); `swarmholler-jobs.db` operational queue; `manifests/` cached `.torrent` files; `aa-index/` pinned inputs/raw shards; `downloads/` final and staging media; `logs/` rotating server log.
+- `*.db` SQLite catalogs and mappings; `archive_map.db` reverse member index (WAL); `swarmholler-jobs.db` operational queue; `manifests/` cached `.torrent` files; `aa-index/` pinned inputs/raw shards; `downloads/` final and staging media; `zlib_live.db` disposable live-lookup metadata cache (WAL) and `zlib_live.json` runtime flags; `logs/` rotating server log.
 
 ## Request flow
 
@@ -33,3 +34,4 @@ Browser → HTTP edge (host, origin, client allowlist) → federation search/hyd
 4. Provider metadata → URLs validated by syntax, DNS resolution/public-address check, pinned curl resolve.
 5. Untrusted manifests/archives/legacy files → fingerprint, fixed output names, digest checks.
 6. Same-user maintenance tools → direct store writes and locks.
+7. Workstation → `zlib` CLI → Z-Library mirrors (the operator's signed-in account; untrusted JSON and files; members never see account data, hosts or upstream URLs).

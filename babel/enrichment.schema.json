@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:babel:contract:enrichment:1.0-final",
+  "title": "Library item enrichment result",
+  "description": "Structured metadata suggestion returned by the local worker. Unknown values are null or empty arrays; confidence values are calibrated estimates from 0 to 1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "detected_kind", "title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn", "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects", "confidence", "warnings"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "detected_kind": { "enum": ["book", "journal"] },
+    "title": { "type": ["string", "null"], "maxLength": 1000 },
+    "subtitle": { "type": ["string", "null"], "maxLength": 1000 },
+    "authors": { "type": "array", "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+    "language": { "type": ["string", "null"], "maxLength": 64 },
+    "year": { "type": ["integer", "null"], "minimum": 1000, "maximum": 2100 },
+    "publisher": { "type": ["string", "null"], "maxLength": 300 },
+    "isbn": { "type": ["string", "null"], "pattern": "^(?:[0-9]{9}[0-9Xx]|[0-9]{13})$" },
+    "journal_name": { "type": ["string", "null"], "maxLength": 500 },
+    "issn": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{3}[0-9Xx]$" },
+    "volume": { "type": ["string", "null"], "maxLength": 64 },
+    "issue": { "type": ["string", "null"], "maxLength": 64 },
+    "pages": { "type": ["string", "null"], "maxLength": 64 },
+    "doi": { "type": ["string", "null"], "maxLength": 300 },
+    "abstract": { "type": ["string", "null"], "maxLength": 20000 },
+    "description": { "type": ["string", "null"], "maxLength": 20000 },
+    "keywords": { "type": "array", "maxItems": 30, "items": { "type": "string", "minLength": 1, "maxLength": 100 } },
+    "subjects": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 100 } },
+    "confidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "title", "authors", "language", "year"],
+      "properties": {
+        "kind": { "type": "number", "minimum": 0, "maximum": 1 },
+        "title": { "type": "number", "minimum": 0, "maximum": 1 },
+        "authors": { "type": "number", "minimum": 0, "maximum": 1 },
+        "language": { "type": "number", "minimum": 0, "maximum": 1 },
+        "year": { "type": "number", "minimum": 0, "maximum": 1 },
+        "identifiers": { "type": "number", "minimum": 0, "maximum": 1 },
+        "subjects": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "warnings": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 300 } }
+  }
+}

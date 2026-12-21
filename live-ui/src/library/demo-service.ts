@@ -7,7 +7,15 @@
  * Handy queries: sample record (two pages) · placeholder topic · demo query · sample* (prefix) ·
  * checksum-0007 (one file) · no match (nothing). D6 answers once, after a pause, up to 60 rows.
  */
-import type { Action, Adapter, Job, JobMode, JobStatus, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, SearchResult, Source } from './types'
+import type { Action, Adapter, Job, JobMode, JobStatus, LibraryError, LibraryRecord, LiveAdmin, LiveRow, LiveSearchResult, LiveStatus, QueueResult, RemoteOptions, SearchRequest, SearchResult, Source } from './types'
+
+const LIVE_ROWS: LiveRow[] = Array.from({ length: 6 }, (_, i) => ({
+  id: `${9000001 + i}:abc123def${i}`,
+  title: `Sample record 0${i + 1} — placeholder`,
+  authors: [`Contributor ${String.fromCharCode(65 + (i % 3))}`],
+  publisher: 'Placeholder press', year: 2024 - (i % 3), language: 'English', extension: i % 2 ? 'PDF' : 'EPUB', size_bytes: (i + 2) * 1048576, size_text: `${i + 2}.0 MB`, rating: 4 + (i % 2) / 10, isbns: [`97800000000${i}`],
+  first_seen: new Date(Date.now() - i * 86400000).toISOString(), last_seen: new Date(Date.now() - i * 3600000).toISOString(), local: { state: i === 0 ? 'verified' : i === 1 ? 'catalogue' : i === 2 ? 'possible' : 'none', md5: i === 0 ? `placeholdermd5${i}` : null, source_id: i === 0 ? `placeholder-source-${i}` : null, job_id: null },
+}))
 
 export const SOURCES: Source[] = [
   {
@@ -182,6 +190,7 @@ const PLAN: Record<JobMode, JobStatus[]> = {
   File: ['queued', 'preparing', 'downloading', 'verifying'],
   Alternate: ['queued', 'preparing', 'preparing', 'downloading', 'verifying'],
   'Open file': ['queued', 'downloading', 'verifying', 'converting'],
+  'Z-Library live': ['queued', 'preparing', 'downloading', 'verifying', 'converting'],
 }
 const STAGE_MS: Partial<Record<JobStatus, number>> = { queued: 900, preparing: 1300, verifying: 900, converting: 1500 }
 const MESSAGE: Partial<Record<JobStatus, string>> = {
@@ -204,8 +213,14 @@ export type DemoOptions = {
   withD7?: boolean
   /** Hours a ready file is kept; 0 keeps it until removed. */
   retentionHours?: number
+  /** Live lookup demo state. */
+  live?: Partial<LiveStatus>
+  liveRows?: LiveRow[]
+  liveState?: 'fresh' | 'cached' | 'stale'
+  liveNotice?: LiveSearchResult['notice']
   /** Jobs shown exactly as given (for still previews). */
   fixedJobs?: Job[]
+
   /** Live jobs started part-way through, as [title, mode, ms already elapsed, stage line]. */
   seedJobs?: [string, JobMode, number, string?][]
 }
@@ -214,6 +229,7 @@ export function createDemoService(opts: DemoOptions = {}): Adapter {
   const latency = opts.latency ?? 360
   const remoteLatency = opts.remoteLatency ?? 1400
   const retention = opts.retentionHours ?? 24
+  const demoRows = opts.liveRows ?? LIVE_ROWS
   const enabled = SOURCES.filter((s) => s.kind !== 'remote' && s.code !== 'D0' && (!s.optional || opts.withD7)).map((s) => s.code)
   let jobs: SimJob[] = []
   let fixed = opts.fixedJobs
@@ -284,6 +300,52 @@ export function createDemoService(opts: DemoOptions = {}): Adapter {
         fixed = undefined
         return { job_id: job.id, already: false }
       }),
+    liveStatus: async () => later(30, undefined, () => ({
+      search_enabled: opts.live?.search_enabled ?? true,
+      downloads_enabled: opts.live?.downloads_enabled ?? true,
+      available: opts.live?.available ?? 'ready',
+      quota: opts.live?.quota ?? 'available',
+      admin: opts.live?.admin ?? false,
+    })),
+    liveSearch: async (req) => later(120, req.signal, () => ({
+      state: opts.liveState ?? 'fresh',
+      cached_at: new Date(Date.now() - (opts.liveState === 'cached' ? 2 : 0) * 3600000).toISOString(),
+      page: req.page,
+      total_pages: 1,
+      rows: demoRows.filter((row) => req.q.toLowerCase().split(/\s+/).every((word) => row.title.toLowerCase().includes(word) || row.authors.join(' ').toLowerCase().includes(word))),
+      notice: opts.liveNotice ?? null,
+    })),
+    adminLive: async () => ({
+      search_enabled: opts.live?.search_enabled ?? true, downloads_enabled: opts.live?.downloads_enabled ?? true, auto_fallback: false, per_client_daily_downloads: 5,
+      version: '0.0.17', binary_found: true, signed_in: opts.live?.available !== 'signed_out', last_doctor: { working_domains: 1, checked_at: new Date().toISOString() },
+      quota: { known: true, remaining: 7, limit: 10 }, cache: { books: demoRows.length, queries: 1, size_bytes: 1024, oldest: null, newest: new Date().toISOString() }, circuit: { open: false, until: null }, events: [],
+    }),
+    updateLiveSettings: async (settings) => ({
+      search_enabled: settings.search_enabled ?? opts.live?.search_enabled ?? true, downloads_enabled: settings.downloads_enabled ?? opts.live?.downloads_enabled ?? true, auto_fallback: settings.auto_fallback ?? false, per_client_daily_downloads: settings.per_client_daily_downloads ?? 5,
+      version: '0.0.17', binary_found: true, signed_in: true, last_doctor: null, quota: { known: true, remaining: 7, limit: 10 }, cache: { books: demoRows.length, queries: 1, size_bytes: 1024, oldest: null, newest: null }, circuit: { open: false, until: null }, events: [],
+    }),
+    checkLive: async () => (await (async () => {
+      const next = await (createDemoService(opts).adminLive?.() as Promise<LiveAdmin>)
+      return next
+    })()),
+    clearLiveCache: async () => ({
+      search_enabled: opts.live?.search_enabled ?? true, downloads_enabled: opts.live?.downloads_enabled ?? true, auto_fallback: false, per_client_daily_downloads: 5,
+      version: '0.0.17', binary_found: true, signed_in: true, last_doctor: null, quota: { known: true, remaining: 7, limit: 10 }, cache: { books: 0, queries: 0, size_bytes: 0, oldest: null, newest: null }, circuit: { open: false, until: null }, events: [],
+    }),
+    liveBook: async (id) => {
+      const row = demoRows.find((item) => item.id === id)
+      if (!row) throw fail('SEARCH_FAILED', 'The live record is unavailable.')
+      return row
+    },
+    queueLive: async (row) => later(120, undefined, () => {
+      const existing = jobs.find((job) => job.checksum === row.id)
+      if (existing) return { job_id: existing.id, already: false }
+      const now = Date.now()
+      const job: SimJob = { id: 'J' + ++seq, title: row.title, mode: 'Z-Library live', checksum: row.id, created: now, total: sizeOf(row.title), download_ms: 3200, fails: false }
+      jobs.push(job)
+      fixed = undefined
+      return { job_id: job.id, already: false }
+    }),
     jobs: () =>
       later(60, undefined, () => {
         if (opts.offline) throw fail('OFFLINE', 'The local service is offline.')

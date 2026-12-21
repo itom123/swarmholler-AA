@@ -1,0 +1,781 @@
+import base64
+import hashlib
+import http.client
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import download_jobs
+import webapp
+import zlib_live
+
+
+BOOK_ID = "24119345:04a13c"
+CLIENT = "testclient0123456789"
+
+
+FAKE_CLI = r'''
+import base64
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+BOOK_ID = "24119345:04a13c"
+
+
+def read_json(path, fallback):
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            return json.load(stream)
+    except Exception:
+        return fallback
+
+
+def operation_spec(scenario, operation, call_number):
+    value = scenario.get(operation, scenario.get("default", {}))
+    if isinstance(value, list):
+        if not value:
+            return {}
+        value = value[min(call_number - 1, len(value) - 1)]
+    return value if isinstance(value, dict) else {}
+
+
+def operation_call_number(counter_path, operation):
+    try:
+        lines = Path(counter_path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    number = sum(line == operation for line in lines) + 1
+    with open(counter_path, "a", encoding="utf-8") as stream:
+        stream.write(operation + "\n")
+        stream.flush()
+    return number
+
+
+def main():
+    operation = sys.argv[1] if len(sys.argv) > 1 else ""
+    scenario_path = os.environ["ZLIB_FAKE_SCENARIO"]
+    counter_path = os.environ["ZLIB_FAKE_COUNTER"]
+    scenario = read_json(scenario_path, {})
+    call_number = operation_call_number(counter_path, operation)
+    spec = operation_spec(scenario, operation, call_number)
+    sleep_for = float(spec.get("sleep", 0) or 0)
+
+    raw_stderr = spec.get("stderr")
+    if operation == "download" and spec.get("progress"):
+        for line in spec["progress"]:
+            sys.stderr.write(str(line) + "\r")
+            sys.stderr.flush()
+    elif raw_stderr is not None:
+        sys.stderr.write(str(raw_stderr))
+        sys.stderr.flush()
+
+    if sleep_for:
+        time.sleep(sleep_for)
+
+    stdout_raw = spec.get("stdout_raw")
+    if stdout_raw is not None:
+        sys.stdout.write(str(stdout_raw))
+        sys.stdout.flush()
+    else:
+        payload = spec.get("stdout")
+        if payload is None:
+            if operation == "search":
+                payload = {
+                    "books": [{
+                        "id": BOOK_ID,
+                        "hash": "04a13c",
+                        "url": "https://private.example/books/24119345",
+                        "cover": "https://private.example/cover.jpg",
+                        "download_url": "https://private.example/download",
+                        "name": "The Contract Book",
+                        "authors": ["A. Author"],
+                        "publisher": "Test Press",
+                        "year": "2010",
+                        "language": "English",
+                        "extension": "epub",
+                        "size": "398 KB",
+                        "rating": "5.0",
+                        "quality": "good",
+                    }],
+                    "page": 1,
+                    "total_pages": 1,
+                }
+            elif operation == "profile":
+                payload = {
+                    "daily_allowed": 10,
+                    "daily_amount": 0,
+                    "daily_remaining": 10,
+                    "quota_known": True,
+                    "id": "private-profile-id",
+                    "name": "Private Profile Name",
+                    "email": "private-profile@example.invalid",
+                    "premium": True,
+                    "confirmed": True,
+                }
+            elif operation == "doctor":
+                payload = [{
+                    "domain": "private-domain.example",
+                    "status": "working",
+                    "http_status": 200,
+                    "final_url": "https://private-domain.example/final",
+                }]
+            elif operation == "version":
+                payload = "zlib v0.0.17"
+            else:
+                payload = {}
+
+        if operation == "download" and spec.get("write", True):
+            args = sys.argv[2:]
+            try:
+                directory = Path(args[args.index("--dir") + 1])
+            except (ValueError, IndexError):
+                directory = Path.cwd()
+            directory.mkdir(parents=True, exist_ok=True)
+            data = base64.b64decode(spec.get("file_base64", "UEsDBA=="))
+            file_name = spec.get("file_name", "The Contract Book.epub")
+            if spec.get("outside_path"):
+                path = Path(spec["outside_path"])
+            else:
+                path = directory / file_name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            book_id = args[0] if args else BOOK_ID
+            payload = {
+                "id": spec.get("id", book_id),
+                "name": spec.get("name", "The Contract Book"),
+                "path": str(path),
+                "size": spec.get("reported_size", len(data)),
+            }
+
+        sys.stdout.write(json.dumps(payload))
+        sys.stdout.flush()
+
+    raise SystemExit(int(spec.get("code", 0)))
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+class FakeZlib:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.script = self.root / "fake_zlib.py"
+        self.wrapper = self.root / "fake_zlib.cmd"
+        self.scenario_path = self.root / "scenario.json"
+        self.counter_path = self.root / "calls.log"
+        self.script.write_text(FAKE_CLI, encoding="utf-8")
+        python = str(Path(sys.executable))
+        self.wrapper.write_text(
+            f'@echo off\n"{python}" "{self.script}" %*\n', encoding="utf-8"
+        )
+        self.set_scenario({})
+
+    def set_scenario(self, scenario):
+        self.scenario_path.write_text(
+            json.dumps(scenario), encoding="utf-8"
+        )
+
+    def calls(self, operation=None):
+        try:
+            lines = self.counter_path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            lines = []
+        return sum(line == operation for line in lines) if operation else lines
+
+    def runner(self):
+        return zlib_live.Runner(
+            str(self.wrapper),
+            env={
+                "ZLIB_FAKE_SCENARIO": str(self.scenario_path),
+                "ZLIB_FAKE_COUNTER": str(self.counter_path),
+            },
+        )
+
+
+class ZlibLiveTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.fake = FakeZlib(self.root / "fake")
+        self.flags = self.root / "flags.json"
+        self.cache_path = self.root / "live.db"
+        self.stage = self.root / "downloads" / ".zlive-staging"
+
+    def write_flags(self, **overrides):
+        values = dict(zlib_live.Config.DEFAULTS)
+        values.update(overrides)
+        self.flags.write_text(json.dumps(values), encoding="utf-8")
+
+    def live(self, *, search=True, downloads=True, **kwargs):
+        self.write_flags(search_enabled=search, downloads_enabled=downloads)
+        config = zlib_live.Config(
+            root=self.root,
+            flags_path=self.flags,
+            cache_path=self.cache_path,
+            stage_path=self.stage,
+            binary=self.fake.wrapper,
+            **kwargs,
+        )
+        return zlib_live.ZlibLive(
+            config,
+            runner=self.fake.runner(),
+            cache=zlib_live.LiveCache(self.cache_path),
+        )
+
+    def seed_book(self, live, book_id=BOOK_ID):
+        book = zlib_live.normalize_book(
+            {
+                "id": book_id,
+                "name": "The Contract Book",
+                "authors": ["A. Author"],
+                "extension": "epub",
+                "size": "398 KB",
+            },
+            now=time.time(),
+        )
+        live.cache.put_search(
+            live.cache.key("contract", 1, live._filters()),
+            "contract",
+            live._filters(),
+            1,
+            1,
+            [book],
+            fetched_at=time.time(),
+            duration_ms=1,
+            version="0.0.17",
+        )
+        return book
+
+    def test_exit_code_taxonomy_includes_all_bound_codes(self):
+        expected = {
+            0: "ok", 1: "upstream", 2: "usage", 3: "signed_out",
+            4: "network", 130: "cancelled",
+        }
+        for code, label in expected.items():
+            self.assertEqual(zlib_live.classify_exit(code), label)
+        self.assertEqual(zlib_live.classify_exit(None), "timeout")
+        self.assertEqual(zlib_live.classify_exit(0, bad_output=True), "bad_output")
+
+        live = self.live()
+        for code, label in ((1, "upstream"), (2, "usage"), (3, "signed_out"),
+                            (4, "network"), (130, "cancelled")):
+            self.fake.set_scenario({"profile": {"code": code, "stdout": {}}})
+            with self.assertRaises(zlib_live.LiveError) as caught:
+                live._run_json("profile", ["profile", "--json"], 2)
+            self.assertEqual(caught.exception.code, label)
+
+    def test_malformed_json_is_bad_output(self):
+        self.fake.set_scenario({"profile": {"stdout_raw": "{not-json"}})
+        live = self.live()
+        with self.assertRaises(zlib_live.LiveError) as caught:
+            live._run_json("profile", ["profile", "--json"], 2)
+        self.assertEqual(caught.exception.code, "bad_output")
+
+    def test_timeout_kills_fake_process(self):
+        self.fake.set_scenario({"profile": {"sleep": 10, "stdout": {}}})
+        live = self.live()
+        started = time.monotonic()
+        result = live.runner.run(["profile", "--json"], 0.2)
+        elapsed = time.monotonic() - started
+        self.assertTrue(result.timed_out)
+        self.assertLess(elapsed, 4)
+        self.assertEqual(self.fake.calls("profile"), 1)
+
+    def test_normalizer_and_profile_never_leak_private_fields_or_urls(self):
+        live = self.live()
+        result = live.search("contract", client=CLIENT)
+        row_text = json.dumps(result)
+        for key in ("url", "cover", "download_url"):
+            self.assertNotIn(key, row_text)
+        self.assertNotIn("04a13c", row_text.split("id", 1)[0])
+
+        live.profile(refresh=True)
+        member = live.status(admin=False)
+        admin = live.admin_check()
+        events = live.cache.stats()["events"]
+        combined = json.dumps({"member": member, "admin": admin, "events": events})
+        for private in (
+            "private-profile-id", "Private Profile Name",
+            "private-profile@example.invalid", "private-domain.example",
+        ):
+            self.assertNotIn(private, combined)
+        self.assertNotIn("url", combined)
+
+    def test_search_fresh_cached_stale_and_failed_refresh_keeps_rows(self):
+        live = self.live(search_ttl=3600)
+        first = live.search("contract", client=CLIENT)
+        self.assertEqual(first["state"], "fresh")
+        self.assertEqual(self.fake.calls("search"), 1)
+
+        cached = live.search("contract", client=CLIENT)
+        self.assertEqual(cached["state"], "cached")
+        self.assertEqual(self.fake.calls("search"), 1)
+
+        self.fake.set_scenario({"search": {"code": 4}})
+        stale = live.search("contract", client=CLIENT, refresh=True)
+        self.assertEqual(stale["state"], "stale")
+        self.assertEqual(stale["notice"], "network")
+        self.assertEqual(stale["rows"][0]["title"], "The Contract Book")
+        self.assertEqual(self.fake.calls("search"), 2)
+
+    def test_identical_concurrent_searches_are_single_flight(self):
+        self.fake.set_scenario({"search": {"sleep": 0.35}})
+        live = self.live(search_timeout=3)
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait()
+                results.append(live.search("same query", client=CLIENT))
+            except Exception as exc:  # pragma: no cover - assertion below reports it
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        self.assertEqual(self.fake.calls("search"), 1)
+        self.assertEqual([result["rows"][0]["id"] for result in results], [BOOK_ID, BOOK_ID])
+
+    def test_per_client_rate_limit_returns_retry_after(self):
+        live = self.live()
+        for index in range(6):
+            result = live.search(f"query {index}", client=CLIENT)
+            self.assertEqual(result["state"], "fresh")
+        with self.assertRaises(zlib_live.LiveError) as caught:
+            live.search("query seven", client=CLIENT)
+        self.assertEqual(caught.exception.code, "rate_limited")
+        self.assertIsInstance(caught.exception.retry_after, int)
+        self.assertGreater(caught.exception.retry_after, 0)
+
+    def test_circuit_opens_after_three_network_failures_and_serves_cache(self):
+        live = self.live()
+        live.search("circuit", client=CLIENT)
+        self.fake.set_scenario({"search": {"code": 4}})
+        for _ in range(3):
+            result = live.search("circuit", client=CLIENT, refresh=True)
+            self.assertEqual(result["state"], "stale")
+            self.assertEqual(result["notice"], "network")
+        result = live.search("circuit", client=CLIENT, refresh=True)
+        self.assertEqual(result["state"], "stale")
+        self.assertEqual(result["notice"], "circuit_open")
+        self.assertEqual(self.fake.calls("search"), 4)
+
+    def test_flags_default_off_and_book_id_validation(self):
+        config = zlib_live.Config(
+            root=self.root,
+            flags_path=self.root / "missing-flags.json",
+            cache_path=self.cache_path,
+            stage_path=self.stage,
+            binary=self.fake.wrapper,
+        )
+        live = zlib_live.ZlibLive(config, runner=self.fake.runner())
+        with self.assertRaises(zlib_live.LiveDisabled):
+            live.search("contract", client=CLIENT)
+        for invalid in ("1;rm", "../x", "--json", ""):
+            with self.assertRaises(ValueError, msg=invalid):
+                zlib_live.validate_book_id(invalid)
+        self.assertEqual(zlib_live.validate_book_id(BOOK_ID), BOOK_ID)
+
+    def test_reconciliation_none_then_previous_verified_fetch(self):
+        live = self.live()
+        book = self.seed_book(live)
+        self.assertEqual(live.reconcile(book)["state"], "none")
+        fetched = self.root / "downloads" / "verified.epub"
+        fetched.parent.mkdir(parents=True, exist_ok=True)
+        fetched.write_bytes(b"verified")
+        live.cache.remember_fetch(
+            BOOK_ID, path=str(fetched), verified=1, sha256="abc", md5="def"
+        )
+        reconciled = live.reconcile(book)
+        self.assertEqual(reconciled["state"], "verified")
+        self.assertEqual(reconciled["md5"], "def")
+
+    def test_member_status_has_only_coarse_quota_and_no_paths_or_version(self):
+        live = self.live()
+        status = live.status(admin=False)
+        self.assertEqual(
+            set(status),
+            {"search_enabled", "downloads_enabled", "available", "quota", "admin"},
+        )
+        text = json.dumps(status)
+        self.assertNotIn("daily_remaining", text)
+        self.assertNotIn("version", text)
+        self.assertNotIn(str(self.root), text)
+        self.assertNotIn("profile", text)
+
+    def test_http_live_flags_disabled_and_admin_gate_is_loopback_only(self):
+        live = self.live(search=False, downloads=False)
+        server = webapp.build_server(
+            lambda *args, **kwargs: [],
+            host="127.0.0.1",
+            port=0,
+            downloads_dir=self.root / "http-downloads",
+            jobs_db=self.root / "http.db",
+            workers=1,
+            retention_seconds=0,
+            live=live,
+        )
+        self.addCleanup(server.app.shutdown)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), thread.join(2)))
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        try:
+            connection.request("GET", "/api/live/search?q=contract", headers={"Host": f"127.0.0.1:{server.server_port}"})
+            response = connection.getresponse()
+            body = response.read()
+        finally:
+            connection.close()
+        self.assertEqual(response.status, 403)
+        self.assertEqual(json.loads(body)["error"]["code"], "disabled")
+
+        def get(path, loopback, extra=None):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                with patch.object(webapp.Handler, "_is_loopback_client", return_value=loopback):
+                    headers = {"Host": f"127.0.0.1:{server.server_port}"}
+                    headers.update(extra or {})
+                    connection.request("GET", path, headers=headers)
+                    result = connection.getresponse()
+                    return result.status, json.loads(result.read())
+            finally:
+                connection.close()
+
+        admin_header = {"X-Swarmholler-Admin": "1"}
+
+        def get_status(loopback):
+            return get("/api/live/status", loopback, admin_header)
+
+        status, member = get_status(False)
+        self.assertEqual(status, 200)
+        self.assertFalse(member["admin"])
+        self.assertNotIn("daily_remaining", json.dumps(member))
+        self.assertNotIn("version", json.dumps(member))
+        status, loopback = get_status(True)
+        self.assertEqual(status, 200)
+        self.assertTrue(loopback["admin"])
+        self.assertNotIn("daily_remaining", json.dumps(loopback))
+        self.assertNotIn("version", json.dumps(loopback))
+
+        # A request forwarded by the Library of Babel server arrives from loopback too: without the
+        # admin header (its forwarder drops it) or with proxy markers it must never get admin.
+        status, forwarded = get("/api/live/status", True)
+        self.assertFalse(forwarded["admin"])
+        self.assertEqual(get("/api/admin/live", True)[0], 403)
+        self.assertEqual(get("/api/admin/live", True, {**admin_header, "X-Forwarded-For": "192.0.2.10"})[0], 403)
+        self.assertEqual(get("/api/admin/live", True, {**admin_header, "Via": "1.1 proxy"})[0], 403)
+        self.assertEqual(get("/api/admin/live", False, admin_header)[0], 403)
+        self.assertEqual(get("/api/admin/live", True, admin_header)[0], 200)
+
+        handler = webapp.Handler.__new__(webapp.Handler)
+        handler.client_address = ("192.0.2.10", 12345)
+        self.assertFalse(handler._is_loopback_client())
+        handler.client_address = ("127.0.0.1", 12345)
+        self.assertTrue(handler._is_loopback_client())
+
+    def test_status_lazy_profile_tracks_unknown_signed_in_and_signed_out(self):
+        live = self.live()
+        self.fake.set_scenario({"profile": {"stdout": {
+            "daily_allowed": 10, "daily_amount": 0, "daily_remaining": 10,
+            "quota_known": True,
+        }}})
+        first = live.status()
+        self.assertEqual(first["available"], "ready")
+        self.assertEqual(first["quota"], "available")
+        self.assertEqual(self.fake.calls("profile"), 1)
+        self.assertEqual(live.status()["available"], "ready")
+        self.assertEqual(self.fake.calls("profile"), 1)
+
+        self.fake.set_scenario({"profile": {"code": 3}})
+        live._profile_last_checked_at = 0
+        self.assertEqual(live.status()["available"], "signed_out")
+        self.assertEqual(self.fake.calls("profile"), 2)
+
+        self.fake.set_scenario({"profile": {"stdout": {
+            "daily_allowed": 10, "daily_amount": 0, "daily_remaining": 10,
+            "quota_known": True,
+        }}})
+        live._profile_last_checked_at = 0
+        self.assertEqual(live.status()["available"], "ready")
+        self.assertEqual(self.fake.calls("profile"), 3)
+
+    def test_http_live_status_sets_admin_only_for_loopback_without_private_fields(self):
+        live = self.live(search=False, downloads=False)
+        payload = live.status(admin=False)
+        payload["admin"] = True
+        text = json.dumps(payload)
+        self.assertNotIn("daily_remaining", text)
+        self.assertNotIn("version", text)
+        self.assertNotIn(str(self.root), text)
+
+
+class ZlibJobTests(unittest.TestCase):
+    EPUB_BYTES = b"PK\x03\x04" + b"synthetic epub bytes" * 20
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.fake = FakeZlib(self.root / "fake")
+        self.flags = self.root / "flags.json"
+        self.cache = self.root / "live.db"
+        self.downloads = self.root / "downloads"
+        self.stage = self.downloads / ".zlive-staging"
+        self.flags.write_text(json.dumps({
+            "search_enabled": True,
+            "downloads_enabled": True,
+            "auto_fallback": False,
+            "per_client_daily_downloads": 5,
+        }), encoding="utf-8")
+
+    def make_live(self, **kwargs):
+        config = zlib_live.Config(
+            root=self.root,
+            flags_path=self.flags,
+            cache_path=self.cache,
+            stage_path=self.stage,
+            binary=self.fake.wrapper,
+            **kwargs,
+        )
+        live = zlib_live.ZlibLive(
+            config,
+            runner=self.fake.runner(),
+            cache=zlib_live.LiveCache(self.cache),
+        )
+        book = zlib_live.normalize_book({
+            "id": BOOK_ID,
+            "name": "The Contract Book",
+            "authors": ["A. Author"],
+            "extension": "epub",
+            "size": "398 KB",
+        })
+        key = live.cache.key("contract", 1, live._filters())
+        live.cache.put_search(
+            key, "contract", live._filters(), 1, 1, [book],
+            fetched_at=time.time(), duration_ms=1, version="0.0.17",
+        )
+        return live
+
+    def make_manager(self, live, **kwargs):
+        manager = download_jobs.JobManager(
+            lambda *args, **kw: [],
+            self.downloads,
+            self.root / "jobs.db",
+            workers=1,
+            timeout=5,
+            retention_seconds=0,
+            live=live,
+            **kwargs,
+        )
+        self.addCleanup(manager.shutdown)
+        return manager
+
+    def wait_terminal(self, manager, job_id, timeout=8):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            row = manager.get_job(job_id)
+            if row and row["status"] in ("ready", "failed", "expired"):
+                return row
+            time.sleep(0.03)
+        self.fail("zlive job did not finish")
+
+    def submit(self, manager, **args):
+        request = {"mode": "zlive", "id": BOOK_ID, "confirm": True}
+        request.update(args)
+        return manager.submit(request, CLIENT)
+
+    def valid_scenario(self, **overrides):
+        scenario = {
+            "download": {
+                "write": True,
+                "file_name": "The Contract Book.epub",
+                "file_base64": base64.b64encode(self.EPUB_BYTES).decode(),
+            }
+        }
+        scenario["download"].update(overrides)
+        self.fake.set_scenario(scenario)
+
+    def test_happy_path_publishes_file_and_records_sha256(self):
+        live = self.make_live()
+        self.valid_scenario()
+        manager = self.make_manager(live)
+        job = self.submit(manager)
+        done = self.wait_terminal(manager, job["id"])
+        self.assertEqual(done["status"], "ready", done.get("error"))
+        self.assertTrue(done["available"])
+        # The job title comes from the server's live cache, not the raw upstream id.
+        cached = live.cache.get_book(BOOK_ID)
+        if cached:
+            self.assertTrue(done["title"].startswith(cached["title"]))
+            self.assertNotEqual(done["title"], BOOK_ID)
+        final_path = self.downloads / done["filename"]
+        self.assertTrue(final_path.is_file())
+        self.assertNotIn(".zlive-staging", str(final_path))
+        self.assertEqual(final_path.read_bytes(), self.EPUB_BYTES)
+        fetched = live.cache.get_fetch(BOOK_ID)
+        self.assertEqual(fetched["verified"], 1)
+        self.assertEqual(
+            fetched["sha256"], hashlib.sha256(self.EPUB_BYTES).hexdigest()
+        )
+        self.assertEqual(fetched["path"], str(final_path.resolve()))
+
+    def test_wrong_magic_path_outside_stage_and_oversize_fail(self):
+        cases = (
+            {"file_name": "bad.pdf", "file_base64": base64.b64encode(b"not a pdf").decode()},
+            {"outside_path": str(self.root / "outside.epub")},
+            {"file_name": "large.epub", "file_base64": base64.b64encode(self.EPUB_BYTES).decode()},
+        )
+        for index, override in enumerate(cases):
+            with self.subTest(index=index):
+                live = self.make_live(max_download_size=4 if index == 2 else 2 * 1024 * 1024 * 1024)
+                if index == 1:
+                    outside = Path(override["outside_path"])
+                    override = dict(override)
+                    override["file_base64"] = base64.b64encode(self.EPUB_BYTES).decode()
+                self.valid_scenario(**override)
+                manager = self.make_manager(live)
+                job = self.submit(manager)
+                failed = self.wait_terminal(manager, job["id"])
+                self.assertEqual(failed["status"], "failed")
+                self.assertFalse(failed["available"])
+                self.assertIsNone(failed["file_url"])
+                if index == 1:
+                    self.assertTrue(outside.is_file())
+                manager.shutdown()
+
+    def test_timeout_is_uncertain_and_never_retries_download(self):
+        live = self.make_live(download_timeout=0.2)
+        self.valid_scenario(sleep=10)
+        manager = self.make_manager(live)
+        job = self.submit(manager)
+        failed = self.wait_terminal(manager, job["id"], timeout=5)
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("Outcome uncertain", failed["error"])
+        self.assertIn("not retried automatically", failed["error"])
+        self.assertEqual(self.fake.calls("download"), 1)
+
+    def test_second_job_for_verified_id_reuses_without_download(self):
+        live = self.make_live()
+        self.valid_scenario()
+        manager = self.make_manager(live)
+        first = self.submit(manager)
+        ready = self.wait_terminal(manager, first["id"])
+        self.assertEqual(ready["status"], "ready")
+        second = self.submit(manager, title="Same title again")
+        self.assertEqual(second["id"], first["id"])
+        self.assertEqual(self.fake.calls("download"), 1)
+
+    def test_concurrent_second_download_is_busy(self):
+        live = self.make_live()
+        self.valid_scenario(sleep=0.8)
+        manager = self.make_manager(live)
+        first = self.submit(manager)
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline and not live.download_active:
+            time.sleep(0.02)
+        self.assertTrue(live.download_active)
+        with self.assertRaises(zlib_live.DownloadBusy):
+            live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False)
+        self.wait_terminal(manager, first["id"])
+
+    def test_confirm_quota_and_unknown_quota_admission(self):
+        live = self.make_live()
+        self.seed_profile_scenario(daily_remaining=0, quota_known=True)
+        with self.assertRaises(zlib_live.LiveError) as missing:
+            live.check_download_admission(BOOK_ID, CLIENT, confirm=False, reserve_slot=False)
+        self.assertEqual(missing.exception.code, "confirm_required")
+        with self.assertRaises(zlib_live.LiveError) as exhausted:
+            live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False)
+        self.assertEqual(exhausted.exception.code, "quota_exhausted")
+
+        self.seed_profile_scenario(daily_remaining=0, quota_known=False)
+        self.assertFalse(
+            live.check_download_admission(
+                BOOK_ID, CLIENT, confirm=True, reserve_slot=False
+            )["reused"]
+        )
+
+    def seed_profile_scenario(self, **values):
+        payload = {
+            "daily_allowed": 10,
+            "daily_amount": 10,
+            "daily_remaining": 0,
+            "quota_known": True,
+            "id": "private-profile-id",
+            "name": "Private Profile Name",
+            "email": "private-profile@example.invalid",
+            "premium": True,
+            "confirmed": True,
+        }
+        payload.update(values)
+        self.fake.set_scenario({"profile": {"stdout": payload}})
+
+    def test_startup_marks_running_zlive_job_uncertain_without_retry(self):
+        live = self.make_live()
+        self.valid_scenario()
+        manager = download_jobs.JobManager(
+            lambda *args, **kw: [],
+            self.downloads,
+            self.root / "jobs.db",
+            workers=1,
+            retention_seconds=0,
+            live=live,
+        )
+        manager.shutdown()
+        job_id = "a" * 32
+        now = time.time()
+        params = json.dumps({"mode": "zlive", "id": BOOK_ID, "confirm": True, "client": CLIENT})
+        with sqlite3.connect(self.root / "jobs.db") as db:
+            db.execute(
+                """INSERT INTO jobs
+                   (id, dedupe_key, client_id, mode, params, title, status,
+                    created_at, updated_at, started_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'downloading', ?, ?, ?)""",
+                (job_id, "zlive:" + BOOK_ID, CLIENT, "zlive", params,
+                 "The Contract Book", now, now, now),
+            )
+            db.commit()
+        restarted = download_jobs.JobManager(
+            lambda *args, **kw: [],
+            self.downloads,
+            self.root / "jobs.db",
+            workers=1,
+            retention_seconds=0,
+            live=live,
+        )
+        failed = restarted.get_job(job_id)
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("Outcome uncertain", failed["error"])
+        self.assertIn("not retried automatically", failed["error"])
+        self.assertEqual(self.fake.calls("download"), 0)
+        restarted.shutdown()
+        with restarted._connections_lock:
+            restarted._connections.clear()
+        if hasattr(restarted._local, "db"):
+            del restarted._local.db
+        time.sleep(0.1)
+
+
+if __name__ == "__main__":
+    unittest.main()

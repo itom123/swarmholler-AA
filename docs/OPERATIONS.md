@@ -79,3 +79,15 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 | Job list 400 | Client token/header is missing on `GET /api/jobs` |
 | Client 403 | Client address is outside loopback/local `/24`; add `--allow-net` or use `--host 127.0.0.1` |
 | `/status` first call slow | Inventory scan populates a 10-minute cache; subsequent calls are fast |
+
+## Z-Library live lookup
+
+Contract and design: [ZLIB_LIVE.md](ZLIB_LIVE.md). Enabled on 2026-12-21 (search and downloads) with the operator's approval.
+
+- **CLI:** `heartleo/zlib` (MIT, external dependency, not vendored), installed with `winget install --id heartleo.zlib --exact` (**v0.0.18** since 2026-12-21). Update with `winget upgrade --id heartleo.zlib --exact`; after an upgrade run `.venv\Scripts\python.exe -m unittest test_zlib_live`, `POST /api/admin/live/check` so the cached version refreshes, and confirm `/api/admin/live` reports the new version. Pin, drift check and rollback: [UPSTREAMS.md](UPSTREAMS.md), `python tools/check_upstreams.py`.
+- **Sign-in:** the operator runs `zlib login` in a terminal as the same Windows user as the scheduled task. The service never sees the password. If members see "sign-in is needed", sign in again; nothing in the service needs restarting.
+- **Admin page:** open the library from this PC (`http://127.0.0.1:8743/`) and use "Live source settings" under the live panel. LAN clients cannot reach `/api/admin/live*` (403).
+- **Flags:** `zlib_live.json` (git-ignored) — `search_enabled`, `downloads_enabled`, `auto_fallback` (off), `per_client_daily_downloads` (5). Kill switch: turn both off on the admin page (takes effect at once). Editing the file by hand takes effect at the next service start; an unreadable file fails closed (feature off).
+- **Cache:** `zlib_live.db` is disposable metadata (search results only). "Clear cache" on the admin page empties it and keeps the record of verified fetches; deleting the file is also safe when the service is stopped.
+- **Quota:** one shared daily allowance on the operator's account. Re-downloading a book the account already downloaded the same day did not use another download (observed 2026-12-21). Uncertain outcomes are never retried automatically; check `/api/admin/live` before retrying by hand.
+- **Restart rule:** as for every Python change — follow "Before restarting the service" above.

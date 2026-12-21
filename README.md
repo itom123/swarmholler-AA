@@ -156,4 +156,13 @@ A catalog hit can outlive every seed. The hash tells you whether you got the exp
 
 Open **Local index coverage** in the browser or run `python3 inventory.py` to see what’s actually on your machine. The collections overlap. Adding up their row counts will give you an impressively wrong answer.
 
+## Credits and upstreams
+
+Swarmholler is a fork of [emberian/swarmholler](https://github.com/emberian/swarmholler), maintained here at [itom123/swarmholler-AA](https://github.com/itom123/swarmholler-AA).
+
+- **[heartleo/zlib](https://github.com/heartleo/zlib)** (MIT) — the Z-Library command-line tool behind the Source Z live search and download lane. It is an external CLI dependency, not vendored code; [zlib_live.py](zlib_live.py) calls its JSON interface. This deployment ships `v0.0.18`.
+- **[bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)** (MIT, © 2026 Bilal Abdullah Gürşen) — the React/WebGL glass controls used by the live search page and by The Library of Babel. Version `3.4.26`, vendored unmodified at commit `eb79ea775ff7f099145a2731c4468dc756337fbf` in `live-ui/src/components/liquid-glass/` and `babel/frontend/src/components/liquid-glass/`.
+
+Licence texts and attribution: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Machine-readable pins: [upstreams.lock.json](upstreams.lock.json). Update procedure and drift check: [docs/UPSTREAMS.md](docs/UPSTREAMS.md) and `python tools/check_upstreams.py`.
+
 Swarmholler is an independent project unaffiliated with Anna’s Archive.

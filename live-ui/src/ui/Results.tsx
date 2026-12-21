@@ -27,9 +27,12 @@ type Props = {
   onRetry: () => void
   onQueue: (rec: LibraryRecord, a: Action) => void
   onLocal: () => void
+  liveQuery?: string
+  liveEnabled?: boolean
+  onLive?: () => void
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onRetry, onQueue, onLocal }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onRetry, onQueue, onLocal, liveQuery = '', liveEnabled = false, onLive }, ref) {
   const { view, src } = lib
   const from = (view.page - 1) * view.pageSize
   const width = from + view.items.length > 99 ? 3 : 2
@@ -71,15 +74,17 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
             </GlassButton>
           </div>
           {src.examples.length > 0 && <TryRow examples={src.examples} onTry={onTry} />}
+          {liveEnabled ? <div className="live-empty-action"><GlassButton size="md" material="tinted" className={INK} icon={<GlobeIcon />} iconPosition="start" onClick={onLive}>{liveQuery ? fill(T.live.searchFor, { q: liveQuery }) : T.live.searchAction}</GlassButton></div> : <p className="live-muted">{T.live.off}</p>}
         </div>
       )}
       {view.phase === 'results' && (
+        <>
         <ol className="recs" data-paging={view.paging ? 'true' : 'false'} aria-busy={view.paging}>
           {view.items.map((rec, i) => (
             <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} demo={demo} onQueue={onQueue} />
           ))}
         </ol>
-      )}
+      </>)}
       {pager && <footer className="panel__foot">{pager}</footer>}
     </section>
   )

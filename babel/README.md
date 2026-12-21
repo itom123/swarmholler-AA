@@ -1,0 +1,120 @@
+# The Library of Babel — implemented service
+
+This folder is the working implementation built from `../incognito-design-handover-20261221/final/` and the operator's answers in that folder's `open-decisions-answers.md`.
+
+## What runs
+
+| Unit | File | Windows task | Local address |
+|---|---|---|---|
+| Library app + API | `server.py` | `Babel Library Service` | `http://127.0.0.1:8750` |
+| Enrichment worker | `worker.py` | `Babel Enrichment Worker` | outbound only |
+| Mail connector | `mail_connector.py` | `Babel Mail Connector` | outbound only |
+
+Public URL: **https://library.a-v-a-n-t-g-a-r-d-e.com/** — Cloudflare Tunnel → `http://127.0.0.1:8750` directly. The old shared-password Basic Auth prompt is no longer in the public path.
+
+The old loopback service on `8743` is retained only as the legacy catalogue/download upstream. The new app proxies its read-only catalogue and transfer APIs for approved signed-in members.
+
+## Operator entry
+
+- Admin username: `librarian`
+- One-time generated password: stored only in `data/ADMIN-CREDENTIALS.txt` (NTFS restricted to the current Windows user).
+- Sign in at `https://library.a-v-a-n-t-g-a-r-d-e.com/login`.
+- Admin console: `https://library.a-v-a-n-t-g-a-r-d-e.com/admin` (waiting list, members, items, worker, settings, database studio).
+
+## Visitor policy (operator decision #1)
+
+No visitor features. Anonymous visitors can only see the invitation/sign-in entry, request a waiting-list invitation, sign in, or use an invitation/reset link. They see no items, no users, no search, no downloads, no shelves. Every other route redirects to sign-in; APIs return `401`.
+
+"Public" item visibility therefore means **visible to all approved signed-in members**. "Private" means owner and admin only.
+
+## Accounts and registration
+
+1. Visitor submits `/waitlist`.
+2. With double opt-in on, an `email_verification` mail is sent. After confirmation the request becomes visible to the admin with a verification mark.
+3. Admin approves → single-use invitation token (hash stored, 7-day expiry) + `waitlist_approved` mail.
+4. Applicant opens `/register?token=…`, chooses username/display name/password → member account created and signed in.
+5. Passwords are Argon2id. Sessions are opaque, server-side, HttpOnly/SameSite cookies; idle 7 days, absolute 30 days. CSRF is double-submit cookie + `X-CSRF-Token`.
+
+## Uploads
+
+- Approved members upload a book or journal from `/me` → uploader.
+- Supported books: PDF, EPUB, MOBI, AZW3, FB2, DjVu, TXT. Journals: PDF or EPUB.
+- Bytes stream to `data/vault/uploads/<item-uuid>/original.<ext>` on the library host; metadata is stored in `data/user-library.sqlite3` (SQLite WAL + FTS5, `schema.sql` from the final design).
+- Uploaded items never enter the legacy torrent/transfer pipeline. They have no auto-clear timer.
+- New uploads are private by default; owner can switch to public (all approved members) at any time. Delete is soft delete with 7-day grace; public access ends immediately.
+- File downloads require an approved session. Visitors receive `401`. Other members cannot see private items.
+
+## Enrichment worker and DeepSeek v4.1
+
+`worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `pdfminer.six`, `ebooklib`, `beautifulsoup4`, XML for FB2), and stores an editable suggestion.
+
+**No OCR and no cover images** (operator decision #11): image-only PDFs end as unreadable with a neutral message; the UI keeps the original simple monogram/initials design.
+
+**Secure box for the API key:** [`secrets.env`](secrets.env) is NTFS-restricted to the current Windows user. It already carries the official DeepSeek base URL and current Flash model name; only the API key is blank:
+
+```ini
+BABEL_LLM_MODEL=deepseek-flash
+BABEL_LLM_BASE_URL=https://api.deepseek.com
+BABEL_LLM_API_KEY=
+```
+
+Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format base URL `https://api.deepseek.com`, current models `deepseek-flash` (served by DeepSeek-V4.1-Flash-1214) or `deepseek-v4-pro`. Put the key from `https://platform.deepseek.com/api_keys` after `BABEL_LLM_API_KEY=`, then restart `Babel Enrichment Worker`. Until a key is present the worker runs in local-only mode (`source: local`, suggestions marked "Needs a look", fully editable manually). When configured it calls `https://api.deepseek.com/chat/completions` with JSON Output and thinking disabled, validates the response against `enrichment.schema.json`, and falls back to local suggestions on provider/schema failure. No key is stored in the DB, logs or frontend, and the worker reads this file itself - it does not use the DeepSeek Harness or its API connection. Never commit `secrets.env`.
+
+**Current status:** a DeepSeek key is saved. `/models` returned `deepseek-flash` and `deepseek-v4-pro`, and one real extraction through `worker.call_model()` returned validated metadata for a synthetic book in ~1.4 s. The worker was restarted after the key was saved and now advertises `deepseek-flash` with LLM enrichment enabled.
+
+## Cloudflare connector
+
+- **Tunnel/DNS:** `library.a-v-a-n-t-g-a-r-d-e.com` is a proxied CNAME to the existing tunnel; ingress now targets `http://127.0.0.1:8750` (no Basic Auth). Config version 2 was applied 2026-12-21.
+- **Email:** Worker `babel-mail` is deployed at `https://babel-mail.xiangyin-tom-gu.workers.dev/send` with a `send_email` binding. It sends from `The Library of Babel <noreply@a-v-a-n-t-g-a-r-d-e.com>`, reply-to `hello@a-v-a-n-t-g-a-r-d-e.com`, to arbitrary recipients via Cloudflare Email Sending. Authentication is a bearer token stored only in `secrets.env` and the Worker binding. A real delivery test to the operator returned a Cloudflare message id.
+- `mail_connector.py` claims `email_outbox` rows, renders the neutral templates, POSTs to the Worker, retries transient failures with backoff, clears token variables after send, and records provider ids. `BABEL_MAIL_TRANSPORT=cloudflare` is set in `.env`; setting it to `file` gives local previews under `data/mail-preview/`.
+- **Turnstile is active.** With `BABEL_TURNSTILE_SITE_KEY` and `BABEL_TURNSTILE_SECRET_KEY` saved, public login, waiting-list and forgot-password forms render Cloudflare Turnstile and the server verifies tokens with `siteverify`. Direct loopback access on the library host is exempt so the operator can never be locked out. Tokens are single-use; widgets remount after a failed submit. Cloudflare Access for `/admin*` remains optional.
+
+## Files
+
+| Path | Role |
+|---|---|
+| `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
+| `worker.py` | Local enrichment worker + DeepSeek adapter |
+| `mail_connector.py` | Outbox → Cloudflare Email Worker connector |
+| `admin_cli.py` | Host-only admin bootstrap / list users / purge expired |
+| `logsetup.py` | Rotating, redacted log files for the three services |
+| `schema.sql` | Final SQLite schema from design pack |
+| `enrichment.schema.json` | Worker output schema |
+| `worker-system-prompt.md` | Model system prompt |
+| `.env` | Non-secret runtime config (public origin, ports, transport) |
+| `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
+| `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `ADMIN-CREDENTIALS.txt` |
+| `logs/` | Rotating service logs |
+
+## Rebuild frontend
+
+```powershell
+cd babel\frontend
+npm ci
+npm run typecheck
+npm run build:live
+```
+
+`npm run build:live` writes `babel/frontend/dist-live/index.html`. The server reads it from disk on each HTML request; no restart is needed for a frontend rebuild.
+
+## Restart services
+
+```powershell
+foreach ($n in 'Babel Library Service','Babel Enrichment Worker','Babel Mail Connector') {
+  Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+  Start-ScheduledTask  -TaskName $n
+}
+```
+
+All three run at user logon. Logs (set up by `logsetup.py` at each service's start, added 2026-12-21): `logs/server.log`, `logs/worker.log`, `logs/mail.log` — each rotates at 2 MiB and keeps 5 older files. Each file captures the service's output, request lines and uncaught exceptions from any thread. Every line is redacted: URL query strings become `?…` (search words, tokens, file names), and Authorization/bearer values, `key=`/`token=`/`password=` values and key-shaped strings are masked. The scheduled tasks still start `python.exe` directly; no output redirection is needed. Override the folder with `BABEL_LOG_DIR`.
+
+## Known scope notes
+
+- The database studio screen in the live build is the design's browser-side SQLite/WASM studio (schema mirror seeded from the signed-in admin's API state). The authoritative SQLite file is `data/user-library.sqlite3`; server-side backup creation is wired to the real file. The studio's in-browser write mode is a local sandbox and does not modify the production DB; use the app's admin actions or a host-side SQLite tool for production writes.
+- Cloudflare Access for `/admin*`, SMTP transport and TOTP are not enabled. Turnstile is enabled and enforced on public auth/waitlist forms. Email change verification and Studio server-side query endpoints from the full API contract are designed but not yet wired; all other listed features are live.
+- Legacy catalogue search inside the member home depends on the old loopback service on `8743`; if that service is stopped, the new community library/upload features continue to work.
+
+## Source Z live lookup (next-version integration)
+
+Approved members search today's Source Z catalogue from the same single **Search** button as local results: pressing Search starts both lanes. Source Z results appear inside the existing Results panel as native result cards with the same layout rhythm as local records, distinguished by a translucent blue liquid-glass glow and a `ZLIB · Live record` chip. Each card carries its primary **Download** button (or `Open saved copy` when already fetched) on the front, plus a secondary `Details →` link; the confirmation sheet still explains the shared daily allowance before a live download starts. Live settings are librarian-only: **Admin → Source Z** shows flags, sign-in state, allowance, upstream version/health, cache stats and recent classified events, with **Check live source now** and **Clear live metadata cache**. Settings never travel through the member forwarder: the Babel server calls the current service host-locally with the local-admin header only after an admin-role check. Each member is forwarded as a stable opaque client id for per-member search limits and daily fetch caps; zlive jobs live in the existing job store and appear in the member's Downloads panel. Member-visible copy says **Source Z / ZLIB**, never the upstream service name. See `../docs/ZLIB_LIVE.md` §10 for the M1–M6 mapping and verification record.

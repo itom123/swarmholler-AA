@@ -3,6 +3,8 @@
 This folder is the private, wired build of the Liquid Glass page from `design-pack/source/`.
 The design pack itself was not edited. Full build, deploy and rollback procedure: [`../docs/UI.md`](../docs/UI.md).
 
+The glass kit in `src/components/liquid-glass/` is [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) v3.4.26 (MIT, commit `eb79ea775ff7f099145a2731c4468dc756337fbf`), vendored unmodified with its licence at `src/components/liquid-glass.LICENSE`. Attribution and update policy: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md), [`../docs/UPSTREAMS.md`](../docs/UPSTREAMS.md).
+
 ## What was wired
 
 `src/library/live-adapter.ts` connects the screen to the existing service:

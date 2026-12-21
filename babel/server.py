@@ -1,0 +1,1669 @@
+"""The Library of Babel - community library service.
+
+Single-host Python service: SQLite user/library store, sessions, waiting list, uploads,
+member/admin API and the live single-page frontend. No third-party web framework.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import logging
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(ROOT / "data"))).resolve()
+DB_PATH = DATA_DIR / "user-library.sqlite3"
+VAULT = DATA_DIR / "vault"
+UPLOADS = VAULT / "uploads"
+BACKUPS = DATA_DIR / "backups"
+MAIL_PREVIEW = DATA_DIR / "mail-preview"
+SCHEMA_PATH = ROOT / "schema.sql"
+DIST = ROOT / "frontend" / "dist-live" / "index.html"
+LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
+PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
+MAIL_FROM = os.environ.get("BABEL_MAIL_FROM", "The Library of Babel <noreply@a-v-a-n-t-g-a-r-d-e.com>")
+MAIL_REPLY_TO = os.environ.get("BABEL_MAIL_REPLY_TO", "hello@a-v-a-n-t-g-a-r-d-e.com")
+ADMIN_EMAIL = os.environ.get("BABEL_ADMIN_NOTIFY_EMAIL", MAIL_REPLY_TO)
+SESSION_COOKIE = "babel_session"
+CSRF_COOKIE = "babel_csrf"
+SESSION_IDLE_HOURS = int(os.environ.get("BABEL_SESSION_IDLE_HOURS", "168"))
+SESSION_ABS_HOURS = int(os.environ.get("BABEL_SESSION_ABSOLUTE_HOURS", "720"))
+ARGON = PasswordHasher(time_cost=2, memory_cost=65536, parallelism=1, hash_len=32, salt_len=16)
+MiB = 1024 * 1024
+GiB = 1024 * MiB
+RESERVED_USERNAMES = {"admin", "administrator", "api", "me", "login", "logout", "register", "waitlist", "library", "root", "support", "u", "item", "items", "static", "assets", "favicon.ico"}
+ALLOWED_EXT = {"book": {"pdf", "epub", "mobi", "azw3", "fb2", "djvu", "txt"}, "journal": {"pdf", "epub"}}
+MIME_BY_EXT = {"pdf": "application/pdf", "epub": "application/epub+zip", "mobi": "application/x-mobipocket-ebook", "azw3": "application/vnd.amazon.ebook", "fb2": "application/x-fictionbook+xml", "djvu": "image/vnd.djvu", "txt": "text/plain; charset=utf-8"}
+MAX_JSON = 2 * MiB
+META_FIELDS = {
+    "title": ("title", "str"), "subtitle": ("subtitle", "str"), "authors": ("authors", "list"), "language": ("language", "str"),
+    "year": ("year", "year"), "publisher": ("publisher", "str"), "isbn": ("isbn", "str"), "journalName": ("journal_name", "str"),
+    "issn": ("issn", "str"), "volume": ("volume", "str"), "issue": ("issue", "str"), "pages": ("pages", "str"),
+    "doi": ("doi", "str"), "abstract": ("abstract", "str"), "keywords": ("keywords", "list"), "subjects": ("subjects", "list"),
+    "description": ("description", "str"),
+}
+META_REVERSE = {v[0]: k for k, v in META_FIELDS.items()}
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{datetime.now(timezone.utc).microsecond // 1000:03d}Z"
+
+
+def iso_after(seconds: float = 0, minutes: float = 0, hours: float = 0, days: float = 0) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds, minutes=minutes, hours=hours, days=days)).strftime("%Y-%m-%dT%H:%M:%S.") + "000Z"
+
+
+def ms(value) -> int | None:
+    if not value:
+        return None
+    try:
+        text = str(value).replace("Z", "+00:00")
+        d = datetime.fromisoformat(text)
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return int(d.timestamp() * 1000)
+    except Exception:
+        return None
+
+
+def sha256_hex(value: str | bytes) -> str:
+    if isinstance(value, str):
+        value = value.encode("utf-8")
+    return hashlib.sha256(value).hexdigest()
+
+
+def legacy_client_id(user) -> str:
+    """Stable opaque per-member identity for the legacy catalogue/job service.
+
+    The legacy service rate-limits live searches and caps live downloads per
+    client. Forwarding its loopback address for every member would put all
+    members in one bucket, and using a browser-supplied token would let a
+    member rotate identities. Derive a keyed, non-reversible id from the
+    member's database id instead.
+    """
+    key_path = DATA_DIR / ".legacy-client.key"
+    try:
+        raw = key_path.read_bytes().strip()
+    except OSError:
+        raw = b""
+    if not raw:
+        raw = secrets.token_hex(32).encode("ascii")
+        try:
+            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+        except FileExistsError:
+            raw = key_path.read_bytes().strip()
+    digest = hmac.new(raw, ("babel-legacy-client-v1:" + str(user["id"])).encode("utf-8"), hashlib.sha256).hexdigest()
+    return "babel-" + digest[:40]
+
+
+def legacy_admin_call(method: str, path: str, payload: dict | None = None, timeout: float = 120.0):
+    """Host-local call to the current service's loopback-only live settings API.
+
+    The browser never sends the local-admin header; this server adds it on its
+    own outbound request after checking the signed-in user's admin role.
+    """
+    headers = {
+        "Host": urllib.parse.urlsplit(LEGACY_ORIGIN).netloc,
+        "Origin": LEGACY_ORIGIN,
+        "Accept": "application/json",
+        "X-Swarmholler-Admin": "1",
+    }
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    req = urllib.request.Request(LEGACY_ORIGIN.rstrip("/") + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        code, message = "legacy_error", "The live lookup service refused that request."
+        try:
+            parsed = json.loads(raw.decode("utf-8")) if raw else {}
+            err = parsed.get("error") if isinstance(parsed, dict) else None
+            if isinstance(err, dict):
+                code = str(err.get("code") or code)[:60]
+                message = str(err.get("message") or message)[:300]
+            elif isinstance(err, str):
+                message = err[:300]
+        except Exception:
+            pass
+        raise ApiError(exc.code or 502, code, message)
+    except Exception:
+        raise ApiError(502, "legacy_unavailable", "The live lookup service is not answering right now.")
+    try:
+        return json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:
+        raise ApiError(502, "legacy_unavailable", "The live lookup service gave an unexpected answer.")
+
+
+def token_raw(nbytes: int = 32) -> str:
+    return secrets.token_urlsafe(nbytes)
+
+
+def load_env_file() -> None:
+    """Load KEY=VALUE lines from babel/.env and babel/.env.local without overriding real env."""
+    for name in (".env", ".env.local", "secrets.env"):
+        p = ROOT / name
+        if not p.is_file():
+            continue
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ and v and not v.startswith("<"):
+                os.environ[k] = v
+
+
+def db() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
+def init_db() -> None:
+    global DATA_DIR, DB_PATH, VAULT, UPLOADS, BACKUPS, MAIL_PREVIEW, PUBLIC_ORIGIN, MAIL_FROM, MAIL_REPLY_TO, ADMIN_EMAIL
+    DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(ROOT / "data"))).resolve()
+    DB_PATH = DATA_DIR / "user-library.sqlite3"
+    VAULT = DATA_DIR / "vault"
+    UPLOADS = VAULT / "uploads"
+    BACKUPS = DATA_DIR / "backups"
+    MAIL_PREVIEW = DATA_DIR / "mail-preview"
+    PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "https://library.a-v-a-n-t-g-a-r-d-e.com").rstrip("/")
+    MAIL_FROM = os.environ.get("BABEL_MAIL_FROM", MAIL_FROM)
+    MAIL_REPLY_TO = os.environ.get("BABEL_MAIL_REPLY_TO", MAIL_REPLY_TO)
+    ADMIN_EMAIL = os.environ.get("BABEL_ADMIN_NOTIFY_EMAIL", MAIL_REPLY_TO)
+    for d in (DATA_DIR, VAULT, UPLOADS, BACKUPS, MAIL_PREVIEW):
+        d.mkdir(parents=True, exist_ok=True)
+    conn = db()
+    try:
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_log'").fetchone()
+        if row and "'live.fetch.request'" not in (row["sql"] or ""):
+            # SQLite cannot alter a CHECK constraint in place. Rebuild the append-only
+            # audit table once so the live-lookup actions can be recorded, keeping rows.
+            conn.executescript(
+                """
+                PRAGMA foreign_keys=OFF;
+                BEGIN IMMEDIATE;
+                ALTER TABLE audit_log RENAME TO audit_log_pre_live;
+                CREATE TABLE audit_log (
+                  id             INTEGER PRIMARY KEY,
+                  actor_user_id  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                  action         TEXT NOT NULL CHECK (action IN (
+                                   'waitlist.submit', 'waitlist.verify', 'waitlist.approve',
+                                   'waitlist.reject', 'waitlist.reopen',
+                                   'invitation.create', 'invitation.resend', 'invitation.revoke',
+                                   'invitation.use', 'registration.complete',
+                                   'session.login', 'session.logout', 'password.change',
+                                   'password.reset.request', 'password.reset.complete',
+                                   'profile.update', 'email.change.request',
+                                   'email.change.verify', 'email.change.apply',
+                                   'item.upload', 'item.update', 'item.publish',
+                                   'item.unpublish', 'item.delete', 'item.restore',
+                                   'item.suggestion.accept', 'worker.retry',
+                                   'user.bootstrap_admin', 'user.suspend', 'user.reactivate', 'user.grant_admin',
+                                   'user.revoke_admin', 'user.send_reset',
+                                   'item.moderate.unpublish', 'item.moderate.restore_public',
+                                   'item.moderate.remove', 'settings.update',
+                                   'outbox.retry', 'outbox.cancel', 'database.backup',
+                                   'database.write',
+                                   'live.fetch.request', 'live.fetch.ready', 'live.fetch.failed',
+                                   'live.settings.update', 'live.cache.clear'
+                                 )),
+                  target_type    TEXT,
+                  target_id      TEXT,
+                  detail_json    TEXT NOT NULL DEFAULT '{}'
+                                 CHECK (json_valid(detail_json) AND json_type(detail_json) = 'object'),
+                  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                INSERT INTO audit_log(id, actor_user_id, action, target_type, target_id, detail_json, created_at)
+                  SELECT id, actor_user_id, action, target_type, target_id, detail_json, created_at FROM audit_log_pre_live;
+                DROP TABLE audit_log_pre_live;
+                COMMIT;
+                PRAGMA foreign_keys=ON;
+                """
+            )
+        conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# Raw invitation tokens are deliberately kept only in process memory for the one-time admin copy-link fallback.
+_RAW_INVITES: dict[int, tuple[str, int]] = {}
+_RAW_RESETS: dict[int, tuple[str, int]] = {}
+
+
+def settings(conn: sqlite3.Connection) -> dict:
+    out = {}
+    for row in conn.execute("SELECT key,value FROM settings"):
+        try:
+            out[row["key"]] = json.loads(row["value"])
+        except Exception:
+            out[row["key"]] = None
+    return out
+
+
+def setting(conn: sqlite3.Connection, key: str, default=None):
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    if not row:
+        return default
+    try:
+        return json.loads(row["value"])
+    except Exception:
+        return default
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value, actor: int | None = None) -> None:
+    conn.execute("UPDATE settings SET value=?, updated_at=?, updated_by=? WHERE key=?", (json.dumps(value), now_iso(), actor, key))
+
+
+def audit(conn: sqlite3.Connection, actor: int | None, action: str, target_type: str | None = None, target_id: str | None = None, detail: dict | None = None) -> None:
+    conn.execute("INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?)", (actor, action, target_type, str(target_id) if target_id is not None else None, json.dumps(detail or {}), now_iso()))
+
+
+def mail_configured(conn: sqlite3.Connection) -> bool:
+    transport = os.environ.get("BABEL_MAIL_TRANSPORT") or setting(conn, "mail_transport", "console")
+    if transport in ("console", "file"):
+        return True
+    if transport == "cloudflare":
+        return bool(os.environ.get("BABEL_MAIL_CONNECTOR_URL"))
+    if transport == "smtp":
+        return bool(os.environ.get("BABEL_SMTP_HOST"))
+    return False
+
+
+def mail_transport_name(conn: sqlite3.Connection) -> str | None:
+    transport = os.environ.get("BABEL_MAIL_TRANSPORT") or setting(conn, "mail_transport", "console")
+    return transport if mail_configured(conn) else None
+
+
+def turnstile_site_key() -> str | None:
+    site = (os.environ.get("BABEL_TURNSTILE_SITE_KEY") or "").strip()
+    secret = (os.environ.get("BABEL_TURNSTILE_SECRET_KEY") or "").strip()
+    if site and secret and not site.startswith("<") and not secret.startswith("<"):
+        return site
+    return None
+
+
+def verify_turnstile(token: str, remote_ip: str = "") -> bool:
+    """Validate a Cloudflare Turnstile token when both site and secret keys are configured."""
+    secret = (os.environ.get("BABEL_TURNSTILE_SECRET_KEY") or "").strip()
+    if not turnstile_site_key():
+        return True
+    token = str(token or "").strip()
+    if not token:
+        return False
+    data = {"secret": secret, "response": token}
+    if remote_ip:
+        data["remoteip"] = remote_ip
+    try:
+        req = urllib.request.Request(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            data=urllib.parse.urlencode(data).encode("utf-8"),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        return bool(payload.get("success"))
+    except Exception:
+        return False
+
+
+def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
+    v = {k: ("" if val is None else str(val)) for k, val in (vars_ or {}).items()}
+    name = v.get("display_name") or v.get("name") or "there"
+    site = "The Library of Babel"
+    if template == "email_verification":
+        return (f"Confirm your email for {site}", f"Hello {name},\n\nPlease confirm your email address to send your request to the librarian:\n{v.get('verification_url','')}\n\nThe link expires in {v.get('expiry_hours','24')} hours. If you did not ask, ignore this message.\n\n- {site}\n")
+    if template == "waitlist_received":
+        return (f"We received your request - {site}", f"Hello {name},\n\nYour request to join {site} is with the librarian. Every request is reviewed by hand.\nWe will write to this address when there is a decision.\n\n- {site}\n")
+    if template == "admin_new_request":
+        return (f"New waiting-list request from {name}", f"{name} (desired username @{v.get('desired_username','')}) has asked to join.\nEmail: {v.get('email','')}\nNote: {v.get('note','') or '-'}\nReview: {v.get('admin_waitlist_url','')}\n")
+    if template == "waitlist_approved":
+        return (f"Your invitation to {site}", f"Hello {name},\n\nGood news - your request has been approved. Create your account:\n{v.get('invitation_url','')}\n\nThis invitation is for {v.get('email','')}, can be used once, and expires in {v.get('expiry_hours','168')} hours ({v.get('expires_at','')}).\n\n- {site}\n")
+    if template == "waitlist_rejected":
+        note = v.get("optional_note", "")
+        extra = ("\n" + note + "\n") if note else ""
+        return (f"About your request - {site}", f"Hello {name},\n\nThank you for your interest in {site}. We are not able to offer an invitation at the moment.\n{extra}\nYou are welcome to ask again after {v.get('reapply_after','30 days')}.\n\n- {site}\n")
+    if template == "password_reset":
+        return (f"Reset your {site} password", f"Hello {name},\n\nWe received a request to reset your Library password.\nChoose a new password:\n{v.get('reset_url','')}\n\nThe link expires in {v.get('expiry_minutes','60')} minutes and can be used once. If you did not ask, ignore this email.\n\n- {site}\n")
+    if template == "welcome":
+        return (f"Welcome to {site}", f"Hello {name},\n\nYour account is ready. Open your profile home: {v.get('profile_url', PUBLIC_ORIGIN + '/me')}\n\n- {site}\n")
+    if template == "email_change":
+        return (f"Confirm your new email - {site}", f"Hello {name},\n\nConfirm your new email address:\n{v.get('confirm_url','')}\n\nIf you did not ask, ignore this message.\n\n- {site}\n")
+    return (f"{site}", f"Hello {name},\n\n{v}\n")
+
+
+def enqueue_mail(conn: sqlite3.Connection, template: str, recipient: str, vars_: dict, *, invitation_id=None, reset_id=None, email_change_id=None, idem=None) -> tuple[int, str]:
+    key = idem or f"{template}:{uuid.uuid4()}"
+    cur = conn.execute(
+        "INSERT INTO email_outbox(idempotency_key,template,recipient,vars_json,status,created_at,updated_at,invitation_id,password_reset_id,email_change_id) VALUES(?,?,?,?, 'queued',?,?,?,?,?)",
+        (key, template, recipient, json.dumps(vars_ or {}), now_iso(), now_iso(), invitation_id, reset_id, email_change_id),
+    )
+    oid = cur.lastrowid
+    # Local transports deliver inline to a preview file and mark sent. Cloudflare leaves queued for the connector.
+    transport = os.environ.get("BABEL_MAIL_TRANSPORT") or setting(conn, "mail_transport", "console")
+    if transport in ("console", "file"):
+        subject, body = render_mail(template, recipient, vars_)
+        safe_t = re.sub(r"[^a-z0-9_]+", "_", template)
+        path = MAIL_PREVIEW / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}-{oid}-{safe_t}.txt"
+        path.write_text(f"To: {recipient}\nFrom: {MAIL_FROM}\nReply-To: {MAIL_REPLY_TO}\nSubject: {subject}\n\n{body}", encoding="utf-8")
+        conn.execute("UPDATE email_outbox SET status='sent', attempts=1, sent_at=?, provider_message_id=?, updated_at=? WHERE id=?", (now_iso(), f"local-preview-{oid}", now_iso(), oid))
+    return oid, "sent" if transport in ("console", "file") else "queued"
+
+
+def row_user(row) -> dict:
+    return {
+        "id": row["id"], "username": row["username"], "email": row["email"], "displayName": row["display_name"], "role": row["role"],
+        "status": row["status"], "bio": row["bio"] or "", "showOnPublic": bool(row["show_on_public_items"]), "createdAt": ms(row["created_at"]) or 0,
+        "lastLoginAt": ms(row["last_login_at"]),
+    }
+
+
+def parse_cookie(header: str | None) -> dict[str, str]:
+    out = {}
+    if not header:
+        return out
+    c = cookies.SimpleCookie()
+    try:
+        c.load(header)
+    except Exception:
+        return out
+    for k, morsel in c.items():
+        out[k] = morsel.value
+    return out
+
+
+def session_user(conn: sqlite3.Connection, token: str | None):
+    if not token:
+        return None
+    h = sha256_hex(token)
+    row = conn.execute("SELECT s.id AS sid,s.expires_at,s.absolute_expires_at,s.last_seen_at,u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL", (h,)).fetchone()
+    if not row:
+        return None
+    now = datetime.now(timezone.utc)
+    for col in ("expires_at", "absolute_expires_at"):
+        try:
+            if datetime.fromisoformat(str(row[col]).replace("Z", "+00:00")) <= now:
+                return None
+        except Exception:
+            return None
+    if row["status"] != "active":
+        return None
+    return row
+
+
+def make_session(conn: sqlite3.Connection, user_id: int, user_agent: str = "") -> str:
+    raw = token_raw(32)
+    conn.execute("INSERT INTO sessions(user_id,token_hash,created_at,expires_at,absolute_expires_at,last_seen_at,user_agent) VALUES(?,?,?,?,?,?,?)", (user_id, sha256_hex(raw), now_iso(), iso_after(hours=SESSION_IDLE_HOURS), iso_after(hours=SESSION_ABS_HOURS), now_iso(), (user_agent or "")[:200]))
+    return raw
+
+
+def validate_password(pw: str) -> str | None:
+    if not isinstance(pw, str) or len(pw) < 12:
+        return "Use at least 12 characters for your password."
+    if len(pw) > 128:
+        return "Use no more than 128 characters."
+    common = {"password1234", "123456789012", "qwertyuiop12", "letmein12345", "administrator", "passwordpassword"}
+    if pw.lower() in common:
+        return "Choose a less common password."
+    return None
+
+
+def clean_filename(name: str) -> str:
+    name = Path(str(name or "upload")).name.replace("\x00", "")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    return (name or "upload")[:200]
+
+
+def ext_of(name: str) -> str:
+    m = re.search(r"\.([A-Za-z0-9]+)$", name or "")
+    return m.group(1).lower() if m else ""
+
+
+def title_from_filename(name: str) -> str:
+    base = re.sub(r"\.[^.]+$", "", name or "").replace("_", " ").replace("-", " ").strip()
+    return (base[:1].upper() + base[1:]) if base else "Untitled"
+
+
+def sniff_file(path: Path, ext: str) -> bool:
+    try:
+        head = path.open("rb").read(8192)
+    except OSError:
+        return False
+    if not head:
+        return False
+    if ext == "pdf":
+        return head.lstrip().startswith(b"%PDF-")
+    if ext in ("epub", "mobi", "azw3"):
+        if head[:2] != b"PK" and b"BOOKMOBI" not in path.open("rb").read(200):
+            return False
+        if ext == "epub":
+            try:
+                import zipfile
+                with zipfile.ZipFile(path) as z:
+                    names = z.namelist()
+                    if "META-INF/container.xml" not in names and "mimetype" not in names:
+                        return False
+                    if "mimetype" in names and b"epub" not in z.read("mimetype")[:80]:
+                        return False
+                return True
+            except Exception:
+                return False
+        return True
+    if ext == "fb2":
+        return b"<FictionBook" in head
+    if ext == "djvu":
+        return head.startswith(b"AT&TFORM")
+    if ext == "txt":
+        if head.lstrip()[:1] == b"<":
+            return False
+        if b"\x00" in head:
+            return False
+        try:
+            head.decode("utf-8")
+            return True
+        except UnicodeDecodeError:
+            return True
+    return False
+
+
+def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) -> dict:
+    meta = {}
+    for camel, (col, typ) in META_FIELDS.items():
+        val = row[col]
+        if typ == "list":
+            try:
+                val = json.loads(val or "[]")
+            except Exception:
+                val = []
+            if not isinstance(val, list):
+                val = []
+        elif typ == "year":
+            val = int(val) if val is not None else None
+        else:
+            val = "" if val is None else str(val)
+        meta[camel] = val
+    frow = conn.execute("SELECT * FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
+    file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None}
+    jobrow = conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (row["id"],)).fetchone()
+    if jobrow:
+        st = jobrow["status"]
+        state = st if st in ("queued", "succeeded", "needs_review", "failed") else ("extracting" if jobrow["phase"] == "extract" else "enriching") if st == "running" else "queued"
+        job = {"id": jobrow["id"], "state": state, "progress": int(jobrow["progress"] or 0), "attempts": int(jobrow["attempts"] or 0), "maxAttempts": int(jobrow["max_attempts"] or 3), "errorCode": jobrow["last_error_code"], "startedAt": ms(jobrow["started_at"]), "finishedAt": ms(jobrow["finished_at"])}
+    else:
+        job = {"id": 0, "state": "queued", "progress": 0, "attempts": 0, "maxAttempts": 3, "errorCode": None, "startedAt": None, "finishedAt": None}
+    srow = conn.execute("SELECT * FROM enrichment_suggestions WHERE item_id=?", (row["id"],)).fetchone()
+    suggestion = None
+    if srow:
+        try:
+            payload = json.loads(srow["payload"])
+            confidence_raw = json.loads(srow["confidence"] or "{}")
+        except Exception:
+            payload, confidence_raw = {}, {}
+        fields, confidence = {}, {}
+        for k, val in payload.items():
+            if k not in META_REVERSE:
+                continue
+            camel = META_REVERSE[k]
+            if val is None or val == "" or val == []:
+                continue
+            fields[camel] = val
+        for k, val in confidence_raw.items():
+            camel = META_REVERSE.get(k, k)
+            if camel in META_FIELDS:
+                confidence[camel] = val
+        suggestion = {"fields": fields, "confidence": confidence, "source": srow["source"], "generatedAt": ms(srow["generated_at"]) or 0, "acceptedAt": ms(srow["accepted_at"])}
+    hue = int((frow["sha256"] if frow else "aa")[:2], 16) * 1.4
+    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta, "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "moderatedAt": ms(row["moderated_at"])}
+
+
+def invitation_obj(row) -> dict | None:
+    if not row:
+        return None
+    raw = _RAW_INVITES.get(row["id"], ("", 0))[0]
+    return {"token": raw, "expiresAt": ms(row["expires_at"]) or 0, "usedAt": ms(row["used_at"]), "revokedAt": ms(row["revoked_at"]), "createdAt": ms(row["created_at"]) or 0}
+
+
+def waitlist_list(conn: sqlite3.Connection) -> list[dict]:
+    out = []
+    for r in conn.execute("SELECT * FROM waitlist_requests ORDER BY created_at DESC, id DESC"):
+        inv = conn.execute("SELECT * FROM invitations WHERE waitlist_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
+        out.append({"id": r["id"], "displayName": r["display_name"], "email": r["email"], "desiredUsername": r["desired_username"], "note": r["note"] or "", "emailVerified": bool(r["email_verified"]), "status": r["status"], "createdAt": ms(r["created_at"]) or 0, "reviewedAt": ms(r["reviewed_at"]), "decisionNote": r["decision_note"] or "", "invitation": invitation_obj(inv)})
+    return out
+
+
+def worker_health(conn: sqlite3.Connection) -> dict:
+    row = conn.execute("SELECT * FROM worker_heartbeats ORDER BY last_seen DESC LIMIT 1").fetchone()
+    now = datetime.now(timezone.utc)
+    online = False
+    last = 0
+    if row:
+        try:
+            seen = datetime.fromisoformat(str(row["last_seen"]).replace("Z", "+00:00"))
+            online = (now - seen).total_seconds() < 35 and row["state"] not in ("offline", "stopping")
+            last = ms(row["last_seen"]) or 0
+        except Exception:
+            pass
+    return {"online": online, "lastHeartbeat": last, "model": (row["model_label"] if row else None) or os.environ.get("BABEL_LLM_MODEL", "deepseek-v4.1"), "version": (row["version"] if row else None) or "babel-worker 0.1.0"}
+
+
+def backups_list() -> list[dict]:
+    out = []
+    for p in sorted(BACKUPS.glob("library-*.sqlite3"), key=lambda x: x.stat().st_mtime, reverse=True):
+        st = p.stat()
+        out.append({"name": p.name, "size": st.st_size, "trigger": "before_write" if "beforewrite" in p.name else "manual", "at": int(st.st_mtime * 1000)})
+    return out
+
+
+def client_state(conn: sqlite3.Connection, user, csrf: str) -> dict:
+    is_admin = bool(user and user["role"] == "admin")
+    uid = user["id"] if user else None
+    st = settings(conn)
+    smax = st.get("upload_max_bytes", GiB)
+    quota = st.get("user_quota_bytes", 20 * GiB)
+    state = {
+        "viewerId": uid,
+        "users": [],
+        "waitlist": [],
+        "items": [],
+        "outbox": [],
+        "audit": [],
+        "settings": {
+            "maxFileMiB": smax / MiB, "quotaGiB": quota / GiB, "coverMaxMiB": st.get("cover_max_bytes", 50 * MiB) / MiB,
+            "inviteDays": st.get("invite_ttl_hours", 168) / 24, "resetMinutes": st.get("reset_ttl_minutes", 60),
+            "softDeleteDays": st.get("delete_grace_days", 7), "rejectCooldownDays": st.get("reject_cooldown_days", 30),
+            "registrationOpen": bool(st.get("registration_open", True)), "emailVerification": bool(st.get("email_verification", True)),
+            "mailTransport": mail_transport_name(conn), "llmEnabled": bool(st.get("llm_enabled", True)) and bool(os.environ.get("BABEL_LLM_API_KEY")), "workerConcurrency": int(st.get("worker_concurrency", 1) or 1),
+        },
+        "worker": worker_health(conn), "backups": backups_list() if is_admin else [],
+        "turnstileSiteKey": turnstile_site_key(),
+    }
+    if user:
+        for r in conn.execute("SELECT * FROM users ORDER BY id"):
+            u = row_user(r)
+            if not is_admin and u["id"] != uid:
+                u["email"] = ""
+            state["users"].append(u)
+        if is_admin:
+            state["waitlist"] = waitlist_list(conn)
+            rows = conn.execute("SELECT * FROM items ORDER BY created_at DESC, id").fetchall()
+            state["outbox"] = [{"id": m["id"], "template": m["template"], "recipient": m["recipient"], "vars": json.loads(m["vars_json"] or "{}") if not any(k in (m["vars_json"] or "") for k in ("token", "reset_url", "invitation_url")) else {"masked": "Credentials are hidden"}, "status": m["status"], "createdAt": ms(m["created_at"]) or 0} for m in conn.execute("SELECT * FROM email_outbox ORDER BY created_at DESC, id DESC LIMIT 200")]
+            state["audit"] = []
+            for a in conn.execute("SELECT a.*, u.display_name FROM audit_log a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.id DESC LIMIT 300"):
+                state["audit"].append({"id": a["id"], "actor": a["display_name"] or "System", "action": a["action"], "target": f"{a['target_type'] or ''} {a['target_id'] or ''}".strip(), "at": ms(a["created_at"]) or 0})
+        else:
+            # Members see their own items including deleted drafts, and other members' public live items.
+            rows = conn.execute("SELECT * FROM items WHERE owner_id=? OR (visibility='public' AND deleted_at IS NULL) ORDER BY created_at DESC, id", (uid,)).fetchall()
+        state["items"] = [item_from_row(conn, r) for r in rows]
+    return state
+
+
+def make_backup(conn: sqlite3.Connection, trigger: str = "manual") -> dict:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = "-beforewrite" if trigger == "before_write" else ""
+    name = f"library-{stamp}{suffix}.sqlite3"
+    path = BACKUPS / name
+    i = 1
+    while path.exists():
+        name = f"library-{stamp}-{i}{suffix}.sqlite3"
+        path = BACKUPS / name
+        i += 1
+    target = sqlite3.connect(str(path))
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return {"name": name, "size": path.stat().st_size, "trigger": trigger, "at": int(path.stat().st_mtime * 1000)}
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str, fields: dict | None = None, extra: dict | None = None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.fields = fields or {}
+        self.extra = extra or {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "BabelLibrary/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        # Keep request logs free of query strings / tokens: the request line is logged without its query.
+        try:
+            line = re.sub(r"(/[^\s?\"']*)\?[^\s\"']*", r"\1?…", fmt % args)
+            logging.getLogger("access").info("%s - %s", self.address_string(), line)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ helpers
+    def send_json(self, status: int, obj=None, extra_headers: dict | None = None):
+        data = b"" if obj is None else json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if data and self.command != "HEAD":
+            self.wfile.write(data)
+
+    def send_error_json(self, err: ApiError):
+        body = {"error": {"code": err.code, "message": err.message}}
+        if err.fields:
+            body["error"]["fields"] = err.fields
+        body.update(err.extra)
+        self.send_json(err.status, body)
+
+    def send_empty(self, status: int = 204, extra_headers: dict | None = None):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def read_body(self, limit: int = MAX_JSON) -> bytes:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ApiError(400, "invalid_request", "Invalid request length.")
+        if length < 0 or length > limit:
+            raise ApiError(413, "invalid_request", "Request body is too large.")
+        data = self.rfile.read(length) if length else b""
+        return data
+
+    def read_json(self) -> dict:
+        raw = self.read_body()
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise ApiError(400, "invalid_request", "Expected a JSON object.")
+        if not isinstance(obj, dict):
+            raise ApiError(400, "invalid_request", "Expected a JSON object.")
+        return obj
+
+    def cookies_(self) -> dict:
+        return parse_cookie(self.headers.get("Cookie"))
+
+    def current_user(self, conn: sqlite3.Connection):
+        return session_user(conn, self.cookies_().get(SESSION_COOKIE))
+
+    def require_user(self, conn: sqlite3.Connection):
+        u = self.current_user(conn)
+        if not u:
+            raise ApiError(401, "unauthenticated", "Please sign in to continue.")
+        return u
+
+    def require_admin(self, conn: sqlite3.Connection):
+        u = self.require_user(conn)
+        if u["role"] != "admin":
+            raise ApiError(403, "forbidden", "This area is for the librarian only.")
+        return u
+
+    def require_csrf(self):
+        if self.command in ("GET", "HEAD", "OPTIONS"):
+            return
+        cookie = self.cookies_().get(CSRF_COOKIE)
+        header = self.headers.get("X-CSRF-Token")
+        if not cookie or not header or not hmac.compare_digest(cookie, header):
+            raise ApiError(403, "forbidden", "Your session token was missing or out of date. Refresh and try again.")
+
+    def require_turnstile(self, body: dict):
+        if not turnstile_site_key():
+            return
+        # Public traffic arrives through Cloudflare and always carries CF-Connecting-IP.
+        # Direct loopback access (the operator on the library host) is exempt so a Turnstile
+        # challenge can never lock the admin out of their own machine.
+        edge_marker = self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For")
+        if not edge_marker and str(self.client_address[0]) in ("127.0.0.1", "::1"):
+            return
+        remote = (self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
+        if not verify_turnstile(str(body.get("turnstile_token", "")), remote):
+            raise ApiError(400, "invalid_request", "Please complete the Cloudflare verification and try again.")
+
+    def set_cookie(self, name: str, value: str, max_age: int | None = None, http_only: bool = True):
+        parts = [f"{name}={value}", "Path=/", "SameSite=Lax"]
+        if http_only:
+            parts.append("HttpOnly")
+        if self.headers.get("X-Forwarded-Proto", "").lower() == "https" or os.environ.get("BABEL_SECURE_COOKIES") == "1":
+            parts.append("Secure")
+        if max_age is not None:
+            parts.append(f"Max-Age={max_age}")
+        return "; ".join(parts)
+
+    def ensure_csrf(self) -> str:
+        csrf = self.cookies_().get(CSRF_COOKIE)
+        if not csrf or not re.fullmatch(r"[A-Za-z0-9_-]{20,100}", csrf):
+            csrf = token_raw(24)
+            self._csrf_set = self.set_cookie(CSRF_COOKIE, csrf, max_age=60 * 60 * 24 * 30, http_only=False)
+        return csrf
+
+    # ------------------------------------------------------------------ dispatch
+    def do_GET(self):
+        self.dispatch("GET")
+
+    def do_HEAD(self):
+        self.dispatch("GET")
+
+    def do_POST(self):
+        self.dispatch("POST")
+
+    def do_PATCH(self):
+        self.dispatch("PATCH")
+
+    def do_PUT(self):
+        self.dispatch("PUT")
+
+    def do_DELETE(self):
+        self.dispatch("DELETE")
+
+    def dispatch(self, method: str):
+        self._csrf_set = None
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        query = {k: v[-1] for k, v in urllib.parse.parse_qs(parsed.query, keep_blank_values=True).items()}
+        try:
+            if path.startswith("/api/v2/"):
+                self.require_csrf()
+                self.handle_api(method, path[len("/api/v2"):], query)
+                return
+            if path.startswith("/api/") or path in ("/catalogs", "/search", "/archive", "/status"):
+                self.handle_legacy(method, path, parsed.query)
+                return
+            if method == "GET":
+                self.serve_static(path)
+                return
+            raise ApiError(404, "not_found", "Nothing here.")
+        except ApiError as err:
+            self.send_error_json(err)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception:
+            sys.stderr.write(traceback.format_exc())
+            try:
+                self.send_error_json(ApiError(500, "internal_error", "Something went wrong. Please try again."))
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------ static + legacy proxy
+    def serve_static(self, path: str):
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+        if not DIST.is_file():
+            self.send_json(503, {"error": {"code": "unavailable", "message": "The frontend has not been built yet."}})
+            return
+        data = DIST.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _legacy_audit_live_jobs(self, user_id: int, payload) -> None:
+        """Record terminal live-fetch outcomes once per job, as members poll Downloads."""
+        jobs = payload.get("jobs") if isinstance(payload, dict) else None
+        if not isinstance(jobs, list):
+            return
+        conn = db()
+        try:
+            for job in jobs:
+                if not isinstance(job, dict) or job.get("mode") != "zlive":
+                    continue
+                job_id = str(job.get("id") or "")
+                status = str(job.get("status") or "")
+                if not job_id or status not in ("ready", "failed"):
+                    continue
+                action = "live.fetch.ready" if status == "ready" else "live.fetch.failed"
+                exists = conn.execute(
+                    "SELECT 1 FROM audit_log WHERE action=? AND target_id=? LIMIT 1", (action, job_id)
+                ).fetchone()
+                if exists:
+                    continue
+                detail = {"status": status}
+                audit(conn, user_id, action, "live_job", job_id, detail)
+                conn.commit()
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+
+    def _legacy_audit_live_request(self, user_id: int, request_body: dict, response_payload) -> None:
+        job = response_payload.get("job") if isinstance(response_payload, dict) else None
+        if not isinstance(job, dict) or not job.get("id"):
+            return
+        job_id = str(job["id"])
+        conn = db()
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM audit_log WHERE action='live.fetch.request' AND target_id=? AND actor_user_id=? LIMIT 1",
+                (job_id, user_id),
+            ).fetchone()
+            if not exists:
+                book_ref = str(request_body.get("id") or "")
+                audit(conn, user_id, "live.fetch.request", "live_job", job_id, {"book_ref": sha256_hex(book_ref)[:16], "reused": bool(response_payload.get("reused"))})
+                conn.commit()
+            if job.get("status") == "ready":
+                exists = conn.execute("SELECT 1 FROM audit_log WHERE action='live.fetch.ready' AND target_id=? LIMIT 1", (job_id,)).fetchone()
+                if not exists:
+                    audit(conn, user_id, "live.fetch.ready", "live_job", job_id, {"status": "ready", "reused": True})
+                    conn.commit()
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+
+    def handle_legacy(self, method: str, path: str, query: str):
+        # Existing read-only catalogue/transfer API, available only to signed-in approved members.
+        conn = db()
+        try:
+            user = self.require_user(conn)
+            member_id = user["id"]
+        finally:
+            conn.close()
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else None
+        # M1: live settings belong to the next-version admin console only. A forwarded
+        # member request arrives from loopback, so refuse the settings paths here and
+        # never forward the local-admin header.
+        if path == "/api/admin/live" or path.startswith("/api/admin/live/"):
+            raise ApiError(403, "forbidden", "This area is for the librarian only.")
+        member_client = legacy_client_id(user)
+        target_path = path
+        target_query = query
+        live_request_body: dict | None = None
+        is_live_read = path.startswith("/api/live/")
+        is_jobs = path == "/api/jobs"
+        if is_jobs and method in ("GET", "HEAD", "DELETE"):
+            pairs = [(k, v) for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True) if k != "client"]
+            pairs.append(("client", member_client))
+            target_query = urllib.parse.urlencode(pairs)
+        elif is_jobs and method == "POST" and body:
+            try:
+                parsed = json.loads(body.decode("utf-8"))
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict):
+                if "client" in parsed or parsed.get("mode") in ("file", "open", "scimag", "zlive"):
+                    parsed["client"] = member_client
+                    if parsed.get("mode") == "zlive":
+                        live_request_body = dict(parsed)
+                    body = json.dumps(parsed, separators=(",", ":")).encode("utf-8")
+        target = LEGACY_ORIGIN.rstrip("/") + target_path + (("?" + target_query) if target_query else "")
+        headers = {"Host": urllib.parse.urlsplit(LEGACY_ORIGIN).netloc, "Origin": LEGACY_ORIGIN}
+        for h in ("Content-Type", "Accept", "Range", "Cookie", "X-Client-Token"):
+            if self.headers.get(h):
+                headers[h] = self.headers.get(h)
+        if is_live_read or is_jobs:
+            headers["X-Swarmholler-Client"] = member_client
+        # Deliberately never copy X-Swarmholler-Admin from a member request.
+        req = urllib.request.Request(target, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                data = resp.read()
+                status_code = resp.status
+                resp_headers = resp.headers
+        except urllib.error.HTTPError as e:
+            data = e.read()
+            status_code = e.code
+            resp_headers = e.headers
+        except Exception:
+            self.send_json(502, {"error": {"code": "legacy_unavailable", "message": "The catalogue service is not answering right now."}})
+            return
+        # Audit only after the legacy service answered. Parsing failures never alter the response.
+        if live_request_body is not None and isinstance(resp_headers, object):
+            try:
+                parsed_response = json.loads(data.decode("utf-8")) if data else None
+            except Exception:
+                parsed_response = None
+            if status_code < 400 and isinstance(parsed_response, dict):
+                self._legacy_audit_live_request(member_id, live_request_body, parsed_response)
+        if is_jobs and method in ("GET", "HEAD") and status_code == 200:
+            try:
+                self._legacy_audit_live_jobs(member_id, json.loads(data.decode("utf-8")))
+            except Exception:
+                pass
+        self.send_response(status_code)
+        for k, v in resp_headers.items():
+            if k.lower() in ("content-type", "content-length", "content-disposition", "accept-ranges", "content-range", "etag", "cache-control", "x-client-token"):
+                self.send_header(k, v)
+        if not resp_headers.get("Content-Length"):
+            self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    # ------------------------------------------------------------------ API
+    def handle_api(self, method: str, path: str, query: dict):
+        conn = db()
+        try:
+            self.route_api(conn, method, path, query)
+        finally:
+            conn.close()
+
+    def route_api(self, conn: sqlite3.Connection, method: str, path: str, query: dict):
+        # ---------- client state / csrf
+        if method == "GET" and path == "/client-state":
+            csrf = self.ensure_csrf()
+            user = self.current_user(conn)
+            state = client_state(conn, user, csrf)
+            extra = {"Set-Cookie": self._csrf_set} if self._csrf_set else {}
+            self.send_json(200, {"state": state, "csrf_token": csrf}, extra)
+            return
+        if method == "GET" and path == "/auth/csrf":
+            csrf = self.ensure_csrf()
+            self.send_json(200, {"csrf_token": csrf}, {"Set-Cookie": self._csrf_set} if self._csrf_set else None)
+            return
+
+        # ---------- auth
+        if method == "POST" and path == "/auth/login":
+            body = self.read_json()
+            self.require_turnstile(body)
+            ident = str(body.get("identifier", "")).strip().lower()
+            pw = str(body.get("password", ""))
+            row = conn.execute("SELECT * FROM users WHERE lower(username)=? OR lower(email)=?", (ident, ident)).fetchone()
+            ok = False
+            if row and row["status"] == "active":
+                try:
+                    ok = ARGON.verify(row["password_hash"], pw)
+                except (VerifyMismatchError, VerificationError, InvalidHashError):
+                    ok = False
+            if not ok:
+                raise ApiError(401, "invalid_credentials", "That username or password doesn't match.")
+            raw = make_session(conn, row["id"], self.headers.get("User-Agent", ""))
+            conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (now_iso(), row["id"]))
+            audit(conn, row["id"], "session.login", "user", row["id"])
+            conn.commit()
+            csrf = self.ensure_csrf()
+            headers = [self.set_cookie(SESSION_COOKIE, raw, max_age=SESSION_ABS_HOURS * 3600)]
+            if self._csrf_set:
+                headers.append(self._csrf_set)
+            self.send_json(200, {"ok": True, "role": row["role"], "user": row_user(row), "csrf_token": csrf}, {"Set-Cookie": headers[0]} if len(headers) == 1 else {"Set-Cookie": headers})
+            return
+        if method == "POST" and path == "/auth/logout":
+            u = self.current_user(conn)
+            if u:
+                h = sha256_hex(self.cookies_().get(SESSION_COOKIE, ""))
+                conn.execute("UPDATE sessions SET revoked_at=? WHERE token_hash=?", (now_iso(), h))
+                audit(conn, u["id"], "session.logout", "user", u["id"])
+                conn.commit()
+            self.send_json(200, {"ok": True}, {"Set-Cookie": self.set_cookie(SESSION_COOKIE, "", max_age=0)})
+            return
+        if method == "POST" and path == "/auth/register/check":
+            body = self.read_json()
+            token = str(body.get("token", ""))
+            row = conn.execute("SELECT i.*, w.email, w.desired_username, w.display_name, w.status AS wstatus FROM invitations i JOIN waitlist_requests w ON w.id=i.waitlist_id WHERE i.token_hash=?", (sha256_hex(token),)).fetchone()
+            valid = bool(row and not row["used_at"] and not row["revoked_at"] and row["wstatus"] == "approved" and (ms(row["expires_at"]) or 0) > int(time.time() * 1000))
+            if valid:
+                self.send_json(200, {"state": "valid", "email": row["email"], "desired_username": row["desired_username"], "display_name": row["display_name"]})
+            else:
+                self.send_json(200, {"state": "invalid"})
+            return
+        if method == "POST" and path == "/auth/register":
+            body = self.read_json()
+            token = str(body.get("token", ""))
+            row = conn.execute("SELECT i.*, w.email, w.desired_username, w.display_name, w.status AS wstatus, w.id AS wid FROM invitations i JOIN waitlist_requests w ON w.id=i.waitlist_id WHERE i.token_hash=?", (sha256_hex(token),)).fetchone()
+            valid = bool(row and not row["used_at"] and not row["revoked_at"] and row["wstatus"] == "approved" and (ms(row["expires_at"]) or 0) > int(time.time() * 1000))
+            if not valid:
+                raise ApiError(410, "expired_token", "This invitation is no longer valid.", extra={"ok": False, "error": "invalid_token"})
+            username = str(body.get("username", "")).strip().lower()
+            display = str(body.get("displayName", body.get("display_name", ""))).strip() or row["display_name"]
+            pw = str(body.get("password", ""))
+            confirm = body.get("password_confirmation", body.get("confirmPassword"))
+            if not re.fullmatch(r"[a-z0-9_]{3,32}", username) or username in RESERVED_USERNAMES:
+                raise ApiError(409, "username_taken", "That username is not available.", extra={"ok": False, "error": "username_taken"})
+            if conn.execute("SELECT 1 FROM users WHERE lower(username)=?", (username,)).fetchone():
+                raise ApiError(409, "username_taken", "That username is not available.", extra={"ok": False, "error": "username_taken"})
+            weak = validate_password(pw)
+            if weak:
+                raise ApiError(400, "weak_password", weak, extra={"ok": False, "error": "weak_password"})
+            if confirm is not None and confirm != pw:
+                raise ApiError(400, "password_mismatch", "The passwords do not match.", extra={"ok": False, "error": "password_mismatch"})
+            if not bool(setting(conn, "registration_open", True)):
+                raise ApiError(403, "forbidden", "Registration is closed right now.")
+            if not display or len(display) > 80:
+                raise ApiError(400, "invalid_request", "Please enter a display name (up to 80 characters).")
+            cur = conn.execute("INSERT INTO users(username,email,display_name,password_hash,role,status,bio,show_on_public_items,created_at,updated_at,last_login_at) VALUES(?,?,?,?, 'member','active','',1,?,?,?)", (username, row["email"], display, ARGON.hash(pw), now_iso(), now_iso(), now_iso()))
+            uid = cur.lastrowid
+            conn.execute("UPDATE invitations SET used_at=? WHERE id=?", (now_iso(), row["id"]))
+            conn.execute("UPDATE waitlist_requests SET status='registered', registered_user_id=?, reviewed_at=COALESCE(reviewed_at,?) WHERE id=?", (uid, now_iso(), row["wid"]))
+            audit(conn, uid, "invitation.use", "user", uid)
+            audit(conn, uid, "registration.complete", "user", uid)
+            raw = make_session(conn, uid, self.headers.get("User-Agent", ""))
+            enqueue_mail(conn, "welcome", row["email"], {"display_name": display, "profile_url": PUBLIC_ORIGIN + "/me"})
+            conn.commit()
+            u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            self.send_json(201, {"ok": True, "role": "member", "user": row_user(u), "csrf_token": self.ensure_csrf()}, {"Set-Cookie": self.set_cookie(SESSION_COOKIE, raw, max_age=SESSION_ABS_HOURS * 3600)})
+            return
+        if method == "POST" and path == "/auth/forgot-password":
+            body = self.read_json()
+            self.require_turnstile(body)
+            ident = str(body.get("identifier", "")).strip().lower()
+            row = conn.execute("SELECT * FROM users WHERE lower(username)=? OR lower(email)=?", (ident, ident)).fetchone()
+            if row and row["status"] == "active":
+                raw = token_raw(32)
+                expires = iso_after(minutes=int(setting(conn, "reset_ttl_minutes", 60) or 60))
+                cur = conn.execute("INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)", (row["id"], sha256_hex(raw), expires, now_iso()))
+                enqueue_mail(conn, "password_reset", row["email"], {"display_name": row["display_name"], "reset_url": f"{PUBLIC_ORIGIN}/reset-password?token={raw}", "expiry_minutes": int(setting(conn, "reset_ttl_minutes", 60) or 60)}, reset_id=cur.lastrowid)
+                audit(conn, None, "password.reset.request", "user", row["id"])
+                conn.commit()
+            self.send_json(202, {"ok": True, "accepted": True})
+            return
+        if method == "POST" and path == "/auth/reset-password":
+            body = self.read_json()
+            token = str(body.get("token", ""))
+            pw = str(body.get("password", ""))
+            confirm = body.get("password_confirmation", body.get("confirmPassword"))
+            row = conn.execute("SELECT * FROM password_reset_tokens WHERE token_hash=?", (sha256_hex(token),)).fetchone()
+            if not row or row["used_at"] or row["revoked_at"] or (ms(row["expires_at"]) or 0) < int(time.time() * 1000):
+                raise ApiError(410, "expired_token", "This reset link is no longer valid.", extra={"ok": False, "error": "invalid_token"})
+            weak = validate_password(pw)
+            if weak:
+                raise ApiError(400, "weak_password", weak, extra={"ok": False, "error": "weak_password"})
+            if confirm is not None and confirm != pw:
+                raise ApiError(400, "password_mismatch", "The passwords do not match.", extra={"ok": False, "error": "password_mismatch"})
+            conn.execute("UPDATE users SET password_hash=?, updated_at=? WHERE id=?", (ARGON.hash(pw), now_iso(), row["user_id"]))
+            conn.execute("UPDATE password_reset_tokens SET used_at=? WHERE id=?", (now_iso(), row["id"]))
+            conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), row["user_id"]))
+            audit(conn, row["user_id"], "password.reset.complete", "user", row["user_id"])
+            conn.commit()
+            self.send_json(200, {"ok": True})
+            return
+
+        # ---------- waitlist public
+        if method == "POST" and path == "/waitlist":
+            body = self.read_json()
+            self.require_turnstile(body)
+            if str(body.get("website", "")).strip():
+                self.send_json(202, {"accepted": True, "ok": True, "verification_sent": False}); return
+            display = str(body.get("displayName", body.get("display_name", ""))).strip()
+            email = str(body.get("email", "")).strip().lower()
+            desired = str(body.get("desiredUsername", body.get("desired_username", ""))).strip().lower()
+            note = str(body.get("note", "")).strip()[:500]
+            fields = {}
+            if len(display) < 2 or len(display) > 80: fields["displayName"] = "Please enter your name (2-80 characters)."
+            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email): fields["email"] = "Please enter a valid email address."
+            if not re.fullmatch(r"[a-z0-9_]{3,32}", desired): fields["desiredUsername"] = "Use 3-32 lowercase letters, digits or underscores."
+            if fields:
+                raise ApiError(400, "invalid_request", "Please check the highlighted fields.", fields)
+            verify = bool(setting(conn, "email_verification", True))
+            existing = conn.execute("SELECT * FROM waitlist_requests WHERE email=? AND status IN ('pending','approved')", (email,)).fetchone()
+            member = conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (email,)).fetchone()
+            verification_sent = False
+            if not existing and not member:
+                cur = conn.execute("INSERT INTO waitlist_requests(display_name,email,desired_username,note,email_verified,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending',?,?)", (display, email, desired, note, 0 if verify else 1, now_iso(), now_iso()))
+                wid = cur.lastrowid
+                status_raw = token_raw(24)
+                conn.execute("INSERT INTO waitlist_tokens(waitlist_id,purpose,token_hash,expires_at,created_at) VALUES(?, 'status', ?, ?, ?)", (wid, sha256_hex(status_raw), iso_after(days=30), now_iso()))
+                if verify:
+                    vraw = token_raw(32)
+                    conn.execute("INSERT INTO waitlist_tokens(waitlist_id,purpose,token_hash,expires_at,created_at) VALUES(?, 'email_verification', ?, ?, ?)", (wid, sha256_hex(vraw), iso_after(hours=48), now_iso()))
+                    enqueue_mail(conn, "email_verification", email, {"display_name": display, "verification_url": f"{PUBLIC_ORIGIN}/waitlist/verify?token={vraw}", "expiry_hours": 48})
+                    verification_sent = True
+                else:
+                    enqueue_mail(conn, "waitlist_received", email, {"display_name": display})
+                    enqueue_mail(conn, "admin_new_request", ADMIN_EMAIL, {"display_name": display, "desired_username": desired, "email": email, "note": note, "admin_waitlist_url": f"{PUBLIC_ORIGIN}/admin/waitlist"})
+                audit(conn, None, "waitlist.submit", "waitlist_request", wid)
+                conn.commit()
+            self.send_json(202, {"accepted": True, "ok": True, "verification_sent": verification_sent if (not existing and not member) else verify})
+            return
+        if method == "GET" and path == "/waitlist/verify":
+            token = str(query.get("token", ""))
+            row = conn.execute("SELECT * FROM waitlist_tokens WHERE token_hash=? AND purpose='email_verification'", (sha256_hex(token),)).fetchone()
+            if not row or row["used_at"] or (ms(row["expires_at"]) or 0) < int(time.time() * 1000):
+                raise ApiError(410, "expired_token", "This link is expired or no longer valid.")
+            if not row["used_at"]:
+                conn.execute("UPDATE waitlist_tokens SET used_at=?, last_used_at=? WHERE id=?", (now_iso(), now_iso(), row["id"]))
+                conn.execute("UPDATE waitlist_requests SET email_verified=1, updated_at=? WHERE id=?", (now_iso(), row["waitlist_id"]))
+                w = conn.execute("SELECT * FROM waitlist_requests WHERE id=?", (row["waitlist_id"],)).fetchone()
+                audit(conn, None, "waitlist.verify", "waitlist_request", w["id"])
+                enqueue_mail(conn, "waitlist_received", w["email"], {"display_name": w["display_name"]})
+                enqueue_mail(conn, "admin_new_request", ADMIN_EMAIL, {"display_name": w["display_name"], "desired_username": w["desired_username"], "email": w["email"], "note": w["note"] or "", "admin_waitlist_url": f"{PUBLIC_ORIGIN}/admin/waitlist"})
+                conn.commit()
+            self.send_json(200, {"verified": True, "ok": True})
+            return
+        if method == "GET" and path == "/waitlist/status":
+            token = str(query.get("token", ""))
+            row = conn.execute("SELECT t.*, w.status, w.email_verified, w.created_at FROM waitlist_tokens t JOIN waitlist_requests w ON w.id=t.waitlist_id WHERE t.token_hash=? AND t.purpose='status'", (sha256_hex(token),)).fetchone()
+            if not row:
+                raise ApiError(404, "not_found", "Nothing here.")
+            self.send_json(200, {"status": row["status"], "email_verified": bool(row["email_verified"]), "created_at": row["created_at"]})
+            return
+
+        # ---------- everything below needs an active member
+        if method == "GET" and path == "/me":
+            u = self.require_user(conn)
+            used = conn.execute("SELECT COALESCE(SUM(f.size_bytes),0) FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.deleted_at IS NULL", (u["id"],)).fetchone()[0]
+            count = conn.execute("SELECT COUNT(*) FROM items WHERE owner_id=? AND deleted_at IS NULL", (u["id"],)).fetchone()[0]
+            self.send_json(200, {"user": row_user(u), "usage": {"bytes": used, "quota": setting(conn, "user_quota_bytes", 20 * GiB)}, "item_count": count})
+            return
+        if method == "PATCH" and path == "/me":
+            u = self.require_user(conn)
+            body = self.read_json()
+            sets, vals = [], []
+            if "displayName" in body or "display_name" in body:
+                dn = str(body.get("displayName", body.get("display_name"))).strip()
+                if not dn or len(dn) > 80: raise ApiError(400, "invalid_request", "Display name must be 1-80 characters.")
+                sets.append("display_name=?"); vals.append(dn)
+            if "bio" in body:
+                bio = str(body.get("bio") or "")[:500]; sets.append("bio=?"); vals.append(bio)
+            if "showOnPublic" in body or "show_on_public_items" in body:
+                sets.append("show_on_public_items=?"); vals.append(1 if body.get("showOnPublic", body.get("show_on_public_items")) else 0)
+            if sets:
+                vals.append(u["id"]); conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", vals); audit(conn, u["id"], "profile.update", "user", u["id"]); conn.commit()
+            self.send_json(200, {"ok": True})
+            return
+        if method == "POST" and path == "/me/password":
+            u = self.require_user(conn)
+            body = self.read_json()
+            cur = str(body.get("current_password", body.get("current", "")))
+            new = str(body.get("new_password", body.get("next", "")))
+            try:
+                if not ARGON.verify(u["password_hash"], cur):
+                    raise ApiError(400, "password_mismatch", "That current password doesn't match.", extra={"ok": False, "error": "mismatch"})
+            except (VerifyMismatchError, VerificationError, InvalidHashError):
+                raise ApiError(400, "password_mismatch", "That current password doesn't match.", extra={"ok": False, "error": "mismatch"})
+            weak = validate_password(new)
+            if weak:
+                raise ApiError(400, "weak_password", weak, extra={"ok": False, "error": "weak_password"})
+            conn.execute("UPDATE users SET password_hash=?, updated_at=? WHERE id=?", (ARGON.hash(new), now_iso(), u["id"]))
+            curh = sha256_hex(self.cookies_().get(SESSION_COOKIE, ""))
+            conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND token_hash<>? AND revoked_at IS NULL", (now_iso(), u["id"], curh))
+            audit(conn, u["id"], "password.change", "user", u["id"]); conn.commit()
+            self.send_json(200, {"ok": True})
+            return
+
+        # ---------- upload
+        if method == "POST" and path == "/items/upload":
+            u = self.require_user(conn)
+            kind = str(query.get("kind", "book"))
+            if kind not in ("book", "journal"):
+                raise ApiError(400, "invalid_request", "Unknown item kind.")
+            filename = clean_filename(query.get("filename", "upload"))
+            ext = ext_of(filename)
+            if ext not in ALLOWED_EXT[kind]:
+                self.send_json(415, {"error": {"code": "unsupported_type", "message": "That file type is not supported for this kind."}, "ok": False, "error": "bad_type"}); return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ApiError(400, "invalid_request", "Invalid length.")
+            max_bytes = int(setting(conn, "upload_max_bytes", GiB) or GiB)
+            if length <= 0:
+                raise ApiError(400, "invalid_request", "The file is empty.", extra={"ok": False, "error": "bad_type"})
+            if length > max_bytes:
+                self.close_connection = True
+                self.send_json(413, {"error": {"code": "file_too_large", "message": "That file is larger than the limit."}, "ok": False, "error": "too_large"}); return
+            used = conn.execute("SELECT COALESCE(SUM(f.size_bytes),0) FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.deleted_at IS NULL", (u["id"],)).fetchone()[0]
+            quota = int(setting(conn, "user_quota_bytes", 20 * GiB) or 20 * GiB)
+            if used + length > quota:
+                self.close_connection = True
+                self.send_json(413, {"error": {"code": "quota_exceeded", "message": "This upload would exceed your storage quota."}, "ok": False, "error": "quota"}); return
+            item_id, file_id = str(uuid.uuid4()), str(uuid.uuid4())
+            dest_dir = UPLOADS / item_id
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            tmp = dest_dir / (".incoming-" + secrets.token_hex(8))
+            h = hashlib.sha256(); received = 0
+            try:
+                with tmp.open("wb") as out:
+                    remaining = length
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            break
+                        out.write(chunk); h.update(chunk); received += len(chunk); remaining -= len(chunk)
+                    out.flush(); os.fsync(out.fileno())
+                if received != length:
+                    raise ApiError(400, "upload_incomplete", "The upload did not finish. Please try again.", extra={"ok": False, "error": "network"})
+                if not sniff_file(tmp, ext):
+                    raise ApiError(415, "unsupported_type", "That file could not be read as the chosen format.", extra={"ok": False, "error": "bad_type"})
+                digest = h.hexdigest()
+                dup = conn.execute("SELECT i.id FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND f.sha256=? AND i.deleted_at IS NULL LIMIT 1", (u["id"], digest)).fetchone()
+                if dup:
+                    tmp.unlink(missing_ok=True)
+                    self.send_json(409, {"error": {"code": "duplicate", "message": "You already uploaded this file."}, "ok": False, "error": "duplicate", "existing_id": dup["id"], "existingId": dup["id"]}); return
+                final = dest_dir / f"original.{ext}"
+                os.replace(tmp, final)
+                stamp = now_iso()
+                title = str(query.get("title", "")).strip()[:1000] or title_from_filename(filename)
+                visibility = "public" if query.get("visibility") == "public" else "private"
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility,metadata_state,published_at,created_at,updated_at) VALUES(?,?,?,?,? ,?, 'queued', ?, ?, ?)", (item_id, u["id"], kind, title, "[]", visibility, stamp if visibility == "public" else None, stamp, stamp))
+                conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?)", (file_id, item_id, f"uploads/{item_id}/original.{ext}", filename, ext, MIME_BY_EXT[ext], length, digest, stamp))
+                conn.execute("INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,available_at,created_at) VALUES(?, 'queued','extract',0,0,3,?,?)", (item_id, stamp, stamp))
+                audit(conn, u["id"], "item.upload", "item", item_id)
+                if visibility == "public":
+                    audit(conn, u["id"], "item.publish", "item", item_id)
+                conn.commit()
+            except ApiError:
+                tmp.unlink(missing_ok=True)
+                try: dest_dir.rmdir()
+                except OSError: pass
+                raise
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+            row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+            self.send_json(201, {"ok": True, "item": item_from_row(conn, row)})
+            return
+
+        # ---------- item operations
+        m = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})", path)
+        m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
+        m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
+        if m_dl and method == "GET":
+            self.item_download(conn, m_dl.group(1)); return
+        if m and method == "GET":
+            u = self.require_user(conn)
+            row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
+            if not row or (row["owner_id"] != u["id"] and u["role"] != "admin" and not (row["visibility"] == "public" and row["deleted_at"] is None)):
+                raise ApiError(404, "not_found", "Nothing here.")
+            self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+        if m and method == "PATCH":
+            u = self.require_user(conn)
+            row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
+            if not row or (row["owner_id"] != u["id"] and u["role"] != "admin"):
+                raise ApiError(404, "not_found", "Nothing here.")
+            body = self.read_json()
+            sets, vals = [], []
+            for camel, (col, typ) in META_FIELDS.items():
+                if camel not in body:
+                    continue
+                val = body[camel]
+                if typ == "list":
+                    if not isinstance(val, list): raise ApiError(400, "invalid_request", f"{camel} must be a list.")
+                    clean = [str(x).strip()[:300] for x in val if str(x).strip()][:100]
+                    sets.append(f"{col}=?"); vals.append(json.dumps(clean, ensure_ascii=False))
+                elif typ == "year":
+                    if val in (None, ""):
+                        sets.append(f"{col}=?"); vals.append(None)
+                    else:
+                        try: y = int(val)
+                        except Exception: raise ApiError(400, "invalid_request", "Year must be a number.")
+                        if y < 1000 or y > 2100: raise ApiError(400, "invalid_request", "Year must be between 1000 and 2100.")
+                        sets.append(f"{col}=?"); vals.append(y)
+                else:
+                    s = "" if val is None else str(val).strip()
+                    maxlen = 100000 if camel in ("abstract", "description") else 1000
+                    sets.append(f"{col}=?"); vals.append(s[:maxlen] if s else None)
+            if "kind" in body and body["kind"] in ("book", "journal") and row["metadata_state"] in ("draft", "queued", "failed"):
+                sets.append("kind=?"); vals.append(body["kind"])
+            if "visibility" in body and body["visibility"] in ("private", "public"):
+                vis = body["visibility"]
+                if vis != row["visibility"]:
+                    sets.append("visibility=?"); vals.append(vis)
+                    if vis == "public" and not row["published_at"]:
+                        sets.append("published_at=?"); vals.append(now_iso())
+                    audit(conn, u["id"], "item.publish" if vis == "public" else "item.unpublish", "item", row["id"])
+            if not sets:
+                self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+            sets.append("updated_at=?"); vals.append(now_iso()); vals.append(row["id"])
+            conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id=?", vals)
+            if any(k in body for k in META_FIELDS):
+                audit(conn, u["id"], "item.update", "item", row["id"])
+            if "accept_fields" in body or "acceptFields" in body or body.get("accept_suggestions"):
+                conn.execute("UPDATE enrichment_suggestions SET accepted_at=COALESCE(accepted_at,?) WHERE item_id=?", (now_iso(), row["id"]))
+                audit(conn, u["id"], "item.suggestion.accept", "item", row["id"])
+            conn.commit()
+            row = conn.execute("SELECT * FROM items WHERE id=?", (row["id"],)).fetchone()
+            self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+        if m and method == "DELETE":
+            u = self.require_user(conn)
+            row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
+            if not row or (row["owner_id"] != u["id"] and u["role"] != "admin"):
+                raise ApiError(404, "not_found", "Nothing here.")
+            grace = int(setting(conn, "delete_grace_days", 7) or 0)
+            purge_after = iso_after(days=grace) if grace > 0 else None
+            conn.execute("UPDATE items SET deleted_at=?, deleted_by=?, visibility='private', purge_after=?, updated_at=? WHERE id=?", (now_iso(), u["id"], purge_after, now_iso(), row["id"]))
+            audit(conn, u["id"], "item.delete", "item", row["id"])
+            conn.commit(); self.send_json(200, {"ok": True}); return
+        if m_action and method == "POST":
+            u = self.require_user(conn)
+            item_id, action = m_action.group(1), m_action.group(2)
+            row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+            if not row or (row["owner_id"] != u["id"] and u["role"] != "admin"):
+                raise ApiError(404, "not_found", "Nothing here.")
+            if action == "restore":
+                if row["deleted_at"] is None:
+                    self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+                if row["purge_after"] and (ms(row["purge_after"]) or 0) < int(time.time() * 1000):
+                    raise ApiError(410, "expired_token", "This item can no longer be restored.")
+                conn.execute("UPDATE items SET deleted_at=NULL, deleted_by=NULL, purge_after=NULL, updated_at=? WHERE id=?", (now_iso(), item_id))
+                audit(conn, u["id"], "item.restore", "item", item_id); conn.commit()
+                row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+                self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+            # enrichment retry
+            active = conn.execute("SELECT 1 FROM enrichment_jobs WHERE item_id=? AND status IN ('queued','running')", (item_id,)).fetchone()
+            if active:
+                raise ApiError(409, "job_unavailable", "The worker is already reading this item.")
+            latest = conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()
+            stamp = now_iso()
+            if latest:
+                conn.execute("UPDATE enrichment_jobs SET status='queued', phase='extract', progress=0, attempts=0, worker_id=NULL, lease_expires_at=NULL, last_heartbeat_at=NULL, available_at=?, last_error_code=NULL, last_error_text=NULL, started_at=NULL, finished_at=NULL WHERE id=?", (stamp, latest["id"]))
+            else:
+                conn.execute("INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,available_at,created_at) VALUES(?, 'queued','extract',0,0,3,?,?)", (item_id, stamp, stamp))
+            conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (stamp, item_id))
+            audit(conn, u["id"], "worker.retry", "item", item_id); conn.commit()
+            self.send_json(202, {"ok": True}); return
+
+        # ---------- admin waiting list
+        if path.startswith("/admin/"):
+            u = self.require_admin(conn)
+            self.route_admin(conn, u, method, path, query)
+            return
+
+        raise ApiError(404, "not_found", "Nothing here.")
+
+    # ------------------------------------------------------------------ admin
+    def route_admin(self, conn: sqlite3.Connection, u, method: str, path: str, query: dict):
+        # Source Z live lookup settings live in the admin console only. Calls go
+        # host-locally to the current service with the local-admin header added
+        # by this server, never by the browser or a forwarded member request.
+        if path == "/admin/live" and method == "GET":
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/live")); return
+        if path == "/admin/live" and method == "POST":
+            body = self.read_json()
+            allowed = {"search_enabled", "downloads_enabled", "auto_fallback", "per_client_daily_downloads"}
+            patch = {key: body[key] for key in allowed if key in body}
+            if not patch:
+                raise ApiError(400, "invalid_request", "No live settings were supplied.")
+            legacy_admin_call("POST", "/api/admin/live", patch)
+            status_payload = legacy_admin_call("GET", "/api/admin/live")
+            audit(conn, u["id"], "live.settings.update", "settings", "source-z-live", {"keys": sorted(patch)})
+            conn.commit()
+            self.send_json(200, status_payload); return
+        if path == "/admin/live/check" and method == "POST":
+            self.read_json()
+            self.send_json(200, legacy_admin_call("POST", "/api/admin/live/check")); return
+        if path == "/admin/live/clear-cache" and method == "POST":
+            self.read_json()
+            legacy_admin_call("POST", "/api/admin/live/clear-cache")
+            status_payload = legacy_admin_call("GET", "/api/admin/live")
+            audit(conn, u["id"], "live.cache.clear", "cache", "source-z-live", {})
+            conn.commit()
+            self.send_json(200, status_payload); return
+        if method == "POST" and path == "/admin/database/audit-statement":
+            body = self.read_json()
+            audit(conn, u["id"], "database.write", "database", "user-library", {"digest": str(body.get("digest", ""))[:64], "rows": int(body.get("rows", 0) or 0)})
+            conn.commit(); self.send_json(200, {"ok": True}); return
+        m = re.fullmatch(r"/admin/waitlist/(\d+)/(approve|reject|reopen|resend|revoke)", path)
+        if m and method == "POST":
+            wid, action = int(m.group(1)), m.group(2)
+            req = conn.execute("SELECT * FROM waitlist_requests WHERE id=?", (wid,)).fetchone()
+            if not req:
+                raise ApiError(404, "not_found", "That request no longer exists.")
+            body = self.read_json()
+            if action == "approve":
+                if req["status"] not in ("pending", "rejected", "expired"):
+                    raise ApiError(409, "invalid_request", "This request can't be approved in its current state.")
+                for old in conn.execute("SELECT id FROM invitations WHERE waitlist_id=? AND used_at IS NULL AND revoked_at IS NULL", (wid,)).fetchall():
+                    conn.execute("UPDATE invitations SET revoked_at=? WHERE id=?", (now_iso(), old["id"]))
+                raw = token_raw(32); expires = iso_after(hours=float(setting(conn, "invite_ttl_hours", 168) or 168))
+                cur = conn.execute("INSERT INTO invitations(waitlist_id,email,token_hash,expires_at,created_by,created_at) VALUES(?,?,?,?,?,?)", (wid, req["email"], sha256_hex(raw), expires, u["id"], now_iso()))
+                iid = cur.lastrowid; _RAW_INVITES[iid] = (raw, ms(expires) or 0)
+                conn.execute("UPDATE waitlist_requests SET status='approved', reviewed_by=?, reviewed_at=?, decision_note=NULL, updated_at=? WHERE id=?", (u["id"], now_iso(), now_iso(), wid))
+                link = f"{PUBLIC_ORIGIN}/register?token={raw}"
+                oid, mstatus = enqueue_mail(conn, "waitlist_approved", req["email"], {"display_name": req["display_name"], "email": req["email"], "invitation_url": link, "expiry_hours": int(setting(conn, "invite_ttl_hours", 168) or 168), "expires_at": expires}, invitation_id=iid)
+                conn.execute("UPDATE invitations SET send_count=send_count+1, last_sent_at=? WHERE id=?", (now_iso(), iid))
+                conn.execute("INSERT INTO invitation_sends(invitation_id,outbox_id,attempt_number,status,created_at,sent_at) VALUES(?,?,?,?,?,?)", (iid, oid, 1, mstatus, now_iso(), now_iso() if mstatus == "sent" else None))
+                conn.execute("UPDATE waitlist_requests SET invite_sent_at=? WHERE id=?", (now_iso(), wid))
+                audit(conn, u["id"], "waitlist.approve", "waitlist_request", wid); audit(conn, u["id"], "invitation.create", "invitation", iid)
+                conn.commit()
+                self.send_json(201, {"ok": True, "link": link, "mailSent": mail_configured(conn), "expiresAt": ms(expires), "invitation_id": iid})
+                return
+            if action == "reject":
+                if req["status"] not in ("pending", "approved"):
+                    raise ApiError(409, "invalid_request", "This request can't be rejected in its current state.")
+                note = str(body.get("note", "")).strip()[:500]
+                conn.execute("UPDATE waitlist_requests SET status='rejected', reviewed_by=?, reviewed_at=?, decision_note=?, updated_at=? WHERE id=?", (u["id"], now_iso(), note, now_iso(), wid))
+                conn.execute("UPDATE invitations SET revoked_at=? WHERE waitlist_id=? AND used_at IS NULL AND revoked_at IS NULL", (now_iso(), wid))
+                if body.get("sendEmail", body.get("send_email", True)):
+                    enqueue_mail(conn, "waitlist_rejected", req["email"], {"display_name": req["display_name"], "optional_note": note, "reapply_after": f"{setting(conn, 'reject_cooldown_days', 30)} days"})
+                audit(conn, u["id"], "waitlist.reject", "waitlist_request", wid); conn.commit(); self.send_json(200, {"ok": True}); return
+            if action == "reopen":
+                if req["status"] not in ("rejected", "expired", "withdrawn"):
+                    raise ApiError(409, "invalid_request", "This request can't be reopened in its current state.")
+                conn.execute("UPDATE waitlist_requests SET status='pending', reviewed_by=NULL, reviewed_at=NULL, decision_note='', updated_at=? WHERE id=?", (now_iso(), wid))
+                audit(conn, u["id"], "waitlist.reopen", "waitlist_request", wid); conn.commit(); self.send_json(200, {"ok": True}); return
+            if action == "revoke":
+                inv = conn.execute("SELECT * FROM invitations WHERE waitlist_id=? ORDER BY id DESC LIMIT 1", (wid,)).fetchone()
+                if inv and inv["used_at"]:
+                    raise ApiError(409, "invalid_request", "This invitation has already been used.")
+                conn.execute("UPDATE invitations SET revoked_at=? WHERE waitlist_id=? AND revoked_at IS NULL", (now_iso(), wid))
+                conn.execute("UPDATE waitlist_requests SET status='pending', reviewed_at=NULL, updated_at=? WHERE id=?", (now_iso(), wid))
+                audit(conn, u["id"], "invitation.revoke", "waitlist_request", wid); conn.commit(); self.send_json(200, {"ok": True}); return
+            if action == "resend":
+                if req["status"] == "registered":
+                    raise ApiError(409, "invalid_request", "This invitation has already been used.")
+                return self.route_admin(conn, u, "POST", f"/admin/waitlist/{wid}/approve", query) if False else self._resend_invite(conn, u, req)
+        if method == "POST" and path == "/admin/invitations/direct":
+            body = self.read_json()
+            display = str(body.get("displayName", "")).strip()
+            email = str(body.get("email", "")).strip().lower()
+            if len(display) < 1 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+                raise ApiError(400, "invalid_request", "Enter a name and valid email address.")
+            if conn.execute("SELECT 1 FROM waitlist_requests WHERE email=? AND status IN ('pending','approved','registered')", (email,)).fetchone():
+                raise ApiError(409, "invalid_request", "An open request or account already exists for this email.")
+            desired = re.sub(r"[^a-z0-9_]", "_", email.split("@")[0].lower())[:32] or "reader"
+            cur = conn.execute("INSERT INTO waitlist_requests(display_name,email,desired_username,note,email_verified,status,created_at,updated_at) VALUES(?,?,?,?,1,'pending',?,?)", (display, email, desired, "Invited by admin", now_iso(), now_iso()))
+            wid = cur.lastrowid; audit(conn, u["id"], "waitlist.submit", "waitlist_request", wid); conn.commit()
+            req = conn.execute("SELECT * FROM waitlist_requests WHERE id=?", (wid,)).fetchone()
+            self._approve_direct(conn, u, req); return
+        m = re.fullmatch(r"/admin/users/(\d+)/(status|role|send-reset)", path)
+        if m and method in ("PATCH", "POST"):
+            uid, action = int(m.group(1)), m.group(2)
+            target = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            if not target:
+                raise ApiError(404, "not_found", "Member not found.")
+            body = self.read_json() if action != "send-reset" else {}
+            active_admins = conn.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND status='active'").fetchone()[0]
+            if action == "status":
+                st = str(body.get("status", ""))
+                if st not in ("active", "suspended"): raise ApiError(400, "invalid_request", "Unknown status.")
+                if st == "suspended" and target["role"] == "admin" and target["status"] == "active" and active_admins <= 1:
+                    self.send_json(409, {"error": {"code": "last_admin", "message": "The last active admin cannot be suspended."}, "ok": False, "error": "last_admin"}); return
+                conn.execute("UPDATE users SET status=?, suspended_at=?, suspended_by=? WHERE id=?", (st, now_iso() if st == "suspended" else None, u["id"] if st == "suspended" else None, uid))
+                if st == "suspended": conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), uid))
+                audit(conn, u["id"], "user.suspend" if st == "suspended" else "user.reactivate", "user", uid); conn.commit(); self.send_json(200, {"ok": True}); return
+            if action == "role":
+                role = str(body.get("role", ""))
+                if role not in ("member", "admin"): raise ApiError(400, "invalid_request", "Unknown role.")
+                if role == "member" and target["role"] == "admin" and target["status"] == "active" and active_admins <= 1:
+                    self.send_json(409, {"error": {"code": "last_admin", "message": "The last active admin cannot be demoted."}, "ok": False, "error": "last_admin"}); return
+                conn.execute("UPDATE users SET role=? WHERE id=?", (role, uid))
+                audit(conn, u["id"], "user.grant_admin" if role == "admin" else "user.revoke_admin", "user", uid); conn.commit(); self.send_json(200, {"ok": True}); return
+            if action == "send-reset":
+                self._issue_reset(conn, u, target); self.send_json(202, {"ok": True}); return
+        m = re.fullmatch(r"/admin/items/([0-9a-fA-F-]{8,64})/moderate", path)
+        if m and method == "POST":
+            item_id = m.group(1); body = self.read_json(); action = str(body.get("action", ""))
+            row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+            if not row: raise ApiError(404, "not_found", "Item not found.")
+            if action == "unpublish":
+                conn.execute("UPDATE items SET visibility='private', moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.unpublish", "item", item_id)
+            elif action == "restore_public":
+                if row["deleted_at"] is not None: raise ApiError(409, "invalid_request", "Restore the item before making it public.")
+                conn.execute("UPDATE items SET visibility='public', published_at=COALESCE(published_at,?), moderated_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), now_iso(), item_id)); audit(conn, u["id"], "item.moderate.restore_public", "item", item_id)
+            elif action == "remove":
+                grace = int(setting(conn, "delete_grace_days", 7) or 0)
+                conn.execute("UPDATE items SET visibility='private', deleted_at=?, deleted_by=?, purge_after=?, moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), u["id"], iso_after(days=grace) if grace > 0 else None, now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.remove", "item", item_id)
+            else:
+                raise ApiError(400, "invalid_request", "Unknown moderation action.")
+            conn.commit(); row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone(); self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+        if method == "GET" and path == "/admin/worker":
+            self.send_json(200, {"worker": worker_health(conn), "counts": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM enrichment_jobs GROUP BY status")}, "recent_failures": [dict(r) for r in conn.execute("SELECT id,item_id,status,attempts,last_error_code,last_error_text,model,finished_at FROM enrichment_jobs WHERE status IN ('failed','needs_review') ORDER BY id DESC LIMIT 20")]}); return
+        if method == "POST" and re.fullmatch(r"/admin/worker/jobs/\d+/retry", path):
+            jid = int(re.search(r"/jobs/(\d+)/", path).group(1))
+            j = conn.execute("SELECT * FROM enrichment_jobs WHERE id=?", (jid,)).fetchone()
+            if not j: raise ApiError(404, "not_found", "Job not found.")
+            if j["status"] in ("queued", "running"): raise ApiError(409, "job_unavailable", "That job is already active.")
+            conn.execute("UPDATE enrichment_jobs SET status='queued', phase='extract', progress=0, attempts=0, worker_id=NULL, lease_expires_at=NULL, available_at=?, last_error_code=NULL, last_error_text=NULL, started_at=NULL, finished_at=NULL WHERE id=?", (now_iso(), jid))
+            conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (now_iso(), j["item_id"]))
+            audit(conn, u["id"], "worker.retry", "item", j["item_id"]); conn.commit(); self.send_json(202, {"ok": True}); return
+        if method == "PUT" and path == "/admin/settings":
+            body = self.read_json(); mapping = {"maxFileMiB": ("upload_max_bytes", lambda v: int(float(v) * MiB)), "quotaGiB": ("user_quota_bytes", lambda v: int(float(v) * GiB)), "coverMaxMiB": ("cover_max_bytes", lambda v: int(float(v) * MiB)), "inviteDays": ("invite_ttl_hours", lambda v: int(float(v) * 24)), "resetMinutes": ("reset_ttl_minutes", int), "softDeleteDays": ("delete_grace_days", int), "rejectCooldownDays": ("reject_cooldown_days", int), "registrationOpen": ("registration_open", bool), "emailVerification": ("email_verification", bool), "mailTransport": ("mail_transport", str), "llmEnabled": ("llm_enabled", bool), "workerConcurrency": ("worker_concurrency", int)}
+            changed = []
+            for k, val in body.items():
+                if k in mapping:
+                    key, conv = mapping[k]
+                    try: store = conv(val)
+                    except Exception: raise ApiError(400, "invalid_request", f"Invalid value for {k}.")
+                    set_setting(conn, key, store, u["id"]); changed.append(key)
+            if changed: audit(conn, u["id"], "settings.update", "settings", None, {"keys": changed})
+            conn.commit(); self.send_json(200, {"ok": True, "settings": client_state(conn, u, "")["settings"]}); return
+        if method == "POST" and path == "/admin/outbox":
+            body = self.read_json(); oid = int(body.get("id", 0)); action = str(body.get("action", ""))
+            if action == "retry":
+                conn.execute("UPDATE email_outbox SET status='queued', attempts=0, last_error=NULL, next_attempt_at=NULL, lease_expires_at=NULL, updated_at=? WHERE id=?", (now_iso(), oid)); audit(conn, u["id"], "outbox.retry", "email_outbox", oid)
+            elif action == "cancel":
+                conn.execute("UPDATE email_outbox SET status='cancelled', updated_at=? WHERE id=?", (now_iso(), oid)); audit(conn, u["id"], "outbox.cancel", "email_outbox", oid)
+            else: raise ApiError(400, "invalid_request", "Unknown outbox action.")
+            conn.commit(); self.send_json(200, {"ok": True}); return
+        if method == "POST" and path == "/admin/backup":
+            b = make_backup(conn, "manual"); audit(conn, u["id"], "database.backup", "database", b["name"]); conn.commit(); self.send_json(201, {"ok": True, "backup": b}); return
+        raise ApiError(404, "not_found", "Nothing here.")
+
+    def _resend_invite(self, conn, u, req):
+        wid = req["id"]
+        if req["status"] != "approved":
+            raise ApiError(409, "invalid_request", "Approve the request before sending an invitation.")
+        conn.execute("UPDATE invitations SET revoked_at=? WHERE waitlist_id=? AND used_at IS NULL AND revoked_at IS NULL", (now_iso(), wid))
+        raw = token_raw(32); expires = iso_after(hours=float(setting(conn, "invite_ttl_hours", 168) or 168))
+        cur = conn.execute("INSERT INTO invitations(waitlist_id,email,token_hash,expires_at,created_by,created_at) VALUES(?,?,?,?,?,?)", (wid, req["email"], sha256_hex(raw), expires, u["id"], now_iso()))
+        iid = cur.lastrowid; _RAW_INVITES[iid] = (raw, ms(expires) or 0)
+        link = f"{PUBLIC_ORIGIN}/register?token={raw}"
+        oid, mstatus = enqueue_mail(conn, "waitlist_approved", req["email"], {"display_name": req["display_name"], "email": req["email"], "invitation_url": link, "expiry_hours": int(setting(conn, "invite_ttl_hours", 168) or 168), "expires_at": expires}, invitation_id=iid)
+        conn.execute("UPDATE invitations SET send_count=send_count+1, last_sent_at=? WHERE id=?", (now_iso(), iid))
+        conn.execute("INSERT INTO invitation_sends(invitation_id,outbox_id,attempt_number,status,created_at,sent_at) VALUES(?,?,?,?,?,?)", (iid, oid, 1, mstatus, now_iso(), now_iso() if mstatus == "sent" else None))
+        audit(conn, u["id"], "invitation.resend", "invitation", iid); conn.commit()
+        self.send_json(201, {"ok": True, "link": link, "mailSent": mail_configured(conn), "expiresAt": ms(expires), "invitation_id": iid})
+
+    def _approve_direct(self, conn, u, req):
+        wid = req["id"]; raw = token_raw(32); expires = iso_after(hours=float(setting(conn, "invite_ttl_hours", 168) or 168))
+        cur = conn.execute("INSERT INTO invitations(waitlist_id,email,token_hash,expires_at,created_by,created_at) VALUES(?,?,?,?,?,?)", (wid, req["email"], sha256_hex(raw), expires, u["id"], now_iso()))
+        iid = cur.lastrowid; _RAW_INVITES[iid] = (raw, ms(expires) or 0)
+        conn.execute("UPDATE waitlist_requests SET status='approved', reviewed_by=?, reviewed_at=?, updated_at=? WHERE id=?", (u["id"], now_iso(), now_iso(), wid))
+        link = f"{PUBLIC_ORIGIN}/register?token={raw}"
+        oid, mstatus = enqueue_mail(conn, "waitlist_approved", req["email"], {"display_name": req["display_name"], "email": req["email"], "invitation_url": link, "expiry_hours": int(setting(conn, "invite_ttl_hours", 168) or 168), "expires_at": expires}, invitation_id=iid)
+        conn.execute("UPDATE invitations SET send_count=send_count+1, last_sent_at=? WHERE id=?", (now_iso(), iid))
+        conn.execute("INSERT INTO invitation_sends(invitation_id,outbox_id,attempt_number,status,created_at,sent_at) VALUES(?,?,?,?,?,?)", (iid, oid, 1, mstatus, now_iso(), now_iso() if mstatus == "sent" else None))
+        audit(conn, u["id"], "waitlist.approve", "waitlist_request", wid); audit(conn, u["id"], "invitation.create", "invitation", iid); conn.commit()
+        self.send_json(201, {"ok": True, "link": link, "mailSent": mail_configured(conn), "expiresAt": ms(expires), "invitation_id": iid})
+
+    def _issue_reset(self, conn, actor, target):
+        raw = token_raw(32); expires = iso_after(minutes=int(setting(conn, "reset_ttl_minutes", 60) or 60))
+        cur = conn.execute("INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)", (target["id"], sha256_hex(raw), expires, now_iso()))
+        enqueue_mail(conn, "password_reset", target["email"], {"display_name": target["display_name"], "reset_url": f"{PUBLIC_ORIGIN}/reset-password?token={raw}", "expiry_minutes": int(setting(conn, "reset_ttl_minutes", 60) or 60)}, reset_id=cur.lastrowid)
+        audit(conn, actor["id"] if actor else None, "user.send_reset", "user", target["id"]); conn.commit()
+
+    # ------------------------------------------------------------------ file download
+    def item_download(self, conn: sqlite3.Connection, item_id: str):
+        u = self.require_user(conn)
+        row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        if not row or row["deleted_at"] is not None or (row["owner_id"] != u["id"] and u["role"] != "admin" and row["visibility"] != "public"):
+            raise ApiError(404, "not_found", "Nothing here.")
+        f = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
+        if not f:
+            raise ApiError(404, "not_found", "Nothing here.")
+        path = (VAULT / f["storage_key"]).resolve()
+        try:
+            path.relative_to(VAULT.resolve())
+        except ValueError:
+            raise ApiError(404, "not_found", "Nothing here.")
+        if not path.is_file():
+            raise ApiError(404, "not_found", "Nothing here.")
+        size = path.stat().st_size
+        start, end, status = 0, size - 1, 200
+        rng = self.headers.get("Range")
+        if rng:
+            mm = re.fullmatch(r"bytes=(\d*)-(\d*)", rng.strip())
+            if not mm:
+                raise ApiError(416, "invalid_request", "Invalid range.")
+            if mm.group(1) == "" and mm.group(2):
+                n = int(mm.group(2)); start = max(0, size - n); end = size - 1
+            else:
+                start = int(mm.group(1) or 0); end = int(mm.group(2)) if mm.group(2) else size - 1
+            if start >= size or end < start:
+                self.send_response(416); self.send_header("Content-Range", f"bytes */{size}"); self.send_header("Content-Length", "0"); self.end_headers(); return
+            end = min(end, size - 1); status = 206
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", f["mime_type"])
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "private, no-store")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", f["original_filename"]) or f"download.{f['extension']}"
+        self.send_header("Content-Disposition", f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{urllib.parse.quote(f['original_filename'])}")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with path.open("rb") as inp:
+            inp.seek(start); remaining = length
+            while remaining > 0:
+                chunk = inp.read(min(1024 * 1024, remaining))
+                if not chunk: break
+                self.wfile.write(chunk); remaining -= len(chunk)
+
+
+def run_server():
+    from logsetup import setup as setup_logs  # rotating logs/server.log; only when run as the service
+    setup_logs("server")
+    load_env_file(); init_db()
+    host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
+    port = int(os.environ.get("BABEL_BIND_PORT", "8750"))
+    ThreadingHTTPServer.allow_reuse_address = True
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    print(f"The Library of Babel listening on {host}:{port}", flush=True)
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    run_server()

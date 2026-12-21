@@ -270,6 +270,7 @@ class JobManager:
         workers=2,
         retention_seconds=DEFAULT_RETENTION_SECONDS,
         cleanup_interval=DEFAULT_SWEEP_INTERVAL,
+        live=None,
     ):
         self.search = search
         self.downloads = Path(downloads_dir).resolve()
@@ -279,6 +280,8 @@ class JobManager:
         self.timeout = int(timeout)
         self.retention_seconds = max(0.0, float(retention_seconds))
         self.cleanup_interval = max(0.01, float(cleanup_interval))
+        self.live = live
+        self._live_slot_jobs = set()
         self._lock = threading.RLock()
         self._stopping = threading.Event()
         self._queue = queue.Queue()
@@ -407,7 +410,9 @@ class JobManager:
             failed_active = db.execute(
                 """
                 UPDATE jobs SET status='failed',
-                    error='The server restarted before this download finished.',
+                    error=CASE WHEN mode='zlive'
+                        THEN 'Outcome uncertain — not retried automatically'
+                        ELSE 'The server restarted before this download finished.' END,
                     message='Interrupted by restart', speed_bps=0, eta_seconds=NULL,
                     finished_at=?, updated_at=?
                 WHERE status IN
@@ -911,6 +916,12 @@ class JobManager:
                 raise ValueError("Invalid catalog MD5")
             params = {"mode": "scimag", "doi": doi, "md5": digest}
             return mode, params, title or doi, f"scimag:{doi}:{digest}"
+        if mode == "zlive":
+            import zlib_live
+            book_id = zlib_live.validate_book_id(args.get("id"))
+            title = str(args.get("title") or "").strip()[:300]
+            params = {"mode": "zlive", "id": book_id, "confirm": bool(args.get("confirm"))}
+            return mode, params, title or book_id, f"zlive:{book_id}"
         if mode == "file":
             digest = str(args.get("md5") or "").strip().lower()
             if not re.fullmatch(r"[0-9a-f]{32}", digest):
@@ -925,7 +936,18 @@ class JobManager:
 
     def submit(self, args, client_id=""):
         mode, params, title, dedupe_key = self._normalize_request(args)
+        if mode == "zlive" and self.live is not None:
+            # Title comes from the server's own live cache (the browser does not send one and is not trusted to).
+            try:
+                cached = self.live.cache.get_book(params["id"])
+            except Exception:
+                cached = None
+            if cached and cached.get("title"):
+                author = ", ".join((cached.get("authors") or [])[:2])
+                title = (cached["title"] + (f" — {author}" if author else ""))[:300]
         client = self._client_id(client_id)
+        if mode == "zlive":
+            params["client"] = client
         now = time.time()
         with self._lock:
             with self._db() as db:
@@ -1083,7 +1105,7 @@ class JobManager:
             started_at=time.time(),
         )
         LOG.info("job %s started mode=%s", job_id[:8], params.get("mode"))
-        target = {"path": None, "intermediates": [], "intermediates_cleared": False}
+        target = {"path": None, "intermediates": [], "intermediates_cleared": False, "job_id": job_id}
         state = {
             "stage": None,
             "total": 0,
@@ -1128,15 +1150,44 @@ class JobManager:
                 delivered = self._validated_path(str(delivered))
                 if delivered is None:
                     raise ValueError("Converted EPUB was not written to downloads")
+            zlive_published = False
+            if params.get("mode") == "zlive":
+                # The CLI writes into a private per-job staging directory.  Do
+                # not expose that path as a ready file: publish the verified
+                # result atomically into the normal downloads directory first.
+                staged = delivered
+                published = self.downloads / delivered.name
+                fsutil.publish(staged, published)
+                try:
+                    staged.unlink(missing_ok=True)
+                    staged.parent.rmdir()
+                except OSError:
+                    pass
+                delivered = published.resolve(strict=True)
+                zlive_published = True
             self._ready(
                 job_id,
                 delivered,
                 reused and delivered == raw_path,
-                converted=delivered != raw_path,
-                source_path=raw_path if delivered != raw_path else None,
+                converted=(delivered != raw_path and not zlive_published),
+                source_path=raw_path if delivered != raw_path and not zlive_published else None,
                 intermediates=target["intermediates"],
                 state=state,
             )
+            if params.get("mode") == "zlive" and self.live is not None:
+                result = target.get("zlive_result") or {}
+                self.live.cache.remember_fetch(
+                    params["id"],
+                    job_id=job_id,
+                    path=str(delivered),
+                    format=result.get("extension") or delivered.suffix.lower().lstrip("."),
+                    size_bytes=delivered.stat().st_size,
+                    sha256=result.get("sha256"),
+                    md5=result.get("md5"),
+                    verified=1,
+                    ambiguous=0,
+                    downloaded_at=time.time(),
+                )
             target["intermediates_cleared"] = True
         except JobCancelled:
             self._fail(job_id, "Cancelled", state=state)
@@ -1157,13 +1208,28 @@ class JobManager:
         except WorkerError as exc:
             self._fail(job_id, str(exc), state=state)
         except subprocess.TimeoutExpired:
-            self._fail(
-                job_id,
-                "Transfer or conversion timed out. Try again later.",
-                state=state,
-            )
+            if params.get("mode") == "zlive":
+                self.live.release_download_slot()
+                self._fail(
+                    job_id,
+                    "Outcome uncertain — not retried automatically",
+                    state=state,
+                )
+            else:
+                self._fail(
+                    job_id,
+                    "Transfer or conversion timed out. Try again later.",
+                    state=state,
+                )
         except TimeoutError as exc:
-            if params.get("mode") == "file":
+            if params.get("mode") == "zlive":
+                self.live.release_download_slot()
+                self._fail(
+                    job_id,
+                    "Outcome uncertain — not retried automatically",
+                    state=state,
+                )
+            elif params.get("mode") == "file":
                 self._fail(
                     job_id,
                     "Torrent timed out waiting for seeds. Try again later; "
@@ -1184,9 +1250,19 @@ class JobManager:
                 state=state,
             )
         except Exception as exc:  # Keep the worker alive and persist the reason.
-            if not isinstance(exc, (ValueError, OSError)):
-                LOG.exception("job %s failed unexpectedly", job_id[:8])
-            self._fail(job_id, str(exc) or type(exc).__name__, state=state)
+            if params.get("mode") == "zlive" and self.live is not None:
+                self.live.release_download_slot()
+                if isinstance(exc, TimeoutError) or isinstance(exc, subprocess.TimeoutExpired) or getattr(exc, "code", None) == "timeout":
+                    reason = "Outcome uncertain — not retried automatically"
+                elif getattr(exc, "code", None) == "ambiguous":
+                    reason = "Outcome uncertain — not retried automatically"
+                else:
+                    reason = str(exc) or type(exc).__name__
+                self._fail(job_id, reason, state=state)
+            else:
+                if not isinstance(exc, (ValueError, OSError)):
+                    LOG.exception("job %s failed unexpectedly", job_id[:8])
+                self._fail(job_id, str(exc) or type(exc).__name__, state=state)
         finally:
             if target["intermediates"] and not target["intermediates_cleared"]:
                 try:
@@ -1200,6 +1276,28 @@ class JobManager:
         mode = params["mode"]
         folder = self.downloads
         folder.mkdir(parents=True, exist_ok=True)
+        if mode == "zlive":
+            if self.live is None:
+                raise ValueError("Live source is not configured")
+            job_id = target.get("job_id")
+            admission = self.live.check_download_admission(params["id"], params.get("client", ""), confirm=params.get("confirm", False), reserve_slot=True)
+            if admission.get("reused"):
+                fetch = admission.get("fetch") or {}
+                existing_path = Path(fetch.get("path") or "")
+                if existing_path.is_file() and not existing_path.is_symlink():
+                    target["path"] = existing_path
+                    return existing_path, True
+            stage_root = self.live.config.stage_path / str(job_id or uuid.uuid4().hex)
+            stage_root.mkdir(parents=True, exist_ok=True)
+            target["path"] = stage_root
+            job_progress.emit("resolving", 0, 0, "Preparing live source download")
+            result = self.live.download(
+                params["id"], stage_root,
+                progress_cb=lambda text: self._on_zlive_progress(job_id, text),
+            )
+            target["zlive_result"] = result
+            params["extension"] = result.get("extension")
+            return Path(result["path"]), False
         if mode == "open":
             target_path = open_papers.target_path(params["doi"], folder)
             target["path"] = target_path
@@ -1246,6 +1344,13 @@ class JobManager:
                     "The local copy no longer matches its catalog MD5. "
                     "Remove that file from downloads and request it again."
                 )
+        if params["mode"] == "zlive":
+            import zlib_live
+            extension = zlib_live._clean_text(params.get("extension"), 20) or ebook_convert.file_extension(raw_path)
+            # The live adapter has already checked magic bytes and size.  Keep
+            # the existing conversion path for legacy formats only.
+            if extension not in zlib_live.LEGACY_EXTENSIONS:
+                return raw_path
         if not ebook_convert.needs_epub(raw_path):
             return raw_path
         extension = ebook_convert.file_extension(raw_path).upper()
@@ -1261,6 +1366,18 @@ class JobManager:
             authors=params.get("authors") or "",
             timeout=self.timeout,
         )
+
+    def _on_zlive_progress(self, job_id, text):
+        """Translate captured CLI progress to the existing queue callback."""
+        if not job_id:
+            return
+        match = re.search(r"(\d+)%\s*\(([\d.]+)\s*([KMG]B)\s*/\s*([\d.]+)\s*([KMG]B)\)", text or "", re.I)
+        if not match:
+            return
+        multipliers = {"KB": 1024, "MB": 1024**2, "GB": 1024**3}
+        done = int(float(match.group(2)) * multipliers[match.group(3).upper()])
+        total = int(float(match.group(4)) * multipliers[match.group(5).upper()])
+        job_progress.emit("downloading", done, total, "Downloading from live source")
 
     def _on_progress(self, job_id, state, stage, done, total, message):
         with self._lock:
