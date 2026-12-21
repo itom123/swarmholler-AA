@@ -55,6 +55,5 @@ This records the approved post-implementation deployment steps. No claim is made
 
 ## Git
 
-- Branch `review-implementation-20261221`; final deployment commit follows `dc6653f`.
-- Tag `reviewed-20261221` is moved to the final deployment-record commit.
-- Local repo only until the approved push step; see final reply/git log for remote status.
+- Branch `review-implementation-20261221` pushed to `origin`; tag `reviewed-20261221` pushed to `origin` and moved to the final deployment-record commit.
+- `main` was not changed and no pull request was opened; the pushed branch is the complete reviewed implementation and deployment record.
