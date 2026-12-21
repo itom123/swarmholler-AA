@@ -29,6 +29,32 @@
   display: none;
 }
 
+/* Phones: the tab row scrolls. Fade its trailing edge so the cut-off tab reads as "more this way",
+   with end padding so the last tab can scroll clear of the fade. */
+@media (max-width: 767px) {
+  .librarian-tabs-wrap {
+    padding-right: 32px;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+
+  .librarian-tabs-wrap::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Two stat cards per row: give every title room for two lines so the numbers line up. */
+  .librarian-stat:not(.librarian-stat--wide) .panel__title {
+    min-height: 2.6em;
+    font-size: 16px;
+    line-height: 1.3;
+  }
+
+  .librarian-stat:not(.librarian-stat--wide) .panel__head {
+    align-items: flex-start;
+  }
+}
+
 .librarian-tabs {
   min-width: max-content;
 }
@@ -488,7 +514,7 @@
 }
 
 .librarian-item-cell strong,
-.librarian-item-cell span {
+.librarian-item-cell > div > span {
   overflow-wrap: anywhere;
 }
 
@@ -496,7 +522,7 @@
   font: 600 13px/1.35 var(--font-sans);
 }
 
-.librarian-item-cell span,
+.librarian-item-cell > div > span,
 .librarian-table-secondary {
   color: var(--ink-3);
   font: 400 11.5px/1.35 var(--font-mono);
@@ -677,7 +703,14 @@
     justify-content: flex-start;
   }
 
-  .librarian-request-card__actions .librarian-approve-button {
+  /* Phones: Reject | Approve as two equal halves (same order as on desktop, primary on the right). */
+  .librarian-request-card__actions:has(.librarian-approve-button) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .librarian-request-card__actions .librarian-approve-button,
+  .librarian-request-card__actions .librarian-reject-button {
     width: 100%;
   }
 
@@ -692,9 +725,28 @@
     grid-column: 2 / -1;
   }
 
+  /* "More actions" takes its own row under the details, so the email keeps the full width
+     (it used to break before its last letter). */
+  .librarian-member-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
   .librarian-member-row > [data-glass-host] {
-    grid-column: 3;
-    grid-row: 1;
+    grid-column: 2;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 4px;
+  }
+
+  /* The member search spans the panel on phones. */
+  .panel__actions:has(.librarian-search-field) {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .librarian-search-field {
+    width: 100%;
+    min-width: 0;
   }
 
   .librarian-activity {
@@ -726,5 +778,100 @@
 @media (prefers-reduced-motion: reduce) {
   .librarian-meter span {
     transition: none;
+  }
+}
+
+/* Phones: the wide admin tables (items, jobs, outbox) become stacked cards instead of a 780 px table
+   cut off mid-column. The first cell is the row's title; every other cell shows its column name
+   from data-label. The table semantics stay in the DOM for assistive tech. */
+@media (max-width: 639px) {
+  .librarian-table-scroll {
+    overflow: visible;
+  }
+
+  .librarian-table,
+  .librarian-table tbody,
+  .librarian-table tr,
+  .librarian-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .librarian-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .librarian-table tbody tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .librarian-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .librarian-table td,
+  .librarian-table td:first-child,
+  .librarian-table td:last-child {
+    padding: 3px 0;
+    border-bottom: 0;
+    background: none;
+    text-align: left;
+  }
+
+  .librarian-table tbody tr:hover td,
+  .librarian-row-private td {
+    background: none;
+  }
+
+  .librarian-table td[data-label] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 30px;
+  }
+
+  .librarian-table td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--ink-3);
+    font: 600 11px/1.3 var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .librarian-table td:first-child {
+    padding-bottom: 8px;
+  }
+
+  .librarian-item-cell {
+    min-width: 0;
+  }
+
+  .librarian-item-cell > div {
+    min-width: 0;
+  }
+
+  .librarian-item-cell > div > span,
+  .librarian-table-secondary {
+    overflow-wrap: anywhere;
+  }
+
+  .librarian-table .librarian-td-actions {
+    padding-top: 8px;
+  }
+
+  .librarian-table .librarian-td-actions:empty {
+    display: none;
+  }
+
+  .librarian-table-actions {
+    justify-content: flex-start;
   }
 }

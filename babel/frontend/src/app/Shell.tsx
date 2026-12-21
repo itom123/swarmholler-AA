@@ -151,18 +151,36 @@ function Header({ route }: { route: Route }) {
               )}
               {route.path !== '/waitlist' && (
                 <GlassButton size="md" onClick={() => navigate('/waitlist')}>
-                  {S.nav.requestInvite}
+                  {/* Narrow phones show the short label; the full one stays the accessible name. */}
+                  <span className="gh__label-long">{S.nav.requestInvite}</span>
+                  <span className="gh__label-short" aria-hidden>
+                    {S.nav.requestInviteShort}
+                  </span>
                 </GlassButton>
               )}
             </>
           ) : (
             <GlassDropdownMenu>
-              <GlassDropdownMenuTrigger className="h-11 gap-2 pl-1.5 pr-4">
+              {/* Sizing lives in .gh__account (shell.css): a true 44 px circle on phones, a name pill from 640 px. */}
+              <GlassDropdownMenuTrigger className="gh__account">
                 <Avatar name={viewer!.displayName} size={32} />
                 <span className="gh__who">{viewer!.displayName}</span>
                 <span className="visually-hidden">{S.accountA11ySuffix}</span>
               </GlassDropdownMenuTrigger>
-              <GlassDropdownMenuContent align="end">
+              <GlassDropdownMenuContent align="end" className="gh__menu">
+                {/* Who is signed in. Decorative for assistive tech: the trigger's name already says it.
+                    data-glass-item: arrives with the items, as the kit's list children do (glass-popup.tsx). */}
+                <div className="gh__menu-who" data-glass-item="" aria-hidden>
+                  <Avatar name={viewer!.displayName} size={36} />
+                  <span className="gh__menu-id">
+                    <span className="gh__menu-name">{viewer!.displayName}</span>
+                    <span className="gh__menu-handle">
+                      @{viewer!.username}
+                      {role === 'admin' ? ` · ${S.menu.adminBadge}` : ''}
+                    </span>
+                  </span>
+                </div>
+                <GlassDropdownMenuSeparator />
                 <GlassDropdownMenuItem onClick={() => navigate('/')}>{S.menu.search}</GlassDropdownMenuItem>
                 <GlassDropdownMenuItem onClick={() => navigate('/me')}>{S.menu.home}</GlassDropdownMenuItem>
                 <GlassDropdownMenuItem onClick={() => navigate('/me?focus=uploads')}>{S.menu.uploads}</GlassDropdownMenuItem>

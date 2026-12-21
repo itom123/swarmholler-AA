@@ -7,7 +7,7 @@ import { toast } from '@/app/toast'
 import { actions, getState, searchPublic, useStore, type Item } from '@/proto/store'
 import { AC } from '@/copy/access'
 import { fill } from '@/library/copy'
-import { Notice, Narrow, PageHead, Panel, TextArea, TextField } from '@/ui/kit'
+import { Monogram, Notice, Narrow, PageHead, Panel, TextArea, TextField } from '@/ui/kit'
 import './access.css'
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
@@ -113,7 +113,10 @@ function PublicResult({ item }: { item: Item }) {
   const format = item.file.ext ? item.file.ext.toUpperCase() : AC.home.formatLabel
   return (
     <li className="ac-result">
-      <span className="ac-result__index" aria-hidden>{AC.home.resultMarker}</span>
+      {/* The same generated cover as My uploads and the item page (was a bare "·" marker). */}
+      <span className="ac-result__cover">
+        <Monogram title={item.meta.title} hue={item.coverHue} size={40} />
+      </span>
       <div className="ac-result__body">
         <div className="ac-result__topline">
           <span className="chip ac-result__kind">{item.kind === 'book' ? AC.home.book : AC.home.journal}</span>

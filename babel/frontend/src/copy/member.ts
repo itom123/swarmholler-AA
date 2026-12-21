@@ -77,6 +77,8 @@ export const MB = {
     signOut: 'Sign out',
     visibilityLabel: 'Make {title} {visibility}',
     noYear: 'Year not set',
+    noAuthors: 'Authors not added yet',
+    noLanguage: 'Language not set',
     uploadFilter: 'Upload filter',
     memberSince: 'Member since',
     public: 'Public',
