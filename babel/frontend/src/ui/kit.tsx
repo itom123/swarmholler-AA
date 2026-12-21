@@ -70,8 +70,13 @@ type TextFieldProps = {
   className?: string
 }
 
-/** Label above a full-width glass input, then hint or error. */
+/**
+ * Label above a full-width glass input, then hint or error.
+ * `type="number"` renders a text input with the numeric keypad and digits only: no desktop spinner
+ * beside the kit's clear button, no "e" / "-" input, and iOS shows the number pad.
+ */
 export function TextField({ label, name, value, onChange, type = 'text', hint, error, required, optional, autoComplete, placeholder, inputMode, end, disabled, maxLength, suggested, className = '' }: TextFieldProps) {
+  const numeric = type === 'number'
   return (
     <Field className={`fld ${className}`} invalid={!!error} name={name} disabled={disabled}>
       <FieldLabel className="fld__label">
@@ -82,13 +87,13 @@ export function TextField({ label, name, value, onChange, type = 'text', hint, e
       </FieldLabel>
       <GlassInput
         size="lg"
-        type={type}
+        type={numeric ? 'text' : type}
         name={name}
         value={value}
-        onValueChange={onChange}
-        autoComplete={autoComplete}
+        onValueChange={numeric ? (v: string) => onChange(v.replace(/[^0-9]/g, '')) : onChange}
+        autoComplete={autoComplete ?? (numeric ? 'off' : undefined)}
         placeholder={placeholder}
-        inputMode={inputMode}
+        inputMode={numeric ? 'numeric' : inputMode}
         required={required}
         maxLength={maxLength}
         end={end}

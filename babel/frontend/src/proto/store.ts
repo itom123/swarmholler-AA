@@ -269,11 +269,11 @@ export function initials(name: string): string {
   return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase()
 }
 
-/** 1.0 MB style, one decimal, binary calculation (documented in the copy deck). */
+/** 1.0 MB style, one decimal, binary calculation (documented in the copy deck). A no-break space keeps number and unit together. */
 export function formatSize(bytes: number): string {
-  if (bytes >= GiB) return `${(bytes / GiB).toFixed(1)} GB`
-  if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  if (bytes >= GiB) return `${(bytes / GiB).toFixed(1)}\u00a0GB`
+  if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)}\u00a0MB`
+  return `${Math.max(1, Math.round(bytes / 1024))}\u00a0KB`
 }
 
 const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })

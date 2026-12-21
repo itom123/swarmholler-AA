@@ -19,7 +19,8 @@
   margin-top: 24px;
 }
 
-.ac-screen .panel__body {
+/* Only head-less panels need the extra top space; a titled panel already has its head padding. */
+.ac-screen .panel:not(:has(.panel__head)) > .panel__body {
   padding-top: 24px;
 }
 
@@ -79,18 +80,16 @@
 
 .ac-result {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 10px;
-  padding: 14px 14px 15px 12px;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 16px 15px 14px;
   border: 1px solid var(--card-line);
   border-radius: var(--radius-card);
   background: var(--card);
 }
 
-.ac-result__index {
-  padding-top: 3px;
-  color: var(--accent-ink);
-  font: 600 15px/1 var(--font-mono);
+.ac-result__cover {
+  padding-top: 2px;
 }
 
 .ac-result__body {
@@ -150,9 +149,19 @@
   font: 500 12px/1.35 var(--font-sans);
 }
 
-.ac-result__meta span + span::before {
+/* Separators sit before every entry; the row is shifted left by one separator and clipped back, so a
+   wrapped line never starts with a stray "·". */
+.ac-result__meta {
+  gap: 6px 0;
+  margin-left: -18px;
+  clip-path: inset(0 0 0 18px);
+}
+
+.ac-result__meta span::before {
   content: '·';
-  margin-right: 10px;
+  display: inline-block;
+  width: 18px;
+  text-align: center;
   color: var(--line-strong);
 }
 
@@ -260,10 +269,11 @@
 .ac-join-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 0 6px;
   margin-top: 2px;
   color: var(--ink-3);
-  font-size: 13px;
+  font: 400 14px/1.4 var(--font-sans);
 }
 
 .ac-password-toggle {
@@ -315,12 +325,13 @@
 
 .ac-turnstile strong {
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .ac-turnstile small {
   margin-top: 2px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -427,8 +438,9 @@
     grid-template-columns: 1fr;
   }
 
+  /* Full width on phones, like the Sign in and Request actions. */
   .ac-search-row .ac-primary-action {
-    justify-self: start;
+    width: 100%;
   }
 
   .ac-form-actions .ac-primary-action {

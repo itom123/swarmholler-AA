@@ -19,28 +19,38 @@
 .mb-item-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; min-width: 0; padding: 15px 0; border-top: 1px solid var(--line); }
 .mb-item-card:first-child { border-top: 0; }
 .mb-item-main { min-width: 0; }
-.mb-item-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.mb-item-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 7px; }
+/* The title always takes its own line, so the kind / year chips sit in the same place on every card. */
+.mb-item-title-line h3 { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
 .mb-item-title-line h3, .mb-shelf-card h3 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; }
 .mb-item-byline, .mb-shelf-card p { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .mb-item-tools { display: flex; align-items: center; gap: 8px; }
 .mb-item-tools > div:first-child { min-width: 112px; }
-.mb-more { min-width: 44px; min-height: 44px; padding: 0 12px; }
+/* Exact 44 px circle (was sized by its text + padding, so it could come out slightly oval). */
+.mb-item-tools .mb-more { box-sizing: border-box; width: 44px; height: 44px; min-width: 44px; padding: 0; gap: 0; flex: none; border-radius: 999px; letter-spacing: 0.06em; }
 .mb-worker { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
 .mb-worker--compact { margin-top: 7px; padding: 0; border: 0; background: transparent; }
 .mb-worker-detail { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
 .mb-account-head { display: flex; align-items: center; gap: 12px; }
 .mb-account-head strong { font-size: 15px; }
 .mb-account-head p { margin: 3px 0 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.mb-account-head p + p { margin-top: 1px; }
+.mb-account-head > div { min-width: 0; }
 .mb-account-panel .facts { margin-top: 14px; }
 .mb-account-controls { display: grid; gap: 16px; margin-top: 17px; padding-top: 16px; border-top: 1px solid var(--line); }
 .mb-account-actions, .mb-form-spacer, .mb-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .mb-form-spacer { flex: 1; }
 .mb-fields { min-width: 0; }
-.mb-field-row { display: grid; gap: 16px; margin-top: 16px; }
+/* Tracks are minmax(0, 1fr): an auto track grows to the glass input's intrinsic width and pushed author
+   rows past the panel edge on phones. */
+.mb-field-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.mb-fields > .fld, .mb-fields > .mb-field-row + .fld { margin-top: 16px; }
+.mb-fields > :first-child { margin-top: 0; }
 .mb-field-row:first-child { margin-top: 0; }
 .mb-field-row--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .mb-field-row--four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.mb-authors { display: grid; gap: 8px; }
+.mb-authors { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.mb-authors > .glass-button, .mb-authors > button { justify-self: start; }
 .mb-inline-field { display: flex; align-items: center; gap: 8px; }
 .mb-inline-field > :first-child { min-width: 0; flex: 1; }
 .mb-suggestion-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin: 7px 4px 0 0; padding: 6px 9px; border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; text-align: left; overflow-wrap: anywhere; }
@@ -88,7 +98,7 @@
 .mb-not-found { margin-inline: auto; max-width: 34rem; }
 @media (min-width: 640px) { .mb-detail-layout { grid-template-columns: 150px minmax(0, 1fr); align-items: start; } .mb-cover-preview { justify-content: flex-start; } .mb-item-hero { grid-template-columns: 150px minmax(0, 1fr); } .mb-shelf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 900px) { .mb-account-controls { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } }
-@media (max-width: 639px) { .mb-upload-actions { grid-template-columns: 1fr; } .mb-upload-actions > * { width: 100%; } .mb-item-card { grid-template-columns: auto minmax(0, 1fr); align-items: start; } .mb-item-tools { grid-column: 2; justify-content: space-between; align-items: center; } .mb-item-tools > div:first-child { min-width: 0; } .mb-field-row--three, .mb-field-row--four { grid-template-columns: 1fr; } .mb-item-actions > div { min-width: 0; width: 100%; } .mb-item-actions > div > label { width: 100%; justify-content: space-between; } .mb-form-spacer { display: none; } .mb-editor-actions > * { flex: 1 1 100%; } }
+@media (max-width: 639px) { .mb-upload-actions { grid-template-columns: 1fr; } .mb-upload-actions > * { width: 100%; } .mb-item-card { grid-template-columns: auto minmax(0, 1fr); align-items: start; } .mb-item-tools { grid-column: 2; justify-content: space-between; align-items: center; } .mb-item-tools > div:first-child { min-width: 0; } .mb-field-row--three, .mb-field-row--four { grid-template-columns: minmax(0, 1fr); } .mb-item-actions > div { min-width: 0; width: 100%; } .mb-item-actions > div > label { width: 100%; justify-content: space-between; } .mb-form-spacer { display: none; } .mb-editor-actions > * { flex: 1 1 100%; } }
 @media (prefers-reduced-motion: reduce) { .mb-drop { transition: none; } }
 
 /* Visibility switch: the long "Make <title> public" label stays the accessible name but is hidden

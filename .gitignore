@@ -40,3 +40,9 @@ recovery_*.txt
 tools/recover_supervisor.ps1
 /file
 **/node_modules/
+
+# Local build staging; only dist-live is a publishable/live artifact
+babel/frontend/dist-staging/
+
+# Per-session working notes are local context, not project sources
+SESSION-*-NOTE.md

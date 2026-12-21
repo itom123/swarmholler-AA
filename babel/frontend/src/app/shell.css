@@ -99,9 +99,62 @@
   text-decoration: none;
 }
 
+/* Visitor header on narrow phones (320–399 px): one-line "Sign in", short invite label. */
+.gh__text-link {
+  white-space: nowrap;
+}
+
+.gh__label-short {
+  display: none;
+}
+
+@media (max-width: 399px) {
+  .gh__label-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .gh__label-short {
+    display: inline;
+  }
+
+  .gh__text-link {
+    padding: 0 6px;
+  }
+}
+
 .gh__text-link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/* Account trigger. Unlayered, so it wins over the kit trigger's own size utilities (h-10, px-5, gap-2)
+   without depending on utility order. Phones: an exact 44 × 44 circle with the avatar centred.
+   From 640 px: a pill with the display name. */
+.gh__end .gh__account {
+  box-sizing: border-box;
+  height: 44px;
+  width: 44px;
+  min-width: 44px;
+  padding: 0;
+  gap: 0;
+  flex: none;
+  border-radius: 999px;
+}
+
+.gh__account > span {
+  gap: 8px;
+}
+
+.gh__account .avatar {
+  /* The circle must stay round even if the font is late or the row is tight. */
+  aspect-ratio: 1;
+  flex: none;
+  line-height: 1;
 }
 
 .gh__who {
@@ -115,13 +168,56 @@
 }
 
 @media (min-width: 640px) {
+  .gh__end .gh__account {
+    width: auto;
+    max-width: 260px;
+    padding: 0 16px 0 5px;
+  }
+
   .gh__who {
     position: static;
     width: auto;
     height: auto;
-    overflow: visible;
+    overflow: hidden;
     clip: auto;
+    text-overflow: ellipsis;
+    max-width: 180px;
   }
+}
+
+/* Account menu: who is signed in, above the actions. */
+.gh__menu {
+  min-width: 232px;
+  max-width: min(300px, calc(100vw - 24px));
+}
+
+.gh__menu-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 10px;
+  min-width: 0;
+}
+
+.gh__menu-id {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.gh__menu-name {
+  overflow: hidden;
+  font: 600 15px/1.2 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh__menu-handle {
+  overflow: hidden;
+  font: 500 12px/1.2 var(--font-mono);
+  opacity: 0.68;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------------------ page head */
@@ -387,6 +483,20 @@
   margin-top: 16px;
 }
 
+/* A notice without a title: no leading gap, and paragraphs inside use the callout rhythm, not the
+   browser's 1em margins (they made the text sit low in the box). */
+.notice > :first-child {
+  margin-top: 0;
+}
+
+.notice .callout__text > p {
+  margin: 0;
+}
+
+.notice .callout__text > p + p {
+  margin-top: 6px;
+}
+
 .notice--info {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
@@ -431,6 +541,19 @@
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* Phones: the label column only takes what its words need (up to 45%), so values such as
+   "22.3 MB used of 20 GB" keep one line instead of breaking "20 / GB". */
+@media (max-width: 479px) {
+  .facts__row {
+    grid-template-columns: fit-content(45%) minmax(0, 1fr);
+    column-gap: 16px;
+  }
+
+  .facts dd {
+    text-align: right;
+  }
 }
 
 .empty__act {
@@ -487,4 +610,28 @@ body {
 .db-grid-wrap,
 .librarian-tabs-wrap {
   position: relative;
+}
+
+/* Touch: the kit's switches (22 px) and segmented items (28–32 px) are shorter than the 44 pt touch
+   guideline. Grow only the invisible hit area, vertically, the way the kit itself does in
+   glass-accordion.tsx (`after:absolute after:-inset-1`); the drawn control and its glass are unchanged.
+   Both hosts are position: relative already. */
+@media (pointer: coarse) {
+  [data-slot='switch']::after,
+  [data-slot='segmented-control-item']::after {
+    content: '';
+    position: absolute;
+    inset: -11px 0;
+  }
+
+  [data-slot='segmented-control-item']::after {
+    inset: -8px 0;
+  }
+}
+
+/* The skip link only shows on keyboard focus; give it a full-size target when it does. */
+.skip {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
 }

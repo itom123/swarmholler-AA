@@ -18,7 +18,9 @@
 .db-object:hover, .db-object[data-selected='true'] { color: var(--ink); background: var(--chip); border-color: var(--line); }
 .db-object strong { display: block; overflow: hidden; font: 600 13px/1.2 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .db-object small { display: block; margin-top: 3px; color: var(--ink-3); font-size: 11px; }
-.db-object-mark { color: var(--ink-3); font-size: 18px; }
+.db-object-mark { flex: none; color: var(--ink-3); font-size: 18px; }
+/* The name column shrinks (ellipsis) instead of pushing the chevron out of the button. */
+.db-object > span:first-child { flex: 1 1 auto; min-width: 0; }
 .db-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
 .db-main > * { min-width: 0; }
 .db-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
@@ -88,10 +90,12 @@
   .db-scope { display: block; margin-top: 10px; text-align: left; }
   .db-workspace, .db-workspace--browse { display: block; }
   .db-sidebar { display: flex; gap: 8px; margin: 0 -2px 14px; padding: 0; overflow-x: auto; }
-  .db-sidebar:not(.db-sidebar--browse) { display: block; max-height: 210px; overflow-y: auto; }
+  /* No nested scroll box on phones: iOS makes inner scrollers hard to use. The list is short. */
+  .db-sidebar:not(.db-sidebar--browse) { display: block; }
   .db-sidebar--browse { display: grid; gap: 12px; }
   .db-object-list { display: flex; gap: 6px; overflow-x: auto; }
   .db-sidebar:not(.db-sidebar--browse) .db-object-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .db-sidebar:not(.db-sidebar--browse) .db-object { min-width: 0; }
   .db-side-label { margin: 8px 4px; }
   .db-object { min-width: 150px; }
   .db-sidebar--browse .db-object { display: none; }
@@ -108,9 +112,27 @@
 .db-phone-only { display: none; }
 @media (max-width: 767px) { .db-phone-only { display: block; } }
 
+/* Narrow phones: one table per row so long names (enrichment_suggestions) stay readable. */
+@media (max-width: 559px) {
+  .db-sidebar:not(.db-sidebar--browse) .db-object-list { grid-template-columns: minmax(0, 1fr); }
+  .db-sidebar:not(.db-sidebar--browse) .db-object { min-height: 44px; padding-block: 5px; }
+  .db-sidebar:not(.db-sidebar--browse) .db-object > span:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .db-sidebar:not(.db-sidebar--browse) .db-object small { flex: none; margin-top: 0; }
+}
+
 /* Phones and small tablets: the schema list stacks above the main area; grids scroll inside. */
 .db-studio { min-width: 0; }
 .db-workspace > * { min-width: 0; }
 @media (max-width: 899px) {
   .db-workspace, .db-workspace--browse { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* iOS Safari zooms the page when a field under 16 px takes focus. Touch devices get 16 px in the editor. */
+@media (pointer: coarse) {
+  .db-editor textarea { font-size: 16px; }
+}
+
+/* No hardware keyboard on a phone: the Ctrl/Cmd+Enter hint would only be noise there. */
+@media (pointer: coarse) and (max-width: 767px) {
+  .db-keyboard-hint { display: none; }
 }
