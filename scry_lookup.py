@@ -9,13 +9,17 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 
+class ScryError(ValueError):
+    """Remote lookup could not be completed or returned an unusable reply."""
+
+
 def scry_sql(sql, max_seconds):
     key = os.environ.get("SCRY_API_KEY", "").strip()
     path = Path.home() / ".scry-key"
     if not key and path.is_file():
         key = path.read_text().strip()
     if not key:
-        raise SystemExit("Set SCRY_API_KEY for online lookup.")
+        raise ScryError("Set SCRY_API_KEY for online lookup.")
     payload = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -34,18 +38,23 @@ def scry_sql(sql, max_seconds):
             "Content-Type": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as response:
-        raw = response.read().decode()
-    if not raw.lstrip().startswith("{"):
-        raw = next(
-            line[5:].strip() for line in raw.splitlines() if line.startswith("data:")
-        )
-    obj = json.loads(raw)
-    if "error" in obj or obj["result"].get("isError"):
-        raise SystemExit(
-            "Scry rejected the query. Check your account and search terms."
-        )
-    return obj["result"]["content"][0]["text"]
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            raw = response.read().decode()
+        if not raw.lstrip().startswith("{"):
+            raw = next(
+                line[5:].strip() for line in raw.splitlines() if line.startswith("data:")
+            )
+        obj = json.loads(raw)
+        if "error" in obj or obj["result"].get("isError"):
+            raise ScryError(
+                "Scry rejected the query. Check your account and search terms."
+            )
+        return obj["result"]["content"][0]["text"]
+    except ScryError:
+        raise
+    except (OSError, ValueError, KeyError, IndexError, TypeError, StopIteration) as exc:
+        raise ScryError("Scry returned an unusable response") from exc
 
 
 FAMILIES = ("files", "journals", "metadata")

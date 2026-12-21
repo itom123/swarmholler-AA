@@ -1,0 +1,37 @@
+flowchart LR
+  subgraph LAN["Private LAN trust zone"]
+    C["LAN browser / phone / tablet"]
+  end
+
+  subgraph WS["Operator workstation"]
+    H["C01 HTTP edge + static UI"]
+    S["C02 Local search federation"]
+    J["C04-C07 Job API / manager / resolver / tunnel client"]
+    P["C14 Local post-processing"]
+    D[("Local index, mapping and job stores")]
+    M["C15 Out-of-band ingest / mirror / mapping"]
+  end
+
+  subgraph RN["Remote Linux node"]
+    W["C17 One-shot worker, unprivileged"]
+    E["C18/C19 Transfer engine / HTTPS fetcher"]
+  end
+
+  XM["External metadata gateway"]
+  XR["Archival replay source"]
+  XP["Public peer network and content hosts"]
+
+  C -->|"HTTP, no user accounts"| H
+  H --> S
+  H --> J
+  S -->|"read-only"| D
+  J -->|"read; job writes"| D
+  J -->|"SSH per job/resource: stdin / stderr / stdout"| W
+  W --> E
+  E -->|"peer-assisted transport"| XP
+  E -->|"HTTPS"| XP
+  H -->|"explicit remote lookup, workstation egress"| XM
+  M -->|"mirror / replay metadata"| XR
+  M -->|"writes indexes"| D
+  J -->|"local files"| P
+  P -->|"derived artifact"| D

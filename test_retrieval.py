@@ -1,8 +1,10 @@
 import hashlib
+import os
 import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -11,7 +13,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from retrieval import download, select
+import sg_tunnel
+from retrieval import download, select, torrent_timeout
 
 
 def encode(value):
@@ -121,6 +124,44 @@ class Retrieval(unittest.TestCase):
             finally:
                 proc.terminate()
 
+    def test_loopback_through_sg_tunnel_protocol(self):
+        threading.Thread(target=self.tracker.serve_forever, daemon=True).start()
+        self.addCleanup(self.tracker.shutdown)
+        worker_root = self.path.parent / "worker-tmp"
+        worker_script = Path(__file__).with_name("sg_worker.py")
+        with subprocess.Popen(
+            [
+                "aria2c",
+                "--no-conf",
+                "--disable-ipv6=true",
+                "--enable-dht=false",
+                "--enable-dht6=false",
+                "--enable-peer-exchange=false",
+                "--interface=127.0.0.1",
+                "--check-integrity=true",
+                "--seed-time=1",
+                "--dir=" + str(self.seed),
+                str(self.path),
+            ]
+        ) as proc:
+            try:
+                self.assertTrue(self.tracker.ready.wait(8))
+                with (
+                    patch.object(sg_tunnel, "tunnel_host", return_value="sg-01"),
+                    patch.object(
+                        sg_tunnel,
+                        "worker_argv",
+                        return_value=[sys.executable, "-u", str(worker_script)],
+                    ),
+                    patch.dict(os.environ, {"SWARMHOLLER_WORKER_TMP": str(worker_root)}),
+                ):
+                    saved = download(self.path, self.hit, self.out, timeout=22)
+                self.assertEqual(saved.read_bytes(), self.book)
+                self.assertEqual(list(self.out.iterdir()), [saved])
+                self.assertEqual(list(worker_root.glob("swarmholler-*")), [])
+            finally:
+                proc.terminate()
+
     def test_missing_and_space(self):
         with self.assertRaises(ValueError):
             select(self.path, dict(self.hit, source_id=42))
@@ -128,6 +169,17 @@ class Retrieval(unittest.TestCase):
             usage.return_value.free = 1
             with self.assertRaises(OSError):
                 download(self.path, self.hit, self.out, local=True)
+
+    def test_torrent_timeout_scales_with_size(self):
+        self.assertEqual(torrent_timeout(0, 600), 600)
+        self.assertEqual(torrent_timeout(5 * 1024 * 1024, 600), 600)
+        # The Korean book that timed out at 99% under the old 600 s cap.
+        self.assertEqual(torrent_timeout(22933680, 600), 1620)
+        self.assertEqual(torrent_timeout(256 * 1024 * 1024, 600), 15660)
+        self.assertEqual(torrent_timeout(100, 5000), 5000)
+        self.assertEqual(torrent_timeout(700 * 1024 * 1024, 600), 6 * 3600)
+        with patch.dict(os.environ, {"SWARMHOLLER_MAX_TRANSFER_SECONDS": "1200"}):
+            self.assertEqual(torrent_timeout(700 * 1024 * 1024, 600), 1200)
 
     def test_bad_digest(self):
         def wrong(cmd, **kwargs):

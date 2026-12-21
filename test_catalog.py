@@ -1,8 +1,16 @@
 import json
 import subprocess
+import sys
+import tempfile
 import unittest
 import urllib.request as http
 from pathlib import Path
+
+# Windows cannot execute the extensionless shebang script directly. Run it with
+# the interpreter doing the tests there; elsewhere keep exercising ./swarmholler.
+COMMAND = (
+    [sys.executable, "swarmholler"] if sys.platform == "win32" else ["./swarmholler"]
+)
 
 
 @unittest.skipUnless(
@@ -12,7 +20,7 @@ class Catalog(unittest.TestCase):
     def query(self, *args):
         return json.loads(
             subprocess.check_output(
-                ["./swarmholler", "--json", "--catalog", "books", *args]
+                [*COMMAND, "--json", "--catalog", "books", *args]
             )
         )
 
@@ -38,24 +46,40 @@ class Catalog(unittest.TestCase):
         )
 
     def test_browser_api(self):
-        with subprocess.Popen(
-            ["./swarmholler", "--serve", "--port", "0"],
-            stdout=subprocess.PIPE,
-            text=True,
-        ) as p:
-            try:
-                base = p.stdout.readline().strip()
+        # Never share the live server's jobs DB or downloads directory: starting
+        # a JobManager retires every active row, which would fail real downloads
+        # while the test server is running.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with subprocess.Popen(
+                [
+                    *COMMAND,
+                    "--serve",
+                    "--port",
+                    "0",
+                    "--jobs-db",
+                    str(root / "jobs.db"),
+                    "--output-dir",
+                    str(root / "downloads"),
+                ],
+                stdout=subprocess.PIPE,
+                text=True,
+            ) as p:
+                try:
+                    base = p.stdout.readline().strip()
 
-                def page(n):
-                    with http.urlopen(base + "search?q=algebra&offset=" + str(n)) as r:
-                        return json.load(r)
+                    def page(n):
+                        with http.urlopen(
+                            base + "/search?q=algebra&offset=" + str(n)
+                        ) as r:
+                            return json.load(r)
 
-                self.assertEqual(len(page(0)), 41)
-                self.assertEqual(page(0)[40], page(40)[0])
-                with http.urlopen(base) as r:
-                    self.assertIn("Swarmholler", r.read().decode())
-            finally:
-                p.terminate()
+                    self.assertEqual(len(page(0)), 41)
+                    self.assertEqual(page(0)[40], page(40)[0])
+                    with http.urlopen(base) as r:
+                        self.assertIn("Swarmholler", r.read().decode())
+                finally:
+                    p.terminate()
 
 
 if __name__ == "__main__":

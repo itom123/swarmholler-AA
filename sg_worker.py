@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""One-shot download worker for SG-01. It is driven over an SSH tunnel.
+
+Protocol: one JSON request line on stdin (followed by raw manifest bytes for
+BitTorrent), progress/completion events on stderr, and the finished file bytes
+on stdout. Every job uses a private temporary directory that is removed on exit.
+"""
+
+from __future__ import annotations
+
+import json
+import hashlib
+import ipaddress
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+EVENT_PREFIX = "@@SWARMHOLLER@@ "
+STALE_SECONDS = 24 * 60 * 60
+RESERVE = 512 * 1024**2
+MAX_MANIFEST = 64 * 1024**2
+MIN_FREE_BYTES = 256 * 1024**2
+MAX_WORKERS = 2
+
+
+def emit(event, **fields):
+    line = json.dumps({"event": event, **fields}, separators=(",", ":"))
+    sys.stderr.write(EVENT_PREFIX + line + "\n")
+    sys.stderr.flush()
+
+
+def _read_exact(stream, size):
+    chunks = []
+    remaining = size
+    while remaining > 0:
+        chunk = stream.read(min(1024 * 1024, remaining))
+        if not chunk:
+            raise ValueError("Tunnel request ended before the manifest was complete")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _public_address(host, port=443):
+    """Resolve once and refuse any non-public answer; return the pinned address."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Could not resolve public HTTPS host {host}: {exc}") from exc
+    addresses = []
+    for family, _, _, _, sockaddr in infos:
+        address = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise ValueError(f"Invalid resolved address for {host}") from exc
+        if not parsed.is_global:
+            raise ValueError(f"HTTPS host {host} resolves to a non-public address")
+        addresses.append(address)
+    if not addresses:
+        raise ValueError(f"HTTPS host {host} has no public address")
+    return addresses[0]
+
+
+def _curl_resolve(host, address):
+    rendered = f"[{address}]" if ":" in address else address
+    return f"{host}:443:{rendered}"
+
+
+def _self_hash():
+    try:
+        return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _request():
+    header = sys.stdin.buffer.readline(1024 * 1024)
+    if not header:
+        raise ValueError("Missing tunnel request")
+    request = json.loads(header.decode("utf-8"))
+    if not isinstance(request, dict):
+        raise ValueError("Tunnel request must be a JSON object")
+    version = int(request.get("v") or 0)
+    if version not in (0, 1):
+        raise ValueError(f"Unsupported tunnel protocol version {version}")
+    mode = request.get("mode")
+    if mode == "torrent":
+        length = int(request.get("manifest_len") or 0)
+        if not 0 < length <= MAX_MANIFEST:
+            raise ValueError("Invalid manifest length")
+        request["manifest"] = _read_exact(sys.stdin.buffer, length)
+        index = int(request.get("index"))
+        if index < 0:
+            raise ValueError("Invalid torrent file index")
+    elif mode == "http":
+        url = request.get("url")
+        parts = urlsplit(url) if isinstance(url, str) else None
+        if (
+            parts is None
+            or parts.scheme != "https"
+            or not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+            or parts.port not in (None, 443)
+        ):
+            raise ValueError("Tunnel HTTP mode accepts public HTTPS URLs only")
+        hostname = parts.hostname
+        if not re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,63}", hostname):
+            raise ValueError("Tunnel HTTP mode requires a public DNS hostname")
+        request["_resolved_address"] = _public_address(hostname)
+        limit = int(request.get("max_filesize") or 0)
+        if limit <= 0:
+            raise ValueError("Invalid maximum file size")
+    else:
+        raise ValueError("Unknown tunnel mode")
+    timeout = float(request.get("timeout") or 0)
+    if not (0 < timeout < 1e7):
+        raise ValueError("Invalid timeout")
+    try:
+        stall_seconds = float(request.get("stall_seconds") or 0)
+        expected_size = int(request.get("expected_size") or 0)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid stall or expected-size setting") from exc
+    if not (0 <= stall_seconds < 1e7) or expected_size < 0:
+        raise ValueError("Invalid stall or expected-size setting")
+    request["stall_seconds"] = stall_seconds
+    request["expected_size"] = expected_size
+    return request
+
+
+def _work_root():
+    configured = os.environ.get("SWARMHOLLER_WORKER_TMP")
+    if configured:
+        return configured
+    if os.name != "nt" and os.path.isdir("/var/tmp"):
+        return "/var/tmp"
+    return tempfile.gettempdir()
+
+
+def _sweep_stale(root):
+    cutoff = time.time() - STALE_SECONDS
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return
+    for entry in entries:
+        if not entry.name.startswith("swarmholler-") or not entry.is_dir(follow_symlinks=False):
+            continue
+        try:
+            info = entry.stat(follow_symlinks=False)
+            if info.st_uid == os.getuid() and info.st_mtime < cutoff:
+                shutil.rmtree(entry.path, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def _acquire_slot(root):
+    """Take one of two non-blocking worker slots; None on non-POSIX tests."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    for index in range(1, MAX_WORKERS + 1):
+        path = Path(root) / f".swarmholler-slot-{index}.lock"
+        stream = path.open("a+", encoding="ascii")
+        try:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            stream.close()
+            continue
+        stream.seek(0)
+        stream.truncate()
+        stream.write(str(os.getpid()))
+        stream.flush()
+        return stream
+    raise RuntimeError("worker is busy: two transfers are already running")
+
+
+def _polite(command):
+    """Lower CPU and I/O priority when the platform helpers are installed."""
+    prefix = []
+    for name, args in (("nice", ["-n", "10"]), ("ionice", ["-c3"])):
+        found = shutil.which(name)
+        if found:
+            prefix.extend([found, *args])
+    return [*prefix, *command]
+
+
+def _tail(path, limit=1200):
+    try:
+        text = Path(path).read_bytes()[-limit:].decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = [line.strip() for line in text.replace("\r", "\n").splitlines() if line.strip()]
+    return " | ".join(lines[-4:])[:1000]
+
+
+def _stream_file(path):
+    with path.open("rb") as stream:
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            sys.stdout.buffer.write(chunk)
+    sys.stdout.buffer.flush()
+
+
+def _run(request, work):
+    log_path = work / "worker.log"
+    payload = work / "payload"
+    stop = {"signal": None}
+
+    def stopped(signum, _frame):
+        stop["signal"] = signum
+
+    old_handlers = {}
+    for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            old_handlers[signum] = signal.signal(signum, stopped)
+
+    mode = request["mode"]
+    timeout = float(request["timeout"])
+    expected_size = int(request.get("expected_size") or 0)
+    if shutil.disk_usage(work.parent).free < RESERVE + expected_size:
+        raise RuntimeError("SG-01 worker has insufficient free disk space")
+    if mode == "torrent":
+        manifest = work / "manifest.torrent"
+        manifest.write_bytes(request.pop("manifest"))
+        manifest.chmod(0o600)
+        executable = os.environ.get("SWARMHOLLER_ARIA2") or shutil.which("aria2c")
+        if not executable:
+            raise RuntimeError("aria2c is not installed on the tunnel worker")
+        command = [
+            executable,
+            "--no-conf",
+            "--file-allocation=none",
+            "--seed-time=0",
+            "--allow-overwrite=false",
+            "--auto-file-renaming=false",
+            "--bt-enable-lpd=false",
+            "--follow-torrent=false",
+            "--follow-metalink=false",
+            "--enable-mmap=false",
+            "--disable-ipv6=true",
+            "--enable-dht=true",
+            "--listen-port=51413-51420",
+            "--dht-listen-port=51413-51420",
+            "--bt-max-peers=128",
+            "--bt-max-open-files=256",
+            "--bt-request-peer-speed-limit=10M",
+            "--bt-tracker-interval=30",
+            "--summary-interval=15",
+            "--dir=" + str(work),
+            "--select-file=" + str(int(request["index"])),
+            "--index-out=" + str(int(request["index"])) + "=payload",
+            str(manifest),
+        ]
+        upload_limit = os.environ.get("SWARMHOLLER_ARIA2_MAX_UPLOAD", "1M").strip()
+        download_limit = os.environ.get("SWARMHOLLER_ARIA2_MAX_DOWNLOAD", "").strip()
+        if upload_limit:
+            command.insert(1, "--max-overall-upload-limit=" + upload_limit)
+        if download_limit:
+            command.insert(1, "--max-overall-download-limit=" + download_limit)
+        command = _polite(command)
+        label = "torrent"
+    else:
+        executable = os.environ.get("SWARMHOLLER_CURL") or shutil.which("curl")
+        if not executable:
+            raise RuntimeError("curl is not installed on the tunnel worker")
+        url_host = urlsplit(request["url"]).hostname
+        resolved = request.pop("_resolved_address")
+        command = [
+            executable,
+            "-q",
+            "-gsS",
+            "--proto",
+            "=https",
+            "--noproxy",
+            "*",
+            "--max-redirs",
+            "0",
+            "--resolve",
+            _curl_resolve(url_host, resolved),
+            "--max-time",
+            str(round(timeout, 3)),
+            "--max-filesize",
+            str(int(request["max_filesize"])),
+            "--output",
+            str(payload),
+            "--write-out",
+            "%{http_code} %{redirect_url}",
+            request["url"],
+        ]
+        command = _polite(command)
+        label = "http"
+
+    deadline = time.monotonic() + timeout
+    # Force cleanup of an old orphan rather than leaving it for the next job.
+    for leftover in work.glob("payload*"):
+        if leftover.is_file():
+            leftover.unlink(missing_ok=True)
+    with log_path.open("wb") as log:
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise RuntimeError(f"Could not start {label} worker: {exc}") from exc
+        problem = None
+        last_emit = 0.0
+        last_done = 0
+        last_change = time.monotonic()
+        last_touch = last_change
+        last_space = last_change
+        stall_seconds = float(request.get("stall_seconds") or 0)
+        max_filesize = int(request.get("max_filesize") or 0)
+        try:
+            while process.poll() is None:
+                if stop["signal"] is not None:
+                    problem = ("interrupted", f"Tunnel worker received signal {stop['signal']}")
+                    break
+                now = time.monotonic()
+                if now >= deadline:
+                    problem = ("timeout", "SG-01 download timed out")
+                    break
+                try:
+                    info = payload.stat()
+                    apparent = info.st_size
+                    if mode == "torrent":
+                        blocks = getattr(info, "st_blocks", 0) or 0
+                        done = min(apparent, blocks * 512) if blocks else apparent
+                    else:
+                        done = apparent
+                except OSError:
+                    apparent = done = 0
+                done = max(last_done, done)
+                if done > last_done:
+                    last_done = done
+                    last_change = now
+                if mode == "http" and apparent > max_filesize:
+                    problem = ("limit", "HTTPS response exceeded the maximum file size")
+                    break
+                if expected_size and done > expected_size:
+                    problem = ("size", "Transfer produced more bytes than the selected file")
+                    break
+                if (
+                    stall_seconds > 0
+                    and now - last_change >= stall_seconds
+                    and (expected_size <= 0 or last_done < expected_size)
+                ):
+                    problem = ("stalled", "No data arrived before the stall window elapsed")
+                    break
+                if now - last_space >= 1.0:
+                    if shutil.disk_usage(work.parent).free < MIN_FREE_BYTES:
+                        problem = ("disk", "SG-01 worker is low on free disk space")
+                        break
+                    last_space = now
+                if now - last_touch >= 60.0:
+                    try:
+                        os.utime(work, None)
+                    except OSError:
+                        pass
+                    last_touch = now
+                if now - last_emit >= 0.25:
+                    emit("progress", done=done)
+                    last_emit = now
+                time.sleep(0.2)
+            if problem is not None:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                emit("error", kind=problem[0], message=problem[1])
+                if problem[0] == "stalled":
+                    return 125
+                return 124 if problem[0] == "timeout" else 143 if problem[0] == "interrupted" else 1
+            if process.returncode:
+                detail = _tail(log_path)
+                emit(
+                    "error",
+                    kind="transfer",
+                    message=f"SG-01 {label} transfer failed (exit {process.returncode})"
+                    + (f": {detail}" if detail else ""),
+                )
+                return 1
+        finally:
+            # The SSH channel can disappear while aria2c is still healthy (the
+            # local watchdog kills ssh on timeout). emit() then raises
+            # BrokenPipeError; without this cleanup the detached aria2c child
+            # would survive as an orphan, keep downloading into a deleted
+            # directory, and compete with live jobs for seed slots.
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            for signum, handler in old_handlers.items():
+                signal.signal(signum, handler)
+
+    if payload.is_symlink() or not payload.is_file():
+        emit("error", kind="transfer", message="SG-01 transfer produced no output file")
+        return 1
+    size = payload.stat().st_size
+    if expected_size and size != expected_size:
+        emit(
+            "error",
+            kind="size",
+            message=f"SG-01 transfer produced {size} bytes; expected {expected_size}",
+        )
+        return 1
+    complete = {"size": size}
+    if mode == "http":
+        # curl keeps --write-out on stdout, which is redirected to worker.log.
+        raw = log_path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+        lines = [line.strip() for line in text.replace("\r", "\n").splitlines() if line.strip()]
+        candidates = [line for line in lines if line.split(" ", 1)[0].isdigit()]
+        status_text = candidates[-1] if candidates else ""
+        status, _, redirect = status_text.strip().partition(" ")
+        complete["status"] = status
+        complete["redirect_url"] = redirect.strip()
+    emit("complete", **complete)
+    try:
+        _stream_file(payload)
+    except BrokenPipeError:
+        return 1
+    return 0
+
+
+def main():
+    work = None
+    slot = None
+    try:
+        request = _request()
+        root = _work_root()
+        os.makedirs(root, exist_ok=True)
+        _sweep_stale(root)
+        try:
+            slot = _acquire_slot(root)
+        except RuntimeError as exc:
+            emit("error", kind="busy", message=str(exc))
+            return 1
+        free = shutil.disk_usage(root).free
+        if free < RESERVE + int(request.get("expected_size") or 0):
+            raise RuntimeError("SG-01 worker has insufficient free disk space")
+        work = Path(tempfile.mkdtemp(prefix="swarmholler-", dir=root))
+        emit("hello", v=1, sha256=_self_hash(), free=free)
+        return _run(request, work)
+    except Exception as exc:
+        emit("error", kind="worker", message=str(exc) or type(exc).__name__)
+        return 1
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+        if slot is not None:
+            try:
+                slot.close()
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2,19 +2,48 @@
 import argparse
 import contextlib
 import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
 import re
-import shutil
 import sqlite3
+import sys
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic
-from urllib.parse import parse_qs, urlsplit
+
+if sys.platform == "win32":
+    # Piped output uses the ANSI code page (cp1252 here), which cannot encode
+    # catalog titles. Keep UTF-8; a console's own encoding is already UTF-8.
+    for _stream in (sys.stdout, sys.stderr):
+        if not _stream.isatty() and (_stream.encoding or "").lower().replace("-", "") != "utf8":
+            _stream.reconfigure(encoding="utf-8")
 
 import federation as fed
+import sg_tunnel
 from catalog_query import match_expression
 
 ROOT = Path(__file__).resolve().parent
+
+
+def configure_logging():
+    log_dir = ROOT / "logs"
+    log_dir.mkdir(exist_ok=True)
+    handlers = [
+        RotatingFileHandler(
+            log_dir / "swarmholler-server.log",
+            maxBytes=2 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        ),
+        logging.StreamHandler(),
+    ]
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
+        force=True,
+    )
 
 
 def search(q="", title="", author="", offset=0, limit=40):
@@ -56,138 +85,6 @@ def search(q="", title="", author="", offset=0, limit=40):
         return hits
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        # A same-origin user action is required for a metered online query.
-        host = self.headers.get("Host")
-        if (
-            host
-            not in (
-                f"127.0.0.1:{self.server.server_port}",
-                f"localhost:{self.server.server_port}",
-            )
-            or self.headers.get("Origin") != "http://" + host
-            or self.path not in ("/archive", "/save")
-            or self.headers.get("Content-Type") != "application/json"
-        ):
-            return self.send_error(403)
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length < 8192:
-                return self.send_error(400)
-            args = json.loads(self.rfile.read(length))
-            if self.path == "/save":
-                from actions import save
-
-                data = json.dumps(save(args, search)).encode()
-            else:
-                family = args.get("family", "all")
-                rows = fed.remote(
-                    args.get("q", ""),
-                    args.get("title", ""),
-                    args.get("author", ""),
-                    60,
-                    family,
-                    args.get("type") or None,
-                )
-                data = json.dumps(fed.enrich(rows, search)).encode()
-        except (
-            SystemExit,
-            ValueError,
-            OSError,
-            KeyError,
-            TypeError,
-            AttributeError,
-            sqlite3.Error,
-        ):
-            return self.send_error(502, "Scry lookup unavailable")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        if self.headers.get("Host") not in (
-            f"127.0.0.1:{self.server.server_port}",
-            f"localhost:{self.server.server_port}",
-        ):
-            return self.send_error(403)
-        u = urlsplit(self.path)
-        if u.path == "/":
-            body = (ROOT / "index.html").read_bytes()
-            mime = "text/html"
-        elif u.path == "/status":
-            import inventory
-
-            body = json.dumps(inventory.report()).encode()
-            mime = "application/json"
-        elif u.path == "/catalogs":
-            body = json.dumps(["all", *fed.installed(), "archive"]).encode()
-            mime = "application/json"
-        elif u.path.startswith("/iacr/"):
-            from papers import by_id
-
-            key = u.path.removeprefix("/iacr/")
-            if not re.fullmatch(r"[0-9]{4}/[0-9]{1,4}", key):
-                return self.send_error(404)
-            row = by_id("iacr:" + key)
-            if not row or not row.get("local_path"):
-                return self.send_error(404)
-            with open(row["local_path"], "rb") as stream:
-                self.send_response(200)
-                self.send_header("Content-Type", "application/pdf")
-                self.send_header("Content-Length", str(stream.seek(0, 2)))
-                self.send_header(
-                    "Content-Disposition",
-                    'inline; filename="' + key.replace("/", "-") + '.pdf"',
-                )
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                stream.seek(0)
-                shutil.copyfileobj(stream, self.wfile)
-            return
-        elif u.path == "/search":
-            params = parse_qs(u.query)
-
-            def param(k):
-                return params.get(k, [""])[0]
-
-            try:
-                page = fed.local(
-                    search,
-                    param("catalog") or "books",
-                    param("q"),
-                    param("title"),
-                    param("author"),
-                    max(0, min(100000, int(param("offset") or 0))),
-                    41,
-                )
-                for row in fed.enrich(page, search):
-                    if row.pop("local_path", None):
-                        row["local_url"] = "/iacr/" + row["source_id"].removeprefix(
-                            "iacr:"
-                        )
-                body = json.dumps(page).encode()
-            except (ValueError, sqlite3.Error):
-                return self.send_error(400, "Try narrower search terms")
-            mime = "application/json"
-        else:
-            return self.send_error(404)
-        self.send_response(200)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Swarmholler offline book search. Use * for a word prefix."
@@ -204,6 +101,11 @@ if __name__ == "__main__":
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--serve", action="store_true")
     parser.add_argument("--open", action="store_true")
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="Bind address for --serve/--open (default: 0.0.0.0, reachable on the LAN)",
+    )
     parser.add_argument("--port", type=int, default=8743)
     parser.add_argument(
         "--manifest",
@@ -228,10 +130,34 @@ if __name__ == "__main__":
     parser.add_argument(
         "--output-dir",
         type=Path,
-        help="Destination for --get or --doi (default: downloads beside the program)",
+        help="Destination for --get, --doi, or web downloads (default: downloads beside the program)",
+    )
+    parser.add_argument(
+        "--jobs-db",
+        type=Path,
+        help="Download queue database for --serve/--open (default: swarmholler-jobs.db)",
     )
     parser.add_argument(
         "--timeout", type=int, default=600, help="Book transfer timeout in seconds"
+    )
+    parser.add_argument(
+        "--keep-hours",
+        type=float,
+        default=24.0,
+        help="Auto-remove ready files this many hours after the last completed "
+        "device download (default 24; 0 disables auto-cleaning)",
+    )
+    parser.add_argument(
+        "--tunnel-host",
+        default=None,
+        help="SSH alias for the dedicated download tunnel (default sg-01; "
+        "use 'local' to download directly from this PC)",
+    )
+    parser.add_argument(
+        "--allow-net",
+        action="append",
+        metavar="CIDR",
+        help="Client network allowed to reach --serve (repeatable; default loopback plus local /24s)",
     )
     parser.add_argument(
         "--catalog",
@@ -255,6 +181,8 @@ if __name__ == "__main__":
         help="Get an indexed article via its containing ZIP over BitTorrent",
     )
     args = parser.parse_args()
+    if args.tunnel_host is not None:
+        os.environ["SWARMHOLLER_TUNNEL_HOST"] = args.tunnel_host
     if args.scimag:
         if (
             args.doi
@@ -303,7 +231,13 @@ if __name__ == "__main__":
         from open_papers import download
 
         try:
-            print(download(args.doi, args.output_dir or ROOT / "downloads"))
+            print(
+                download(
+                    args.doi,
+                    args.output_dir or ROOT / "downloads",
+                    args.timeout,
+                )
+            )
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
         raise SystemExit(0)
@@ -328,8 +262,8 @@ if __name__ == "__main__":
         if args.timeout <= 0:
             parser.error("--timeout must be positive")
         args.manifest = args.get
-    elif args.output_dir:
-        parser.error("--output-dir requires --get or --doi")
+    elif args.output_dir and not (args.serve or args.open):
+        parser.error("--output-dir requires --get, --doi, --serve or --open")
     if args.source_id is not None and not args.manifest:
         parser.error("--source-id needs --get or --manifest")
     if args.peers and not args.manifest:
@@ -380,16 +314,68 @@ if __name__ == "__main__":
         raise SystemExit(0)
     if args.scry and (args.serve or args.open):
         parser.error("--scry is CLI only")
+    if args.host is not None and not (args.serve or args.open):
+        parser.error("--host requires --serve or --open")
+    if args.jobs_db is not None and not (args.serve or args.open):
+        parser.error("--jobs-db requires --serve or --open")
     if args.serve or args.open:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-        url = f"http://127.0.0.1:{server.server_port}/"
+        from instance_lock import InstanceRunning
+        from webapp import build_server
+
+        if args.keep_hours < 0:
+            parser.error("--keep-hours must be zero or positive")
+        configure_logging()
+        try:
+            server = build_server(
+                search,
+                host=args.host or "0.0.0.0",
+                port=args.port,
+                downloads_dir=args.output_dir,
+                jobs_db=args.jobs_db,
+                timeout=args.timeout,
+                retention_seconds=args.keep_hours * 3600.0,
+                allow_nets=args.allow_net,
+            )
+        except InstanceRunning as exc:
+            print(
+                "Swarmholler is already running with this queue"
+                + (f" (PID {exc.pid})" if exc.pid else "")
+                + f". Open http://127.0.0.1:{args.port}/ instead.",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(2) from exc
+        except OSError as exc:
+            print(
+                f"Swarmholler could not listen on {args.host or '0.0.0.0'}:{args.port}: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(1) from exc
+        server.app.warm_status()
+        url = server.app.local_url
         print(url, flush=True)
+        for lan_url in server.app.lan_urls:
+            print("LAN: " + lan_url, flush=True)
+        print("Files: " + str(server.app.downloads), flush=True)
+        print("Keep this window open. Press Ctrl+C to stop.", flush=True)
+        logging.getLogger("swarmholler").info(
+            "listening on %s:%s; tunnel=%s; workers=%s; allowed_networks=%s",
+            args.host or "0.0.0.0",
+            args.port,
+            "remote" if sg_tunnel.enabled() else "local",
+            server.app.workers,
+            ",".join(str(net) for net in server.app.allow_nets),
+        )
         if args.open:
             webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            server.server_close()
+            server.app.shutdown()
     elif args.terms or args.title or args.author:
         params = (" ".join(args.terms), args.title, args.author)
         try:

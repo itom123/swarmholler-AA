@@ -8,12 +8,16 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+
+import fsutil
 
 ROOT = Path(__file__).resolve().parent / "aa-index"
 INPUT = ROOT / "scimag.tsv.xz"
@@ -72,6 +76,29 @@ def _index(stream, directory):
     return stats
 
 
+def _xz_executable():
+    found = shutil.which("xz")
+    if found:
+        return found
+    if os.name == "nt":
+        roots = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+        ]
+        for root in roots:
+            for relative in (
+                Path("Git/mingw64/bin/xz.exe"),
+                Path("Git/usr/bin/xz.exe"),
+            ):
+                candidate = root / relative
+                if candidate.is_file():
+                    return str(candidate)
+    raise OSError(
+        "xz executable not found; scimag.py needs xz (xz-utils, or Git for Windows' "
+        "mingw64/bin/xz.exe)"
+    )
+
+
 def build():
     if INDEX.exists():
         raise FileExistsError(INDEX)
@@ -79,20 +106,42 @@ def build():
     if not INPUT.exists():
         part = INPUT.with_suffix(".xz.part")
         subprocess.run(
-            ["curl", "-fsSL", "--retry", "3", "-C", "-", "-o", str(part), URL],
+            [
+                "curl",
+                "-q",
+                "-fsSL",
+                "--retry",
+                "3",
+                "-C",
+                "-",
+                "--speed-limit",
+                "1024",
+                "--speed-time",
+                "60",
+                "--connect-timeout",
+                "30",
+                "-o",
+                str(part),
+                URL,
+            ],
             check=True,
         )
         source = part
     else:
         source = INPUT
     with source.open("rb") as data:
-        if hashlib.file_digest(data, "sha256").hexdigest() != SHA256:
-            raise ValueError(f"Checksum mismatch for {source}")
+        mismatch = hashlib.file_digest(data, "sha256").hexdigest() != SHA256
+    if mismatch:
+        if source != INPUT:
+            source.unlink(missing_ok=True)
+        raise ValueError(f"Checksum mismatch for {source}")
     if source != INPUT:
-        source.rename(INPUT)
+        fsutil.fsync_path(source)
+        fsutil.replace_with_retry(source, INPUT)
+    xz = _xz_executable()
     with tempfile.TemporaryDirectory(dir=ROOT) as staging:
         with subprocess.Popen(
-            ["xz", "-dc", str(INPUT)],
+            [xz, "-dc", str(INPUT)],
             stdout=subprocess.PIPE,
             text=True,
             encoding="utf8",
@@ -102,7 +151,10 @@ def build():
                 raise ValueError("xz decompression failed")
         if stats["count"] + stats["missing_doi"] != 64195945:
             raise ValueError("Unexpected number of source records")
-        Path(staging).rename(INDEX)
+        for path in Path(staging).iterdir():
+            if path.is_file():
+                fsutil.fsync_path(path)
+        fsutil.replace_with_retry(Path(staging), INDEX)
         return stats
 
 

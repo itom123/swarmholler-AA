@@ -7,9 +7,11 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
+import fsutil
 from catalog_query import match_expression
 
 ROOT = Path(__file__).resolve().parent
@@ -79,7 +81,8 @@ def build(source=SOURCE):
             insert into terms(terms) values('rebuild');
             insert into terms(terms,rank) values('integrity-check',1);
             """)
-        os.link(path, DB)
+        fsutil.fsync_path(path)
+        fsutil.publish(path, DB)
 
 
 def search(q="", title="", author="", offset=0, limit=40):
@@ -110,6 +113,8 @@ def search(q="", title="", author="", offset=0, limit=40):
     if not where:
         return []
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        deadline = time.monotonic() + 2.0
+        db.set_progress_handler(lambda: time.monotonic() > deadline, 10000)
         db.row_factory = sqlite3.Row
         rows = db.execute(
             """select 'libgenrs:'||family||':'||id as source_id,lower(hex(md5)) as md5,title,author,year,lang,extension as format from books where """

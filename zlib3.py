@@ -8,10 +8,12 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+import fsutil
 from catalog_query import match_expression
 
 ROOT = Path(__file__).resolve().parent
@@ -89,7 +91,8 @@ def build():
             if db.total_changes != 2630955:
                 raise ValueError("Unexpected record count")
             db.executescript(INDEX)
-        target.rename(DB)
+        fsutil.fsync_path(target)
+        fsutil.replace_with_retry(target, DB)
 
 
 RELEASE_NAME = re.compile(
@@ -149,7 +152,8 @@ def map_files(source, inventory):
         raise ValueError("Missing zlib3_files release names")
     with tempfile.TemporaryDirectory(dir=DB.parent) as tmp:
         work = Path(tmp) / target.name
-        with closing(sqlite3.connect(work)) as db:
+        # uri=True is needed on Windows for a file: URI as an attached database.
+        with closing(sqlite3.connect(work, uri=True)) as db:
             db.execute(
                 "attach database ? as catalog", (DB.as_uri() + "?mode=ro&immutable=1",)
             )
@@ -180,7 +184,8 @@ def map_files(source, inventory):
             if not count:
                 raise ValueError("No matching records")
             print("Linked", count)
-        work.rename(target)
+        fsutil.fsync_path(work)
+        fsutil.replace_with_retry(work, target)
 
 
 def search(q="", title="", author="", offset=0, limit=40):
@@ -207,6 +212,8 @@ def search(q="", title="", author="", offset=0, limit=40):
     if not conditions:
         return []
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        deadline = time.monotonic() + 2.0
+        db.set_progress_handler(lambda: time.monotonic() > deadline, 10000)
         db.row_factory = sqlite3.Row
         mapping = DB.with_name("zlib3_files.db")
         linked = mapping.is_file()

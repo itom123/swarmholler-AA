@@ -7,10 +7,12 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+import fsutil
 from catalog_query import match_expression
 
 ROOT = Path(__file__).resolve().parent
@@ -94,7 +96,8 @@ def build():
             insert into terms(terms) values('rebuild');
             insert into terms(terms,rank) values('integrity-check',1);
             """)
-        target.rename(DB)
+        fsutil.fsync_path(target)
+        fsutil.replace_with_retry(target, DB)
 
 
 def search(q="", title="", author="", offset=0, limit=40):
@@ -118,6 +121,8 @@ def search(q="", title="", author="", offset=0, limit=40):
     if not predicates:
         return []
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        deadline = time.monotonic() + 2.0
+        db.set_progress_handler(lambda: time.monotonic() > deadline, 10000)
         rows = db.execute(
             "SELECT id,title,author,year FROM papers p WHERE "
             + " AND ".join(predicates)

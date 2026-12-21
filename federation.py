@@ -23,7 +23,14 @@ DATABASES = {
 
 
 def installed():
-    return [key for key, path in DATABASES.items() if path.is_file()]
+    found = []
+    for key, path in DATABASES.items():
+        try:
+            if path.is_file() and path.stat().st_size > 0:
+                found.append(key)
+        except OSError:
+            continue
+    return found
 
 
 def merge(groups):
@@ -112,7 +119,7 @@ def remote(q, title, author, limit, family="all", content_type=None):
         return list(merge(pool.map(run, families)))[:limit]
 
 
-def sources(book_search, digest):
+def sources(book_search, digest, native_cache=None):
     """Return exact hash matches only. Keep reported hashes separate."""
     import archive_map
 
@@ -130,7 +137,12 @@ def sources(book_search, digest):
     if DATABASES["native"].is_file():
         import native_aa
 
-        for row in native_aa.search(digest):
+        rows = (
+            native_cache.get(digest, [])
+            if native_cache is not None
+            else native_aa.search(digest)
+        )
+        for row in rows:
             hits.extend(native_releases(row))
     if DATABASES["libgen"].is_file():
         import libgen
@@ -150,6 +162,17 @@ def sources(book_search, digest):
 def enrich(rows, book_search):
     import scimag
 
+    candidate_cache = {}
+    digests = [
+        row["md5"]
+        for row in rows
+        if row.get("md5") and not row.get("btih")
+    ]
+    native_cache = None
+    if digests and DATABASES["native"].is_file():
+        import native_aa
+
+        native_cache = native_aa.search_digests(set(digests))
     for row in rows:
         if row.get("doi"):
             row["aa_scihub"] = aa_dois.contains(row["doi"])
@@ -161,7 +184,12 @@ def enrich(rows, book_search):
                         row.get("md5") and row.get("md5") == refs[0]["md5"]
                     )
         if row.get("md5") and not row.get("btih"):
-            candidates = sources(book_search, row["md5"])
+            digest = row["md5"]
+            if digest not in candidate_cache:
+                candidate_cache[digest] = sources(
+                    book_search, digest, native_cache=native_cache
+                )
+            candidates = candidate_cache[digest]
             if candidates:
                 choice = next(
                     (c for c in candidates if c["source_id"] == row["source_id"]),

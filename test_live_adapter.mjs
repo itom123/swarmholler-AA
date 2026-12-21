@@ -1,0 +1,207 @@
+// Node checks for the live adapter's job polling (incremental merge, full resync, clear, cancel).
+// Run: node --no-warnings --test test_live_adapter.mjs   (Node >= 22.18 runs the .ts source directly)
+import { test, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+
+const { createLiveAdapter } = await import(new URL('./live-ui/src/library/live-adapter.ts', import.meta.url))
+
+const realFetch = globalThis.fetch
+afterEach(() => {
+  globalThis.fetch = realFetch
+})
+
+const ACTIVE = new Set(['queued', 'preparing', 'resolving', 'downloading', 'verifying', 'converting'])
+
+function rawJob(id, status, updated_at, extra = {}) {
+  return {
+    id, title: `Title ${id}`, mode: 'file', status,
+    bytes_total: 1000, bytes_downloaded: status === 'downloading' ? 500 : 1000,
+    speed_bps: status === 'downloading' ? 100 : 0, eta_seconds: null, message: null, error: null,
+    filename: status === 'ready' ? `${id}.pdf` : null,
+    file_url: status === 'ready' ? `/api/jobs/${id}/file` : null,
+    available: status === 'ready', expires_at: null, delivery_count: 0,
+    intermediate_bytes: 0, intermediate_cleared: false, updated_at, ...extra,
+  }
+}
+
+function json(body) {
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+}
+
+/** Emulates the service: full listing without `since`, changed-only listing with it. */
+function fakeService(list) {
+  const requests = []
+  const handler = async (input, init = {}) => {
+    const url = new URL(String(input), 'http://127.0.0.1')
+    const method = init.method ?? 'GET'
+    requests.push({ method, url, path: url.pathname, since: url.searchParams.get('since'), ids: url.searchParams.get('ids'), init })
+    if (method === 'GET' && url.pathname === '/api/jobs') {
+      const sinceRaw = url.searchParams.get('since')
+      const since = sinceRaw == null ? null : Number(sinceRaw)
+      const limit = Number(url.searchParams.get('limit') ?? 25)
+      const changed = since == null ? list : list.filter((j) => j.updated_at > since)
+      const sorted = [...changed]
+        .sort((a, b) => (ACTIVE.has(a.status) ? 0 : 1) - (ACTIVE.has(b.status) ? 0 : 1) || b.updated_at - a.updated_at)
+        .slice(0, limit)
+      const cursor = Math.max(since ?? 0, ...sorted.map((j) => j.updated_at))
+      return json({ jobs: sorted, cursor })
+    }
+    if (method === 'DELETE' && url.pathname === '/api/jobs') {
+      const wanted = new Set((url.searchParams.get('ids') ?? '').split(',').filter(Boolean))
+      const cleared = list.filter((j) => wanted.has(j.id) && !ACTIVE.has(j.status)).length
+      for (const id of wanted) {
+        const i = list.findIndex((j) => j.id === id)
+        if (i >= 0) list.splice(i, 1)
+      }
+      return json({ cleared, remaining: list.length, files_removed: cleared })
+    }
+    if (method === 'DELETE' && url.pathname.startsWith('/api/jobs/')) {
+      return json({ job: list.find((j) => `/api/jobs/${j.id}` === url.pathname) ?? null })
+    }
+    return new Response('{}', { status: 404 })
+  }
+  return { handler, requests }
+}
+
+const ids = (res) => res.jobs.map((j) => j.id)
+const A = 'a'.repeat(32)
+const B = 'b'.repeat(32)
+const C = 'c'.repeat(32)
+const D = 'd'.repeat(32)
+
+test('first poll is full; incremental polls send since and merge changed jobs by id', async () => {
+  const list = [rawJob(A, 'downloading', 10), rawJob(B, 'ready', 9), rawJob(C, 'failed', 8)]
+  const svc = fakeService(list)
+  globalThis.fetch = svc.handler
+  const adapter = createLiveAdapter()
+
+  const first = await adapter.jobs()
+  assert.deepEqual(ids(first), [A, B, C])
+  assert.equal(svc.requests[0].since, null)
+  assert.equal(svc.requests[0].url.searchParams.get('limit'), '14')
+  assert.ok(svc.requests[0].init.signal instanceof AbortSignal, 'every poll carries an abort signal')
+
+  // A progresses, D is queued; B and C did not change and are NOT in this response.
+  list[0] = rawJob(A, 'downloading', 12, { bytes_downloaded: 800 })
+  list.push(rawJob(D, 'queued', 11))
+  const second = await adapter.jobs()
+  assert.equal(svc.requests[1].since, '10')
+  assert.deepEqual(ids(second), [A, D, B, C], 'changed jobs merged, unchanged kept, active before terminal')
+  assert.equal(second.jobs[0].loaded, 800)
+  assert.equal(second.jobs[1].status, 'queued')
+
+  // B turns terminal and updates; it moves to the terminal group but stays in the list.
+  list[1] = rawJob(B, 'expired', 13)
+  const third = await adapter.jobs()
+  assert.equal(svc.requests[2].since, '12')
+  assert.deepEqual(ids(third), [A, D, B, C])
+  assert.equal(third.jobs[2].status, 'expired')
+
+  // Nothing changed: the incremental answer is empty and the merged list is unchanged.
+  const fourth = await adapter.jobs()
+  assert.equal(svc.requests[3].since, '13')
+  assert.deepEqual(ids(fourth), [A, D, B, C])
+})
+
+test('deletions are reconciled by a full listing (no since)', async () => {
+  const list = [rawJob(A, 'downloading', 10), rawJob(B, 'ready', 9), rawJob(C, 'failed', 8)]
+  const svc = fakeService(list)
+  globalThis.fetch = svc.handler
+  const adapter = createLiveAdapter()
+  await adapter.jobs()
+
+  list.splice(2, 1) // C removed elsewhere
+  const incremental = await adapter.jobs()
+  assert.equal(svc.requests[1].since, '10')
+  assert.deepEqual(ids(incremental), [A, B, C], 'a cursor cannot report deletions')
+
+  const full = await adapter.jobs({ full: true })
+  assert.equal(svc.requests[2].since, null)
+  assert.deepEqual(ids(full), [A, B], 'full listing replaces the merge')
+})
+
+test('an incremental page at the limit triggers an authoritative full re-read', async () => {
+  const list = []
+  for (let i = 0; i < 20; i++) list.push(rawJob(i.toString(16).padStart(32, '0'), 'downloading', 100 + i))
+  const svc = fakeService(list)
+  globalThis.fetch = svc.handler
+  const adapter = createLiveAdapter()
+  // Even the first full page is cut at 14; that is the service's normal top-14 listing.
+  const first = await adapter.jobs()
+  assert.equal(first.jobs.length, 14)
+
+  // Now >14 jobs change at once; the incremental page is full (14) and may be truncated.
+  for (const job of list) job.updated_at += 1000
+  list[0] = rawJob(list[0].id, 'downloading', 2500, { bytes_downloaded: 900 })
+  const before = svc.requests.length
+  const res = await adapter.jobs()
+  const issued = svc.requests.slice(before)
+  assert.equal(issued.length, 2, 'incremental page at the limit is followed by a full listing')
+  assert.ok(issued[0].since !== null)
+  assert.equal(issued[1].since, null)
+  assert.equal(res.jobs.length, 14)
+  assert.equal(res.jobs[0].id, list[0].id)
+  assert.equal(res.jobs[0].loaded, 900, 'the newest change is present after the full re-read')
+})
+
+test('clearJobs sends the ids on screen, returns the service counts, and forces a full next poll', async () => {
+  const list = [rawJob(A, 'downloading', 10), rawJob(B, 'ready', 9), rawJob(C, 'failed', 8)]
+  const svc = fakeService(list)
+  globalThis.fetch = svc.handler
+  const adapter = createLiveAdapter()
+  await adapter.jobs()
+
+  const result = await adapter.clearJobs([B, C])
+  const del = svc.requests.find((r) => r.method === 'DELETE')
+  assert.equal(del.path, '/api/jobs')
+  assert.equal(del.ids, `${B},${C}`)
+  assert.match(del.url.searchParams.get('client') ?? '', /^[0-9a-f]{32}$/)
+  assert.deepEqual(result, { cleared: 2, remaining: 1, files_removed: 2 })
+
+  const after = await adapter.jobs()
+  assert.equal(svc.requests.at(-1).since, null, 'poll after clear is a full listing')
+  assert.deepEqual(ids(after), [A])
+})
+
+test('clearJobs passes through the server counts when the server clears fewer', async () => {
+  const list = [rawJob(A, 'downloading', 10), rawJob(B, 'ready', 9)]
+  const svc = fakeService(list)
+  globalThis.fetch = svc.handler
+  // Simulate a ready job that is being served and therefore not clearable right now.
+  const original = svc.handler
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input), 'http://127.0.0.1')
+    if ((init.method ?? 'GET') === 'DELETE' && url.pathname === '/api/jobs') {
+      return json({ cleared: 0, remaining: 2, files_removed: 0 })
+    }
+    return original(input, init)
+  }
+  const adapter = createLiveAdapter()
+  await adapter.jobs()
+  assert.deepEqual(await adapter.clearJobs([B]), { cleared: 0, remaining: 2, files_removed: 0 })
+})
+
+test('cancelJob calls DELETE /api/jobs/<id>?client=… and surfaces the server error message', async () => {
+  const svc = fakeService([rawJob(A, 'downloading', 10)])
+  globalThis.fetch = svc.handler
+  const adapter = createLiveAdapter()
+  await adapter.cancelJob(A)
+  const del = svc.requests[0]
+  assert.equal(del.method, 'DELETE')
+  assert.equal(del.path, `/api/jobs/${A}`)
+  assert.match(del.url.searchParams.get('client') ?? '', /^[0-9a-f]{32}$/)
+  assert.equal(del.init.headers['X-Swarmholler-Client'], del.url.searchParams.get('client'))
+
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'This job belongs to another client' }), { status: 403, headers: { 'Content-Type': 'application/json' } })
+  await assert.rejects(() => adapter.cancelJob(A), /This job belongs to another client/)
+  await assert.rejects(() => adapter.cancelJob('not-a-job-id'), /cannot be cancelled/)
+})
+
+test('a JSON error from a search carries the HTTP status for the view', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'Try narrower search terms' }), { status: 400, headers: { 'Content-Type': 'application/json' } })
+  const adapter = createLiveAdapter()
+  await assert.rejects(
+    () => adapter.search({ source: 'D0', q: 'x', title: '', author: '', collection: '', format: '', page: 1 }),
+    (err) => err.code === 'SEARCH_FAILED' && err.status === 400 && err.message === 'Try narrower search terms',
+  )
+})

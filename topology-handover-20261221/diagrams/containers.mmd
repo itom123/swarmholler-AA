@@ -1,0 +1,65 @@
+flowchart TB
+  subgraph CLIENT["LAN client zone"]
+    SPA["C00 Single-page UI<br/>adapter, polling, local client token"]
+  end
+
+  subgraph LOCAL["Workstation process boundary"]
+    HTTP["C01 HTTP edge<br/>ThreadingHTTPServer + handlers"]
+    FED["C02 Federation<br/>all-local fan-out, merge, hydrate"]
+    RA["C03 Remote lookup adapter"]
+    API["C04 Job submission/list/clear API"]
+    JM["C05 JobManager<br/>RLock, queue.Queue, 2 workers"]
+    RES["C06 Resolver + selector<br/>manifest fingerprint, file index, size"]
+    TUN["C07 Tunnel client<br/>request writer, stderr reader, stdout receiver"]
+    CLEAN["C13 Cleaner/lease manager<br/>retention, staging and legacy sweeps"]
+    POST["C14 Local post-processing<br/>container validation + derivation"]
+    SRVFILE["C01 Delivery file handler<br/>HEAD/GET/Range + lease"]
+    ING["C15 Out-of-band maintenance<br/>mirror, import, map, inventory"]
+    UIB["C16 UI build + rollback tree"]
+  end
+
+  subgraph STORES["Local storage"]
+    IDX[("C08 Search index families")]
+    MAP[("C09 Reverse index + manifest cache")]
+    AUX[("C10 Identifier / membership stores")]
+    JOBS[("C11 Job state store, WAL")]
+    FS[("C12 Media root<br/>staging, final, derived, quarantine")]
+  end
+
+  subgraph REMOTE["Remote worker node"]
+    WK["C17 One-shot worker"]
+    ARIA["C18 aria2c child"]
+    CURL["C19 curl child"]
+  end
+
+  EXT1["Remote metadata gateway"]
+  EXT2["Archive replay / public hosts / peers"]
+
+  SPA -->|"IF-01 HTTP"| HTTP
+  HTTP --> FED
+  HTTP --> API
+  HTTP --> RA
+  HTTP --> SRVFILE
+  FED -->|"IF-05 read-only"| IDX
+  FED --> MAP
+  FED --> AUX
+  API --> JM
+  JM --> JOBS
+  JM --> RES
+  RES --> MAP
+  RES --> FS
+  JM --> TUN
+  TUN -->|"IF-02 SSH channel"| WK
+  WK --> ARIA
+  WK --> CURL
+  ARIA --> EXT2
+  CURL --> EXT2
+  RA --> EXT1
+  JM --> POST
+  POST --> FS
+  SRVFILE --> FS
+  CLEAN --> JOBS
+  CLEAN --> FS
+  ING --> STORES
+  ING --> FS
+  UIB -->|"copies one self-contained HTML"| HTTP

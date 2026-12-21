@@ -14,10 +14,14 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 from contextlib import closing
 from pathlib import Path
 
+import fsutil
+
 DB = Path(__file__).resolve().with_name("archive_map.db")
+LOCK = Path(__file__).resolve().parent / "manifests" / "mirror.lock"
 HASH = re.compile(rb"(?<![0-9a-f])([0-9a-f]{32})(?![0-9a-f])", re.IGNORECASE)
 FILE = re.compile(rb"^ *([0-9]+)\|\./(.+)$")
 SIZE = re.compile(rb"^ *\|[^\r\n]*\(([0-9,]+)\)$")
@@ -30,6 +34,16 @@ def entries(path, btih):
         env={**os.environ, "LC_ALL": "C"},
         stdout=subprocess.PIPE,
     ) as proc:
+        timed_out = threading.Event()
+
+        def expire():
+            timed_out.set()
+            if proc.poll() is None:
+                proc.kill()
+
+        timer = threading.Timer(45.0, expire)
+        timer.daemon = True
+        timer.start()
         try:
             seen = False
             index = 0
@@ -60,11 +74,18 @@ def entries(path, btih):
                     candidates[0].decode().lower(),
                     ext[1].decode().lower() if ext else "",
                 )
+            if timed_out.is_set():
+                raise TimeoutError("Torrent listing timed out after 45 seconds")
             if proc.wait() or not seen or not index:
                 raise ValueError("Incomplete torrent listing")
         finally:
+            timer.cancel()
             if proc.poll() is None:
                 proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except (subprocess.TimeoutExpired, TypeError):
+                pass
 
 
 def select(path, hit):
@@ -114,23 +135,29 @@ def inventory(path):
 
 
 def add(db, path, ref):
-    if db.execute("select 1 from releases where btih=?", ref[:1]).fetchone():
-        return None
+    rows = [
+        (bytes.fromhex(digest), idx, size, ext)
+        for idx, size, digest, ext in entries(path, ref[0])
+    ]
     with db:
-        release = db.execute(
-            "insert into releases(btih,name,group_name,url) values(?,?,?,?)", ref
-        ).lastrowid
-        rows = (
-            (bytes.fromhex(digest), release, idx, size, ext)
-            for idx, size, digest, ext in entries(path, ref[0])
+        cursor = db.execute(
+            "insert or ignore into releases(btih,name,group_name,url) values(?,?,?,?)",
+            ref,
         )
-        return db.executemany("insert into files values(?,?,?,?,?)", rows).rowcount
+        if not cursor.rowcount:
+            return None
+        release = cursor.lastrowid
+        return db.executemany(
+            "insert into files values(?,?,?,?,?)",
+            ((digest, release, idx, size, ext) for digest, idx, size, ext in rows),
+        ).rowcount
 
 
 def build(source, paths):
     names = inventory(source)
     errors = 0
     with closing(sqlite3.connect(DB, timeout=30)) as db:
+        db.execute("pragma journal_mode=wal")
         db.executescript("""
             create table if not exists releases(id integer primary key,btih text unique,name text,group_name text,url text);
             create table if not exists files(md5 blob,release integer,idx integer,size integer,extension text,primary key(md5,release,idx)) without rowid;
@@ -161,4 +188,10 @@ if __name__ == "__main__":
     if args.action == "lookup":
         print(json.dumps(lookup(args.md5), indent=2))
     else:
-        sys.exit(int(bool(build(args.inventory, args.paths))))
+        try:
+            with fsutil.manifest_lock(LOCK):
+                errors = build(args.inventory, args.paths)
+        except BlockingIOError:
+            print("Another manifest tool is running.", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(int(bool(errors)))

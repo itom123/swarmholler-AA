@@ -11,6 +11,8 @@ import zlib
 from contextlib import closing
 from pathlib import Path
 
+import fsutil
+
 ROOT = Path(__file__).resolve().parent / "aa-index"
 SOURCE = (
     ROOT
@@ -96,7 +98,8 @@ def build(source=SOURCE):
             db.execute("insert into info values(?)", (json.dumps(stats),))
             db.execute("create index bounds on blocks(lo,hi)")
             db.commit()
-        os.link(staging, DB)
+        fsutil.fsync_path(staging)
+        fsutil.publish(staging, DB)
     return status()
 
 

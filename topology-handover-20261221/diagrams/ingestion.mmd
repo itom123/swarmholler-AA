@@ -1,0 +1,15 @@
+flowchart LR
+  INP["Pinned exports / manifests / bundles"] --> FETCH["Fetch + hash verify"]
+  FETCH --> RAW[("Raw spools and manifest cache")]
+  RAW --> IMPORT["Atomic shard / table importers"]
+  RAW --> REV["Reverse member indexer"]
+  RAW --> SEED["Identity-to-release mappers"]
+  IMPORT --> IDX[("Search index families")]
+  REV --> MAP[("Reverse mapping store")]
+  SEED --> MAP
+  META["Identifier lookup snapshots"] --> AUX[("Identifier membership stores")]
+  AUX --> SEARCH["Federation + hydration"]
+  IDX --> SEARCH
+  MAP --> SEARCH
+  SEARCH --> QUEUE["Job queue"]
+  QUEUE --> MEDIA[("Media root")]

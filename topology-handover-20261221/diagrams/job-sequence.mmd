@@ -1,0 +1,49 @@
+sequenceDiagram
+  actor U as LAN client
+  participant API as HTTP/Job API
+  participant JM as JobManager
+  participant DB as Job store
+  participant RS as Resolver
+  participant ST as Media staging
+  participant TC as Tunnel client
+  participant WK as Remote worker
+  participant TE as Transfer engine
+  participant PN as Peers
+
+  U->>API: POST queue(mode=file, digest, exact source)
+  API->>JM: submit
+  JM->>DB: dedupe check + insert queued
+  JM-->>API: 202 job
+  JM->>DB: resolving
+  JM->>RS: resolve exact mapping
+  RS->>RS: verify manifest fingerprint + select one member
+  alt target already present
+    RS-->>JM: existing valid path
+  else needs transfer
+    JM->>TC: stdin JSON + manifest
+    TC->>WK: SSH stdin/stdout/stderr
+    WK->>TE: spawn selected-member transfer
+    TE->>PN: obtain missing pieces
+    loop every about 0.25 s
+      WK-->>TC: stderr progress(done)
+      TC-->>JM: progress
+      JM->>DB: throttled progress/speed/ETA
+    end
+    WK-->>TC: stderr complete(size)
+    WK->>TC: stdout payload bytes
+    TC->>ST: write staging file
+    TC-->>JM: validate declared size
+  end
+  JM->>JM: verify size + digest, mode 0600
+  JM->>ST: hard-link to final deterministic path
+  JM->>DB: ready + expiry
+  WK->>WK: remove temp dir
+  loop active every 0.7 s, idle every 5 s
+    U->>API: GET jobs(client)
+    API-->>U: public job rows
+  end
+  U->>API: GET job file (optional Range)
+  API->>JM: acquire serving lease
+  API->>U: bytes
+  API->>JM: release(completed)
+  JM->>DB: extend expiry if complete
