@@ -92,7 +92,9 @@ python3 mirror_manifests.py
 
 ## Save a file
 
-Use the browser’s save buttons or supply exact IDs from JSON results. Use files you have permission to download. By default files go in the downloads folder beside the program. Set --output-dir for a different location.
+On Windows, `Swarmholler.cmd` starts the LAN web interface described in the [README](README.md#run-the-home-wi-fi-library-windows). Search there, press a download button, and follow the live bar in the Downloads panel; the finished local file is then sent to that browser. The CLI commands below remain available for exact IDs and scripted use.
+
+Supply exact IDs from JSON results. Use files you have permission to download. By default files go in the downloads folder beside the program. Set --output-dir for a different location.
 
 ```sh
 ./swarmholler --doi 10.21105/joss.00024
@@ -107,7 +109,7 @@ Use the browser’s save buttons or supply exact IDs from JSON results. Use file
 - **BitTorrent** exposes your IP and release infohash to peers. The client may upload pieces while transferring and stops seeding upon completion. This applies to metadata sync as well. A transfer needs a reachable peer. The --peers flag only affects how the manifest is found.
 - **Single-file retrieval** selects a unique file inside a verified release and downloads the pieces it overlaps. SciMag requires its containing ZIP, which can be hundreds of megabytes. Only a PDF matching the catalog hash is kept. No ZIP member path is used as an output filename.
 
-The default BitTorrent payload timeout is 600 seconds. Change it with --timeout. Incomplete book transfers are discarded and existing output files are preserved. MD5 checks consistency with catalog records. It does not establish authorship or file safety.
+The base transfer timeout is 600 seconds; change it with --timeout. Peer payloads (mapped files and alternate archives) automatically get `min(6 h, max(--timeout, 300 + 60 × size in MiB))` seconds (a 22 MiB book gets 1,620 s, a 256 MiB file 15,660 s) because seed-limited swarms can run at tens of KiB/s. The cap is overrideable with `SWARMHOLLER_MAX_TRANSFER_SECONDS`. Incomplete book transfers are discarded and existing output files are preserved. MD5 checks consistency with catalog records. It does not establish authorship or file safety.
 
 ## Tests
 

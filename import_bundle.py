@@ -16,6 +16,7 @@ from contextlib import closing
 from pathlib import Path
 
 import archive_map
+import fsutil
 from mirror_manifests import CACHE, INVENTORY, RESERVE, releases
 
 SHA256 = "6b5157cab0e842e8beb820425567395b0d0701469fea52741164959c5bef505c"
@@ -39,16 +40,24 @@ def mapped_files(torrent, release):
             )
 
 
-def publish(data, h):
+def publish(data, h, replace=False):
     target = CACHE / (h + ".torrent")
-    if not target.exists():
-        with tempfile.NamedTemporaryFile(dir=CACHE) as tmp:
-            tmp.write(data)
-            tmp.flush()
-            try:
-                os.link(tmp.name, target)
-            except FileExistsError:
-                pass
+    if replace or not target.exists():
+        with tempfile.TemporaryDirectory(
+            dir=CACHE, prefix=".swarmholler-build-"
+        ) as folder:
+            staged = Path(folder) / (h + ".torrent")
+            with staged.open("wb") as tmp:
+                tmp.write(data)
+                tmp.flush()
+            fsutil.fsync_path(staged)
+            if replace:
+                fsutil.replace_with_retry(staged, target)
+            else:
+                try:
+                    os.link(staged, target)
+                except FileExistsError:
+                    pass
     return target
 
 
@@ -80,12 +89,16 @@ def stream(source, db, records, parser):
                 outside += 1
                 continue
             target = publish(data, h)
+            if target.stat().st_size != len(data) or target.read_bytes() != data:
+                verified = parser(data)
+                if str(verified.info_hashes().v1) != h:
+                    raise ValueError("Invalid bundle manifest " + h)
+                torrent = verified
+                target = publish(data, h, replace=True)
+                if target.read_bytes() != data:
+                    raise OSError("Could not replace bad cache entry " + h)
             if h in done:
                 continue
-            if target.stat().st_size != len(data) or target.read_bytes() != data:
-                torrent = parser(target.read_bytes())
-                if str(torrent.info_hashes().v1) != h:
-                    raise ValueError("Invalid cache entry " + h)
             cursor = db.execute(
                 "insert or ignore into releases(btih,name,group_name,url) values(?,?,?,?)",
                 (h, row["display_name"], row["group_name"], row["url"]),
@@ -124,17 +137,25 @@ def run(path):
 
     records = releases(INVENTORY)
     CACHE.mkdir(exist_ok=True)
-    with path.open("rb") as src:
-        if hashlib.file_digest(src, "sha256").hexdigest() != SHA256:
-            raise ValueError("Archive checksum does not match the July 2025 release")
-        print("Bundle SHA-256 verified", flush=True)
-        src.seek(0)
-        archive_map.build(INVENTORY, [])
-        with closing(sqlite3.connect(archive_map.DB, timeout=60)) as db:
-            db.execute("pragma journal_mode=wal")
-            db.execute("pragma synchronous=normal")
-            db.execute("pragma cache_size=-393216")
-            return stream(src, db, records, lt.torrent_info)
+    fsutil.cleanup_stale_temp(CACHE)
+    try:
+        with fsutil.manifest_lock(CACHE / "mirror.lock"):
+            fsutil.cleanup_stale_temp(CACHE)
+            with path.open("rb") as src:
+                if hashlib.file_digest(src, "sha256").hexdigest() != SHA256:
+                    raise ValueError(
+                        "Archive checksum does not match the July 2025 release"
+                    )
+                print("Bundle SHA-256 verified", flush=True)
+                src.seek(0)
+                archive_map.build(INVENTORY, [])
+                with closing(sqlite3.connect(archive_map.DB, timeout=60)) as db:
+                    db.execute("pragma journal_mode=wal")
+                    db.execute("pragma synchronous=normal")
+                    db.execute("pragma cache_size=-393216")
+                    return stream(src, db, records, lt.torrent_info)
+    except fsutil.ManifestLocked:
+        raise SystemExit("Another manifest tool is running.")
 
 
 if __name__ == "__main__":

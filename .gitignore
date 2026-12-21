@@ -14,6 +14,18 @@ manifests/
 gutenberg.sha256
 
 downloads/
+downloads-test/
 .swarmholler-*/
 aa-index/
 .venv-bundle/
+logs/
+docs/local/
+*.db.lock
+AABrowser/
+design-pack.zip
+live-ui/dist-live/
+live-ui/dist-proto/
+live-ui/releases/
+topology-handover-*/claude-review-output/
+bench/qbt-fit/results.json
+reports/qbt-nox-framework-fit-2026-12-21.md

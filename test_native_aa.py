@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import native_aa as aa
+import catalog_query
 
 
 class NativeTest(unittest.TestCase):
@@ -172,3 +173,49 @@ class NativeTest(unittest.TestCase):
         self.assertEqual(
             files, {"ia.torrent": {"ia-file"}, "upload.torrent": {"correct"}}
         )
+
+    def _record(self, index, title):
+        digest = f"{index:032x}"[-32:]
+        item = json.loads(json.dumps(self.sample))
+        item["_id"] = "md5:" + digest
+        item["_source"]["file_unified_data"]["title_best"] = title
+        return digest, json.dumps(item) + "\n"
+
+    def test_native_search_interleaves_shards_and_pages_are_stable(self):
+        lines = []
+        for i in range(50):
+            _, line = self._record(i + 1, "shared work")
+            lines.append(line)
+        base = self.root / "base.gz"
+        base.write_bytes(gzip.compress("".join(lines).encode()))
+        self.assertEqual(aa.add(base), 50)
+        for shard_index, count in enumerate((50, 5)):
+            shard_lines = []
+            for i in range(count):
+                _, line = self._record(1000 + shard_index * 100 + i, "shared work")
+                shard_lines.append(line)
+            path = self.root / f"aarecords_journals__{shard_index}.json.gz"
+            path.write_bytes(gzip.compress("".join(shard_lines).encode()))
+            self.assertEqual(aa.import_shard(path), count)
+        first_page = aa.search("shared", limit=12)
+        self.assertEqual(len(first_page), 12)
+        source_counts = {}
+        for row in first_page:
+            lane = "base" if int(row["md5"], 16) < 1000 else str((int(row["md5"], 16) - 1000) // 100)
+            source_counts[lane] = source_counts.get(lane, 0) + 1
+        self.assertEqual(source_counts, {"base": 4, "0": 4, "1": 4})
+        flat = aa.search("shared", limit=1000)
+        paged = []
+        for offset in range(0, 40, 10):
+            paged.extend(aa.search("shared", offset=offset, limit=10))
+        self.assertEqual([r["md5"] for r in paged], [r["md5"] for r in flat[:40]])
+        self.assertEqual(len({r["md5"] for r in paged}), 40)
+
+    def test_short_prefix_dropped_and_colon_query_falls_back_to_text(self):
+        expression = catalog_query.match_expression("a* zzzz", "", "")
+        self.assertEqual(expression, '"a" AND "zzzz"')
+        _, line = self._record(77, "Re:Zero starting life")
+        path = self.root / "data.gz"
+        path.write_bytes(gzip.compress(line.encode()))
+        aa.add(path)
+        self.assertEqual(aa.search("Re:Zero")[0]["md5"], f"{77:032x}"[-32:])

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import duckdb
 
+import fsutil
 from fetch import fetch, files
 
 out = Path("swarmholler.db")
@@ -71,4 +72,5 @@ print(
     flush=True,
 )
 db.close()
-os.rename(tmp, out)
+fsutil.fsync_path(tmp)
+fsutil.replace_with_retry(tmp, out)

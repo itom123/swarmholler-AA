@@ -1,0 +1,40 @@
+# Security model
+
+## Exposure
+
+The service is a plaintext HTTP LAN/local service with no user accounts. The scheduled task on this PC binds it to loopback. Running `Swarmholler.cmd` without `--host` historically bound all interfaces; prefer `--host <LAN address>` or `--host 127.0.0.1`.
+
+By default, non-loopback clients are accepted only from a local `/24`; `--allow-net CIDR` replaces that LAN default. The `Host` header must be local, a private/non-global IP literal, or an explicitly allowed machine name. POST/DELETE require JSON and same-origin `Origin`/`Sec-Fetch-Site` evidence when the browser sends it.
+
+## What a reachable allowed client can do
+
+- Search local catalogs and call remote lookup (`POST /archive`), subject to a per-IP rate limit (one start per 2 s, 60/hour). Remote lookup can spend the operator's upstream credit.
+- Queue jobs; queueing does not require a client token, but `GET /api/jobs` and `DELETE /api/jobs` require a nonblank client identifier.
+- Read `GET /api/jobs/<id>` and fetch `GET /api/jobs/<id>/file` if it knows the 122-bit job ID. These are capability links and are not client-token checked. Job IDs are not enumerable through the list route without a client token.
+- Read `/api/info`, `/api/health`, `/status`, `/catalogs`, and `/search`.
+
+There is no TLS and no authentication. Do not expose the port to an untrusted network. A reverse proxy with TLS and authentication can be added outside this service if the LAN assumption changes.
+
+## Host vs user checks
+
+`Host` allowlisting mitigates DNS rebinding. Same-origin checks stop an unrelated public website from driving the queue through a browser on the LAN. Neither is an authentication layer, and neither stops a non-browser client that can route to the port. Client allowlisting is the network boundary.
+
+## Secrets
+
+- `SCRY_API_KEY` or `~/.scry-key` is read by the workstation process for explicit remote lookup. It is sent as a Bearer token only to the fixed HTTPS upstream gateway. It is not placed in logs or job rows.
+- The worker node holds no application API token. The workstation holds the SSH credentials through the existing alias/agent.
+- The converter receives a copy of the service environment. Do not run untrusted conversions in an environment containing unrelated secrets; a future hardening step should pass a minimal environment and a Windows Job Object memory cap.
+
+## Data integrity
+
+- Catalogued peer files are verified by expected size and MD5 before hard-link publication.
+- Alternate archives are fingerprint-checked, opened without using member paths, scanned for one digest-matched PDF, and the archive is removed before ready.
+- Open-file jobs have no catalog digest; validation is structural (PDF header, EOF in last 4 kB, optional `pdfinfo`). A structurally valid wrong file is possible by design.
+- Digest equality is catalog consistency, not proof of safety or authorship.
+
+## Known residual risks
+
+- Same-user maintenance scripts can write stores and media directly.
+- Archive/converter parsers are complex C/Python surfaces; only the archive parser is tightly constrained by a pinned release.
+- Job-store cleanup and remote worker lifecycle are designed for one trusted operator, not hostile local users.
+- Root SSH login through a jump host remains until the forced-command account is configured and tested.

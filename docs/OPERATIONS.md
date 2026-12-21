@@ -1,0 +1,81 @@
+# Operations
+
+This is the operator runbook for the Windows workstation service and the remote one-shot worker.
+
+## Start and install
+
+- Manual LAN test: `Swarmholler.cmd --serve --host 0.0.0.0 --port 8743` (or `--host 127.0.0.1` for local-only).
+- Registered task: `ops\windows\install-task.ps1` registers `Swarmholler Library (loopback 8743)` using `ops\windows\run-server.cmd`. Use `-Lan` for wildcard bind or pass `-BindHost 0.0.0.0`; add `-AllowNet <LAN-CIDR>` for a non-default LAN.
+- The task starts at boot, runs at below-normal priority through the wrapper, restarts after failure, ignores duplicate launches, and writes the rotating server log.
+- Default direct client networks are loopback plus each local `/24`. `--allow-net CIDR` is repeatable and replaces that LAN default for non-loopback clients.
+
+## Logs and health
+
+- Log: `logs\swarmholler-server.log` (2 MiB × 5 rotations). The console launched with `--serve`/`--open` receives the same records.
+- Health: `GET /api/health` returns tunnel mode, last successful tunnel time and last tunnel/worker error.
+- Job rows contain `error`, `fail_stage`, `resolve_seconds`, `transfer_seconds`, and `postprocess_seconds`.
+- Access logging is intentionally limited to mutations and file deliveries; search text is not logged at INFO.
+
+## Before restarting the service
+
+Python changes load only when the process restarts. A restart fails jobs that were already running; queued jobs that never started are requeued.
+
+Check the live queue read-only before a restart (do not rely on one browser's `GET /api/jobs`):
+
+```powershell
+@'
+import sqlite3
+db = sqlite3.connect('file:swarmholler-jobs.db?mode=ro', uri=True)
+print(db.execute("select id,mode,status from jobs where status in ('queued','resolving','downloading','verifying','converting')").fetchall())
+'@ | .venv\Scripts\python.exe -
+```
+
+Wait until no `downloading`, `verifying`, `converting`, or `resolving` rows remain. Then restart the scheduled task:
+
+```powershell
+Stop-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
+Start-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
+Get-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)' | Select-Object State
+```
+
+A second server on the same queue database is refused by the instance lock before it can touch jobs. A second process on the same port also fails at bind before constructing `JobManager`.
+
+## Worker deployment and rollback
+
+The worker is a one-shot Python program at `/usr/local/lib/swarmholler/sg_worker.py`, owned by root and executed as the unprivileged worker account. Local protocol v1 expects the worker to emit a `hello` event and honour `stall_seconds`, `expected_size`, URL resolution checks, and slot limits.
+
+```powershell
+.venv\Scripts\python.exe tools\deploy_worker.py --check --host sg-01
+```
+
+`--check` is read-only and exits non-zero on hash mismatch. `--deploy` refuses a dirty `sg_worker.py`, stores the current file as `.prev`, atomically installs the new copy, re-checks the SHA-256, and appends to `docs/worker-deployments.md`. `--rollback` restores `.prev` and verifies its hash.
+
+The forced-command SSH account is the preferred end state. Once the remote account's `authorized_keys` contains the worker command, set `SWARMHOLLER_WORKER_FORCED=1` for the workstation service; `worker_argv()` then sends only the validated alias and no `runuser`. Until that account is set up and tested, the existing configured alias remains required.
+
+## Manifest mirror and importer caution
+
+- The manifest mirror may be a long-running process. Do not start a second mirror, importer, helper, or lock/journal migration writer against the real stores while it is running.
+- Edits to mirror/importer modules take effect only at their next start.
+- Never run one-time importers against production paths in tests. Use temporary patched paths.
+- Stop and restart the mirror only after checking its log, backoff state, and coverage; rerun the same command to resume.
+
+## UI build and deployment
+
+- Build: `cd live-ui; npm ci; npm run build` writes `live-ui\dist-live\index.html`. The prototype is `npm run build:proto` into `dist-proto`.
+- Never copy `dist-proto` over the served page and never restore `index.html` from git history.
+- Deploy with `tools\deploy_ui.py` (gate, backup, atomic replace, rollback) once the tool is present.
+- Phone/desktop browser checks after UI deploy: light/dark, programmatic Try/source-switch search, Next-page scroll on phone, clipboard fallback over plain HTTP, in-flight polling, Clear confirmation, and automatic handoff after reload.
+
+## Common troubleshooting
+
+| Symptom | Check first |
+|---|---|
+| `Download failed` with SSH text | `/api/health`, SSH alias, jump host, worker node reachability, public-key permissions |
+| Worker reports busy | Two workers already hold the two slot locks; wait or investigate stuck children |
+| Peer job stalls | `stall_seconds` / `--timeout`, peer count, firewall TCP+UDP worker listen range, seed availability |
+| Peer job times out | Expected-size/timeout budget in job row, `SWARMHOLLER_MAX_TRANSFER_SECONDS`, worker temp disk |
+| Open-file job times out | Base `--timeout`, publisher response, allowed URL/host, TLS certificate, redirect limit |
+| Alternate archive is locked on Windows | Allow the 30 s cleanup retry; check antivirus/indexer and `intermediate_cleared` |
+| Job list 400 | Client token/header is missing on `GET /api/jobs` |
+| Client 403 | Client address is outside loopback/local `/24`; add `--allow-net` or use `--host 127.0.0.1` |
+| `/status` first call slow | Inventory scan populates a 10-minute cache; subsequent calls are fast |

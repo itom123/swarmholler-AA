@@ -24,10 +24,15 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, build_opener
 
 import archive_map
+import fsutil
 
 CACHE = Path(__file__).resolve().parent / "manifests"
 DEFAULT_GROUPS = "libgen_rs_non_fic,libgen_rs_fic,libgen_li_magazines,libgen_li_standarts,libgen_li_comics,upload"
 MAX_BYTES = 128 * 1024**2
+MAX_RETRY_SECONDS = 3600
+SOURCE_URL = re.compile(
+    r"https://annas-archive\.(?:gl|pk|gd|li|org|se)/dyn/small_file/torrents/.+\.torrent"
+)
 
 
 class ReplayOnly(HTTPRedirectHandler):
@@ -41,24 +46,40 @@ def retry_seconds(value):
     if not value:
         return 0
     if value.strip().isdigit():
-        return int(value)
+        return min(MAX_RETRY_SECONDS, max(0, int(value)))
     try:
-        return max(
-            0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+        return min(
+            MAX_RETRY_SECONDS,
+            max(
+                0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+            ),
         )
     except (TypeError, ValueError, OverflowError):
         return 0
 
 
+def replay_url(url, snapshot):
+    if not SOURCE_URL.fullmatch(url):
+        raise ValueError("Unexpected source URL")
+    return f"https://web.archive.org/web/{snapshot}id_/{url}"
+
+
+def write_backoff(db, key, until):
+    """Persist a cooldown without ever shortening a later existing deadline."""
+    db.execute(
+        "insert into backoff(key,until) values(?,?) "
+        "on conflict(key) do update set until=max(backoff.until, excluded.until)",
+        (key, float(until)),
+    )
+
+
 def fetch(row, target, snapshot):
     url = row["url"]
-    if not url.startswith(
-        "https://annas-archive.gl/dyn/small_file/torrents/"
-    ) or not url.endswith(".torrent"):
-        raise ValueError("Unexpected source URL")
-    with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+    replay = replay_url(url, snapshot)
+    with tempfile.TemporaryDirectory(
+        dir=CACHE, prefix=".swarmholler-build-"
+    ) as folder:
         tmp = Path(folder) / target.name
-        replay = f"https://web.archive.org/web/{snapshot}id_/{url}"
         with (
             build_opener(ReplayOnly()).open(replay, timeout=45) as response,
             tmp.open("wb") as dst,
@@ -71,6 +92,7 @@ def fetch(row, target, snapshot):
                 dst.write(block)
         for _ in archive_map.entries(tmp, target.stem):
             pass
+        fsutil.fsync_path(tmp)
         try:
             os.link(tmp, target)
         except FileExistsError:
@@ -78,13 +100,7 @@ def fetch(row, target, snapshot):
             pass
 
 
-def run(args):
-    CACHE.mkdir(exist_ok=True)
-    records = json.loads(args.inventory.read_bytes())
-    groups = list(dict.fromkeys(args.groups.split(",")))
-    unknown = set(groups) - {row["group_name"] for row in records}
-    if unknown:
-        raise SystemExit("Unknown groups: " + ", ".join(sorted(unknown)))
+def _run_locked(args, records, groups):
     pending = defaultdict(deque)
     archive_map.build(args.inventory, [])
     with closing(sqlite3.connect(archive_map.DB, timeout=30)) as db:
@@ -94,10 +110,7 @@ def run(args):
 
         def cooldown(key, seconds):
             with db:
-                db.execute(
-                    "insert or replace into backoff values(?,?)",
-                    (key, time.time() + seconds),
-                )
+                write_backoff(db, key, time.time() + seconds)
 
         deferred = dict(
             db.execute("select key,until from backoff where until>?", (time.time(),))
@@ -171,6 +184,24 @@ def run(args):
                 time.sleep(2**failures)
         print("attempted", attempted, "imported", imported, "new MD5 paths", hits)
         return attempted != imported
+
+
+def run(args):
+    CACHE.mkdir(exist_ok=True)
+    fsutil.cleanup_stale_temp(CACHE)
+    if not shutil.which("aria2c"):
+        raise SystemExit("aria2c is required for manifest verification (not found on PATH).")
+    records = json.loads(args.inventory.read_bytes())
+    groups = list(dict.fromkeys(args.groups.split(",")))
+    unknown = set(groups) - {row["group_name"] for row in records}
+    if unknown:
+        raise SystemExit("Unknown groups: " + ", ".join(sorted(unknown)))
+    try:
+        with fsutil.manifest_lock(CACHE / "mirror.lock"):
+            fsutil.cleanup_stale_temp(CACHE)
+            return _run_locked(args, records, groups)
+    except fsutil.ManifestLocked:
+        raise SystemExit("Another manifest tool is running.")
 
 
 if __name__ == "__main__":

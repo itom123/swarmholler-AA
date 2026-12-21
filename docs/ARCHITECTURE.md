@@ -1,0 +1,35 @@
+# Architecture (named companion to the sanitised handover)
+
+The blind-review pack lives in `topology-handover-20261221/`. This page supplies the real names for operators; share only the sanitised pack externally.
+
+## Components
+
+- `swarmholler` — CLI entry point, local search, serve/open, download modes.
+- `webapp.py` — `ThreadingHTTPServer`: static single page, JSON API, job routes, file Range delivery, status cache, client allowlist, health.
+- `federation.py` — D0–D7 search orchestration, merge, hydration.
+- `download_jobs.py` — `JobManager`: SQLite WAL job store, instance lock, thread-local connections, two workers, dedupe subscriptions, retention, cancel, stage timings, startup reconciliation.
+- `retrieval.py` — manifest member selection and verified single-file transfer; peer timeout formula.
+- `sg_tunnel.py` — per-invocation SSH client; typed errors; health/tunnel worker hash log.
+- `sg_worker.py` — remote one-shot protocol v1 worker; URL resolution guard, expected-size/disk checks, stall timer, slot locks, nice/ionice.
+- `open_papers.py` — DOI → open-access PDF through metadata gateway and HTTPS candidates.
+- `scimag_fetch.py` — DOI → SciMag ZIP member extraction; archive never delivered.
+- `ebook_convert.py` — legacy format → EPUB conversion and validation.
+- `fsutil.py` — atomic publish (hard link → rename) and retrying removal.
+- `instance_lock.py` — per-queue OS lock.
+
+## Stores
+
+- `*.db` SQLite catalogs and mappings; `archive_map.db` reverse member index (WAL); `swarmholler-jobs.db` operational queue; `manifests/` cached `.torrent` files; `aa-index/` pinned inputs/raw shards; `downloads/` final and staging media; `logs/` rotating server log.
+
+## Request flow
+
+Browser → HTTP edge (host, origin, client allowlist) → federation search/hydration or `JobManager` → job store → resolver/manifest → SSH tunnel → remote worker (`aria2c` or `curl`) → stdout bytes → staging → verify → publish → ready/retention → ranged file delivery.
+
+## Trust boundaries
+
+1. LAN browser → plaintext HTTP service (no accounts).
+2. Workstation → remote worker over SSH (fixed argv, validated alias).
+3. Worker → public peer network / HTTPS hosts (untrusted bytes).
+4. Provider metadata → URLs validated by syntax, DNS resolution/public-address check, pinned curl resolve.
+5. Untrusted manifests/archives/legacy files → fingerprint, fixed output names, digest checks.
+6. Same-user maintenance tools → direct store writes and locks.

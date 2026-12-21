@@ -1,4 +1,7 @@
-"""Import Anna's Archive Elasticsearch JSON exports, one atomic shard at a time.
+"""Import Elasticsearch JSON exports, one atomic shard at a time.
+
+The ``import`` command builds each shard as a separate immutable store.
+``add()`` remains for tests and legacy single-store fixtures.
 
 python3 native_aa.py import aarecords__0.json.gz aarecords_journals__0.json.gz
 python3 native_aa.py status
@@ -12,13 +15,16 @@ except ImportError:
     import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
+import fsutil
 from catalog_query import match_expression
 
 try:
@@ -233,15 +239,28 @@ def ingest(db, path):
 def databases():
     if DB.exists():
         yield DB
-    yield from sorted(DB.parent.glob(DB.name + ".*.db"))
+    pattern = re.compile(
+        re.escape(DB.name) + r"\.aarecords(?:_journals)?__\d+\.json\.gz\.db"
+    )
+    for path in sorted(DB.parent.glob(DB.name + ".*.db")):
+        if pattern.fullmatch(path.name):
+            yield path
+
+
+def _shard_destination(path):
+    return DB if not DB.exists() else DB.with_name(DB.name + "." + path.name + ".db")
 
 
 def import_shard(path):
     """Keep immutable export shards separate so searches never block a large import."""
     if not re.fullmatch(r"aarecords(?:_journals)?__\d+\.json\.gz", path.name):
         raise ValueError("Unknown native export")
-    dest = DB if not DB.exists() else DB.with_name(DB.name + "." + path.name + ".db")
-    with tempfile.TemporaryDirectory(dir=DB.parent) as folder:
+    if _shard_destination(path).exists():
+        return 0
+    fsutil.cleanup_stale_temp(DB.parent)
+    with tempfile.TemporaryDirectory(
+        dir=DB.parent, prefix=".swarmholler-build-"
+    ) as folder:
         target = Path(folder) / "build.db"
         with closing(sqlite3.connect(target)) as db:
             db.executescript(
@@ -251,22 +270,31 @@ def import_shard(path):
             count = ingest(db, path)
             db.execute("INSERT INTO terms(terms,rank) VALUES('integrity-check',1)")
             db.commit()
-        os.link(target, dest)
+        dest = _shard_destination(path)
+        if dest.exists():
+            return 0
+        fsutil.cleanup_stale_temp(DB.parent)
+        fsutil.fsync_path(target)
+        fsutil.publish(target, dest)
     return count
 
 
 def add(path):
+    """Legacy single-store import retained for tests and small fixtures only."""
     path = Path(path)
     if DB.exists():
         with closing(sqlite3.connect(DB, timeout=60)) as db:
             db.execute("PRAGMA cache_size=-131072")
             return ingest(db, path)
-    with tempfile.TemporaryDirectory(dir=DB.parent) as folder:
+    with tempfile.TemporaryDirectory(
+        dir=DB.parent, prefix=".swarmholler-build-"
+    ) as folder:
         target = Path(folder) / "new.db"
         with closing(sqlite3.connect(target)) as db:
             db.executescript("PRAGMA cache_size=-131072;" + SCHEMA)
             count = ingest(db, path)
-        os.link(target, DB)
+        fsutil.fsync_path(target)
+        fsutil.publish(target, DB)
         return count
 
 
@@ -311,48 +339,134 @@ def hit(db, row):
     }
 
 
+def _interleave(lanes):
+    merged = []
+    longest = max((len(lane) for lane in lanes), default=0)
+    for index in range(longest):
+        for lane in lanes:
+            if index < len(lane):
+                merged.append(lane[index])
+    return merged
+
+
 def search(q="", title="", author="", offset=0, limit=40):
-    result = []
-    for path in databases():
-        amount = limit + offset - len(result) if limit >= 0 else -1
-        result.extend(_query(path, q, title, author, 0, amount))
-        if limit >= 0 and len(result) >= limit + offset:
-            break
-    return result[offset:] if limit < 0 else result[offset : offset + limit]
-
-
-def _query(path, q, title, author, offset, limit):
-    term = q.strip()
-    clauses = []
-    params = []
-    doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", "", term, flags=re.I)
-    if re.fullmatch(r"10\.\d{4,9}/\S+", doi):
-        clauses.append("items.rowid IN (SELECT item FROM dois WHERE doi=?)")
-        params.append(doi.lower())
-        term = ""
-    elif re.fullmatch(r"(?:md5:)?[a-f0-9]{32}|[a-z0-9_]+:\S+", term, re.I):
-        clauses.append("rid=?")
-        params.append(record_key(term))
-        term = ""
-    expression = match_expression(term, title, author)
-    if expression:
-        clauses.append(
-            "items.rowid IN (SELECT rowid FROM terms WHERE terms MATCH ? LIMIT ? OFFSET ?)"
-        )
-        if len(clauses) > 1:
-            params.extend([expression, -1, 0])
-        else:
-            params.extend([expression, limit, offset])
-            offset = 0
-    if not clauses:
+    paths = list(databases())
+    if not paths:
         return []
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        rows = db.execute(
-            "SELECT * FROM items WHERE " + " AND ".join(clauses) + " LIMIT ? OFFSET ?",
-            [*params, limit, offset],
-        )
-        return [hit(db, row) for row in rows]
+    deadline = time.monotonic() + 2.0
+    if limit < 0:
+        result = []
+        for path in paths:
+            result.extend(_query(path, q, title, author, 0, -1, deadline))
+        return result
+    target = offset + limit
+    lanes = [[] for _ in paths]
+    exhausted = [False] * len(paths)
+    quota = max(1, math.ceil(target / len(paths)))
+    while True:
+        for index, path in enumerate(paths):
+            if exhausted[index]:
+                continue
+            chunk = _query(
+                path,
+                q,
+                title,
+                author,
+                len(lanes[index]),
+                quota,
+                deadline,
+            )
+            lanes[index].extend(chunk)
+            if len(chunk) < quota:
+                exhausted[index] = True
+        merged = _interleave(lanes)
+        if len(merged) >= target or all(exhausted):
+            return merged[offset:target]
+        quota *= 2
+
+
+def search_digests(digests):
+    """Batch exact record lookups by 32-hex digest, one query per shard chunk."""
+    wanted = sorted(
+        {
+            str(value).lower()
+            for value in digests
+            if re.fullmatch(r"[0-9a-fA-F]{32}", str(value))
+        }
+    )
+    result = {digest: [] for digest in wanted}
+    if not wanted:
+        return result
+    deadline = time.monotonic() + 2.0
+    for path in databases():
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.set_progress_handler(lambda: time.monotonic() > deadline, 10000)
+            db.row_factory = sqlite3.Row
+            for start in range(0, len(wanted), 400):
+                chunk = wanted[start : start + 400]
+                marks = ",".join("?" for _ in chunk)
+                rows = db.execute(
+                    f"SELECT * FROM items WHERE rid IN ({marks})",
+                    [bytes.fromhex(value) for value in chunk],
+                ).fetchall()
+                for row in rows:
+                    item = hit(db, row)
+                    digest = item.get("md5", "")
+                    if digest in result:
+                        result[digest].append(item)
+    return result
+
+
+def _query(path, q, title, author, offset, limit, deadline=None):
+    term = q.strip()
+    identifier = False
+    def run(allow_identifier):
+        nonlocal term
+        clauses = []
+        params = []
+        outer_offset = offset
+        search_term = term
+        doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", "", search_term, flags=re.I)
+        if re.fullmatch(r"10\.\d{4,9}/\S+", doi):
+            clauses.append("items.rowid IN (SELECT item FROM dois WHERE doi=?)")
+            params.append(doi.lower())
+            search_term = ""
+        elif allow_identifier and re.fullmatch(
+            r"(?:md5:)?[a-f0-9]{32}|[a-z0-9_]+:\S+", search_term, re.I
+        ):
+            clauses.append("rid=?")
+            params.append(record_key(search_term))
+            search_term = ""
+        expression = match_expression(search_term, title, author)
+        if expression:
+            clauses.append(
+                "items.rowid IN (SELECT rowid FROM terms WHERE terms MATCH ? LIMIT ? OFFSET ?)"
+            )
+            if len(clauses) > 1:
+                params.extend([expression, -1, 0])
+            else:
+                params.extend([expression, limit, offset])
+                outer_offset = 0
+        if not clauses:
+            return []
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            if deadline is not None:
+                db.set_progress_handler(lambda: time.monotonic() > deadline, 10000)
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                "SELECT * FROM items WHERE " + " AND ".join(clauses) + " LIMIT ? OFFSET ?",
+                [*params, limit, outer_offset],
+            ).fetchall()
+            return [hit(db, row) for row in rows]
+
+    identifier = bool(
+        re.fullmatch(r"[a-z0-9_]+:\S+", term, re.I)
+        and not re.fullmatch(r"(?:md5:)?[a-f0-9]{32}", term, re.I)
+    )
+    rows = run(True)
+    if rows or not identifier:
+        return rows
+    return run(False)
 
 
 if __name__ == "__main__":
@@ -363,7 +477,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.action == "import":
         for path in args.files:
-            print(path, add(path), "new records", flush=True)
+            print(path, import_shard(path), "new records", flush=True)
     else:
         for path in databases():
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:

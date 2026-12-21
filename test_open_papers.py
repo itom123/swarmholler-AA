@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import open_papers
+import sg_tunnel
 from open_papers import download, normalize
 
 DOI = "10.21105/joss.00024"
@@ -78,3 +80,71 @@ class PaperDownload(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mismatch"):
                 download(DOI, self.folder)
         self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_fetch_tunnel_handles_redirect_and_reports_pdf_bytes(self):
+        sample = b"%PDF-1.4\nstartxref\n200\n%%EOF\n"
+        calls = []
+
+        def fake_fetch_http(url, path, max_filesize, timeout, host=None):
+            calls.append((url, host))
+            if url.startswith("https://api.openalex.org/"):
+                payload = json.dumps(
+                    {
+                        "doi": DOI,
+                        "locations": [
+                            {"is_oa": True, "pdf_url": "https://repo.example/start"}
+                        ],
+                    }
+                ).encode()
+                path.write_bytes(payload)
+                return {
+                    "event": "complete",
+                    "status": "200",
+                    "redirect_url": "",
+                    "size": len(payload),
+                }
+            if url == "https://repo.example/start":
+                path.write_bytes(b"")
+                return {
+                    "event": "complete",
+                    "status": "302",
+                    "redirect_url": "https://repo.example/final",
+                    "size": 0,
+                }
+            if url == "https://repo.example/final":
+                path.write_bytes(sample)
+                return {
+                    "event": "complete",
+                    "status": "200",
+                    "redirect_url": "",
+                    "size": len(sample),
+                }
+            raise AssertionError("unexpected URL " + url)
+
+        expected_meta = (
+            "https://api.openalex.org/works/https://doi.org/"
+            + DOI
+            + "?select=doi,locations"
+        )
+        with (
+            patch.object(sg_tunnel, "enabled", return_value=True),
+            patch.object(sg_tunnel, "tunnel_host", return_value="sg-01"),
+            patch.object(
+                open_papers.sg_tunnel, "fetch_http", side_effect=fake_fetch_http
+            ),
+            patch("open_papers.shutil.which", return_value=None),
+        ):
+            saved = open_papers.download(DOI, self.folder, timeout=20)
+        self.assertEqual(saved.read_bytes(), sample)
+        self.assertEqual(
+            calls,
+            [
+                (expected_meta, "sg-01"),
+                ("https://repo.example/start", "sg-01"),
+                ("https://repo.example/final", "sg-01"),
+            ],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

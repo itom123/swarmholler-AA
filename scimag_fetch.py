@@ -9,9 +9,13 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 import archive_map
+import fsutil
 import gather_manifests
+import job_progress
+import net
 import retrieval
 import scimag
+import sg_tunnel
 from manifests import verify
 
 RESERVE = 512 * 1024**2
@@ -64,7 +68,7 @@ def _publish(archive, target, digest):
         if hashlib.file_digest(f, "md5").hexdigest() != digest:
             raise ValueError("Extracted PDF hash mismatch")
     payload.chmod(0o600)
-    os.link(payload, target)
+    fsutil.publish(payload, target)
     return target
 
 
@@ -78,7 +82,10 @@ def _manifest(hit):
         gather_manifests.CACHE.mkdir(exist_ok=True)
         path = gather_manifests.CACHE / (btih + ".torrent")
         if not path.exists():
-            gather_manifests.fetch({"url": url}, path, "20261210000000")
+            if sg_tunnel.enabled():
+                net.fetch_manifest_tunnel(url, path, btih)
+            else:
+                gather_manifests.fetch({"url": url}, path, "20261210000000")
     return path, btih
 
 
@@ -94,15 +101,35 @@ def download(doi, folder, timeout=600):
         raise ValueError("Timeout must be positive")
     path, btih = _manifest(hit)
     idx, size = select(path, btih, hit["zip_name"])
+    budget = retrieval.torrent_timeout(size, timeout)
+    job_progress.emit("prepared", 0, size, "SciMag archive selected")
     target.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(target.parent).free < size + RESERVE:
         raise OSError("Insufficient disk space for scimag ZIP")
-    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".swarmholler-") as tmp:
-        archive = retrieval.transfer(path, idx, Path(tmp).resolve(), timeout)
+    stage = Path(
+        tempfile.mkdtemp(dir=target.parent, prefix=".swarmholler-")
+    ).resolve()
+    try:
+        archive = stage / "book"
+        # The archive is an intermediate, never the device download. Register it
+        # before transfer so the job manager can also remove a partial archive
+        # if this worker is interrupted.
+        job_progress.register_intermediate(archive, size)
+        archive = retrieval.transfer(
+            path, idx, stage, budget, expected_size=size
+        )
         if (
             archive.is_symlink()
             or not archive.is_file()
             or archive.stat().st_size != size
         ):
             raise ValueError("Selected ZIP missing or wrong size")
-        return _publish(archive, target, hit["md5"])
+        job_progress.emit("verifying", size, size, "Extracting the hash-matched PDF")
+        published = _publish(archive, target, hit["md5"])
+        job_progress.emit("finalizing", size, size, "Removing source archive")
+    finally:
+        fsutil.remove_with_retry(stage, total_seconds=30.0)
+    if stage.exists():
+        raise OSError("Source archive staging directory was not removed")
+    job_progress.emit("finalizing", size, size, "PDF verified on this PC")
+    return published

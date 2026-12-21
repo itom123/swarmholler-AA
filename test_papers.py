@@ -53,7 +53,10 @@ class PaperTest(unittest.TestCase):
         self.pdf.unlink()
         outside = self.mirror.parent / "other.pdf"
         outside.touch()
-        self.pdf.symlink_to(outside)
+        try:
+            self.pdf.symlink_to(outside)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks not permitted: {exc}")
         self.assertEqual(papers.build(self.mirror), (2, 0))
 
     def test_empty_update_preserves_old_index(self):

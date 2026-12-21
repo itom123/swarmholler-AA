@@ -66,15 +66,29 @@ def cached_manifest(hit, peers=False):
     from manifests import retrieve
 
     name = hit["name"]
-    path = INVENTORY.parent / Path(name).name
-    if path.is_file():
-        return path
-    target = CACHE / (hit["btih"] + ".torrent")
+    btih = hit["btih"]
+    target = CACHE / (btih + ".torrent")
     if target.is_file():
         return target
-    release = ref(hit["btih"] + ".torrent")
-    if not peers and release and release["btih"] == hit["btih"]:
+    path = INVENTORY.parent / Path(name).name
+    if path.is_file():
+        try:
+            for _ in archive_map.entries(path, btih):
+                pass
+        except (OSError, ValueError):
+            pass
+        else:
+            return path
+    release = ref(btih + ".torrent")
+    if not peers and release and release["btih"] == btih:
         CACHE.mkdir(exist_ok=True)
-        fetch(release, target, "20261210000000")
+        import sg_tunnel
+
+        if sg_tunnel.enabled():
+            import net
+
+            net.fetch_manifest_tunnel(release["url"], target, btih)
+        else:
+            fetch(release, target, "20261210000000")
         return target
-    return retrieve(hit["btih"], CACHE, name, peers)
+    return retrieve(btih, CACHE, name, peers)

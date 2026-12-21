@@ -15,20 +15,21 @@ DOWNLOADS = Path(__file__).resolve().parent / "downloads"
 CAPACITY = threading.BoundedSemaphore(2)
 
 
-def save(args, search):
+def save(args, search, folder=None):
+    downloads = Path(folder) if folder is not None else DOWNLOADS
     mode = args.get("mode")
     if not CAPACITY.acquire(blocking=False):
         return {"error": "Two transfers are already running."}
     try:
         if mode == "open":
-            path = open_papers.download(args["doi"], DOWNLOADS)
+            path = open_papers.download(args["doi"], downloads)
         elif mode == "scimag":
             from scimag import lookup
 
             hits = lookup(args["doi"])
             if len(hits) != 1 or hits[0]["md5"] != args["md5"]:
                 raise ValueError("No unique file matching this edition")
-            path = scimag_fetch.download(args["doi"], DOWNLOADS)
+            path = scimag_fetch.download(args["doi"], downloads)
         elif mode == "file":
             digest = args["md5"]
             if not re.fullmatch("[0-9a-f]{32}", digest):
@@ -41,7 +42,7 @@ def save(args, search):
             if len(choices) != 1:
                 raise ValueError("No unique local mapping for this edition")
             hit = choices[0]
-            path = retrieval.download(cached_manifest(hit), hit, DOWNLOADS)
+            path = retrieval.download(cached_manifest(hit), hit, downloads)
         else:
             raise ValueError("Unknown retrieval method")
         return {"path": str(path)}

@@ -5,9 +5,11 @@ import json
 import re
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
+import fsutil
 from catalog_query import match_expression
 
 ROOT = Path(__file__).resolve().parent
@@ -73,7 +75,8 @@ def build(mirror=DEFAULT_MIRROR, live=None):
             db.execute("insert into words(words) values('rebuild')")
             db.execute("insert into words(words,rank) values('integrity-check',1)")
             db.commit()
-        output.replace(DB)
+        fsutil.fsync_path(output)
+        fsutil.replace_with_retry(output, DB)
     return count, available
 
 
@@ -81,6 +84,8 @@ def _rows(sql, args):
     if not DB.is_file():
         return []
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as db:
+        deadline = time.monotonic() + 2.0
+        db.set_progress_handler(lambda: time.monotonic() > deadline, 10000)
         root = Path(db.execute("select root from config").fetchone()[0])
         return [
             dict(

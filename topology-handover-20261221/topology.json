@@ -1,0 +1,409 @@
+{
+  "schema": "blind-topology-handover/v1",
+  "system_label": "Target System",
+  "snapshot_utc": "2026-12-21T04:24:00Z",
+  "sensitivity": {
+    "mode": "blind structural review",
+    "omitted": [
+      "project and organisation names",
+      "source, provider and collection names",
+      "database, table, column, file and process names",
+      "record metadata, counts, sizes, dates and identifiers",
+      "hostnames, IP addresses, ports, paths and URLs",
+      "credentials, cookies, logs, exports and screenshots",
+      "production source excerpts"
+    ],
+    "retained_numbers": "implementation controls and protocol limits only"
+  },
+  "status": {
+    "referenced_evaluation_session": "closed; all listed tasks completed",
+    "local_service": "running; loopback listener observed",
+    "manifest_mirror": "running out-of-band; not frozen for snapshot",
+    "production_payload_worker": "one-shot child launched over SSH per peer job or per HTTPS resource/redirect",
+    "candidate_transport_trial": "benchmarked, not wired, trial software removed, production unchanged",
+    "working_tree": "dirty; deployment not commit-verified"
+  },
+  "zones": [
+    {"id": "Z-LAN", "label": "Private LAN client zone", "trust": "untrusted-by-default for review"},
+    {"id": "Z-WS", "label": "Operator workstation", "trust": "trusted operator host"},
+    {"id": "Z-REMOTE", "label": "Remote Linux worker node", "trust": "trusted host, unprivileged worker account"},
+    {"id": "Z-EXT", "label": "Public network", "trust": "untrusted"}
+  ],
+  "nodes": [
+    {
+      "id": "C00",
+      "label": "Single-page browser UI",
+      "kind": "client",
+      "zone": "Z-LAN",
+      "runtime": "React, Vite, Tailwind, WebGL glass component kit",
+      "multiplicity": "one tab per client; multiple LAN devices",
+      "responsibilities": ["source selection", "local/remote search", "pagination", "queue actions", "job polling", "connection indicator", "file save handoff"],
+      "state": ["localStorage client token", "in-memory form and result state", "in-memory job view"]
+    },
+    {
+      "id": "C01",
+      "label": "HTTP edge and static page server",
+      "kind": "service",
+      "zone": "Z-WS",
+      "runtime": "Python standard-library ThreadingHTTPServer",
+      "multiplicity": "one listener; thread per request",
+      "responsibilities": ["host allowlist", "same-origin checks", "CSP and security headers", "route dispatch", "JSON body limits", "single-range file delivery"],
+      "state": ["none beyond process configuration"]
+    },
+    {
+      "id": "C02",
+      "label": "Local search federation",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "Python in-process; thread pool up to four adapters",
+      "multiplicity": "per request",
+      "responsibilities": ["installed-adapter discovery", "D0 fan-out", "round-robin merge", "identity dedupe", "page slicing", "result hydration"],
+      "state": ["stateless"]
+    },
+    {
+      "id": "C03",
+      "label": "Explicit remote metadata adapter",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "Python HTTPS client; up to three family lookups in parallel",
+      "multiplicity": "per explicit D6 request",
+      "responsibilities": ["constrained upstream query generation", "bearer authentication", "normalise rows", "keep candidate identifiers separate from verified selectors"],
+      "state": ["credential from environment or user-home key file"]
+    },
+    {
+      "id": "C04",
+      "label": "Job API",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "Python HTTP handlers",
+      "multiplicity": "in service process",
+      "responsibilities": ["normalise queue inputs", "list public job rows with optional client filter; omission returns all recent rows", "read job or file by ID without client-token check", "clear finished jobs for a required client token", "return 202/400-class responses"],
+      "state": ["delegates durable state to C05"]
+    },
+    {
+      "id": "C05",
+      "label": "JobManager",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "Python RLock, queue.Queue, configurable worker threads, default two",
+      "multiplicity": "one per service process",
+      "responsibilities": ["dedupe active and ready jobs", "persist transitions", "bounded progress writes", "speed and ETA smoothing", "retention metadata", "restart reconciliation"],
+      "state": ["S-J1 job store", "in-memory FIFO queue", "in-memory worker state"]
+    },
+    {
+      "id": "C06",
+      "label": "Resolver and selector",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "Python in job worker thread",
+      "multiplicity": "per job",
+      "responsibilities": ["map digest and exact source to one release", "verify manifest fingerprint", "select exactly one member", "choose safe destination", "detect reusable final file"],
+      "state": ["read-only mappings and manifest cache; staging writes"]
+    },
+    {
+      "id": "C07",
+      "label": "Tunnel client",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "Python subprocess and threads",
+      "multiplicity": "one SSH process, stdout receiver and watchdog per tunnelled job",
+      "responsibilities": ["write request line and raw manifest", "read stderr progress events", "stream stdout to staging", "enforce outer timeout", "close pipes on every exit"],
+      "state": ["local staging file only"]
+    },
+    {
+      "id": "C08",
+      "label": "Search index families D1-D5,D7",
+      "kind": "store-adapter-group",
+      "zone": "Z-WS",
+      "runtime": "SQLite and FTS5; one family may span a base store plus immutable shard stores",
+      "multiplicity": "up to six local families",
+      "responsibilities": ["literal field-aware search", "exact identifier branches", "return record-shaped rows"],
+      "state": ["read-only during serving"]
+    },
+    {
+      "id": "C09",
+      "label": "Reverse mapping and manifest cache",
+      "kind": "store",
+      "zone": "Z-WS",
+      "runtime": "SQLite WAL plus one manifest file per fingerprint",
+      "multiplicity": "one mapping store; many cache files",
+      "responsibilities": ["digest to release/member candidates", "fingerprint verification before indexing", "mirror intersection and backoff"],
+      "state": ["persistent; updated out-of-band"]
+    },
+    {
+      "id": "C10",
+      "label": "Identifier and membership lookup group",
+      "kind": "store",
+      "zone": "Z-WS",
+      "runtime": "SQLite lookup stores plus pinned inventory",
+      "multiplicity": "several read-mostly stores",
+      "responsibilities": ["exact identifier membership", "legacy fingerprint lookup", "source-to-release inventory joins"],
+      "state": ["persistent snapshots"]
+    },
+    {
+      "id": "C11",
+      "label": "Job state store",
+      "kind": "store",
+      "zone": "Z-WS",
+      "runtime": "SQLite WAL, busy timeout 15 s, connect timeout 30 s, synchronous NORMAL",
+      "multiplicity": "one database per service process",
+      "responsibilities": ["job parameters", "status and progress fields", "paths and retention timestamps", "dedupe and client indexes"],
+      "state": ["persistent; queue itself not rehydrated"]
+    },
+    {
+      "id": "C12",
+      "label": "Media root",
+      "kind": "filesystem-store",
+      "zone": "Z-WS",
+      "runtime": "local filesystem; hard-link capable for normal publication",
+      "multiplicity": "configurable root with private staging and deterministic final names",
+      "responsibilities": ["private staging", "final deliverables", "derived compatibility outputs", "quarantine-style leftover cleanup"],
+      "state": ["files and directories"]
+    },
+    {
+      "id": "C13",
+      "label": "Retention cleaner and lease manager",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "daemon thread when retention is positive; in-memory serving map",
+      "multiplicity": "one per service process",
+      "responsibilities": ["sweep expired ready files", "skip actively served paths", "sweep stale staging and legacy siblings", "prune terminal job history"],
+      "state": ["reads and writes job rows; filesystem deletions"]
+    },
+    {
+      "id": "C14",
+      "label": "Local post-processing converter",
+      "kind": "component",
+      "zone": "Z-WS",
+      "runtime": "external subprocess with private temp config; optional dependency",
+      "multiplicity": "one subprocess per conversion",
+      "responsibilities": ["detect legacy wrapper types", "convert to device-compatible derived container", "validate markers and content", "publish beside source"],
+      "state": ["source and derived file paths tracked in job row"]
+    },
+    {
+      "id": "C15",
+      "label": "Out-of-band ingestion and maintenance",
+      "kind": "process-group",
+      "zone": "Z-WS",
+      "runtime": "Python CLI processes; DuckDB and transfer engine where required",
+      "multiplicity": "operator-scheduled; mirror may run for hours",
+      "responsibilities": ["bootstrap pinned inputs", "mirror manifests", "build and publish indexes", "import shards idempotently", "map identities to releases", "report inventory"],
+      "state": ["writes search, mapping and raw stores; locks and backoff files"]
+    },
+    {
+      "id": "C16",
+      "label": "UI build and rollback tree",
+      "kind": "build-pipeline",
+      "zone": "Z-WS",
+      "runtime": "Node, Vite, TypeScript, React",
+      "multiplicity": "synthetic prototype, live source, built page and rollback page",
+      "responsibilities": ["typecheck", "bundle production adapter and design-derived UI", "exclude synthetic demo service", "manual copy of self-contained page to service root"],
+      "state": ["generated static HTML and rollback copy"]
+    },
+    {
+      "id": "C17",
+      "label": "Remote one-shot worker",
+      "kind": "service",
+      "zone": "Z-REMOTE",
+      "runtime": "Python, unprivileged Linux account, one process per job",
+      "multiplicity": "zero to two active in normal service; no resident control port",
+      "responsibilities": ["parse one request line", "read raw manifest if requested", "create private temp dir", "spawn one engine", "emit prefixed JSON events", "stream completed payload on stdout", "kill child and remove temp dir"],
+      "state": ["ephemeral; 24 h stale sweep"]
+    },
+    {
+      "id": "C18",
+      "label": "Peer-assisted transfer engine",
+      "kind": "external-process",
+      "zone": "Z-REMOTE",
+      "runtime": "aria2c",
+      "multiplicity": "one child per peer job",
+      "responsibilities": ["peer and tracker/DHT discovery", "piece download", "selected-file output", "no seeding"],
+      "state": ["private temp only"]
+    },
+    {
+      "id": "C19",
+      "label": "HTTPS fetch engine",
+      "kind": "external-process",
+      "zone": "Z-REMOTE",
+      "runtime": "curl",
+      "multiplicity": "one child per HTTPS request",
+      "responsibilities": ["HTTPS fetch with time and size limits", "report status and redirect target"],
+      "state": ["private temp only"]
+    },
+    {
+      "id": "C20",
+      "label": "Experimental persistent-daemon transport prototype",
+      "kind": "non-production-branch",
+      "zone": "Z-WS",
+      "runtime": "benchmark harness plus alternative worker prototype",
+      "multiplicity": "not running in production",
+      "responsibilities": ["protocol-fit trial", "resume-after-interruption experiment", "memory and throughput comparison"],
+      "state": ["retained as workspace evidence only; remote trial artifacts removed"]
+    },
+    {
+      "id": "C30",
+      "label": "Remote metadata gateway",
+      "kind": "external-service",
+      "zone": "Z-EXT",
+      "runtime": "HTTPS",
+      "multiplicity": "external",
+      "responsibilities": ["explicit metadata lookup", "may consume account credits"],
+      "state": ["external"]
+    },
+    {
+      "id": "C31",
+      "label": "Archival replay source",
+      "kind": "external-service",
+      "zone": "Z-EXT",
+      "runtime": "HTTPS",
+      "multiplicity": "external",
+      "responsibilities": ["serve archived manifest metadata"],
+      "state": ["external"]
+    },
+    {
+      "id": "C32",
+      "label": "Public peer network",
+      "kind": "external-network",
+      "zone": "Z-EXT",
+      "runtime": "peer-assisted transport",
+      "multiplicity": "external",
+      "responsibilities": ["untrusted peer, tracker and DHT traffic"],
+      "state": ["external"]
+    },
+    {
+      "id": "C33",
+      "label": "Public HTTPS content hosts",
+      "kind": "external-network",
+      "zone": "Z-EXT",
+      "runtime": "HTTPS",
+      "multiplicity": "external",
+      "responsibilities": ["serve provider-selected URLs and redirects"],
+      "state": ["external"]
+    }
+  ],
+  "stores": [
+    {"id": "S-D1", "label": "Primary sharded search index", "engine": "SQLite FTS5", "access": "read-only serving; immutable shard publication", "consistency": "one file per base or shard; no global snapshot cursor"},
+    {"id": "S-D2", "label": "Baseline search index", "engine": "SQLite FTS5", "access": "read-only immutable", "consistency": "single file built from pinned inputs"},
+    {"id": "S-D3", "label": "Secondary relational index", "engine": "SQLite", "access": "read-only", "consistency": "separate import snapshot"},
+    {"id": "S-D4", "label": "Tertiary relational index", "engine": "SQLite", "access": "read-only", "consistency": "reported candidate hashes are not verified bytes"},
+    {"id": "S-D5", "label": "Compact identifier/title index", "engine": "SQLite FTS5", "access": "read-only", "consistency": "snapshot build"},
+    {"id": "S-D7", "label": "Optional local mirrored index", "engine": "SQLite", "access": "read-only if installed", "consistency": "operator-managed"},
+    {"id": "S-X1", "label": "Reverse mapping and backoff store", "engine": "SQLite WAL", "access": "read-only serving; maintenance writes", "consistency": "per-release transactions; can diverge from cache files"},
+    {"id": "S-X2", "label": "Manifest cache", "engine": "filesystem", "access": "read for selection; maintenance writes", "consistency": "fingerprint-named files verified on adoption"},
+    {"id": "S-X3", "label": "Identifier membership and release inventory", "engine": "SQLite and pinned JSON", "access": "read-only", "consistency": "snapshot"},
+    {"id": "S-J1", "label": "Job store", "engine": "SQLite WAL", "access": "read/write in service process", "consistency": "row transactions; process-local locks"},
+    {"id": "S-F1", "label": "Media root", "engine": "filesystem", "access": "staged writes, hard-link publish, reads, deletes", "consistency": "outside database transaction"},
+    {"id": "S-O1", "label": "Raw spools and import inputs", "engine": "filesystem", "access": "maintenance only", "consistency": "operator controlled"}
+  ],
+  "interfaces": [
+    {"id": "IF-01", "from": "C00", "to": "C01", "transport": "HTTP/1.1 plaintext on private LAN", "contract": "static page, search, lookup, job CRUD, ranged save", "boundary": "TB1"},
+    {"id": "IF-02", "from": "C01", "to": "C02", "transport": "in-process call", "contract": "source, terms, offset, limit", "boundary": "none"},
+    {"id": "IF-03", "from": "C01", "to": "C03", "transport": "in-process; HTTPS outbound", "contract": "explicit remote lookup with optional family/type filters", "boundary": "TB4"},
+    {"id": "IF-04", "from": "C01", "to": "C04", "transport": "in-process", "contract": "normalised queue/list/clear requests", "boundary": "none"},
+    {"id": "IF-05", "from": "C02", "to": "C08", "transport": "SQLite read-only", "contract": "row-shaped search results", "boundary": "none"},
+    {"id": "IF-06", "from": "C05", "to": "C11", "transport": "SQLite WAL transactions", "contract": "job state, progress, expiry, dedupe", "boundary": "none"},
+    {"id": "IF-07", "from": "C07", "to": "C17", "transport": "SSH stdin/stdout/stderr", "contract": "one JSON request line + raw manifest; prefixed JSON events on stderr; raw payload on stdout", "boundary": "TB2"},
+    {"id": "IF-08", "from": "C17", "to": "C18", "transport": "argv-list child process", "contract": "selected trust manifest member, fixed output name, timeout/cleanup", "boundary": "none"},
+    {"id": "IF-09", "from": "C17", "to": "C19", "transport": "argv-list child process", "contract": "HTTPS URL, max bytes, timeout, status/redirect", "boundary": "none"},
+    {"id": "IF-10", "from": "C18", "to": "C32", "transport": "peer-assisted protocol; DHT/tracker/peer exchange", "contract": "untrusted metadata and pieces", "boundary": "TB3"},
+    {"id": "IF-11", "from": "C19", "to": "C33", "transport": "HTTPS", "contract": "provider-supplied URLs and redirects", "boundary": "TB3/TB4"},
+    {"id": "IF-12", "from": "C03", "to": "C30", "transport": "HTTPS with bearer credential", "contract": "explicit user-triggered lookup", "boundary": "TB4"},
+    {"id": "IF-13", "from": "C15", "to": "C31", "transport": "HTTPS", "contract": "pinned inventory, bounded manifest mirror", "boundary": "TB4"},
+    {"id": "IF-14", "from": "C15", "to": "C08", "transport": "SQLite/filesystem writes", "contract": "atomic publication, locks, backoff across local stores", "boundary": "TB6"},
+    {"id": "IF-15", "from": "C16", "to": "C01", "transport": "manual copied self-contained HTML", "contract": "page-only deploy without restart; Python changes need restart", "boundary": "none"},
+    {"id": "IF-16", "from": "C05", "to": "C12", "transport": "filesystem staging and publication", "contract": "private staging, content-derived final names, hard link or validated fallback copy", "boundary": "TB5"},
+    {"id": "IF-17", "from": "C13", "to": "C12", "transport": "filesystem deletes", "contract": "lease-aware expiry and staging cleanup", "boundary": "none"}
+  ],
+  "edges": [
+    {"from": "C00", "to": "C01", "interface": "IF-01", "kind": "request-response", "plane": "UI", "label": "search / queue / poll / fetch"},
+    {"from": "C01", "to": "C02", "interface": "IF-02", "kind": "call", "plane": "search", "label": "local query"},
+    {"from": "C02", "to": "C08", "interface": "IF-05", "kind": "read", "plane": "search", "label": "fan-out and read-only lookup"},
+    {"from": "C02", "to": "C09", "interface": "IF-05", "kind": "read", "plane": "search", "label": "hydration"},
+    {"from": "C02", "to": "C10", "interface": "IF-05", "kind": "read", "plane": "search", "label": "identifier enrichment"},
+    {"from": "C01", "to": "C03", "interface": "IF-03", "kind": "call", "plane": "remote-metadata", "label": "explicit D6 lookup"},
+    {"from": "C03", "to": "C30", "interface": "IF-12", "kind": "https", "plane": "remote-metadata", "label": "credential-bearing query"},
+    {"from": "C01", "to": "C04", "interface": "IF-04", "kind": "call", "plane": "job-control", "label": "submit/list/clear"},
+    {"from": "C04", "to": "C05", "kind": "call", "plane": "job-control", "label": "normalised request"},
+    {"from": "C05", "to": "C11", "interface": "IF-06", "kind": "read-write", "plane": "job-control", "label": "state and retention"},
+    {"from": "C05", "to": "C06", "kind": "call", "plane": "job-data", "label": "resolve exact target"},
+    {"from": "C06", "to": "C09", "kind": "read", "plane": "job-data", "label": "mapping and cache"},
+    {"from": "C06", "to": "C12", "interface": "IF-16", "kind": "filesystem", "plane": "job-data", "label": "staging and selection"},
+    {"from": "C05", "to": "C07", "kind": "call", "plane": "job-data", "label": "launch tunnel"},
+    {"from": "C07", "to": "C17", "interface": "IF-07", "kind": "ssh-stdio", "plane": "job-data", "label": "request/events/bytes"},
+    {"from": "C17", "to": "C18", "interface": "IF-08", "kind": "child-process", "plane": "job-data", "label": "peer transfer"},
+    {"from": "C17", "to": "C19", "interface": "IF-09", "kind": "child-process", "plane": "job-data", "label": "HTTPS fetch"},
+    {"from": "C18", "to": "C32", "interface": "IF-10", "kind": "network", "plane": "job-data", "label": "peer traffic"},
+    {"from": "C19", "to": "C33", "interface": "IF-11", "kind": "network", "plane": "job-data", "label": "HTTPS"},
+    {"from": "C05", "to": "C14", "kind": "call", "plane": "post-processing", "label": "when conversion required"},
+    {"from": "C14", "to": "C12", "kind": "filesystem", "plane": "post-processing", "label": "derived output"},
+    {"from": "C01", "to": "C12", "kind": "filesystem-read", "plane": "delivery", "label": "ranged file response"},
+    {"from": "C05", "to": "C13", "kind": "control", "plane": "retention", "label": "job + path metadata"},
+    {"from": "C13", "to": "C11", "kind": "read-write", "plane": "retention", "label": "expire and prune rows"},
+    {"from": "C13", "to": "C12", "interface": "IF-17", "kind": "filesystem-delete", "plane": "retention", "label": "expired, stale, legacy outputs"},
+    {"from": "C15", "to": "C08", "interface": "IF-14", "kind": "maintenance-write", "plane": "maintenance", "label": "mirror/import/map across local stores"},
+    {"from": "C15", "to": "C31", "interface": "IF-13", "kind": "https", "plane": "maintenance", "label": "manifest downloads"},
+    {"from": "C16", "to": "C01", "interface": "IF-15", "kind": "artifact-copy", "plane": "release", "label": "single-page UI deploy"}
+  ],
+  "trust_boundaries": [
+    {"id": "TB1", "name": "LAN client to workstation HTTP service", "properties": ["plaintext HTTP", "no user accounts", "host allowlist", "same-origin checks", "client token only filters list when supplied; omitted/blank list returns all recent jobs", "job/file read by ID has no client-token check"]},
+    {"id": "TB2", "name": "Workstation SSH client to remote worker", "properties": ["SSH encryption and host key checking", "fixed remote argv", "unprivileged account", "no control port"]},
+    {"id": "TB3", "name": "Remote worker to public network", "properties": ["untrusted peer metadata and bytes", "syntactic HTTPS validation", "DHT enabled", "no OS sandbox described"]},
+    {"id": "TB4", "name": "Provider-controlled URLs and redirects", "properties": ["HTTPS syntax validation", "no address-class validation described", "up to five redirects", "metadata and maintenance egress from workstation"]},
+    {"id": "TB5", "name": "Untrusted manifests, archives and legacy wrappers", "properties": ["fingerprint checks", "fixed extraction output names", "digest and size validation", "complex external converter"]},
+    {"id": "TB6", "name": "Same-user operator maintenance authority", "properties": ["direct store writes", "file locks", "no cross-store transaction", "moving mirror state"]}
+  ],
+  "invariants": [
+    {"id": "INV-01", "statement": "No final deliverable before expected size and digest verification, or bounded structural validation for direct HTTPS objects."},
+    {"id": "INV-02", "statement": "A mapped selection must resolve to exactly one release member; ambiguity fails."},
+    {"id": "INV-03", "statement": "Untrusted member names never become final paths; names are digest-derived with allowlisted extension."},
+    {"id": "INV-04", "statement": "Containing archive is an intermediate, never delivered, and is removed before ready."},
+    {"id": "INV-05", "statement": "Within one service process, JobManager serialises dedupe and job-state transitions under an RLock."},
+    {"id": "INV-06", "statement": "Large index imports build in private temp stores, check integrity, then publish via hard link."},
+    {"id": "INV-07", "statement": "Remote worker is ephemeral, private per job, with no listening control port and bounded stale sweep."},
+    {"id": "INV-08", "statement": "Requests, manifests, URLs, payload sizes and file paths cross validation gates at their respective boundaries."},
+    {"id": "INV-09", "statement": "Search requests are read-only and cannot reserve or mutate records."},
+    {"id": "INV-10", "statement": "Expiry is optional, but immediate intermediate cleanup is mandatory."}
+  ],
+  "flows": [
+    {"id": "FLOW-SEARCH", "entry": "C00 source/query", "steps": ["C01", "C02", "C08/C09/C10", "hydrate", "C00"], "network": "none for D0-D5,D7; workstation HTTPS for D6"},
+    {"id": "FLOW-JOB-FILE", "entry": "C00 queue mapped file", "steps": ["C01", "C04", "C05", "C06", "C07", "C17", "C18", "local verify", "publish", "ready", "C19-like delivery via C01"], "network": "remote worker for payload; workstation for uncached manifest metadata"},
+    {"id": "FLOW-JOB-ALTERNATE", "entry": "C00 queue alternate", "steps": ["C01", "C04", "C05", "identifier lookup", "C06", "C07", "C17", "C18", "local extract", "delete archive", "publish member", "ready"], "network": "remote worker for archive payload"},
+    {"id": "FLOW-JOB-OPEN", "entry": "C00 queue open", "steps": ["C01", "C04", "C05", "remote metadata resolution via C07/C17/C19", "candidate HTTPS fetch via C07/C17/C19", "structural validation", "publish", "optional conversion", "ready"], "network": "remote worker when tunnel enabled"},
+    {"id": "FLOW-INGEST", "entry": "operator maintenance command", "steps": ["pinned fetch/hash", "raw spool", "atomic importer or manifest mirror", "index/mapping publish"], "network": "workstation metadata plane"},
+    {"id": "FLOW-RETENTION", "entry": "ready or expired job", "steps": ["C13 sweep or C01 delivery", "lease check", "delete or extend", "row state update"], "network": "none"}
+  ],
+  "current_state": {
+    "snapshot_utc": "2026-12-21T04:24:00Z",
+    "session_closed_utc": "2026-12-21T04:22:59Z",
+    "observations": [
+      "one local service listener observed on loopback",
+      "manifest mirror process alive and log advancing",
+      "working tree has modified tracked files and untracked runtime/UI/report trees",
+      "candidate persistent-daemon trial completed; production one-shot worker unchanged per report",
+      "trial artifacts removed from remote node per report; experimental files retained locally",
+      "candidate showed resume advantage, no consistent throughput advantage, and extra daemon/security/ops cost"
+    ]
+  },
+  "review_hypotheses": [
+    {"id": "RH-01", "topic": "HTTPS URL address-class bypass", "severity_guess": "High", "confidence": "Medium", "question": "Can provider-controlled URLs or redirects reach loopback, private, link-local or metadata endpoints?"},
+    {"id": "RH-02", "topic": "Unauthenticated LAN job/file enumeration and fetch", "severity_guess": "High", "confidence": "High", "question": "Does an absent/blank client filter enumerate all recent jobs and ready file links for any reachable client, and can that client fetch them without being the queueing browser?"},
+    {"id": "RH-03", "topic": "Plaintext LAN exposure", "severity_guess": "Medium", "confidence": "High", "question": "Are job metadata and payloads exposed to LAN observers?"},
+    {"id": "RH-04", "topic": "Restart loses in-flight jobs", "severity_guess": "High", "confidence": "High", "question": "Does the UI or operator contract imply resumability that the startup reconciliation does not provide?"},
+    {"id": "RH-05", "topic": "Multi-process dedupe/cleanup races", "severity_guess": "Medium", "confidence": "Medium", "question": "Can a second service or maintenance writer break RLock assumptions?"},
+    {"id": "RH-06", "topic": "Retention lease races", "severity_guess": "High", "confidence": "Medium", "question": "Can a file being served be removed, or expiry be reset or missed under races?"},
+    {"id": "RH-07", "topic": "Archive/converter resource exhaustion", "severity_guess": "High", "confidence": "Medium", "question": "Are parser CPU, memory and disk bounded under hostile input?"},
+    {"id": "RH-08", "topic": "Orphan child processes", "severity_guess": "Medium", "confidence": "Medium", "question": "Can descendants survive parent death or timeout?"},
+    {"id": "RH-09", "topic": "Worker protocol desynchronisation", "severity_guess": "High", "confidence": "Low", "question": "Can oversized, truncated, binary or redirect cases confuse channels or length checks?"},
+    {"id": "RH-10", "topic": "Egress guarantee breaks on fallback path", "severity_guess": "High", "confidence": "Medium", "question": "Does any cache-miss or local-direct branch open public sockets from the workstation?"},
+    {"id": "RH-11", "topic": "Federated search nondeterminism", "severity_guess": "Medium", "confidence": "Medium", "question": "Do interleaved merge, over-fetch paging and dedupe create missing/duplicate/inconsistent pages?"},
+    {"id": "RH-12", "topic": "Candidate identifier promoted to selector", "severity_guess": "High", "confidence": "Low", "question": "Can noisy remote metadata create an action that bypasses local mapping?"},
+    {"id": "RH-13", "topic": "Stale manifest selects wrong member", "severity_guess": "High", "confidence": "Medium", "question": "Can fingerprint, size, index or duplicate-digest mismatches cause wrong selection?"},
+    {"id": "RH-14", "topic": "Disk reserve race", "severity_guess": "Medium", "confidence": "Medium", "question": "Can concurrent jobs collectively pass checks then exhaust disk?"},
+    {"id": "RH-15", "topic": "Queue starvation or backpressure", "severity_guess": "Medium", "confidence": "High", "question": "Can a slow job or client starve others or grow memory without bound?"},
+    {"id": "RH-16", "topic": "Import crash consistency", "severity_guess": "Medium", "confidence": "Medium", "question": "Does rerun converge after a crash around download, validation, commit and link?"},
+    {"id": "RH-17", "topic": "Operational drift and rollback", "severity_guess": "Medium", "confidence": "High", "question": "Can the deployed system be rebuilt and rolled back from a clean tree?"},
+    {"id": "RH-18", "topic": "Insufficient observability", "severity_guess": "Medium", "confidence": "High", "question": "Can an operator diagnose one failure per layer without guessing?"},
+    {"id": "RH-19", "topic": "Remote query construction or credential leak", "severity_guess": "High", "confidence": "Low", "question": "Can identifier/term branches escape literal contexts or expose the bearer token?"},
+    {"id": "RH-20", "topic": "Hard-link or fallback-copy filesystem race", "severity_guess": "High", "confidence": "Low", "question": "Can custom roots, cross-volume moves, symlink swaps or cleanup siblings break publication?"}
+  ]
+}

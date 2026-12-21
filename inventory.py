@@ -13,13 +13,43 @@ import native_aa
 import scimag
 
 ROOT = Path(__file__).resolve().parent
+_COUNT_CACHE = {}
+_SHARD_CACHE = {}
+
+
+def _stamp(path):
+    stat = path.stat()
+    return str(path), stat.st_size, stat.st_mtime_ns
+
+
+def _catalog_count(kind, path, table):
+    key = _stamp(path)
+    if key not in _COUNT_CACHE:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            _COUNT_CACHE[key] = db.execute(
+                f"SELECT count(*) FROM {table}"
+            ).fetchone()[0]
+    return _COUNT_CACHE[key]
+
+
+def _shard_counts(path):
+    key = _stamp(path)
+    if key not in _SHARD_CACHE:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            _SHARD_CACHE[key] = dict(db.execute("select name,records from shards"))
+    return _SHARD_CACHE[key]
 
 
 def progress():
     info = []
     for source in ("journals.log", "first-book.log", "sync.log"):
-        path = ROOT / "aa-index" / source
-        if not path.is_file():
+        candidates = [ROOT / "aa-index" / source]
+        if source == "sync.log":
+            candidates.extend([ROOT / "sync.log", ROOT / "aa_sync.log"])
+        else:
+            candidates.append(ROOT / source)
+        path = next((candidate for candidate in candidates if candidate.is_file()), None)
+        if path is None:
             continue
         with path.open("rb") as stream:
             stream.seek(max(0, path.stat().st_size - 65536))
@@ -50,15 +80,11 @@ def report():
     for k in federation.installed():
         if k == "native":
             continue
-        with closing(
-            sqlite3.connect(federation.DATABASES[k].as_uri() + "?mode=ro", uri=True)
-        ) as db:
-            table = "papers" if k in ("arxiv", "iacr") else "books"
-            data[k] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+        table = "papers" if k in ("arxiv", "iacr") else "books"
+        data[k] = _catalog_count(k, federation.DATABASES[k], table)
     shards = {}
     for file in native_aa.databases():
-        with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True)) as db:
-            shards.update(db.execute("select name,records from shards"))
+        shards.update(_shard_counts(file))
     if shards:
         data["native"] = sum(shards.values())
     return dict(

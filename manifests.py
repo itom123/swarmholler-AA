@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import fsutil
+
 
 def verify(path, btih):
     output = subprocess.check_output(
@@ -13,11 +15,28 @@ def verify(path, btih):
         env={**os.environ, "LC_ALL": "C"},
         timeout=45,
     )
-    hashes = re.findall(rb"^Info Hash: ([0-9a-fA-F]{40})$", output, re.M)
+    hashes = re.findall(rb"^Info Hash: ([0-9a-fA-F]{40})\r?$", output, re.M)
     if [h.decode().lower() for h in hashes] != [btih]:
         raise ValueError("Torrent infohash mismatch")
 
     return output
+
+
+def _archive_url(name):
+    if re.fullmatch(r"pilimi-zlib2?-[0-9]+-[0-9]+[.]torrent", name):
+        group = "zlib"
+    elif re.fullmatch(
+        r"annas_archive_data__aacid__[a-z0-9_T-]+[.]torrent", name
+    ):
+        group = "annas_archive_data__aacid"
+    else:
+        raise ValueError("Unknown archive filename")
+    return (
+        "https://annas-archive.gl/dyn/small_file/torrents/managed_by_aa/"
+        + group
+        + "/"
+        + name
+    )
 
 
 def retrieve(btih, folder, name, peers=False):
@@ -27,25 +46,21 @@ def retrieve(btih, folder, name, peers=False):
     result = folder / (btih + ".torrent")
     if result.exists():
         return result
+    if not peers:
+        url = _archive_url(name)
+        import sg_tunnel
+
+        if sg_tunnel.enabled():
+            import net
+
+            return net.fetch_manifest_tunnel(url, result, btih)
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         if not peers:
-            if re.fullmatch(r"pilimi-zlib2?-[0-9]+-[0-9]+[.]torrent", name):
-                group = "zlib"
-            elif re.fullmatch(
-                r"annas_archive_data__aacid__[a-z0-9_T-]+[.]torrent", name
-            ):
-                group = "annas_archive_data__aacid"
-            else:
-                raise ValueError("Unknown archive filename")
-            url = (
-                "https://web.archive.org/web/20261210000000id_/https://annas-archive.gl/dyn/small_file/torrents/managed_by_aa/"
-                + group
-                + "/"
-                + name
-            )
+            url = "https://web.archive.org/web/20261210000000id_/" + _archive_url(name)
             subprocess.run(
                 [
                     "curl",
+                    "-q",
                     "-fsSL",
                     "--proto",
                     "=https",
@@ -80,5 +95,6 @@ def retrieve(btih, folder, name, peers=False):
         if len(matches) != 1:
             raise ValueError("No unique manifest received")
         verify(matches[0], btih)
-        matches[0].replace(result)
+        fsutil.fsync_path(matches[0])
+        fsutil.replace_with_retry(matches[0], result)
     return result

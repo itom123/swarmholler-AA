@@ -1,7 +1,7 @@
 """Reproduce the pinned AA metadata import and expand one verified shard at a time."""
 
 import argparse
-import fcntl
+import gzip
 import hashlib
 import os
 import re
@@ -11,12 +11,36 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows has no flock; msvcrt locks one byte instead.
+    fcntl = None
+    import msvcrt
+
 import manifests
 import native_aa
+import fsutil
+
+
+def lock_exclusive(stream):
+    """Take a non-blocking exclusive lock on an open control file, or raise OSError."""
+    if fcntl is not None:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return
+    stream.seek(0, os.SEEK_END)
+    if stream.tell() == 0:
+        stream.write("\n")
+        stream.flush()
+    stream.seek(0)
+    try:
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError as exc:
+        raise BlockingIOError("Control file is locked by another process") from exc
 
 BASE = Path(__file__).resolve().parent
 DATA = BASE / "aa-index"
@@ -68,6 +92,7 @@ def bootstrap():
             if hashlib.sha256(src.read_bytes()).hexdigest() != digest:
                 raise ValueError("Wrong SHA-256 for " + name)
             if src != dest:
+                fsutil.fsync_path(src)
                 os.link(src, dest)
     listing = manifests.verify(META, BTIH)
     return {
@@ -94,8 +119,12 @@ def _transfer(folder, ids, listing, headroom):
     folder.mkdir(parents=True, exist_ok=True)
     control = folder / (EXPORT + ".aria2")
     paths = [folder / listing[i][0] for i in ids]
+    markers = [p.with_name(p.name + ".ok") for p in paths]
     if not control.exists() and all(
-        p.is_file() and p.stat().st_size == listing[i][1] for i, p in zip(ids, paths)
+        p.is_file()
+        and p.stat().st_size == listing[i][1]
+        and marker.is_file()
+        for i, p, marker in zip(ids, paths, markers)
     ):
         return paths
     need = sum(listing[i][1] for i in ids)
@@ -103,7 +132,12 @@ def _transfer(folder, ids, listing, headroom):
         raise OSError(
             f"Paused before {ids}. Need {(need + headroom) / GIB:.1f} GiB free including import headroom."
         )
-    subprocess.run(
+    # aria2c 1.37 creates every file of the torrent even with --select-file, but
+    # only downloads the selected ones (the rest stay zero-length). It also sets
+    # each selected file to its full length when it starts writing, so file size
+    # is not progress. Let aria2c finish on its own; --seed-time=0 makes it exit
+    # once the selected files are complete. Then check each gzip member below.
+    process = subprocess.Popen(
         [
             "aria2c",
             "--no-conf",
@@ -119,12 +153,40 @@ def _transfer(folder, ids, listing, headroom):
             "--dir=" + str(folder),
             "--select-file=" + ",".join(map(str, ids)),
             str(META),
-        ],
-        check=True,
+        ]
     )
+    try:
+        while True:
+            code = process.poll()
+            if code is not None:
+                if code != 0:
+                    raise subprocess.CalledProcessError(code, process.args)
+                break
+            time.sleep(1)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
     for i, p in zip(ids, paths):
+        marker = p.with_name(p.name + ".ok")
+        marker.unlink(missing_ok=True)
         if p.stat().st_size != listing[i][1]:
             raise ValueError("Unexpected size: " + p.name)
+        if p.name.endswith(".gz"):
+            try:
+                with gzip.open(p, "rb") as stream:
+                    while stream.read(1 << 20):
+                        pass
+            except (EOFError, OSError, zlib.error) as exc:
+                bad = p.with_name(p.name + ".bad")
+                os.replace(p, bad)
+                raise ValueError(f"Unreadable gzip shard {p.name}: {exc}") from exc
+        marker.write_text("ok\n", encoding="ascii")
+        fsutil.fsync_path(marker)
     return paths
 
 
@@ -141,7 +203,7 @@ def sync(mode, limit):
         return process(mode, limit, None)
     DATA.mkdir(exist_ok=True)
     with (DATA / "sync.lock").open("a+") as lock, ThreadPoolExecutor(1) as worker:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_exclusive(lock)
         return process(mode, limit, worker)
 
 
@@ -155,6 +217,14 @@ def process(mode, limit, worker):
     complete = imported()
     pending = None
     count = 0
+
+    def drain_pending():
+        nonlocal pending
+        if pending is None:
+            return
+        future, pending = pending, None
+        print(future.result(), "new records", flush=True)
+
     for j in range(12):
         for kind, idx in [("journals", 136 + j * 6), ("files", 4 + j * 6)]:
             if mode not in ("all", "status", kind):
@@ -166,28 +236,37 @@ def process(mode, limit, worker):
             if name in complete:
                 continue
             if limit and count >= limit:
-                if pending:
-                    print(pending.result(), "new records", flush=True)
+                drain_pending()
                 return
             # Isolate control files so boundary pieces cannot damage another shard.
             folder = DATA / ("shards" if idx == 136 else f"shard-{idx}")
             headroom = 15 * GIB
             print("Preparing", name, flush=True)
-            (path,) = transfer(
-                folder,
-                [idx],
-                listing,
-                headroom + (6 * GIB if pending and not pending.done() else 0),
-            )
-            if pending:
-                print(pending.result(), "new records", flush=True)
-            if shutil.disk_usage(DATA).free < headroom:
-                raise OSError("Need 15 GiB free for index build and working space")
-            print("Importing", path, flush=True)
-            pending = worker.submit(native_aa.import_shard, path)
-            count += 1
-    if pending:
-        print(pending.result(), "new records", flush=True)
+            try:
+                (path,) = transfer(
+                    folder,
+                    [idx],
+                    listing,
+                    headroom + (6 * GIB if pending and not pending.done() else 0),
+                )
+                drain_pending()
+                if shutil.disk_usage(DATA).free < headroom:
+                    raise OSError("Need 15 GiB free for index build and working space")
+                print("Importing", path, flush=True)
+                pending = worker.submit(native_aa.import_shard, path)
+                count += 1
+            except BaseException:
+                if pending is not None:
+                    try:
+                        drain_pending()
+                    except BaseException as pending_error:
+                        print(
+                            f"Pending import failed: {pending_error}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                raise
+    drain_pending()
 
 
 if __name__ == "__main__":
@@ -199,5 +278,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         sync(args.mode, args.limit)
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
+    except (
+        OSError,
+        ValueError,
+        EOFError,
+        zlib.error,
+        sqlite3.Error,
+        subprocess.SubprocessError,
+    ) as e:
         sys.exit(str(e))

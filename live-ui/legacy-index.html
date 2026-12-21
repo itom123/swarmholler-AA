@@ -1,0 +1,808 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#17332e" />
+    <title>Swarmholler · Home library</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2317332e'/%3E%3Cpath d='M17 18h13c5 0 8 2 11 6 2-4 6-6 10-6v29c-5 0-8 1-11 4-2-3-6-4-10-4H17V18z' fill='%23f4f0e4'/%3E%3Cpath d='M31 24v27' stroke='%2317332e' stroke-width='2'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        --paper: #f4f0e4;
+        --paper-deep: #e9e1d0;
+        --ink: #17332e;
+        --ink-soft: #365047;
+        --muted: #6c756e;
+        --line: #d6cebb;
+        --card: #fffdf7;
+        --green: #17604f;
+        --green-bright: #2b826a;
+        --amber: #c27b23;
+        --red: #a43e32;
+        --shadow: 0 20px 55px rgba(37, 54, 45, 0.09);
+        --radius: 20px;
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background:
+          radial-gradient(circle at 8% 2%, rgba(255, 252, 239, 0.96) 0, transparent 31rem),
+          radial-gradient(circle at 96% 14%, rgba(207, 224, 208, 0.5) 0, transparent 29rem),
+          var(--paper);
+        font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      button, input, select { font: inherit; }
+      button, a { -webkit-tap-highlight-color: transparent; }
+      a { color: var(--green); text-underline-offset: 3px; }
+      button { color: inherit; }
+      code {
+        font: 0.79rem/1.5 ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+        overflow-wrap: anywhere;
+      }
+      .wrap { width: min(1220px, 100%); margin: 0 auto; padding: 22px clamp(16px, 3vw, 36px) 56px; }
+      .topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 5px 0 22px; border-bottom: 1px solid rgba(23, 51, 46, 0.18); }
+      .brand { display: inline-flex; align-items: baseline; gap: 11px; text-decoration: none; color: var(--ink); }
+      .brand strong { font: normal 28px/1 Georgia, "Times New Roman", serif; letter-spacing: -0.04em; }
+      .brand span { font-size: 10px; font-weight: 800; letter-spacing: 0.18em; color: var(--muted); }
+      .connection { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid rgba(23, 96, 79, 0.24); border-radius: 999px; background: rgba(255, 253, 247, 0.65); color: var(--ink-soft); font-size: 12px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
+      .connection .dot { width: 8px; height: 8px; border-radius: 50%; background: #2a9a73; box-shadow: 0 0 0 4px rgba(42, 154, 115, 0.12); }
+      .connection.offline .dot { background: var(--amber); box-shadow: 0 0 0 4px rgba(194, 123, 35, 0.14); }
+      .hero { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.8fr); gap: clamp(26px, 5vw, 72px); align-items: end; padding: clamp(42px, 6vw, 82px) 0 clamp(32px, 4vw, 52px); }
+      .eyebrow { margin: 0 0 12px; font-size: 11px; line-height: 1.4; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--green); }
+      h1 { margin: 0; max-width: 780px; font: normal clamp(42px, 6.4vw, 82px)/0.98 Georgia, "Times New Roman", serif; letter-spacing: -0.053em; }
+      .lede { max-width: 590px; margin: 24px 0 0; color: var(--ink-soft); font-size: clamp(16px, 1.7vw, 19px); line-height: 1.6; }
+      .share-card { position: relative; overflow: hidden; border-radius: 23px; padding: 23px; background: var(--ink); color: #f6f1e4; box-shadow: 0 22px 60px rgba(19, 45, 39, 0.23); }
+      .share-card::after { content: ""; position: absolute; width: 190px; height: 190px; right: -70px; top: -85px; border: 30px solid rgba(244, 240, 228, 0.07); border-radius: 50%; pointer-events: none; }
+      .share-card .eyebrow { color: #d8b773; margin-bottom: 10px; }
+      .share-card h2 { margin: 0 0 13px; font: normal 24px/1.15 Georgia, "Times New Roman", serif; letter-spacing: -0.025em; }
+      .share-url { display: block; padding: 11px 12px; border: 1px solid rgba(255, 255, 255, 0.17); border-radius: 10px; background: rgba(255, 255, 255, 0.08); color: #fffdf5; font: 0.9rem/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+      .share-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+      .copy-btn { border: 0; border-radius: 999px; padding: 8px 14px; background: #d8b773; color: #1e2d28; cursor: pointer; font-size: 12px; font-weight: 800; letter-spacing: 0.02em; }
+      .copy-btn:hover { background: #ebcb8d; }
+      .share-note { margin: 0; color: rgba(246, 241, 228, 0.7); font-size: 12px; line-height: 1.5; }
+      .other-urls { margin: 10px 0 0; color: rgba(246, 241, 228, 0.56); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+      .search-panel { border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(18px, 2.5vw, 28px); background: rgba(255, 253, 247, 0.86); box-shadow: var(--shadow); backdrop-filter: blur(8px); }
+      .search-head { display: flex; align-items: end; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
+      .search-head .eyebrow { margin-bottom: 5px; }
+      .search-head h2 { margin: 0; font: normal clamp(24px, 2.7vw, 33px)/1.08 Georgia, "Times New Roman", serif; letter-spacing: -0.03em; }
+      .search-hint { max-width: 480px; margin: 0; color: var(--muted); font-size: 13px; text-align: right; }
+      .catalog-row { display: flex; gap: 7px; flex-wrap: wrap; margin: 0 0 18px; }
+      .catalog-btn { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: transparent; color: var(--ink-soft); cursor: pointer; font-size: 12px; font-weight: 750; line-height: 1.25; }
+      .catalog-btn:hover { border-color: var(--green); background: rgba(23, 96, 79, 0.05); }
+      .catalog-btn[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: #fffdf7; }
+      .online-options { display: flex; align-items: end; flex-wrap: wrap; gap: 11px; margin: 0 0 16px; padding: 14px; border-radius: 13px; background: #e9efe7; color: var(--ink-soft); font-size: 13px; }
+      .online-options[hidden] { display: none; }
+      .online-options p { flex: 1 1 320px; margin: 0; }
+      .online-options label { display: grid; gap: 5px; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--green); }
+      .online-options select { min-height: 38px; border: 1px solid #bdc9bb; border-radius: 8px; padding: 0 30px 0 10px; background: var(--card); color: var(--ink); font-size: 13px; text-transform: none; letter-spacing: 0; }
+      #search-form { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(130px, 1fr) minmax(130px, 1fr) auto; align-items: end; gap: 10px; }
+      .field { display: grid; gap: 6px; min-width: 0; }
+      .field span { padding-left: 2px; color: var(--ink-soft); font-size: 11px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+      .field input { width: 100%; height: 50px; border: 1px solid #c8c1ae; border-radius: 11px; padding: 0 14px; outline: none; background: #fffefa; color: var(--ink); transition: border-color 0.15s, box-shadow 0.15s; }
+      .field input::placeholder { color: #9a9d94; }
+      .field input:focus { border-color: var(--green-bright); box-shadow: 0 0 0 4px rgba(43, 130, 106, 0.12); }
+      .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border: 1px solid transparent; border-radius: 10px; padding: 8px 15px; cursor: pointer; text-decoration: none; font-size: 13px; font-weight: 800; line-height: 1.2; transition: transform 0.15s, background 0.15s, border-color 0.15s; }
+      .btn:hover { transform: translateY(-1px); }
+      .btn:disabled { cursor: wait; opacity: 0.6; transform: none; }
+      .btn.primary { background: var(--green); color: #fffdf7; }
+      .btn.primary:hover { background: #20735d; }
+      .btn.ghost { border-color: #bcc9bd; background: rgba(255, 253, 247, 0.6); color: var(--green); }
+      .btn.ghost:hover { border-color: var(--green); background: #eef4ec; }
+      .search-btn { height: 50px; min-width: 112px; border: 0; border-radius: 11px; padding: 0 24px; background: var(--ink); color: #fffdf6; cursor: pointer; font-weight: 800; }
+      .search-btn:hover { background: var(--green); }
+      .search-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 18px; margin-top: 15px; }
+      #examples { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+      #examples::before { content: "Try"; margin-right: 3px; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+      #examples[hidden] { display: none; }
+      #examples button { border: 0; border-bottom: 1px solid #b9b39f; padding: 2px 0; background: transparent; color: var(--ink-soft); cursor: pointer; font-size: 12px; }
+      #examples button:hover { border-color: var(--green); color: var(--green); }
+      #search-tip { margin: 0; color: var(--muted); font-size: 12px; }
+      .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: clamp(20px, 3vw, 34px); align-items: start; margin-top: 32px; }
+      .result-bar { display: flex; align-items: end; justify-content: space-between; gap: 12px; min-height: 57px; margin-bottom: 6px; }
+      .result-bar .eyebrow { margin: 0 0 3px; }
+      #status { color: var(--ink-soft); font-size: 14px; font-weight: 650; }
+      #pages { display: inline-flex; gap: 7px; }
+      #pages[hidden] { display: none; }
+      #pages button { border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; background: var(--card); color: var(--ink-soft); cursor: pointer; font-size: 12px; font-weight: 750; }
+      #pages button:disabled { opacity: 0.38; cursor: default; }
+      #results { min-height: 200px; }
+      .empty-state { display: grid; place-items: center; min-height: 260px; border: 1px dashed #cfc6b2; border-radius: var(--radius); padding: 30px; text-align: center; color: var(--muted); background: rgba(255, 253, 247, 0.35); }
+      .empty-state strong { display: block; margin-bottom: 7px; color: var(--ink); font: normal 25px/1.2 Georgia, "Times New Roman", serif; letter-spacing: -0.025em; }
+      .empty-state p { max-width: 430px; margin: 0; font-size: 13px; }
+      .book { margin-top: 12px; padding: clamp(17px, 2.3vw, 25px); border: 1px solid rgba(206, 197, 178, 0.9); border-radius: 16px; background: rgba(255, 253, 247, 0.72); box-shadow: 0 6px 20px rgba(37, 54, 45, 0.035); }
+      .book:hover { border-color: #bcb29c; background: rgba(255, 253, 247, 0.92); }
+      .book-title { margin: 0; font: normal clamp(21px, 2.4vw, 27px)/1.2 Georgia, "Times New Roman", serif; letter-spacing: -0.025em; overflow-wrap: anywhere; }
+      .book-author { margin: 5px 0 0; color: var(--ink-soft); font-size: 14px; font-weight: 600; }
+      .book-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+      .chip { display: inline-flex; align-items: center; min-height: 24px; border: 1px solid #d7d0c0; border-radius: 999px; padding: 2px 9px; background: rgba(244, 240, 228, 0.7); color: var(--muted); font-size: 11px; font-weight: 650; line-height: 1.3; }
+      .hash { display: inline-block; margin-top: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(23, 51, 46, 0.055); color: #4b645b; user-select: all; }
+      .record-note { margin: 10px 0 0; color: var(--ink-soft); font-size: 12px; }
+      .book-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+      .btn.is-queued { box-shadow: 0 0 0 2px rgba(43, 130, 106, 0.16); }
+      .action-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 12px; }
+      .action-note:empty { display: none; }
+      .action-note.error { color: var(--red); }
+      .record-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 13px; padding-top: 12px; border-top: 1px solid rgba(206, 197, 178, 0.65); }
+      .record-links a { font-size: 12px; font-weight: 700; text-decoration: none; }
+      .record-links a:hover { text-decoration: underline; }
+      .jobs-col { position: sticky; top: 18px; }
+      .panel { border: 1px solid var(--line); border-radius: var(--radius); padding: 19px; background: var(--card); box-shadow: 0 12px 38px rgba(37, 54, 45, 0.07); }
+      .jobs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+      .jobs-head h2 { margin: 0; font: normal 25px/1.1 Georgia, "Times New Roman", serif; letter-spacing: -0.025em; }
+      #jobs-badge { color: var(--green); font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+      .jobs-intro { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+      #jobs-list { display: grid; gap: 11px; }
+      .jobs-empty { padding: 17px 14px; border: 1px dashed #d7cebb; border-radius: 12px; color: var(--muted); font-size: 12px; line-height: 1.5; text-align: center; background: rgba(244, 240, 228, 0.42); }
+      .job { padding: 12px; border: 1px solid #ded7c8; border-radius: 13px; background: #fffef9; }
+      .job-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+      .job-names { display: grid; gap: 2px; min-width: 0; }
+      .job-title { display: -webkit-box; overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 750; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+      .job-kind { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+      .job-pct { flex: 0 0 auto; color: var(--green); font-size: 12px; font-weight: 850; font-variant-numeric: tabular-nums; }
+      .progress-bar { position: relative; height: 7px; margin-top: 11px; overflow: hidden; border-radius: 999px; background: #e5e0d3; }
+      .progress-fill { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--green), var(--green-bright)); transition: width 0.28s ease; }
+      .progress-bar.indeterminate .progress-fill { width: 38% !important; animation: drift 1.25s ease-in-out infinite; }
+      .progress-bar.failed .progress-fill { background: var(--red); }
+      .job-ready .progress-fill { background: linear-gradient(90deg, #1c715b, #42a27f); }
+      .job-expired .progress-fill { background: #b9b1a1; }
+      .job-expired .job-pct { color: var(--muted); }
+      @keyframes drift { 0% { transform: translateX(-120%); } 100% { transform: translateX(310%); } }
+      .job-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 9px; }
+      .job-detail { min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+      .job-detail.error { color: var(--red); overflow-wrap: anywhere; }
+      .job-stage { margin: 6px 0 0; color: var(--ink-soft); font-size: 11px; line-height: 1.45; }
+      .save-link { flex: 0 0 auto; display: inline-flex; align-items: center; border-radius: 8px; padding: 6px 11px; background: var(--green); color: #fffdf7; text-decoration: none; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .save-link:hover { background: #20735d; }
+      .aside-note { margin: 13px 5px 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+      .aside-note code { font-size: 0.72rem; color: var(--ink-soft); }
+      footer { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 46px; padding-top: 18px; border-top: 1px solid rgba(23, 51, 46, 0.16); color: var(--muted); font-size: 12px; }
+      footer p { margin: 0; }
+      @media (max-width: 940px) {
+        .hero { grid-template-columns: 1fr; align-items: start; }
+        .share-card { max-width: 570px; }
+        .workspace { grid-template-columns: 1fr; }
+        .jobs-col { position: static; order: -1; }
+        .jobs-panel { max-width: none; }
+        #jobs-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        #jobs-list .jobs-empty { grid-column: 1 / -1; }
+      }
+      @media (max-width: 720px) {
+        .wrap { padding-top: 14px; }
+        .topbar { padding-bottom: 15px; }
+        .brand span { display: none; }
+        .hero { padding-top: 35px; gap: 27px; }
+        .lede { margin-top: 17px; }
+        .share-card { padding: 20px; }
+        .search-head { display: block; }
+        .search-hint { margin-top: 8px; text-align: left; }
+        #search-form { grid-template-columns: 1fr 1fr; }
+        #search-form .field-query { grid-column: 1 / -1; }
+        .search-btn { grid-column: 1 / -1; width: 100%; }
+        .result-bar { align-items: center; }
+        #jobs-list { grid-template-columns: 1fr; }
+        .online-options { align-items: stretch; }
+        .online-options label { flex: 1 1 140px; }
+      }
+      @media (max-width: 430px) {
+        .brand strong { font-size: 25px; }
+        .connection { padding: 6px 10px; font-size: 11px; }
+        .catalog-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+        .catalog-btn { flex: 0 0 auto; }
+        .book-actions .btn { flex: 1 1 auto; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Swarmholler home"><strong>Swarmholler</strong><span>HOME LIBRARY</span></a>
+        <div class="connection" id="connection" role="status"><span class="dot" aria-hidden="true"></span><span id="connection-text">Serving on this PC</span></div>
+      </header>
+
+      <section class="hero" aria-labelledby="hero-title">
+        <div>
+          <p class="eyebrow">Shared on home Wi-Fi</p>
+          <h1 id="hero-title">Find a book.<br />We’ll fetch it here.</h1>
+          <p class="lede">Search the catalog on this PC. The file downloads here first, then lands on your phone, tablet or laptop — no app, no account, no domain.</p>
+        </div>
+        <aside class="share-card" aria-label="Open Swarmholler on another device">
+          <p class="eyebrow">Open on your phone</p>
+          <h2>The same shelf, one tap away.</h2>
+          <code class="share-url" id="share-url">Loading this PC’s address…</code>
+          <div class="share-row">
+            <button class="copy-btn" id="copy-share" type="button">Copy link</button>
+            <p class="share-note">Connected to the same Wi-Fi? Paste this into any browser.</p>
+          </div>
+          <p class="other-urls" id="other-urls" hidden></p>
+        </aside>
+      </section>
+
+      <section class="search-panel" aria-labelledby="search-title">
+        <div class="search-head">
+          <div>
+            <p class="eyebrow">Local index</p>
+            <h2 id="search-title">Search the shelves</h2>
+          </div>
+          <p class="search-hint">All words must match. Put <strong>*</strong> after a stem to search prefixes, or paste a full MD5 hash.</p>
+        </div>
+        <div class="catalog-row" id="catalogs" role="group" aria-label="Catalog"></div>
+        <div class="online-options" id="online" hidden>
+          <p>Search Anna’s February 2026 snapshot through Scry. Each search sends your terms to Scry and may use account credits.</p>
+          <label>Collection
+            <select id="family" aria-label="Archive collection">
+              <option value="all">All collections</option>
+              <option value="files">Files</option>
+              <option value="journals">Journal articles</option>
+              <option value="metadata">Bibliographic records</option>
+            </select>
+          </label>
+          <label>Format
+            <select id="kind" aria-label="Content type">
+              <option value="">All formats</option>
+              <option value="book_nonfiction">Nonfiction</option>
+              <option value="book_fiction">Fiction</option>
+              <option value="magazine">Magazines</option>
+              <option value="standards_document">Standards</option>
+              <option value="book_comic">Comics</option>
+              <option value="musical_score">Musical scores</option>
+              <option value="journal_article">Journal articles</option>
+            </select>
+          </label>
+        </div>
+        <form id="search-form" role="search">
+          <label class="field field-query"><span id="query-label">Title, author or MD5</span><input id="q" name="q" type="search" placeholder="Search the catalog" autocomplete="off" autofocus /></label>
+          <label class="field"><span>Title</span><input id="title" name="title" autocomplete="off" /></label>
+          <label class="field"><span>Author</span><input id="author" name="author" autocomplete="off" /></label>
+          <button class="search-btn" type="submit">Search</button>
+        </form>
+        <div class="search-meta">
+          <div id="examples"></div>
+          <p id="search-tip">Tip: choose a file-mapped result, then watch the live transfer in Downloads.</p>
+        </div>
+      </section>
+
+      <div class="workspace">
+        <section class="results-col" aria-labelledby="results-heading">
+          <div class="result-bar">
+            <div>
+              <p class="eyebrow" id="results-heading">Results</p>
+              <span id="status" role="status" aria-live="polite">Pick a catalog and start searching.</span>
+            </div>
+            <div id="pages" hidden>
+              <button id="prev" type="button">Previous</button>
+              <button id="next" type="button">Next</button>
+            </div>
+          </div>
+          <main id="results">
+            <section class="empty-state">
+              <div>
+                <strong>Your next read is on this machine.</strong>
+                <p>Search a title, an author, a DOI, or an MD5 hash. Results with a mapped file can be downloaded to this PC and sent straight back to your device.</p>
+              </div>
+            </section>
+          </main>
+        </section>
+
+        <aside class="jobs-col" aria-labelledby="jobs-title">
+          <section class="panel jobs-panel">
+            <div class="jobs-head">
+              <h2 id="jobs-title">Downloads</h2>
+              <span id="jobs-badge"></span>
+            </div>
+            <p class="jobs-intro">Files download to this PC first. The bar below is live; when it’s full, the same file is sent to your device.</p>
+            <div id="jobs-list" aria-live="polite">
+              <div class="jobs-empty">Nothing queued yet. Pick a book and its progress will appear here.</div>
+            </div>
+          </section>
+          <p class="aside-note" id="retention-note">Ready files are served from <code>downloads</code> on this PC and auto-clear 24 hours after the last completed device download. Large books can resume if your connection drops.</p>
+        </aside>
+      </div>
+
+      <footer>
+        <p>Swarmholler is running locally on this PC. Keep its launcher window open while people are downloading.</p>
+        <p>Phone and laptop must be on the same Wi-Fi.</p>
+      </footer>
+    </div>
+
+    <script>
+      (() => {
+        "use strict";
+        const $ = (selector, root = document) => root.querySelector(selector);
+        const ACTIVE = new Set(["queued", "resolving", "downloading", "verifying", "converting"]);
+        const MODE_LABEL = { file: "Torrent", open: "Open PDF", scimag: "SciMag" };
+        const STATUS_LABEL = { queued: "Queued", resolving: "Preparing", downloading: "Downloading", verifying: "Verifying", converting: "Converting to EPUB", ready: "Ready", failed: "Failed", expired: "Cleaned up" };
+        const CONVERT_ON_PC = new Set(["lit", "mobi", "azw", "azw3", "fb2", "fb2.zip"]);
+        const CATALOGS = {
+          all: ["All local", "Title, author or identifier", "Search all installed indexes together. Identical file hashes are grouped.", ["Ursula Le Guin", "Elliptic curves", "Zero knowledge"]],
+          native: ["Anna’s local", "Title, author, DOI, ISBN or MD5", "Imported shards of the Anna’s Archive database export.", ["Cryptography", "Quantum optics"]],
+          zlib3: ["Z-Library 3", "Title, author or MD5", "Z-Library records from 2022–23, linked to Anna’s February 2026 file index where available.", ["Topology", "Ursula Le Guin"]],
+          libgen: ["LibGen", "Title, author or MD5", "Fiction and nonfiction from Anna’s February 2026 export.", ["Linear algebra", "Dostoevsky"]],
+          archive: ["Anna’s via Scry ↗", "Title, author, DOI, ISBN or MD5", "Availability flags reflect the February 2026 catalog. They do not measure current peers.", []],
+          books: ["Z-Library 2 + Gutenberg", "Title, author or MD5", "Project Gutenberg and a Z-Library snapshot through August 2022. A mapping does not guarantee available peers.", ["Ursula Le Guin", "Elliptic curves", "Invisible cities"]],
+          iacr: ["IACR ePrint", "Title, author or ePrint ID", "IACR Cryptology ePrint Archive. Local PDFs open from your mirror.", ["Zero knowledge", "Pairings", "Recursive SNARK"]],
+          arxiv: ["arXiv", "Title, author or arXiv ID", "The arXiv metadata snapshot is local. Abstracts and PDFs open on arxiv.org.", ["Attention is all you need", "Quantum gravity", "Graph isomorphism"]],
+        };
+
+        const storage = {
+          get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+          set(key, value) { try { localStorage.setItem(key, value); } catch {} },
+        };
+        function makeClientId() {
+          const bytes = new Uint8Array(16);
+          if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+          else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+          return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+        }
+        let clientId = storage.get("swarmholler.client");
+        if (!clientId || !/^[a-f0-9]{32}$/.test(clientId)) {
+          clientId = makeClientId();
+          storage.set("swarmholler.client", clientId);
+        }
+        let autoIds;
+        try { autoIds = new Set(JSON.parse(storage.get("swarmholler.auto") || "[]")); }
+        catch { autoIds = new Set(); }
+        const persistAuto = () => storage.set("swarmholler.auto", JSON.stringify([...autoIds]));
+
+        function el(tag, className, text) {
+          const node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text !== undefined && text !== null) node.textContent = text;
+          return node;
+        }
+        function compactTitle(raw) {
+          return String(raw || "Untitled")
+            .replace(/<br\s*\/?>/gi, " ")
+            .replace(/<\/?(?:sub|sup|i|b|em|strong|italic)\s*\/?>/gi, "")
+            .replace(/\s+/g, " ")
+            .trim() || "Untitled";
+        }
+        function formatBytes(value) {
+          const n = Number(value) || 0;
+          if (n < 1024) return Math.round(n) + " B";
+          const units = ["KB", "MB", "GB", "TB"];
+          let size = n / 1024;
+          let index = 0;
+          while (size >= 1024 && index < units.length - 1) { size /= 1024; index++; }
+          return (size >= 100 ? size.toFixed(0) : size >= 10 ? size.toFixed(1) : size.toFixed(2)) + " " + units[index];
+        }
+        function formatSpeed(value) { return formatBytes(value) + "/s"; }
+        function formatEta(seconds) {
+          const n = Math.max(0, Math.round(Number(seconds) || 0));
+          if (n < 60) return n + "s";
+          if (n < 3600) return Math.floor(n / 60) + "m " + (n % 60) + "s";
+          return Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m";
+        }
+        function setConnection(ok) {
+          const pill = $("#connection");
+          pill.classList.toggle("offline", !ok);
+          $("#connection-text").textContent = ok ? "Serving on this PC" : "Reconnecting to this PC…";
+        }
+
+        // ---------------------------------------------------------------- share
+        let shareUrl = "";
+        function openAddress(info) {
+          const localNames = new Set(["127.0.0.1", "localhost", "::1"]);
+          if (info.lan_urls && info.lan_urls.length) return info.lan_urls[0];
+          if (!localNames.has(location.hostname)) return location.origin + "/";
+          return "http://" + info.hostname + ":" + info.port + "/";
+        }
+        async function copyText(text) {
+          if (navigator.clipboard && window.isSecureContext) {
+            try { await navigator.clipboard.writeText(text); return true; } catch {}
+          }
+          const area = el("textarea");
+          area.value = text;
+          area.setAttribute("readonly", "");
+          area.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+          document.body.append(area);
+          area.select();
+          area.setSelectionRange(0, area.value.length);
+          let ok = false;
+          try { ok = document.execCommand("copy"); } catch {}
+          area.remove();
+          return ok;
+        }
+        $("#copy-share").addEventListener("click", async () => {
+          const button = $("#copy-share");
+          if (!shareUrl) return;
+          const ok = await copyText(shareUrl);
+          button.textContent = ok ? "Copied" : "Select the link above";
+          setTimeout(() => { button.textContent = "Copy link"; }, 1800);
+        });
+
+        // ---------------------------------------------------------------- jobs
+        const jobs = new Map();
+        const triggered = new Set();
+        let pollTimer = null;
+        let polling = false;
+
+        function triggerDownload(job) {
+          if (!job.file_url) return;
+          const anchor = el("a");
+          anchor.href = job.file_url;
+          anchor.download = job.filename || "";
+          anchor.rel = "noopener";
+          anchor.style.display = "none";
+          document.body.append(anchor);
+          anchor.click();
+          setTimeout(() => anchor.remove(), 1200);
+        }
+        function handleAuto(job) {
+          if (job.status === "ready" && job.file_url && autoIds.has(job.id) && !triggered.has(job.id)) {
+            triggered.add(job.id);
+            autoIds.delete(job.id);
+            persistAuto();
+            triggerDownload(job);
+          } else if ((job.status === "failed" || job.status === "expired" || (job.status === "ready" && !job.file_url)) && autoIds.has(job.id)) {
+            autoIds.delete(job.id);
+            persistAuto();
+          }
+        }
+        function jobCard(job) {
+          const card = el("article", "job job-" + job.status);
+          const top = el("div", "job-top");
+          const names = el("div", "job-names");
+          const title = el("strong", "job-title", job.title || "Untitled book");
+          title.title = job.title || "Untitled book";
+          names.append(title, el("span", "job-kind", (MODE_LABEL[job.mode] || job.mode) + " · " + (STATUS_LABEL[job.status] || job.status)));
+          const pct = job.status === "expired" ? "Removed" : job.progress == null ? (ACTIVE.has(job.status) ? "…" : "") : Math.round(job.progress) + "%";
+          top.append(names, el("span", "job-pct", pct));
+          card.append(top);
+
+          const bar = el("div", "progress-bar");
+          bar.setAttribute("role", "progressbar");
+          bar.setAttribute("aria-label", "Download progress for " + (job.title || "book"));
+          if (ACTIVE.has(job.status)) {
+            bar.setAttribute("aria-valuemin", "0");
+            bar.setAttribute("aria-valuemax", "100");
+            if (job.progress == null) bar.classList.add("indeterminate");
+            else bar.setAttribute("aria-valuenow", String(Math.round(job.progress)));
+          }
+          if (job.status === "failed") bar.classList.add("failed");
+          const fill = el("span", "progress-fill");
+          fill.style.width = job.status === "expired" ? "0%" : job.progress == null ? "38%" : Math.max(0, Math.min(100, Number(job.progress))) + "%";
+          bar.append(fill);
+          card.append(bar);
+
+          const foot = el("div", "job-foot");
+          let detail;
+          if (job.status === "failed") {
+            detail = el("span", "job-detail error", job.error || job.message || "Download failed");
+          } else if (job.status === "expired") {
+            detail = el("span", "job-detail", job.message || "Removed from this PC");
+          } else if (job.status === "converting") {
+            detail = el("span", "job-detail", job.message || "Converting for iPhone/iPad");
+          } else if (job.status === "ready") {
+            let readyText = job.message || "Ready on this PC";
+            if (job.expires_at) {
+              const left = Math.max(0, job.expires_at - Date.now() / 1000);
+              readyText += " · auto-clears in " + formatEta(left);
+            }
+            detail = el("span", "job-detail", readyText);
+          } else {
+            const bits = [];
+            if (job.bytes_downloaded) bits.push(formatBytes(job.bytes_downloaded) + (job.bytes_total ? " / " + formatBytes(job.bytes_total) : ""));
+            if (job.speed_bps > 0) bits.push(formatSpeed(job.speed_bps));
+            if (job.eta_seconds != null && job.speed_bps > 0) bits.push("ETA " + formatEta(job.eta_seconds));
+            detail = el("span", "job-detail", bits.join(" · ") || job.message || STATUS_LABEL[job.status] || job.status);
+          }
+          foot.append(detail);
+          if (job.status === "ready" && job.file_url) {
+            const link = el("a", "save-link", "Save file");
+            link.href = job.file_url;
+            link.download = job.filename || "";
+            link.addEventListener("click", () => { autoIds.delete(job.id); persistAuto(); });
+            foot.append(link);
+          }
+          card.append(foot);
+
+          if (job.status !== "failed" && job.status !== "ready" && job.status !== "converting" && job.message) card.append(el("p", "job-stage", job.message));
+          if (job.status === "failed" && job.message && job.message !== job.error) card.append(el("p", "job-stage", job.message));
+          return card;
+        }
+        function renderJobs() {
+          const list = [...jobs.values()].sort((a, b) => {
+            const activeOrder = (ACTIVE.has(a.status) ? 0 : 1) - (ACTIVE.has(b.status) ? 0 : 1);
+            return activeOrder || (b.updated_at || 0) - (a.updated_at || 0);
+          }).slice(0, 14);
+          const activeCount = [...jobs.values()].filter((job) => ACTIVE.has(job.status)).length;
+          $("#jobs-badge").textContent = activeCount ? activeCount + " active" : list.length ? list.length + " recent" : "";
+          const mount = $("#jobs-list");
+          if (!list.length) {
+            mount.replaceChildren(el("div", "jobs-empty", "Nothing queued yet. Pick a book and its progress will appear here."));
+            return;
+          }
+          const fragment = document.createDocumentFragment();
+          for (const job of list) fragment.append(jobCard(job));
+          mount.replaceChildren(fragment);
+        }
+        function schedulePoll() {
+          clearTimeout(pollTimer);
+          const anyActive = [...jobs.values()].some((job) => ACTIVE.has(job.status));
+          pollTimer = setTimeout(pollJobs, anyActive ? 700 : 5000);
+        }
+        async function pollJobs() {
+          if (polling) return;
+          polling = true;
+          try {
+            const response = await fetch("/api/jobs?client=" + encodeURIComponent(clientId) + "&limit=20", { cache: "no-store" });
+            if (!response.ok) throw new Error("jobs unavailable");
+            const data = await response.json();
+            for (const job of data.jobs || []) {
+              jobs.set(job.id, job);
+              handleAuto(job);
+            }
+            renderJobs();
+            setConnection(true);
+          } catch {
+            setConnection(false);
+          } finally {
+            polling = false;
+            schedulePoll();
+          }
+        }
+        async function submitJob(payload, button, notice) {
+          const previousLabel = button ? button.textContent : "";
+          if (button) { button.disabled = true; button.textContent = "Queuing…"; }
+          if (notice) { notice.classList.remove("error"); notice.textContent = "Sending this download to the PC…"; }
+          try {
+            const response = await fetch("/api/jobs", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Swarmholler-Client": clientId },
+              body: JSON.stringify(Object.assign({}, payload, { client: clientId })),
+            });
+            let data = {};
+            try { data = await response.json(); } catch {}
+            if (!response.ok) throw new Error(data.error || "Could not queue the download (" + response.status + ")");
+            const job = data.job;
+            jobs.set(job.id, job);
+            triggered.delete(job.id);
+            autoIds.add(job.id);
+            persistAuto();
+            handleAuto(job);
+            renderJobs();
+            schedulePoll();
+            if (notice) notice.textContent = job.status === "ready" ? "Already on this PC — sending the file to this device now." : "Queued. Live progress is in Downloads; the file follows automatically when ready.";
+            if (button) {
+              button.disabled = false;
+              button.textContent = previousLabel;
+              button.classList.add("is-queued");
+              button.dataset.job = job.id;
+              button.title = "Queued — watch Downloads for live progress";
+            }
+            setConnection(true);
+          } catch (error) {
+            if (notice) { notice.textContent = error.message || "Could not reach the local server."; notice.classList.add("error"); }
+            if (button) { button.disabled = false; button.textContent = previousLabel; }
+            setConnection(false);
+          }
+        }
+
+        // ---------------------------------------------------------------- search
+        const fields = ["q", "title", "author"];
+        let activeCatalog = null;
+        let seq = 0;
+        let offset = 0;
+
+        function setCatalogButtons() {
+          for (const button of document.querySelectorAll("#catalogs button")) {
+            button.setAttribute("aria-pressed", button.dataset.key === activeCatalog ? "true" : "false");
+          }
+        }
+        function showEmpty(title, message) {
+          const section = el("section", "empty-state");
+          const inner = el("div");
+          inner.append(el("strong", "", title), el("p", "", message));
+          section.append(inner);
+          $("#results").replaceChildren(section);
+        }
+        function choose(key) {
+          activeCatalog = CATALOGS[key] ? key : "all";
+          const info = CATALOGS[activeCatalog];
+          const online = activeCatalog === "archive";
+          $("#online").hidden = !online;
+          $("#examples").hidden = online || !info[3].length;
+          $("#search-tip").hidden = online;
+          $("#query-label").textContent = info[1];
+          $("#q").placeholder = activeCatalog === "all" ? "Title, author, DOI, ISBN or MD5" : "Search " + info[0];
+          setCatalogButtons();
+          seq++;
+          offset = 0;
+          $("#pages").hidden = true;
+          $("#status").textContent = online ? "Scry search runs only when you press Search." : "Ready when you are.";
+          $("#examples").replaceChildren();
+          for (const term of info[3]) {
+            const button = el("button", "", term);
+            button.type = "button";
+            button.addEventListener("click", () => {
+              $("#search-form").reset();
+              $("#q").value = term;
+              run();
+            });
+            $("#examples").append(button);
+          }
+          showEmpty("Search “" + info[0] + "”", info[2]);
+          if (!online && fields.some((id) => $("#" + id).value.trim())) run(0);
+        }
+        function sourceLabel(row) {
+          if (typeof row.source_id !== "string") {
+            return row.source_id < 0 ? "Project Gutenberg #" + (-row.source_id) : "Z-Library #" + row.source_id;
+          }
+          if (row.source_id.startsWith("md5:")) return "Anna’s Archive";
+          return row.source_id;
+        }
+        function addLink(parent, href, label) {
+          if (!href || !/^(https:\/\/|\/iacr\/)/.test(href)) return;
+          const link = el("a", "", label);
+          link.href = href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          parent.append(link);
+        }
+        function renderBook(row) {
+          const article = el("article", "book");
+          article.append(el("h3", "book-title", compactTitle(row.title)));
+          article.append(el("p", "book-author", row.author || "Unknown author"));
+
+          const metadata = el("div", "book-meta");
+          const bits = [
+            row.year, row.lang, row.format ? String(row.format).toUpperCase() : null,
+            row.content_type ? String(row.content_type).replaceAll("_", " ") : null,
+            row.snapshot,
+            row.has_file === false ? "No file in snapshot" : row.has_file === true ? "File in snapshot" : null,
+            sourceLabel(row),
+          ].filter(Boolean);
+          for (const bit of bits) metadata.append(el("span", "chip", String(bit)));
+          article.append(metadata);
+          if (row.md5) article.append(el("code", "hash", row.md5));
+          if (row.scimag && row.scimag.length) {
+            article.append(el("p", "record-note", (row.scimag_match ? "SciMag file match" : "Alternate DOI record in SciMag") + " · " + row.scimag[0].zip_name));
+          } else if (row.aa_scihub) {
+            article.append(el("p", "record-note", "DOI listed in Anna’s Sci-Hub catalog"));
+          }
+
+          const actions = el("div", "book-actions");
+          const notice = el("p", "action-note");
+          notice.setAttribute("aria-live", "polite");
+          const title = compactTitle(row.title);
+          function downloadButton(label, payload, primary) {
+            const button = el("button", "btn " + (primary ? "primary" : "ghost"), label);
+            button.type = "button";
+            button.addEventListener("click", () => submitJob(Object.assign({ title, authors: row.author || "" }, payload), button, notice));
+            actions.append(button);
+          }
+          let hasDownload = false;
+          if (row.name && row.md5 && (row.btih || row.download_id)) {
+            const legacy = CONVERT_ON_PC.has(String(row.format || "").toLowerCase());
+            downloadButton(legacy ? "Download as EPUB" : "Download book", { mode: "file", md5: row.md5, id: row.download_id || row.source_id }, true);
+            hasDownload = true;
+          }
+          if (row.doi) {
+            downloadButton(hasDownload ? "Open-access PDF" : "Download open PDF", { mode: "open", doi: row.doi }, !hasDownload);
+            hasDownload = true;
+            if (row.scimag_match) downloadButton("SciMag copy", { mode: "scimag", doi: row.doi, md5: row.md5 }, false);
+          }
+          if (actions.childElementCount) article.append(actions, notice);
+
+          const links = el("div", "record-links");
+          addLink(links, row.local_url, "Open local PDF");
+          addLink(links, row.url, "View record ↗");
+          addLink(links, row.pdf_url, "PDF ↗");
+          if (row.source_id < 0) addLink(links, "https://www.gutenberg.org/ebooks/" + (-row.source_id), "Project Gutenberg ↗");
+          if (links.childElementCount) article.append(links);
+          return article;
+        }
+        async function run(start = 0) {
+          const id = ++seq;
+          const params = new URLSearchParams({ offset: String(start), catalog: activeCatalog || "books" });
+          for (const key of fields) params.set(key, $("#" + key).value.trim());
+          const main = $("#results");
+          showEmpty("Searching…", activeCatalog === "archive" ? "Asking Scry for matching records." : "Looking through the local catalogs.");
+          $("#pages").hidden = true;
+          $("#status").textContent = "Searching…";
+          const online = activeCatalog === "archive";
+          try {
+            const response = online
+              ? await fetch("/archive", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    q: $("#q").value.trim(), title: $("#title").value.trim(), author: $("#author").value.trim(),
+                    family: $("#family").value, type: $("#kind").value,
+                  }),
+                })
+              : await fetch("/search?" + params.toString(), { cache: "no-store" });
+            if (!response.ok) {
+              let detail = "";
+              try { detail = (await response.json()).error || ""; } catch {}
+              throw new Error(detail || "Search failed (" + response.status + ")");
+            }
+            const rows = await response.json();
+            if (id !== seq) return;
+            offset = start;
+            renderJobs();
+            setConnection(true);
+            if (!rows.length) {
+              $("#status").textContent = "No matches";
+              showEmpty("Nothing matched that search.", "Try fewer words, a different spelling, an author-only search, or a prefix such as cryptograph*.");
+              return;
+            }
+            const fragment = document.createDocumentFragment();
+            const limit = online ? 60 : 40;
+            for (const row of rows.slice(0, limit)) fragment.append(renderBook(row));
+            main.replaceChildren(fragment);
+            $("#status").textContent = "Showing " + (offset + 1) + "–" + (offset + Math.min(limit, rows.length)) + (online ? " · Scry snapshot" : " · local results");
+            $("#pages").hidden = online || (!offset && rows.length <= limit);
+            $("#prev").disabled = !offset;
+            $("#next").disabled = rows.length <= limit;
+          } catch (error) {
+            if (id !== seq) return;
+            const message = error.message || "Search failed.";
+            $("#status").textContent = online ? "Scry lookup unavailable" : "Search failed";
+            showEmpty(online ? "Could not reach Scry." : "The local search did not answer.", message + " Check that the Swarmholler window is still open, then try again.");
+            if (error instanceof TypeError) setConnection(false);
+          }
+        }
+
+        $("#search-form").addEventListener("submit", (event) => { event.preventDefault(); run(0); });
+        $("#prev").addEventListener("click", () => run(Math.max(0, offset - 40)));
+        $("#next").addEventListener("click", () => run(offset + 40));
+
+        async function boot() {
+          try {
+            const info = await fetch("/api/info", { cache: "no-store" }).then((response) => response.json());
+            shareUrl = openAddress(info);
+            $("#share-url").textContent = shareUrl;
+            const retentionNote = $("#retention-note");
+            if (retentionNote && typeof info.keep_hours === "number") {
+              retentionNote.textContent = info.keep_hours > 0
+                ? "Ready files are served from downloads on this PC and auto-clear " + info.keep_hours + " hours after the last completed device download. Large books can resume if your connection drops."
+                : "Ready files are served from downloads on this PC and stay until you remove them. Large books can resume if your connection drops.";
+            }
+            if (info.lan_urls && info.lan_urls.length > 1) {
+              $("#other-urls").hidden = false;
+              $("#other-urls").textContent = "Other local addresses: " + info.lan_urls.slice(1).join("  ·  ");
+            }
+            setConnection(true);
+          } catch {
+            $("#share-url").textContent = location.origin + "/";
+            shareUrl = location.origin + "/";
+            setConnection(false);
+          }
+          try {
+            const keys = await fetch("/catalogs", { cache: "no-store" }).then((response) => response.json());
+            const mount = $("#catalogs");
+            mount.replaceChildren();
+            for (const key of keys) {
+              const info = CATALOGS[key] || [key, key, "", []];
+              const button = el("button", "catalog-btn", info[0]);
+              button.type = "button";
+              button.dataset.key = key;
+              button.setAttribute("aria-pressed", "false");
+              button.addEventListener("click", () => choose(key));
+              mount.append(button);
+            }
+            if (keys.length) choose(keys.includes("all") ? "all" : keys[0]);
+            else {
+              $("#status").textContent = "No catalog is built yet.";
+              showEmpty("No local catalog found.", "Build one of the Swarmholler indexes first, then reload this page.");
+            }
+          } catch {
+            $("#status").textContent = "Could not load the catalog list.";
+            showEmpty("The local server did not answer.", "Check that the Swarmholler launcher window is still open, then reload.");
+            setConnection(false);
+          }
+          pollJobs();
+        }
+        boot();
+      })();
+    </script>
+  </body>
+</html>

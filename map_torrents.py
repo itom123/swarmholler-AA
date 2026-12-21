@@ -8,6 +8,7 @@ from pathlib import Path
 
 import duckdb
 
+import fsutil
 from fetch import fetch, files
 
 
@@ -55,7 +56,8 @@ def build(path):
         "records",
     )
     db.close()
-    tmp.replace("releases.db")
+    fsutil.fsync_path(tmp)
+    fsutil.replace_with_retry(tmp, "releases.db")
 
 
 if __name__ == "__main__":

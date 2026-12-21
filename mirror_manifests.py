@@ -1,7 +1,6 @@
 """Resumable, rate-limited mirror of the pinned .torrent inventory only."""
 
 import argparse
-import fcntl
 import heapq
 import json
 import os
@@ -14,15 +13,19 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import archive_map
-from gather_manifests import CACHE, fetch, retry_seconds
+import fsutil
+from gather_manifests import CACHE, fetch, retry_seconds, write_backoff
 from releases import INVENTORY
 
 WORKERS = 2
 INTERVAL = 4
 RESERVE = 24 * 1024**3
+
+
+try_lock = fsutil.try_lock
 
 
 def releases(path):
@@ -35,9 +38,10 @@ def releases(path):
     return by_hash
 
 
-def cache_files():
+def cache_files(cache=None):
+    cache = CACHE if cache is None else Path(cache)
     return {
-        p.stem for p in CACHE.glob("*.torrent") if re.fullmatch("[a-f0-9]{40}", p.stem)
+        p.stem for p in cache.glob("*.torrent") if re.fullmatch("[a-f0-9]{40}", p.stem)
     }
 
 
@@ -57,9 +61,10 @@ def status(path=INVENTORY):
     )
 
 
-def prepare(db, records, path):
+def prepare(db, records, path, cache=None):
+    cache = CACHE if cache is None else Path(cache)
     done = {h for (h,) in db.execute("select btih from releases")}
-    cached = cache_files()
+    cached = cache_files(cache)
     for h, r in records.items():
         name = r["display_name"]
         if h not in cached and Path(name).name == name:
@@ -70,17 +75,18 @@ def prepare(db, records, path):
                         pass
                 except ValueError:
                     continue
-                os.link(saved, CACHE / (h + ".torrent"))
+                fsutil.fsync_path(saved)
+                os.link(saved, cache / (h + ".torrent"))
                 cached.add(h)
     # A release in the reverse index need not still have a cached manifest.
     return done & cached
 
 
-def queue(records, done, cached, deferred):
+def queue(records, done, cached, deferred, skip=()):
     tasks = []
     position = Counter()
     for h, row in records.items():
-        if h in done:
+        if h in done or h in skip:
             continue
         when = 0 if h in cached else deferred.get(h, 0)
         # Rotate through collections rather than starving the largest files.
@@ -99,13 +105,21 @@ def queue(records, done, cached, deferred):
 
 
 def run(path):
-    records = releases(path)
     CACHE.mkdir(exist_ok=True)
-    with (
-        (CACHE / "mirror.lock").open("a+") as lock,
-        closing(sqlite3.connect(archive_map.DB, timeout=60)) as db,
-    ):
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fsutil.cleanup_stale_temp(CACHE)
+    if not shutil.which("aria2c"):
+        raise SystemExit("aria2c is required for manifest verification (not found on PATH).")
+    records = releases(path)
+    try:
+        with fsutil.manifest_lock(CACHE / "mirror.lock"):
+            fsutil.cleanup_stale_temp(CACHE)
+            return _run_locked(path, records)
+    except fsutil.ManifestLocked:
+        raise SystemExit("Another manifest tool is running.")
+
+
+def _run_locked(path, records):
+    with closing(sqlite3.connect(archive_map.DB, timeout=60)) as db:
         archive_map.build(path, [])
         db.execute(
             "create table if not exists backoff (key text primary key, until real)"
@@ -114,19 +128,23 @@ def run(path):
             db.execute("select key,until from backoff where until>?", (time.time(),))
         )
         until = deferred.pop("*", 0)
+        # Long backoffs are missing Wayback captures already recorded for a day.
+        # Leave them out of this pass so it can finish instead of idling on them;
+        # the recovery helper retries them against alternate frontend hosts.
+        skip = {k for k, v in deferred.items() if v - time.time() > 3600}
+        deferred = {k: v for k, v in deferred.items() if k not in skip}
         done = prepare(db, records, path)
-        tasks = queue(records, done, cache_files(), deferred)
+        tasks = queue(records, done, cache_files(), deferred, skip)
         print(
             "Starting with", len(done), "verified;", len(tasks), "remaining", flush=True
         )
 
         def cooldown(key, deadline):
             with db:
-                db.execute(
-                    "insert or replace into backoff values(?,?)", (key, deadline)
-                )
+                write_backoff(db, key, deadline)
 
         active = {}
+        verification_retried = set()
         consecutive = 0
         next_start = 0
         with ThreadPoolExecutor(WORKERS) as pool:
@@ -178,24 +196,45 @@ def run(path):
                             flush=True,
                         )
                         consecutive = 0
-                    except (OSError, ValueError, HTTPException) as exc:
+                    except (OSError, ValueError, HTTPException, sqlite3.Error) as exc:
                         code = exc.code if isinstance(exc, HTTPError) else 0
                         pause = 0
                         if isinstance(exc, HTTPError):
                             pause = retry_seconds(exc.headers.get("Retry-After"))
                             exc.close()
-                        if code not in (404, 410):
+                        if (
+                            isinstance(exc, ValueError)
+                            and target.exists()
+                            and h not in verification_retried
+                            and attempt < 2
+                        ):
+                            try:
+                                target.unlink()
+                            except OSError:
+                                pass
+                            else:
+                                verification_retried.add(h)
+                                heapq.heappush(tasks, (time.time(), priority, attempt))
+                                print(
+                                    "Removed unverifiable cached manifest; retrying once",
+                                    h,
+                                    flush=True,
+                                )
+                                continue
+                        if code in (404, 410):
+                            consecutive = 0
+                        elif not isinstance(exc, (ValueError, sqlite3.Error)):
                             consecutive += 1
                         if code in (403, 429, 503) or pause or consecutive >= 3:
                             # Simultaneous connection failures are one outage.
                             if until <= time.time() or pause:
-                                cooldown_seconds = max(
-                                    pause,
-                                    min(3600, 120 * 2 ** min(5, consecutive // 4)),
-                                )
+                                cooldown_seconds = max(pause, 120)
                                 until = max(until, time.time() + cooldown_seconds)
                                 print("Waiting until", time.ctime(until), flush=True)
                                 cooldown("*", until)
+                            # A 404 tail never produces the success that used to
+                            # reset this; do not let stray 503s escalate the pause.
+                            consecutive = 0
                         delay = 86400 if code in (404, 410) else 300 * (attempt + 1)
                         retry = time.time() + delay
                         cooldown(h, retry)
@@ -203,7 +242,7 @@ def run(path):
                         if (
                             attempt < 2
                             and code not in (404, 410)
-                            and not isinstance(exc, ValueError)
+                            and not isinstance(exc, (ValueError, sqlite3.Error))
                         ):
                             heapq.heappush(tasks, (retry, priority, attempt + 1))
         print(
@@ -216,9 +255,50 @@ def run(path):
         )
 
 
+# Wayback sometimes captured a manifest under an older Anna's Archive frontend
+# host even though the pinned .gl URL has no replay. Only consulted after a 404,
+# and only in a recovery pass: trying them inline slows the main mirror.
+ALTERNATE_HOSTS = ()
+
+
+def candidates(row):
+    yield row
+    for host in ALTERNATE_HOSTS:
+        if row["url"].startswith("https://annas-archive.gl/"):
+            yield {**row, "url": "https://" + host + "/" + row["url"].split("/", 3)[3]}
+
+
 def get(row, target):
-    if not target.exists():
-        fetch(row, target, "20261210000000")
+    if target.exists():
+        return target
+    # A refused or reset connection is usually a single dead Wayback frontend;
+    # retry the same replay a couple of times before deferring the release.
+    missing = None
+    for candidate in candidates(row):
+        for attempt in range(2):
+            try:
+                fetch(candidate, target, "20261210000000")
+                return target
+            except HTTPError as exc:
+                if exc.code in (404, 410):
+                    missing = exc
+                    exc.close()
+                    break  # try the next frontend host
+                if attempt == 1 or exc.code in (403, 429, 503):
+                    raise
+                exc.close()
+                time.sleep(2 * (attempt + 1))
+            except ValueError:
+                # A capture of some other frontend can be an HTML landing page.
+                if attempt == 1 or candidate is row:
+                    raise
+                break
+            except (OSError, HTTPException):
+                if attempt == 1:
+                    raise
+                time.sleep(2 * (attempt + 1))
+    if missing is not None:
+        raise missing
     return target
 
 
