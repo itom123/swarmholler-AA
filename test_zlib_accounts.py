@@ -141,15 +141,15 @@ class AccountPoolTests(unittest.TestCase):
         self.pool = self.make_pool()
 
     def make_pool(self, **kwargs):
-        return zlib_accounts.AccountPool(
-            self.root / "pool",
-            binary=self.fake.wrapper,
-            min_block_seconds=1,
-            reset_hour=0,
-            reset_minute=0,
-            now_fn=lambda: self.clock[0],
-            **kwargs,
-        )
+        options = {
+            "binary": self.fake.wrapper,
+            "min_block_seconds": 1,
+            "reset_hour": 0,
+            "reset_minute": 0,
+            "now_fn": lambda: self.clock[0],
+        }
+        options.update(kwargs)
+        return zlib_accounts.AccountPool(self.root / "pool", **options)
 
     def add(self, alias, **profile):
         self.fake.set(self._scenario_with(alias, profile=profile))
@@ -309,6 +309,48 @@ class AccountPoolTests(unittest.TestCase):
         migrated = self.make_pool()
         account = migrated.get("acct01")
         self.assertEqual(account.reported_used, 5)
+
+    def test_auto_probe_refreshes_inside_reset_window_and_stops(self):
+        self.clock[0] = datetime(2026, 12, 22, 20, 59, 58).timestamp()
+        auto = self.make_pool(
+            reset_hour=21,
+            reset_minute=0,
+            auto_probe_delay=1,
+            auto_probe_window=5,
+            auto_probe_interval=0.05,
+        )
+        self.addCleanup(auto.stop_auto_probe)
+        self.fake.set({"acct01": {"profile": {"daily_allowed": 10, "daily_amount": 9}}})
+        added = auto.add("acct01", email="acct01@example.invalid", password="test-password")
+        self.assertEqual((added.daily_used, added.daily_remaining, added.reported_used), (9, 1, 9))
+        self.clock[0] = datetime(2026, 12, 22, 21, 0, 1).timestamp()
+        self.set_account("acct01", profile={"daily_allowed": 10, "daily_amount": 0})
+        self.assertTrue(auto.start_auto_probe())
+        self.assertFalse(auto.start_auto_probe())
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            account = auto.get("acct01")
+            if account.daily_used == 0:
+                break
+            time.sleep(0.02)
+        self.assertEqual((account.daily_used, account.daily_remaining, account.reported_used), (0, 10, 0))
+        status = auto.admin_snapshot()["auto_probe"]
+        self.assertTrue(status["running"])
+        self.assertIsNotNone(status["last_probe_at"])
+        self.assertIsNone(status["last_error"])
+        auto.stop_auto_probe()
+        self.assertFalse(auto.auto_probe_status()["running"])
+
+    def test_auto_probe_waits_for_configured_window_and_can_be_disabled(self):
+        self.clock[0] = datetime(2026, 12, 22, 22, 0, 0).timestamp()
+        auto = self.make_pool(reset_hour=21, reset_minute=0, auto_probe_delay=5, auto_probe_window=60)
+        status = auto.auto_probe_status()
+        self.assertTrue(status["enabled"])
+        self.assertEqual(status["window_start"], zlib_accounts._iso(datetime(2026, 12, 23, 21, 0, 5).timestamp()))
+        self.assertEqual(status["window_end"], zlib_accounts._iso(datetime(2026, 12, 23, 21, 1, 5).timestamp()))
+        disabled = self.make_pool(auto_probe=False)
+        self.assertFalse(disabled.auto_probe_status()["enabled"])
+        self.assertFalse(disabled.start_auto_probe())
 
     def test_pick_round_robins_least_recently_used(self):
         self.fake.set({alias: {"profile": {"daily_allowed": 10, "daily_amount": 0}} for alias in ("acct01", "acct02", "acct03")})

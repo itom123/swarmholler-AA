@@ -205,6 +205,9 @@ class Application:
         self.timeout = int(timeout)
         self.workers = int(workers)
         self.live = live or zlib_live.ZlibLive(local_search=search)
+        start_auto_probe = getattr(self.live, "start_auto_probe", None)
+        if callable(start_auto_probe):
+            start_auto_probe()
         self._live_lock = threading.Lock()
         self.live_admin_enabled = True
         self.jobs = JobManager(
@@ -370,6 +373,9 @@ class Application:
         return asset
 
     def shutdown(self):
+        stop_auto_probe = getattr(self.live, "stop_auto_probe", None)
+        if callable(stop_auto_probe):
+            stop_auto_probe()
         self.jobs.shutdown()
 
 

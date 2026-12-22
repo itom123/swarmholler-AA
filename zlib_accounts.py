@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -22,6 +23,10 @@ ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 MIN_BLOCK_ENV = "SWARMHOLLER_ZLIB_MIN_BLOCK"
 RESET_HOUR_ENV = "SWARMHOLLER_ZLIB_RESET_HOUR"
 RESET_MINUTE_ENV = "SWARMHOLLER_ZLIB_RESET_MINUTE"
+AUTO_PROBE_ENV = "SWARMHOLLER_ZLIB_AUTO_PROBE"
+AUTO_PROBE_DELAY_ENV = "SWARMHOLLER_ZLIB_AUTO_PROBE_DELAY"
+AUTO_PROBE_WINDOW_ENV = "SWARMHOLLER_ZLIB_AUTO_PROBE_WINDOW"
+AUTO_PROBE_INTERVAL_ENV = "SWARMHOLLER_ZLIB_AUTO_PROBE_INTERVAL"
 
 _QUOTA_PATTERNS = (
     r"daily\s+(?:download\s+)?limit",
@@ -201,6 +206,10 @@ class AccountPool:
         reset_minute: int | None = None,
         min_block_seconds: int | None = None,
         login_timeout: float = 60.0,
+        auto_probe: bool | None = None,
+        auto_probe_delay: float | None = None,
+        auto_probe_window: float | None = None,
+        auto_probe_interval: float | None = None,
         now_fn=None,
     ):
         self.root = Path(root or os.environ.get("SWARMHOLLER_ZLIB_ACCOUNTS") or (ROOT / "data" / "zlib-accounts")).expanduser().resolve()
@@ -213,11 +222,20 @@ class AccountPool:
             self.binary = _find_binary(binary)
         except AccountPoolError:
             self.binary = ""
-        self.reset_hour = self._env_int(RESET_HOUR_ENV, 0, reset_hour)
+        self.reset_hour = self._env_int(RESET_HOUR_ENV, 21, reset_hour)
         self.reset_minute = self._env_int(RESET_MINUTE_ENV, 0, reset_minute)
         self.min_block_seconds = max(0, self._env_int(MIN_BLOCK_ENV, 300, min_block_seconds))
+        self.auto_probe = self._env_bool(AUTO_PROBE_ENV, True, auto_probe)
+        self.auto_probe_delay = max(0.0, self._env_float(AUTO_PROBE_DELAY_ENV, 5.0, auto_probe_delay))
+        self.auto_probe_window = max(0.0, self._env_float(AUTO_PROBE_WINDOW_ENV, 60.0, auto_probe_window))
+        self.auto_probe_interval = max(0.05, self._env_float(AUTO_PROBE_INTERVAL_ENV, 10.0, auto_probe_interval))
         self.login_timeout = float(login_timeout)
         self._now = now_fn or time.time
+        self._auto_probe_lock = threading.Lock()
+        self._auto_probe_stop = threading.Event()
+        self._auto_probe_thread: threading.Thread | None = None
+        self._last_auto_probe_at: float | None = None
+        self._last_auto_probe_error: str | None = None
         self._init()
 
     @staticmethod
@@ -228,6 +246,24 @@ class AccountPool:
             return int(os.environ.get(name, default))
         except (TypeError, ValueError):
             return default
+
+    @staticmethod
+    def _env_float(name: str, default: float, explicit: float | None) -> float:
+        if explicit is not None:
+            return float(explicit)
+        try:
+            return float(os.environ.get(name, default))
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _env_bool(name: str, default: bool, explicit: bool | None) -> bool:
+        if explicit is not None:
+            return bool(explicit)
+        raw = os.environ.get(name)
+        if raw is None or not raw.strip():
+            return default
+        return raw.strip().lower() not in {"0", "false", "no", "off"}
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path, timeout=15.0, isolation_level=None, check_same_thread=False)
@@ -400,6 +436,7 @@ class AccountPool:
         data["db_path"] = str(self.db_path)
         data["binary"] = self.binary or ""
         data["reset_at"] = _iso(self.next_reset_at())
+        data["auto_probe"] = self.auto_probe_status()
         data["server_time"] = _iso(self._now())
         return data
 
@@ -413,6 +450,84 @@ class AccountPool:
 
     def _block_until(self, now: float) -> float:
         return max(self.next_reset_at(now), now + self.min_block_seconds)
+
+    def _auto_probe_window_at(self, now: float) -> tuple[float, float]:
+        local = datetime.fromtimestamp(now).astimezone()
+        boundary = local.replace(
+            hour=max(0, min(23, self.reset_hour)),
+            minute=max(0, min(59, self.reset_minute)),
+            second=0,
+            microsecond=0,
+        )
+        if boundary.timestamp() > now:
+            boundary -= timedelta(days=1)
+        start = boundary.timestamp() + self.auto_probe_delay
+        end = start + self.auto_probe_window
+        if now > end:
+            boundary += timedelta(days=1)
+            start = boundary.timestamp() + self.auto_probe_delay
+            end = start + self.auto_probe_window
+        return start, end
+
+    def auto_probe_status(self) -> dict[str, Any]:
+        with self._auto_probe_lock:
+            thread = self._auto_probe_thread
+            running = bool(thread and thread.is_alive())
+        now = self._now()
+        start, end = self._auto_probe_window_at(now)
+        return {
+            "enabled": bool(self.auto_probe),
+            "running": running,
+            "window_start": _iso(start),
+            "window_end": _iso(end),
+            "interval_seconds": self.auto_probe_interval,
+            "last_probe_at": _iso(self._last_auto_probe_at),
+            "last_error": self._last_auto_probe_error,
+        }
+
+    def _auto_probe_loop(self) -> None:
+        while not self._auto_probe_stop.is_set():
+            now = self._now()
+            start, end = self._auto_probe_window_at(now)
+            if now < start:
+                self._auto_probe_stop.wait(min(60.0, max(0.05, start - now)))
+                continue
+            if now > end:
+                continue
+            try:
+                accounts = self.refresh_many(force=True, include_blocked=True, timeout=20)
+                failed = [account.alias for account in accounts if account.last_error_code]
+                self._last_auto_probe_error = ("probe failed: " + ",".join(failed)) if failed else None
+            except Exception as exc:
+                self._last_auto_probe_error = redact_error(exc) or type(exc).__name__
+            self._last_auto_probe_at = self._now()
+            remaining = max(0.0, end - self._now())
+            if remaining > 0:
+                self._auto_probe_stop.wait(min(self.auto_probe_interval, remaining, 60.0))
+
+    def start_auto_probe(self) -> bool:
+        if not self.auto_probe:
+            return False
+        with self._auto_probe_lock:
+            if self._auto_probe_thread and self._auto_probe_thread.is_alive():
+                return False
+            self._auto_probe_stop.clear()
+            thread = threading.Thread(target=self._auto_probe_loop, name="zlib-quota-auto-probe", daemon=True)
+            self._auto_probe_thread = thread
+            thread.start()
+            return True
+
+    def stop_auto_probe(self, timeout: float = 5.0) -> None:
+        with self._auto_probe_lock:
+            thread = self._auto_probe_thread
+        if thread is None:
+            return
+        self._auto_probe_stop.set()
+        if thread is not threading.current_thread():
+            thread.join(timeout)
+        with self._auto_probe_lock:
+            if self._auto_probe_thread is thread and not thread.is_alive():
+                self._auto_probe_thread = None
 
     def _expire_blocks(self, db: sqlite3.Connection, now: float) -> None:
         db.execute(
