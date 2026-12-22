@@ -11,6 +11,17 @@
 .mb-drop-icon { width: 28px; height: 28px; color: var(--ink-2); }
 .mb-drop strong { font-size: 16px; font-weight: 600; }
 .mb-drop-hint, .mb-fine { color: var(--ink-3); font-size: 13px; line-height: 1.5; }
+.mb-drop-one { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--chip, rgba(0,0,0,.06)); }
+/* Whole-window drop target while a file is dragged over an upload page. Plain translucent fill (no
+   backdrop-filter: glass comes only from the kit). It never takes pointer events, so the drag keeps
+   reaching the window and the drop is handled there. */
+.mb-drop-overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; pointer-events: none; background: color-mix(in srgb, var(--accent, #0a84ff) 14%, rgba(255,255,255,.72)); animation: mb-drop-in .12s ease-out; }
+[data-theme='dark'] .mb-drop-overlay { background: color-mix(in srgb, var(--accent, #0a84ff) 22%, rgba(0,0,0,.62)); }
+.mb-drop-overlay__frame { display: grid; place-items: center; gap: 8px; width: min(560px, 100%); padding: 44px 28px; border: 2px dashed var(--accent, #0a84ff); border-radius: 28px; background: var(--card, #fff); text-align: center; box-shadow: 0 24px 70px rgba(0,0,0,.18); }
+.mb-drop-overlay__frame strong { font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+.mb-drop-overlay__frame span { color: var(--ink-3); font-size: 13px; }
+.mb-drop-overlay__icon { width: 36px; height: 36px; color: var(--accent, #0a84ff); }
+@keyframes mb-drop-in { from { opacity: 0; } to { opacity: 1; } }
 .mb-drop .glass-button, .mb-drop button { margin-top: 5px; }
 .mb-upload-error { margin: 5px 0 0; color: var(--crit-ink); font-size: 13px; line-height: 1.5; }
 .mb-panel-title { display: inline-flex; align-items: center; gap: 9px; }
@@ -60,8 +71,14 @@
 .mb-suggestion-heading .glass-button { margin-left: auto; }
 .mb-suggestion-source { color: var(--accent-ink); font-size: 12px; font-weight: 500; }
 .mb-suggestion-list p { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; }
+/* Upload: a labelled Book/Journal switch, then the details below a divider with room to breathe. */
+.mb-kind-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+.mb-kind-label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.mb-upload-panel .mb-detail-layout { margin-top: 22px; padding-top: 24px; border-top: 1px solid var(--line); }
 .mb-detail-layout { display: grid; gap: 22px; }
-.mb-cover-preview { display: flex; justify-content: center; align-items: flex-start; }
+.mb-cover-preview { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.mb-cover-file { display: grid; gap: 2px; margin: 0; max-width: 150px; text-align: center; font-size: 12px; line-height: 1.35; color: var(--ink-3); overflow-wrap: anywhere; }
+.mb-cover-file strong { font-weight: 600; color: var(--ink-2); }
 .mb-visibility { display: grid; gap: 10px; margin: 20px 0 0; padding: 16px; border: 1px solid var(--line); border-radius: 18px; }
 .mb-visibility legend { padding: 0 5px; font-size: 13px; font-weight: 650; }
 .mb-visibility label { display: flex; align-items: flex-start; gap: 9px; min-height: 44px; padding: 6px 0; cursor: pointer; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
@@ -96,10 +113,10 @@
 .mb-shelf-card > div { min-width: 0; }
 .mb-shelf-card > div > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .mb-not-found { margin-inline: auto; max-width: 34rem; }
-@media (min-width: 640px) { .mb-detail-layout { grid-template-columns: 150px minmax(0, 1fr); align-items: start; } .mb-cover-preview { justify-content: flex-start; } .mb-item-hero { grid-template-columns: 150px minmax(0, 1fr); } .mb-shelf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 640px) { .mb-detail-layout { grid-template-columns: 150px minmax(0, 1fr); align-items: start; } .mb-cover-preview { align-items: flex-start; } .mb-cover-file { text-align: left; } .mb-item-hero { grid-template-columns: 150px minmax(0, 1fr); } .mb-shelf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 900px) { .mb-account-controls { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } }
 @media (max-width: 639px) { .mb-upload-actions { grid-template-columns: 1fr; } .mb-upload-actions > * { width: 100%; } .mb-item-card { grid-template-columns: auto minmax(0, 1fr); align-items: start; } .mb-item-tools { grid-column: 2; justify-content: space-between; align-items: center; } .mb-item-tools > div:first-child { min-width: 0; } .mb-field-row--three, .mb-field-row--four { grid-template-columns: minmax(0, 1fr); } .mb-item-actions > div { min-width: 0; width: 100%; } .mb-item-actions > div > label { width: 100%; justify-content: space-between; } .mb-form-spacer { display: none; } .mb-editor-actions > * { flex: 1 1 100%; } }
-@media (prefers-reduced-motion: reduce) { .mb-drop { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .mb-drop { transition: none; } .mb-drop-overlay { animation: none; } }
 
 /* Visibility switch: the long "Make <title> public" label stays the accessible name but is hidden
    visually; a short Private / Public word shows instead (tinted when public). */

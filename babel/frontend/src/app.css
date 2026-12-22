@@ -1675,3 +1675,34 @@ body.annotate [data-box]::after {
   margin-top: 10px;
   color: var(--ink-2);
 }
+
+/* A source that is under construction: shown beside the source tabs, never selectable. */
+.src-soon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 6px 0 14px;
+  border-radius: 999px;
+  border: 1px dashed rgba(0, 0, 0, 0.18);
+  font: 600 13px/1 var(--font-sans);
+  color: var(--ink-3);
+  cursor: not-allowed;
+  user-select: none;
+}
+.src-soon__src { width: 16px; height: 16px; opacity: 0.7; }
+.src-soon__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8a4b00;
+  background: rgba(255, 159, 10, 0.16);
+}
+.src-soon__tag svg { width: 14px; height: 14px; }
+[data-theme='dark'] .src-soon { border-color: rgba(255, 255, 255, 0.2); }
+[data-theme='dark'] .src-soon__tag { color: #ffd38a; background: rgba(255, 159, 10, 0.2); }

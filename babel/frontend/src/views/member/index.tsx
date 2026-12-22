@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuSeparator, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
@@ -12,6 +12,7 @@ import { Avatar, Chip, Empty, Facts, Monogram, Narrow, Notice, PageHead, Panel, 
 import { ExternalIcon, CopyIcon, DownloadIcon, FileIcon, TrayIcon } from '@/ui/icons'
 import { MB, memberFill } from '@/copy/member'
 import { NotFound } from '@/views/access'
+import { useFileDrop } from '@/library/file-drop'
 import './member.css'
 
 const DRAFT_KEY = '__babel_member_upload_file__'
@@ -102,14 +103,32 @@ function WorkerStatus({ item, online, compact = false, retry = false }: { item: 
   return <div className={`mb-worker ${compact ? 'mb-worker--compact' : ''}`} aria-live="polite"><Chip tone={workerTone(item.job.state)} dot>{workerLabel(item.job.state)}</Chip><span className="mb-worker-detail">{workerDetail(item, online)}{item.job.state === 'extracting' || item.job.state === 'enriching' ? ` ${item.job.progress}%` : ''}</span>{retry && item.job.state === 'failed' && <GlassButton size="sm" onClick={() => actions.retryJob(item.id)}>{MB.worker.retry}</GlassButton>}</div>
 }
 
-function UploadDrop({ kind, maxMiB, onFile, error, onDrag }: { kind: Kind; maxMiB: number; onFile: (file: { name: string; size: number; raw?: File }) => void; error?: string | null; onDrag?: (active: boolean) => void }) {
+/**
+ * The upload drop zone. While it is on screen the whole window accepts a dropped file (useFileDrop), and a
+ * full-window overlay shows while a file is dragged over the page. One file per upload: each file gets
+ * its own details step, so several dropped files are refused with a clear message instead of guessing.
+ */
+function UploadDrop({ kind, maxMiB, onFile, error }: { kind: Kind; maxMiB: number; onFile: (file: { name: string; size: number; raw?: File }) => void; error?: string | null }) {
   const input = useRef<HTMLInputElement>(null)
+  const [note, setNote] = useState<string | null>(null)
   const choose = () => input.current?.click()
   const accept = FORMATS[kind].map((ext) => `.${ext}`).join(',')
-  const handle = (files: FileList | null) => { const file = files?.[0]; if (file) onFile({ name: file.name, size: file.size, raw: file }) }
-  return <div className={`mb-drop ${error ? 'mb-drop--error' : ''}`} onDragOver={(event) => { event.preventDefault(); onDrag?.(true) }} onDragLeave={() => onDrag?.(false)} onDrop={(event: DragEvent<HTMLDivElement>) => { event.preventDefault(); onDrag?.(false); handle(event.dataTransfer.files) }} role="group" aria-label={MB.profile.dropKeyboard}>
-    <FileIcon className="mb-drop-icon" /><strong>{MB.profile.dropTitle}</strong><span className="mb-drop-hint">{kind === 'book' ? MB.upload.dropHintBook : MB.upload.dropHintJournal}</span><span className="mb-drop-hint">{memberFill(MB.upload.sizeHint, { size: formatSize(maxMiB * MiB) })}</span><GlassButton size="md" onClick={choose}>{MB.profile.dropChoose}</GlassButton><input ref={input} className="visually-hidden" type="file" accept={accept} onChange={(event: ChangeEvent<HTMLInputElement>) => handle(event.target.files)} aria-label={MB.upload.fileInputLabel} />{error && <p className="mb-upload-error" role="alert">{error}</p>}
-  </div>
+  const take = (files: File[]) => {
+    if (files.length > 1) { setNote(memberFill(MB.upload.oneAtATimeError, { n: files.length })); return }
+    const file = files[0]
+    if (!file) return
+    setNote(null)
+    onFile({ name: file.name, size: file.size, raw: file })
+  }
+  const dragging = useFileDrop(true, take)
+  const formats = kind === 'book' ? MB.upload.dropHintBook : MB.upload.dropHintJournal
+  const message = note ?? error
+  return <>
+    <div className={`mb-drop ${message ? 'mb-drop--error' : ''}`} data-active={dragging ? 'true' : undefined} role="group" aria-label={MB.profile.dropKeyboard}>
+      <FileIcon className="mb-drop-icon" /><strong>{MB.profile.dropTitle}</strong><span className="mb-drop-hint">{formats}</span><span className="mb-drop-hint">{memberFill(MB.upload.sizeHint, { size: formatSize(maxMiB * MiB) })}</span><span className="mb-drop-one">{MB.upload.oneAtATime}</span><GlassButton size="md" onClick={choose}>{MB.profile.dropChoose}</GlassButton><input ref={input} className="visually-hidden" type="file" accept={accept} onChange={(event: ChangeEvent<HTMLInputElement>) => { take(Array.from(event.target.files ?? [])); event.target.value = '' }} aria-label={MB.upload.fileInputLabel} />{message && <p className="mb-upload-error" role="alert">{message}</p>}
+    </div>
+    {dragging && <div className="mb-drop-overlay" aria-hidden="true"><div className="mb-drop-overlay__frame"><FileIcon className="mb-drop-overlay__icon" /><strong>{kind === 'book' ? MB.upload.dropOverlayBook : MB.upload.dropOverlayJournal}</strong><span>{formats}</span><span>{MB.upload.oneAtATime}</span></div></div>}
+  </>
 }
 
 function UploadSamples({ onPick }: { onPick: (file: { name: string; size: number }, kind?: Kind) => void }) {
@@ -179,7 +198,9 @@ export function UploadPage() {
   const [discardOpen, setDiscardOpen] = useState(false)
   const items = useStore((s) => s.items)
   useEffect(() => { if (item) { const latest = items.find((candidate) => candidate.id === item.id); if (latest) { setItem(latest); setMeta((current) => mergeSuggestions(current, latest, typed)) } } }, [items, item?.id, typed])
-  useEffect(() => { const chosen = handoff; handoff = null; if (chosen?.file && !file) void acceptFile(chosen.file, chosen.kind) }, [])
+  // A file chosen or dropped on the profile page arrives here. `file` is already pre-filled from it, so
+  // upload whenever there is a hand-off (checking `!file` here used to skip it and nothing was uploaded).
+  useEffect(() => { const chosen = handoff; handoff = null; if (chosen?.file) void acceptFile(chosen.file, chosen.kind) }, [])
   const setTyped = (field: MetaField) => setTypedState((current) => new Set(current).add(field))
   const acceptFile = async (chosen: { name: string; size: number; raw?: File }, chosenKind = kind) => {
     setFile(chosen); setError(null); setProgress(0)
@@ -193,7 +214,7 @@ export function UploadPage() {
     setSaving(true); await actions.updateItem(item.id, meta, kind); if (visibility !== item.visibility) await actions.setVisibility(item.id, visibility); setSaving(false); toast.success(visibility === 'public' ? MB.toast.published : MB.toast.saved); navigate('/me')
   }
   const discard = async () => { if (item) await actions.deleteItem(item.id); setDiscardOpen(false); toast(MB.toast.discarded); navigate('/me') }
-  return <div className="mb-page"><PageHead label={MB.upload.eyebrow} title={kind === 'book' ? MB.upload.titleBook : MB.upload.titleJournal} lead={MB.upload.lead} /><Panel title={<span className="mb-panel-title"><span className="mb-step">{item ? '02' : '01'}</span>{item ? MB.upload.detailsStep : MB.upload.fileStep}</span>} className="mb-upload-panel"><GlassTabs aria-label={MB.upload.kindLabel} value={kind} onValueChange={(next) => { if (!item) setKind(next) }} options={[{ value: 'book', label: MB.upload.book }, { value: 'journal', label: MB.upload.journal }]} size="lg" />{!item && <><UploadDrop kind={kind} maxMiB={settings.maxFileMiB} onFile={(chosen) => void acceptFile(chosen, kind)} error={error} /><FilePill file={file} onRemove={() => { setFile(null); setProgress(0); setError(null) }} />{file && progress > 0 && progress < 100 && <Progress value={progress} label={MB.upload.progressLabel} />}{error && !file && <p className="mb-upload-error" role="alert">{error}</p>}<UploadSamples onPick={(chosen, sampleKind) => { const nextKind = sampleKind ?? kind; setKind(nextKind); void acceptFile(chosen, nextKind) }} /></>}{item && <><div className="mb-detail-layout"><div className="mb-cover-preview"><Monogram title={meta.title} hue={item.coverHue} size={126} /></div><FieldEditor kind={kind} meta={meta} setMeta={(patch) => setMeta((current) => ({ ...current, ...patch }))} typed={typed} setTyped={setTyped} suggestions={item.suggestion ?? undefined} /></div><WorkerStatus item={item} online={worker.online} /><VisibilityChoice visibility={visibility} onChange={setVisibility} /><div className="form-acts"><GlassButton onClick={() => setDiscardOpen(true)}>{MB.upload.cancel}</GlassButton><span className="mb-form-spacer" /><GlassActionButton onAction={save} pendingLabel={MB.upload.saving} disabled={saving}>{visibility === 'public' ? MB.upload.savePublic : MB.upload.savePrivate}</GlassActionButton></div><GlassDialog alert open={discardOpen} onOpenChange={setDiscardOpen}><GlassDialogContent><GlassDialogTitle>{MB.upload.discard}</GlassDialogTitle><GlassDialogDescription>{MB.upload.discardText}</GlassDialogDescription><GlassDialogFooter><GlassDialogClose>{MB.common.cancel}</GlassDialogClose><GlassDialogClose variant="solid" onClick={() => void discard()}>{MB.upload.discardConfirm}</GlassDialogClose></GlassDialogFooter></GlassDialogContent></GlassDialog></>}</Panel></div>
+  return <div className="mb-page"><PageHead label={MB.upload.eyebrow} title={kind === 'book' ? MB.upload.titleBook : MB.upload.titleJournal} lead={MB.upload.lead} /><Panel title={<span className="mb-panel-title"><span className="mb-step">{item ? '02' : '01'}</span>{item ? MB.upload.detailsStep : MB.upload.fileStep}</span>} className="mb-upload-panel"><div className="mb-kind-row"><span className="mb-kind-label" aria-hidden="true">{MB.upload.kindLabel}</span><GlassTabs aria-label={MB.upload.kindLabel} value={kind} onValueChange={(next) => { if (!item) setKind(next) }} options={[{ value: 'book', label: MB.upload.book }, { value: 'journal', label: MB.upload.journal }]} size="md" /></div>{!item && <><UploadDrop kind={kind} maxMiB={settings.maxFileMiB} onFile={(chosen) => void acceptFile(chosen, kind)} error={error} /><FilePill file={file} onRemove={() => { setFile(null); setProgress(0); setError(null) }} />{file && progress > 0 && progress < 100 && <Progress value={progress} label={MB.upload.progressLabel} />}{error && !file && <p className="mb-upload-error" role="alert">{error}</p>}<UploadSamples onPick={(chosen, sampleKind) => { const nextKind = sampleKind ?? kind; setKind(nextKind); void acceptFile(chosen, nextKind) }} /></>}{item && <><div className="mb-detail-layout"><div className="mb-cover-preview"><Monogram title={meta.title} hue={item.coverHue} size={126} />{file && <p className="mb-cover-file"><strong>{file.name}</strong><span>{formatSize(file.size)}</span></p>}</div><FieldEditor kind={kind} meta={meta} setMeta={(patch) => setMeta((current) => ({ ...current, ...patch }))} typed={typed} setTyped={setTyped} suggestions={item.suggestion ?? undefined} /></div><WorkerStatus item={item} online={worker.online} /><VisibilityChoice visibility={visibility} onChange={setVisibility} /><div className="form-acts"><GlassButton onClick={() => setDiscardOpen(true)}>{MB.upload.cancel}</GlassButton><span className="mb-form-spacer" /><GlassActionButton onAction={save} pendingLabel={MB.upload.saving} disabled={saving}>{visibility === 'public' ? MB.upload.savePublic : MB.upload.savePrivate}</GlassActionButton></div><GlassDialog alert open={discardOpen} onOpenChange={setDiscardOpen}><GlassDialogContent><GlassDialogTitle>{MB.upload.discard}</GlassDialogTitle><GlassDialogDescription>{MB.upload.discardText}</GlassDialogDescription><GlassDialogFooter><GlassDialogClose>{MB.common.cancel}</GlassDialogClose><GlassDialogClose variant="solid" onClick={() => void discard()}>{MB.upload.discardConfirm}</GlassDialogClose></GlassDialogFooter></GlassDialogContent></GlassDialog></>}</Panel></div>
 }
 
 function FilePill({ file, onRemove }: { file: { name: string; size: number } | null; onRemove: () => void }) { return file ? <div className="mb-file-pill"><FileIcon /><span><strong>{file.name}</strong><small>{formatSize(file.size)}</small></span><GlassButton size="sm" onClick={onRemove}>{MB.common.remove}</GlassButton></div> : null }

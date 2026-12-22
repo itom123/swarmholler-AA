@@ -148,6 +148,8 @@ export function useLibrary(adapter: Adapter) {
   const selectSource = useCallback(
     (code: string) => {
       if (code === source) return false
+      // A source that is under construction is shown but never selected (tabs, phone menu, deep links).
+      if (sources.find((s) => s.code === code)?.unavailable) return false
       ctrl.current?.abort()
       seq.current++
       setSource(code)
