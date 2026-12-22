@@ -11,7 +11,10 @@
 .db-workspace { display: grid; grid-template-columns: minmax(180px, 230px) minmax(0, 1fr); gap: 18px; margin-top: 18px; }
 .db-workspace--browse { grid-template-columns: 230px minmax(0, 1fr); }
 .db-sidebar { min-width: 0; padding: 12px 0; }
-.db-sidebar--browse { padding-top: 0; }
+/* Stack the table picker and the sensitive-values switch with the studio's standard 18px rhythm.
+   Previously this was a block box holding an inline-flex switch, so the switch sat flush (0px)
+   against the select on desktop/tablet. Phones keep their compact 12px gap from the rule below. */
+.db-sidebar--browse { display: grid; gap: 18px; align-content: start; padding-top: 0; }
 .db-side-label { margin: 12px 12px 8px; text-transform: none; }
 .db-object-list { display: grid; gap: 3px; }
 .db-object { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 48px; padding: 7px 10px 7px 12px; border: 1px solid transparent; border-radius: 14px; color: var(--ink-2); text-align: left; cursor: pointer; }
