@@ -718,6 +718,22 @@ class ZlibJobTests(unittest.TestCase):
         )
         self.assertEqual(fetched["path"], str(final_path.resolve()))
 
+    def test_fetch_is_recorded_before_the_job_is_ready(self):
+        live = self.make_live()
+        self.valid_scenario()
+        manager = self.make_manager(live)
+        ready, recorded = manager._ready, []
+
+        def observe(*args, **kwargs):
+            recorded.append(live.cache.get_fetch(BOOK_ID))
+            return ready(*args, **kwargs)
+
+        with patch.object(manager, "_ready", observe):
+            job = self.submit(manager)
+            done = self.wait_terminal(manager, job["id"])
+        self.assertEqual(done["status"], "ready", done.get("error"))
+        self.assertEqual((recorded[0] or {}).get("verified"), 1)
+
     def test_wrong_magic_path_outside_stage_and_oversize_fail(self):
         cases = (
             {"file_name": "bad.pdf", "file_base64": base64.b64encode(b"not a pdf").decode()},
