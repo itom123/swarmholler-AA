@@ -64,7 +64,7 @@ The agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5
 |---|---|
 | CI failed | Repeats the failed jobs once, then commits a repair to the same branch |
 | Conflicts with `main` | Merges `main` into the branch and resolves the conflict |
-| Green, but not set to merge | Turns on auto-merge |
+| Both checks passed, but not set to merge | Turns on auto-merge. One that still waits for your approval is left alone |
 
 3. **Queued issues**, described below.
 

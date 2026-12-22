@@ -53,7 +53,8 @@ class IssueRules(unittest.TestCase):
             self.assertFalse(self.tool.owner_pr(pull(**change)), change)
 
     def step(self, row, ci, rounds, age=0, reran=True, main_red=False):
-        trouble = self.tool.situation(row, ci)
+        with patch.object(self.tool, "approved", return_value=True):
+            trouble = self.tool.situation(row, ci)
         seen = {"since": self.tool.time.time() - age, "reran": reran}
         return self.tool.next_step(row, trouble, rounds, seen, main_red)
 
@@ -145,6 +146,7 @@ class WorkerFlow(unittest.TestCase):
         self.g(seed, "add", "-A")
         self.g(seed, "commit", "-q", "-m", "base")
         self.g(seed, "push", "-q", "origin", "main")
+        self.approval = "success"
         self.calls = []
         self.prompts = []
         self.edits = {}
@@ -175,6 +177,9 @@ class WorkerFlow(unittest.TestCase):
             return json.dumps([] if "--head" in args else self.pulls)
         if args[:2] == ("pr", "create"):
             return "https://example.invalid/pull/9"
+        if args[0] == "api" and "check_name=owner-approval" in args[1]:
+            row = {"app": {"slug": "github-actions"}, "conclusion": self.approval}
+            return json.dumps({"check_runs": [row] if self.approval else []})
         if args[0] == "api":
             branch = args[1].rsplit("/", 1)[1]
             return self.g(self.origin, "rev-parse", branch if branch in self.branches() else "main")
@@ -320,6 +325,10 @@ class WorkerFlow(unittest.TestCase):
         self.states[tip] = "success"
         self.pulls = [pull(headRefName="feature", headRefOid=tip, autoMergeRequest=None)]
         self.tool.write_state({"watch": {"pr-9": {"sha": tip, "trouble": "unmerged", "since": 0}}})
+        for self.approval in (None, "failure"):
+            self.tool.tick()
+            self.assertEqual(self.called("pr", "merge"), [])
+        self.approval = "success"
         self.assertIn("set to merge", self.tool.tick()[0])
         self.assertEqual(self.called("pr", "merge")[0][-2:], ("--match-head-commit", tip))
 

@@ -58,7 +58,7 @@ Best for a clear, contained problem. A fixing agent picks it up within minutes a
 
 5. Remove the worktree with `git worktree remove` once the pull request has merged.
 
-Not ready to merge? Open it with `gh pr create --draft`. Any other pull request is merged once it is green, even if you forget auto-merge.
+Not ready to merge? Open it with `gh pr create --draft`. Any other pull request is merged once its checks pass, even if you forget auto-merge.
 
 **Some changes wait for the owner:** the automation itself, dependencies, deployment, the remote worker, the served pages and any database schema change, including SQL inside Python. Turn on auto-merge as usual. GitHub holds the pull request at the `owner-approval` check, and it merges once the owner approves. Tell the owner it is waiting. **Never approve it yourself**, even though the GitHub login on this PC could. [tools/owner_only.py](tools/owner_only.py) has the exact rules.
 

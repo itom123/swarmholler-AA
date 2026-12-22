@@ -40,6 +40,7 @@ AGENT_TIMEOUT = 40 * 60
 MAX_ROUNDS = 3
 GRACE_SECONDS = 15 * 60
 CI_WORKFLOW = "ci.yml"
+APPROVAL_CHECK = "owner-approval"
 REPAIR_BRANCHES = {base.MAIN_BRANCH: "agent/repair-main", base.LIVE_BRANCH: "agent/repair-live"}
 DIFF_CHARS = 40000
 LOG_CHARS = 20000
@@ -172,12 +173,17 @@ def issue_key(pull: dict[str, Any]) -> str | None:
     return match[1] if match else None
 
 
+def approved(sha: str) -> bool:
+    rows = json.loads(gh("api", "repos/%s/commits/%s/check-runs?check_name=%s&per_page=50" % (REPO, sha, APPROVAL_CHECK)))["check_runs"]
+    return any(row["app"]["slug"] == "github-actions" and row["conclusion"] == "success" for row in rows)
+
+
 def situation(pull: dict[str, Any], ci: str) -> str | None:
     if pull["mergeable"] == "CONFLICTING":
         return "conflict"
     if ci == "failure":
         return "failure"
-    if ci == "success" and not pull["autoMergeRequest"]:
+    if ci == "success" and not pull["autoMergeRequest"] and approved(pull["headRefOid"]):
         return "unmerged"
     return None
 
