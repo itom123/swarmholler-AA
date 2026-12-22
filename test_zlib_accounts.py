@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import time
@@ -269,6 +270,45 @@ class AccountPoolTests(unittest.TestCase):
         refreshed = self.pool.refresh("acct01")
         self.assertEqual(refreshed.state(self.clock[0]), "available")
         self.assertEqual(refreshed.daily_remaining, 10)
+
+    def test_unblocked_same_day_counter_drop_is_a_rollover(self):
+        self.clock[0] = datetime(2026, 12, 22, 20, 0, 0).timestamp()
+        self.add("acct01", daily_allowed=10, daily_amount=9)
+        self.clock[0] += 3600
+        self.set_account("acct01", profile={"daily_allowed": 10, "daily_amount": 0})
+        refreshed = self.pool.refresh("acct01")
+        self.assertEqual((refreshed.daily_used, refreshed.daily_remaining, refreshed.reported_used), (0, 10, 0))
+        self.assertEqual(refreshed.state(self.clock[0]), "available")
+        self.assertIsNone(refreshed.block_reason)
+
+    def test_lagging_profile_does_not_inflate_cached_quota_after_success(self):
+        self.add("acct01", daily_allowed=10, daily_amount=9)
+        after = self.pool.mark_success("acct01")
+        self.assertEqual((after.daily_used, after.daily_remaining, after.reported_used), (10, 0, 9))
+        self.clock[0] += 60
+        self.set_account("acct01", profile={"daily_allowed": 10, "daily_amount": 9})
+        lagging = self.pool.refresh("acct01")
+        self.assertEqual((lagging.daily_used, lagging.daily_remaining, lagging.reported_used), (10, 0, 9))
+        self.assertEqual(lagging.state(self.clock[0]), "blocked")
+        self.clock[0] += 60
+        self.set_account("acct01", profile={"daily_allowed": 10, "daily_amount": 10})
+        caught_up = self.pool.refresh("acct01")
+        self.assertEqual((caught_up.daily_used, caught_up.daily_remaining, caught_up.reported_used), (10, 0, 10))
+        self.assertEqual(caught_up.state(self.clock[0]), "blocked")
+        self.clock[0] += 60
+        self.set_account("acct01", profile={"daily_allowed": 10, "daily_amount": 0})
+        rolled = self.pool.refresh("acct01")
+        self.assertEqual((rolled.daily_used, rolled.daily_remaining, rolled.reported_used), (0, 10, 0))
+        self.assertEqual(rolled.state(self.clock[0]), "available")
+        self.assertIsNone(rolled.block_reason)
+
+    def test_existing_pool_adds_and_backfills_reported_used(self):
+        self.add("acct01", daily_allowed=10, daily_amount=5)
+        with sqlite3.connect(self.pool.db_path) as db:
+            db.execute("ALTER TABLE accounts DROP COLUMN reported_used")
+        migrated = self.make_pool()
+        account = migrated.get("acct01")
+        self.assertEqual(account.reported_used, 5)
 
     def test_pick_round_robins_least_recently_used(self):
         self.fake.set({alias: {"profile": {"daily_allowed": 10, "daily_amount": 0}} for alias in ("acct01", "acct02", "acct03")})
