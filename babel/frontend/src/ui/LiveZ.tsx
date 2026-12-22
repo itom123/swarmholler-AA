@@ -160,7 +160,7 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
       )}
       {result && count > 0 && (
         <ol className="recs recs--zlib">
-          {lookup.rows.map((row) => <LiveRowCard key={row.id} row={row} lookup={lookup} />)}
+          {lookup.rows.map((row, i) => <LiveRowCard key={row.id} row={row} n={i + 1} width={lookup.rows.length > 99 ? 3 : 2} lookup={lookup} />)}
         </ol>
       )}
       {lookup.error && result && result.rows.length > 0 && <p className="sz-note sz-note--warn"><AlertIcon className="size-4 shrink-0" />{LZ.partialFail}</p>}
@@ -174,7 +174,7 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
   )
 }
 
-function LiveRowCard({ row, lookup }: { row: LiveRow; lookup: LiveLookup }) {
+function LiveRowCard({ row, n, width, lookup }: { row: LiveRow; n: number; width: number; lookup: LiveLookup }) {
   const verified = row.local.state === 'verified'
   const reason = gateReason(lookup, row)
   const busy = lookup.openingLocal
@@ -182,7 +182,7 @@ function LiveRowCard({ row, lookup }: { row: LiveRow; lookup: LiveLookup }) {
   const primaryAction = () => { if (verified) void lookup.openLocal(row); else lookup.askFetch(row) }
   return (
     <li className="rec rec--zlib" data-source="ZLIB">
-      <span className="rec__n rec__n--zlib" aria-hidden>Z</span>
+      <span className="rec__n rec__n--zlib">{String(n).padStart(width, '0')}</span>
       <div className="rec__body">
         <h4 className="rec__title">
           <button type="button" className="sz-row__title" onClick={() => void lookup.openRow(row)}>{row.title}</button>

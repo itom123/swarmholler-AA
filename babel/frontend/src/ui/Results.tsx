@@ -26,13 +26,15 @@ type Props = {
   onLocal: () => void
   /** Member's own uploads that match the search — always the first lane, ahead of Source Z. */
   uploadedSlot?: ReactNode
+  /** Another group (uploads or Source Z) is shown above: give the library index a matching heading. */
+  indexHeading?: boolean
   /** Number of matched uploads; when above zero the local-index empty state is suppressed. */
   uploadedCount?: number
   /** Source Z live lane, rendered inside the Results panel above local index records. */
   liveSlot?: ReactNode
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, liveSlot }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, liveSlot, indexHeading = false }, ref) {
   const { view, src } = lib
   const from = (view.page - 1) * view.pageSize
   const width = from + view.items.length > 99 ? 3 : 2
@@ -75,6 +77,17 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
           </div>
           {src.examples.length > 0 && <TryRow examples={src.examples} onTry={onTry} />}
         </div>
+      )}
+      {view.phase === 'results' && indexHeading && (
+        <header className="grp-head grp-head--index">
+          <span className="grp-head__orb" aria-hidden>
+            <BooksIcon />
+          </span>
+          <div>
+            <h3 className="grp-head__title">{T.indexHeading}</h3>
+            <p className="grp-head__meta">{fill(view.items.length === 1 ? T.indexMetaOne : T.indexMeta, { n: view.items.length, src: src.label })}</p>
+          </div>
+        </header>
       )}
       {view.phase === 'results' && (
         <ol className="recs" data-paging={view.paging ? 'true' : 'false'} aria-busy={view.paging}>

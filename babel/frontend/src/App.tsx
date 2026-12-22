@@ -278,6 +278,7 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           onLocal={() => onSource('D0')}
           uploadedSlot={uploadMatches.length ? <UploadedResults matches={uploadMatches} words={uploadWords} demo={!!adapter.demo} /> : undefined}
           uploadedCount={uploadMatches.length}
+          indexHeading={uploadMatches.length > 0 || (!adapter.demo && live.started)}
           liveSlot={!adapter.demo ? <LiveZ lookup={live} onQueued={onLiveQueued} onOpenDownloads={() => scrollTo(downloads.current)} /> : undefined}
         />
         <footer className="foot col" data-box="B11">
