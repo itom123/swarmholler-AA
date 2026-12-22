@@ -389,9 +389,13 @@ def ci_state(sha: str) -> str:
     runs = [r for r in json.loads(raw)["check_runs"] if r["app"]["slug"] == "github-actions"]
     if any(r["conclusion"] == "success" for r in runs):
         return "success"
-    if any(r["status"] != "completed" for r in runs):
+    if not runs or any(r["status"] != "completed" for r in runs):
         return "pending"
-    return "failure" if runs else "missing"
+    return "failure"
+
+
+def ci_overdue(sha: str) -> bool:
+    return time.time() - int(git("show", "-s", "--format=%ct", sha)) > CI_OVERDUE_SECONDS
 
 
 def remote_tip(branch: str) -> str:
@@ -409,8 +413,10 @@ def integrate_main() -> str | None:
     if is_ancestor(main, head):
         return None
     status = ci_state(main)
+    if status == "failure":
+        raise Review("CI failed on main %s; not merged into live" % main[:7])
     if status != "success":
-        raise (Review if status == "failure" else Pause)("main %s has CI %s; not merged into live" % (main[:7], status))
+        raise (Review if ci_overdue(main) else Pause)("main %s has no CI result yet; not merged into live" % main[:7])
     target = main
     if not is_ancestor(head, main):
         merged = run(git_command("merge-tree", "--write-tree", "--name-only", "--no-messages", head, main), ok=(0, 1))
@@ -462,7 +468,7 @@ def promote() -> str | None:
             return sha
         if status == "failure" and sha == head:
             raise Review("CI failed on live commit %s; main stays at %s" % (sha[:7], main[:7]))
-    if commits and time.time() - int(git("show", "-s", "--format=%ct", commits[-1])) > CI_OVERDUE_SECONDS:
+    if commits and ci_overdue(commits[-1]):
         raise Review("no CI result for live commits since %s in over %d minutes" % (commits[-1][:7], CI_OVERDUE_SECONDS // 60))
     return None
 

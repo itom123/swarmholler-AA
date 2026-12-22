@@ -128,6 +128,8 @@ class AutoSyncTests(unittest.TestCase):
         result, problems = self.tool.sync({})
         self.assertIn("WAITING", result)
         self.assertEqual((self.head(), problems), (before, []))
+        with patch.object(self.tool, "CI_OVERDUE_SECONDS", -5):
+            self.assertIn("no CI result yet", self.tool.sync({})[1][0])
 
     def test_merged_pr_combines_with_newer_live_edit(self):
         sha = self.merged_pr("app.py", "ONE\ntwo\nthree\nfour\nfive\nsix\n")
