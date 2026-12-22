@@ -81,14 +81,6 @@ class IssueRules(unittest.TestCase):
             self.tool.wait_until_queued(5)
         self.assertEqual((listed.call_count, sleep.call_count), (3, 2))
 
-    def test_automation_and_served_pages_are_owner_only(self):
-        paths = [
-            ".github/workflows/ci.yml", ".claude/agents/x.md", "tools/issues.py", "index.html", "sg_worker.py",
-            "babel/frontend/package.json", "babel/frontend/dist-live/index.html", "ops/windows/a.ps1",
-        ]
-        self.assertEqual(self.tool.owner_only(paths), paths)
-        self.assertEqual(self.tool.owner_only(["webapp.py", "test_webapp.py", "babel/frontend/src/App.tsx"]), [])
-
 
 @unittest.skipUnless(sys.platform == "win32", "the worker runs on the Windows workstation")
 class WorkerFlow(unittest.TestCase):
@@ -164,6 +156,12 @@ class WorkerFlow(unittest.TestCase):
         self.edits = {".github/workflows/ci.yml": "x\n"}
         _, notice = self.tool.tick()
         self.assertIn("needs you", notice["title"])
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_schema_change_is_never_auto_merged(self):
+        self.edits = {"app.py": "SQL = 'ALTER TABLE jobs ADD COLUMN a'\n"}
+        _, notice = self.tool.tick()
+        self.assertIn("database schema", notice["text"])
         self.assertEqual(self.called("pr", "merge"), [])
 
     def test_secret_or_empty_change_is_not_pushed(self):

@@ -58,11 +58,11 @@ Best for a clear, contained problem. A fixing agent picks it up within minutes a
 
 5. Remove the worktree with `git worktree remove` once the pull request has merged.
 
-**Skip the auto-merge step** if you changed anything on the `OWNER_ONLY` list in [tools/issues.py](tools/issues.py): the automation itself, dependencies, deployment, the remote worker or the served pages. GitHub won't stop you, so check the list. Leave the pull request open and tell the owner.
+**Some changes wait for the owner:** the automation itself, dependencies, deployment, the remote worker, the served pages and any database schema change, including SQL inside Python. Turn on auto-merge as usual. GitHub holds the pull request at the `owner-approval` check, and it merges once the owner approves. Tell the owner it is waiting. **Never approve it yourself**, even though the GitHub login on this PC could. [tools/owner_only.py](tools/owner_only.py) has the exact rules.
 
 ## What happens after that
 
-1. **CI** checks for secrets and books, runs the Python tests and builds both pages. It takes about three minutes.
+1. **CI** checks for secrets and books, runs the Python tests and builds both pages. It takes about three minutes. The `owner-approval` check passes by itself unless the change needs the owner.
 2. **Merge** happens by itself when CI passes. If CI fails, fix the cause on your branch.
 3. **Sync** brings `main` into the live folder once CI has passed there too, usually within five minutes of the merge.
 4. **Taking effect** depends on what changed:

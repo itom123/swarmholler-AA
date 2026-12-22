@@ -1,0 +1,75 @@
+name: Owner approval
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [review-implementation-20261221]
+
+permissions: {}
+
+jobs:
+  inspect:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      hold: ${{ steps.check.outputs.hold }}
+    env:
+      NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - run: git fetch --quiet --no-tags origin "refs/pull/$NUMBER/head"
+      - id: check
+        run: python -I tools/owner_only.py HEAD "$HEAD_SHA" --report "$RUNNER_TEMP/reasons.md"
+      - if: steps.check.outputs.hold == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "Waiting for the owner. This pull request changes:"
+            echo
+            cat "$RUNNER_TEMP/reasons.md"
+            echo
+            echo "**Owner:** [open the run]($RUN_URL), then Review deployments, then Approve. Nothing is deployed; approving only lets it merge. A new commit needs a new approval."
+            echo
+            echo "**Agents:** do not approve this yourself."
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$NUMBER" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+
+  hold:
+    needs: inspect
+    if: needs.inspect.outputs.hold == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: owner-approval
+    steps:
+      - run: echo "approved by the owner"
+
+  owner-approval:
+    if: always()
+    needs: [inspect, hold]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          EVENT: ${{ github.event_name }}
+          INSPECTED: ${{ needs.inspect.result }}
+          HOLD: ${{ needs.inspect.outputs.hold }}
+          APPROVED: ${{ needs.hold.result }}
+        run: |
+          if [ "$EVENT" = push ]; then exit 0; fi
+          test "$INSPECTED" = success
+          test "$HOLD" = false || test "$APPROVED" = success
