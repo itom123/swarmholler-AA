@@ -19,12 +19,12 @@ Scheduled task `Swarmholler AA - local authority sync` runs `tools\auto_sync.py`
 Each run:
 
 1. **Guard.** Expected origin, branch and GitHub account, and no git operation in progress.
-2. **Commit.** Scans the edits, waits 60 seconds, scans again, and commits only if both scans match. Refuses secrets, databases, logs, keys, runtime folders, more than 300 files, files over 16 MiB and totals over 64 MiB. **Books are refused everywhere:** book and archive formats, the root folders `vault`, `vaults` and `books`, and any binary content that is not an image or font, so a renamed book is caught too. Git ignores the usual book formats, so a stray one stays local without stopping the sync; anything else that is refused stops the sync until the file is moved. A book saved as plain text or HTML outside those folders cannot be recognised.
+2. **Commit.** Scans the edits, waits 60 seconds, scans again, and commits only if both scans match. Refuses secrets, databases, logs, keys, runtime folders and files over 16 MiB. A refused **new** file is left out: it stays on the PC, everything else goes on, and you get one card. A refused change to a **tracked** file, more than 300 files or a total over 64 MiB stops the commit. **Books are refused everywhere:** book and archive formats, the root folders `vault`, `vaults` and `books`, and any binary content that is not an image or font, so a renamed book is caught too. Git ignores the usual book formats. A book saved as plain text or HTML outside those folders cannot be recognised.
 3. **Take in `main`.** When a merged pull request is on `main` and its CI passed, merges it into the live checkout. Uncommitted edits are never overwritten: the merge waits. On a conflict the live files stay as they are and you get an alert.
 4. **Push** the live branch. Unknown commits on it are saved to `autosync-backup/*` first.
 5. **Promote.** Fast-forwards `main` to the newest live commit with a green `ci` check.
 
-If CI gives no result within an hour, that counts as a problem. The same problem on three runs in a row raises a desktop card through agent-autoloop.
+If CI gives no result within an hour, that counts as a problem. The same problem on three runs in a row raises one desktop card through agent-autoloop, even while an older problem is still open.
 
 ```powershell
 .venv\Scripts\python.exe tools\auto_sync.py --status
@@ -34,7 +34,7 @@ If CI gives no result within an hour, that counts as a problem. The same problem
 |---|---|
 | `Current` | live, GitHub and `main` are identical |
 | `WAITING: …` | normal: edits in progress or CI running |
-| `REVIEW: …` | needs a person: blocked file, conflict or red CI |
+| `REVIEW: …` | a refused file, a conflict or red CI. The fixing agent repairs red CI; the rest needs a person |
 
 The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.md) describes the tool that does, once the owner has switched it on.
 
@@ -49,15 +49,35 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 `.github/workflows/owner-approval.yml` adds the second required check, `owner-approval`. For a pull request it runs `tools/owner_only.py`, which looks for two things: paths on the `OWNER_ONLY` list, and changed database definitions in `.sql` files or in SQL strings in Python (tests excluded). If it finds neither, the check passes in seconds. Otherwise it comments on the pull request and waits for the owner.
 
 - **Approve:** open the run from the comment, choose Review deployments, then Approve. Nothing is deployed. If auto-merge is on, the pull request then merges by itself. A new commit needs a new approval.
-- **It runs from `main`**, not from the pull request, so a pull request cannot weaken its own check. It reads the change as data and never runs it.
+- **The rules come from `main`**, so a pull request cannot shorten the list for itself. The workflow file does come from the pull request: GitHub blocks `pull_request_target`, which would avoid that, in public repositories. Look closely at any pull request that changes `owner-approval.yml`.
 - **The live folder is not held.** The check always passes on the live branch, because edits there are already in use.
 - **Limit:** agents on this PC use the owner's GitHub login, so GitHub cannot tell them apart. The check stops habit and accident, not an agent that ignores the rule.
+
+## Pull requests that repair themselves
+
+The agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5 minutes. Each run takes one step, in this order:
+
+1. **Red `main` or live branch.** Repeats the failed jobs once. If CI fails again and nobody commits for 15 minutes, it fixes the cause in a pull request from `agent/repair-main` or `agent/repair-live`. While `main` is red, other repairs and new issues wait, because they would fail for the same reason.
+2. **Open pull requests** from the owner's account into `main`, whichever agent opened them:
+
+| State | What happens |
+|---|---|
+| CI failed | Repeats the failed jobs once, then commits a repair to the same branch |
+| Conflicts with `main` | Merges `main` into the branch and resolves the conflict |
+| Both checks passed, but not set to merge | Turns on auto-merge. One that still waits for your approval is left alone |
+
+3. **Queued issues**, described below.
+
+- Another agent's branch is left alone until 15 minutes pass without a new commit. The fixing agent only adds commits. If the author pushes meanwhile, its repair is dropped.
+- **Draft pull requests are ignored.** Use a draft for work that is not ready.
+- Up to 3 rounds per pull request and up to 5 USD per round. After that it gets the label `needs-owner` and a desktop card. Remove the label for another 3 rounds.
+- Every repair goes through the same `ci` and `owner-approval` checks.
 
 ## Issues that fix themselves
 
 **File one:** tell the `issue-reporter` agent, run `tools\issues.py new`, or open an "Agent task" on GitHub. The tool refuses text that contains credentials, email addresses or IP addresses, because the repository is public.
 
-**What happens:** the agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5 minutes, and at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored.
+**What happens:** the same rule also runs at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored.
 
 | Label | Meaning |
 |---|---|
@@ -69,9 +89,9 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 Limits:
 
 - The agent works in its own clone. It can read and edit there, but cannot run commands or read other files. Its code runs first on GitHub's runners.
-- Up to 3 rounds per issue; CI failures and merge conflicts go back to the agent. Up to 5 USD per round.
+- Up to 3 rounds per issue, counting repairs. Up to 5 USD per round.
 - A change that needs owner approval is never merged automatically. Approve it as above, then merge it.
 
-**Retry a stopped issue:** remove `needs-owner` and delete its number from `rounds` in `swarmholler-agent-work\agent\state.json`.
+**Retry a stopped issue:** remove `needs-owner`.
 
 **Pause:** `agent-autoloop pause "swarmholler issues"`. Resume with `agent-autoloop resume "swarmholler issues"`.

@@ -50,15 +50,12 @@
   .sz-row__title:hover { color: #0866e0; text-decoration: underline; text-underline-offset: 3px; }
   [data-theme='dark'] .sz-row__title:hover { color: #7cc8ff; }
 }
-.sz-row__title:focus-visible, .sz-details-link:focus-visible, .sz-close:focus-visible, .sz-link:focus-visible { outline: 2px solid #0a84ff; outline-offset: 3px; border-radius: 5px; }
+.sz-row__title:focus-visible, .sz-close:focus-visible, .sz-link:focus-visible { outline: 2px solid #0a84ff; outline-offset: 3px; border-radius: 5px; }
 
 .chip--zlib { color: #fff; font-weight: 600; background: linear-gradient(135deg, #32a8ff, #0a84ff 55%, #0866e0); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 3px 10px rgba(10,132,255,.32); }
 .sz-chip-publisher { max-width: 17rem; overflow: hidden; text-overflow: ellipsis; }
 
 .sz-btn-glow { box-shadow: 0 6px 20px rgba(10,132,255,.38), 0 0 16px rgba(60,170,255,.22); }
-.sz-details-link { display: inline-flex; margin-top: 10px; padding: 0; border: 0; background: none; color: #0a6cff; font: 600 12.5px/1.2 var(--font-sans, inherit); cursor: pointer; }
-@media (hover: hover) { .sz-details-link:hover { text-decoration: underline; text-underline-offset: 3px; } }
-[data-theme='dark'] .sz-details-link { color: #7cc8ff; }
 .sz-row-reason { margin: 8px 0 0; font: 500 11.5px/1.45 var(--font-sans, inherit); color: var(--ink-2, #555); max-width: 18rem; }
 [data-theme='dark'] .sz-row-reason { color: #b9c7d9; }
 
@@ -130,8 +127,10 @@
   [data-theme='dark'] .mylib-row__title:hover { color: #8be7a4; }
 }
 .mylib-row__title:focus-visible { outline: 2px solid #1e9e4a; outline-offset: 3px; border-radius: 5px; }
-.mylib-row__hint { margin: 8px 0 0; font: 500 11.5px/1.45 var(--font-sans, inherit); color: #256b3f; opacity: .85; }
-[data-theme='dark'] .mylib-row__hint { color: #b9ecc9; }
+.rec.rec--mylib.rec--no-side { grid-template-areas: 'n body' '. side'; }
+@media (min-width: 1024px) {
+  .rec.rec--mylib.rec--no-side { grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: 'n body'; }
+}
 
 .grp-head--index { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; padding: 0 10px; }
 .grp-head__orb { flex: none; width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; color: var(--ink-2, #48484a); background: var(--chip, rgba(0,0,0,.06)); border: 1px solid var(--card-line, rgba(0,0,0,.08)); }

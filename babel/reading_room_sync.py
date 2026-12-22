@@ -400,10 +400,74 @@ def match_local_assets(conn, remote_files: list[dict[str, Any]], allow_size_fall
     return matched
 
 
+def _existing_work_keys(conn) -> dict[str, list[tuple[str, str]]]:
+    keys: dict[str, list[tuple[str, str]]] = {}
+    rows = conn.execute(
+        "SELECT a.asset_id,a.relative_path,a.extension,a.bytes,i.title,i.authors FROM reading_room_assets a JOIN items i ON i.id=a.item_id"
+    ).fetchall()
+    for row in rows:
+        try:
+            authors = json.loads(row["authors"] or "[]")
+        except Exception:
+            authors = []
+        record = {
+            "working": {"title": row["title"] or "", "authors": authors},
+            "relative_path": row["relative_path"],
+            "extension": row["extension"],
+            "bytes": row["bytes"],
+            "asset_id": row["asset_id"],
+        }
+        title, surname = reading_room.work_key(record)
+        if title:
+            keys.setdefault(title, []).append((surname, str(row["asset_id"])))
+    return keys
+
+
+def _duplicate_asset(keys: dict[str, list[tuple[str, str]]], title: str, surname: str, ignore_asset_id: str | None = None) -> str | None:
+    for other_surname, asset_id in keys.get(title, []):
+        if asset_id == ignore_asset_id:
+            continue
+        if not surname or not other_surname or surname == other_surname:
+            return asset_id
+    return None
+
+
+def classify_remote_for_index(remote: dict[str, Any], existing_keys: dict[str, list[tuple[str, str]]] | None = None, ignore_asset_id: str | None = None) -> tuple[bool, str]:
+    mime = str(remote.get("mime_type") or remote.get("mimeType") or "")
+    name = str(remote.get("name") or Path(str(remote.get("relative_path") or "")).name)
+    rel = str(remote.get("relative_path") or name)
+    if mime == "application/vnd.google-apps.document":
+        extension = "pdf"
+    elif mime.startswith("application/vnd.google-apps."):
+        return False, "ignored_non_book_google_type"
+    else:
+        extension = Path(name).suffix.lstrip(".").lower()
+    ok, reason = reading_room.is_indexable_asset(rel, name, extension)
+    if not ok:
+        return False, "ignored_" + reason
+    parts = PurePosixPath(rel).parts
+    collection = parts[0] if len(parts) > 1 else "The Reading Room"
+    analysis = reading_room.analyze_asset(rel, collection, name, extension)
+    record = {
+        "working": analysis["working"],
+        "relative_path": rel,
+        "extension": extension,
+        "bytes": int(remote.get("size_bytes") or remote.get("size") or 0) or 1,
+        "asset_id": "candidate",
+    }
+    title, surname = reading_room.work_key(record)
+    if existing_keys is not None and title:
+        duplicate = _duplicate_asset(existing_keys, title, surname, ignore_asset_id=ignore_asset_id)
+        if duplicate:
+            return False, f"ignored_duplicate_of:{duplicate}"
+    return True, ""
+
+
 def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool) -> dict[str, int]:
     stamp = server.now_iso()
-    counts = {"new_baseline": 0, "new_pending": 0, "changed_pending": 0, "unchanged": 0}
+    counts = {"new_baseline": 0, "new_pending": 0, "changed_pending": 0, "unchanged": 0, "ignored": 0}
     seen: set[str] = set()
+    existing_keys = None if baseline else _existing_work_keys(conn)
     for remote in remote_files:
         file_id = remote["drive_file_id"]
         seen.add(file_id)
@@ -415,10 +479,17 @@ def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool
         )
         if not row:
             state = "baseline" if baseline else "pending_download"
-            counts["new_baseline" if baseline else "new_pending"] += 1
+            note = None
+            if not baseline:
+                allowed, reason = classify_remote_for_index(remote, existing_keys)
+                if not allowed:
+                    state = "baseline"
+                    note = reason
+                    counts["ignored"] += 1
+            counts["new_baseline" if state == "baseline" else "new_pending"] += 1
             conn.execute(
-                "INSERT INTO reading_room_remote_files(drive_file_id,relative_path,parent_id,name,mime_type,size_bytes,md5,sha256,version,modified_time,created_time,web_view_link,state,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (file_id, *values[:-1], state, stamp, values[-1]),
+                "INSERT INTO reading_room_remote_files(drive_file_id,relative_path,parent_id,name,mime_type,size_bytes,md5,sha256,version,modified_time,created_time,web_view_link,state,first_seen_at,last_seen_at,last_error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (file_id, *values[:-1], state, stamp, values[-1], note),
             )
             continue
         changed = any([
@@ -428,20 +499,23 @@ def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool
             (row["sha256"] or None) != (remote.get("sha256") or None),
         ])
         new_state = row["state"]
+        note = row["last_error"]
         if row["state"] == "removed":
             new_state = "baseline" if baseline else "pending_download"
-            counts["new_baseline" if baseline else "new_pending"] += 1
+            note = None
+            counts["new_baseline" if new_state == "baseline" else "new_pending"] += 1
         elif changed and row["state"] != "downloading":
-            if row["state"] == "baseline" and baseline:
+            if row["state"] == "baseline" and (baseline or str(row["last_error"] or "").startswith("ignored_")):
                 new_state = "baseline"
             else:
                 new_state = "pending_download"
+                note = None
                 counts["changed_pending"] += 1
         else:
             counts["unchanged"] += 1
         conn.execute(
-            "UPDATE reading_room_remote_files SET relative_path=?,parent_id=?,name=?,mime_type=?,size_bytes=?,md5=?,sha256=?,version=?,modified_time=?,created_time=?,web_view_link=?,last_seen_at=?,state=? WHERE drive_file_id=?",
-            (*values, new_state, file_id),
+            "UPDATE reading_room_remote_files SET relative_path=?,parent_id=?,name=?,mime_type=?,size_bytes=?,md5=?,sha256=?,version=?,modified_time=?,created_time=?,web_view_link=?,last_seen_at=?,state=?,last_error=? WHERE drive_file_id=?",
+            (*values, new_state, note, file_id),
         )
     removed = 0
     for row in conn.execute("SELECT drive_file_id FROM reading_room_remote_files WHERE state<>'removed'"):
@@ -551,6 +625,22 @@ def process_pending_downloads(conn, client: DriveClient, root: Path, owner_id: i
     for row in rows:
         file_id = row["drive_file_id"]
         stamp = server.now_iso()
+        preexisting = conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id=?", (file_id,)).fetchone()
+        if preexisting is None and row["local_asset_id"]:
+            preexisting = conn.execute("SELECT * FROM reading_room_assets WHERE asset_id=?", (row["local_asset_id"],)).fetchone()
+        if preexisting is None:
+            allowed, reason = classify_remote_for_index(
+                {"relative_path": row["relative_path"], "name": row["name"], "mime_type": row["mime_type"], "size_bytes": row["size_bytes"]},
+                _existing_work_keys(conn),
+            )
+            if not allowed:
+                conn.execute(
+                    "UPDATE reading_room_remote_files SET state='baseline', last_error=?, last_synced_at=? WHERE drive_file_id=?",
+                    (reason, stamp, file_id),
+                )
+                conn.commit()
+                stats["skipped"] += 1
+                continue
         conn.execute("UPDATE reading_room_remote_files SET state='downloading', last_error=NULL WHERE drive_file_id=?", (file_id,))
         conn.commit()
         temp_path: Path | None = None

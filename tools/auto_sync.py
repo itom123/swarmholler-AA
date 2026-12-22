@@ -314,85 +314,77 @@ def diff_flag(*args: str, extra_env: dict[str, str] | None = None) -> str:
     return run([GIT, *args], extra_env=extra_env).stdout.decode("utf-8", "replace")
 
 
-def scan_staged(names: list[str], extra_env: dict[str, str]) -> None:
+def staged_reason(rel: str, extra_env: dict[str, str], env_values: list[tuple[str, bytes]]) -> str | None:
+    if any(ch in rel for ch in ("\r", "\n")):
+        return "suspicious path name"
+    reason = forbidden_reason(rel)
+    if reason:
+        return reason
+    size = int(run([GIT, "cat-file", "-s", ":" + rel], extra_env=extra_env).stdout.decode().strip())
+    if size > MAX_FILE_BYTES:
+        return "larger than %d MiB" % (MAX_FILE_BYTES // 1024 ** 2)
+    blob = run([GIT, "show", ":" + rel], extra_env=extra_env).stdout
+    reason = content_reason(blob)
+    if reason:
+        return reason
+    for key, value in env_values:
+        if value in blob:
+            return "value of %s" % key
+    if rel in GENERATED_BUNDLES:
+        return None
+    rule = secret_rule(diff_flag(
+        "diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "--", rel, extra_env=extra_env))
+    return "possible " + rule if rule else None
+
+
+def staged_names(extra_env: dict[str, str], *flags: str) -> list[str]:
+    raw = run([GIT, "diff", "--cached", "--name-only", "-z", "--no-renames", *flags], extra_env=extra_env).stdout
+    return [n for n in raw.decode("utf-8", "replace").split("\0") if n]
+
+
+def scan_index(extra_env: dict[str, str]) -> list[str]:
+    present = staged_names(extra_env, "--diff-filter=d")
     env_values = secret_env_values()
-    for rel in names:
-        if any(ch in rel for ch in ("\r", "\n")):
-            raise Review("suspicious path name")
-        blob = run([GIT, "show", ":" + rel], extra_env=extra_env).stdout
-        reason = content_reason(blob)
-        if reason:
-            raise Review("%s in %s" % (reason, rel))
-        for key, value in env_values:
-            if value in blob:
-                raise Review("value of %s appears in staged %s" % (key, rel))
-        if rel in GENERATED_BUNDLES:
-            continue
-        diff = diff_flag("diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "--", rel, extra_env=extra_env)
-        rule = secret_rule(diff)
-        if rule:
-            raise Review("possible %s in staged %s" % (rule, rel))
-
-
-def build_candidate_tree():
-    td = tempfile.mkdtemp(prefix="index-", dir=STATE_DIR)
-    idx = Path(td) / "index"
-    shutil.copy2(ROOT / ".git" / "index", idx)
-    extra_env = {"GIT_INDEX_FILE": str(idx)}
-    try:
-        git("add", "-A", extra_env=extra_env)
-        tree = git("write-tree", extra_env=extra_env).strip()
-        raw = run([GIT, "diff", "--cached", "--name-only", "-z", "--no-renames"], extra_env=extra_env).stdout
-        names = [n for n in raw.decode("utf-8", "replace").split("\0") if n]
-        return tree, names, extra_env, td
-    except Exception:
-        shutil.rmtree(td, ignore_errors=True)
-        raise
-
-
-def validate_candidate(names: list[str], extra_env: dict[str, str]) -> None:
-    if not names:
-        raise Pause("no staged changes")
-    if len(names) > MAX_CHANGED_FILES:
-        raise Review("%d changed files exceeds per-run limit %d" % (len(names), MAX_CHANGED_FILES))
-    deleted_raw = run([GIT, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D"], extra_env=extra_env).stdout
-    deleted = {n for n in deleted_raw.decode("utf-8", "replace").split("\0") if n}
-    present = [rel for rel in names if rel not in deleted]
-    bad = []
-    for rel in present:
-        reason = forbidden_reason(rel)
-        if reason:
-            bad.append("%s (%s)" % (rel, reason))
-    if bad:
-        raise Review("forbidden paths in changes: " + ", ".join(bad[:6]) + (" ..." if len(bad) > 6 else ""))
-    total = 0
-    for rel in present:
-        size = int(run([GIT, "cat-file", "-s", ":" + rel], extra_env=extra_env).stdout.decode().strip())
-        if size > MAX_FILE_BYTES:
-            raise Review("%s is %d bytes (limit %d)" % (rel, size, MAX_FILE_BYTES))
-        total += size
+    refused = {rel: reason for rel in present if (reason := staged_reason(rel, extra_env, env_values))}
+    added = set(staged_names(extra_env, "--diff-filter=A"))
+    tracked = ["%s (%s)" % item for item in refused.items() if item[0] not in added]
+    if tracked:
+        raise Review("refused change to a tracked file: " + "; ".join(tracked[:6]))
+    if refused:
+        git("update-index", "--force-remove", "--", *refused, extra_env=extra_env)
+    total = sum(
+        int(run([GIT, "cat-file", "-s", ":" + rel], extra_env=extra_env).stdout.decode().strip())
+        for rel in present if rel not in refused
+    )
     if total > MAX_TOTAL_BYTES:
         raise Review("staged total %d bytes exceeds limit %d" % (total, MAX_TOTAL_BYTES))
-    scan_staged(present, extra_env)
+    return ["%s (%s)" % item for item in refused.items()]
 
 
-def scan_worktree() -> tuple[str, list[str]] | None:
+def scan_worktree() -> tuple[str, list[str], list[str]] | None:
     entries = [e for e in git("status", "--porcelain=v1", "-z", "-uall", "--no-renames").split("\0") if e]
     if not entries:
         return None
     if len(entries) > MAX_CHANGED_FILES:
         raise Review("%d working-tree changes exceeds per-run limit %d" % (len(entries), MAX_CHANGED_FILES))
-    tree, names, extra_env, td = build_candidate_tree()
+    td = tempfile.mkdtemp(prefix="index-", dir=STATE_DIR)
     try:
-        validate_candidate(names, extra_env)
+        idx = Path(td) / "index"
+        shutil.copy2(ROOT / ".git" / "index", idx)
+        extra_env = {"GIT_INDEX_FILE": str(idx)}
+        git("add", "-A", extra_env=extra_env)
+        refused = scan_index(extra_env)
+        return git("write-tree", extra_env=extra_env).strip(), staged_names(extra_env), refused
     finally:
         shutil.rmtree(td, ignore_errors=True)
-    return tree, names
 
 
-def checkpoint() -> str | None:
+def checkpoint(refused: list[str]) -> str | None:
     first = scan_worktree()
     if first is None:
+        return None
+    refused += first[2]
+    if not first[1]:
         return None
     head = git("rev-parse", "HEAD").strip()
     time.sleep(QUIET_SECONDS)
@@ -400,10 +392,7 @@ def checkpoint() -> str | None:
     if second is None or second[0] != first[0] or git("rev-parse", "HEAD").strip() != head:
         raise Pause("Files are still being edited (%d changed)" % len((second or first)[1]))
     tree = second[0]
-    git("add", "-A")
-    if git("write-tree").strip() != tree:
-        git("reset", "-q")
-        raise Pause("Files changed during commit")
+    git("read-tree", tree)
     git("commit", "-q", "-m", "Auto-sync live workspace %s" % datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
     if git("rev-parse", "HEAD^").strip() != head or git("rev-parse", "HEAD^{tree}").strip() != tree:
         raise RuntimeError("commit readback mismatch")
@@ -523,6 +512,12 @@ def alert(key: str, text: str) -> None:
         pass
 
 
+def count_problems(before: Any, problems: list[str]) -> tuple[dict[str, int], list[str]]:
+    old = before if isinstance(before, dict) else {}
+    counts = {problem: int(old.get(problem) or 0) + 1 for problem in problems}
+    return counts, [problem for problem, count in counts.items() if count == ALERT_AFTER]
+
+
 def sync(state: dict[str, Any]) -> tuple[str, list[str]]:
     check_identity()
     done: list[str] = []
@@ -538,7 +533,9 @@ def sync(state: dict[str, Any]) -> tuple[str, list[str]]:
             waiting.append(str(exc))
         return None
 
-    committed = step(checkpoint)
+    refused: list[str] = []
+    committed = step(lambda: checkpoint(refused))
+    problems += ["left out, move or delete it: " + item for item in refused]
     if committed:
         done.append("Committed %s" % committed[:7])
     fetch()
@@ -614,8 +611,11 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             pass
         lock.close()
-    count = int(state.get("problemRuns") or 0) + 1 if problems else 0
-    new_state: dict[str, Any] = {"checkedUTC": utc_now(), "result": result, "problems": problems, "problemRuns": count}
+    counts, due = count_problems(state.get("problemCounts"), problems)
+    new_state: dict[str, Any] = {
+        "checkedUTC": utc_now(), "result": result, "problems": problems,
+        "problemRuns": max(counts.values(), default=0), "problemCounts": counts,
+    }
     try:
         new_state.update(
             localBranch=git("symbolic-ref", "--quiet", "--short", "HEAD"),
@@ -628,9 +628,9 @@ def main(argv: list[str] | None = None) -> int:
     write_state(new_state)
     log(result)
     print(result)
-    if count == ALERT_AFTER:
-        digest = hashlib.sha256(problems[0].encode("utf-8")).hexdigest()[:10]
-        alert("swarmholler-sync-%s-%s" % (utc_now()[:10], digest), "Swarmholler sync needs attention\n" + "\n".join(problems))
+    if due:
+        digest = hashlib.sha256(due[0].encode("utf-8")).hexdigest()[:10]
+        alert("swarmholler-sync-%s-%s" % (utc_now()[:10], digest), "Swarmholler sync needs attention\n" + "\n".join(due))
     return code
 
 

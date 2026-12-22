@@ -160,18 +160,20 @@ class ReadingRoomImport(unittest.TestCase):
         self.assertEqual(doc["kind"], "document")
 
     def test_02_import_is_idempotent_public_and_indexed(self):
-        self.assertEqual(self.stats["imported"], 4)
+        self.assertEqual(self.stats["imported"], 2)
+        self.assertEqual(self.stats["filtered_non_book"], 2)
         self.assertEqual(self.stats["skipped_existing"], 0)
         self.assertEqual(self.second_stats["imported"], 0)
-        self.assertEqual(self.second_stats["skipped_existing"], 4)
+        self.assertEqual(self.second_stats["filtered_non_book"], 2)
+        self.assertEqual(self.second_stats["skipped_existing"], 2)
         items = self.conn.execute("SELECT * FROM items ORDER BY id").fetchall()
-        self.assertEqual(len(items), 4)
+        self.assertEqual(len(items), 2)
         self.assertTrue(all(row["visibility"] == "public" for row in items))
         self.assertTrue(all(row["metadata_state"] == "ready" for row in items))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM reading_room_assets").fetchone()[0], 4)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM enrichment_suggestions WHERE source='local'").fetchone()[0], 4)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM reading_room_assets").fetchone()[0], 2)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM enrichment_suggestions WHERE source='local'").fetchone()[0], 2)
         kinds = {row["kind"] for row in items}
-        self.assertEqual(kinds, {"book", "document", "media"})
+        self.assertEqual(kinds, {"book"})
         first = server.item_from_row(self.conn, items[0])
         self.assertEqual(first["job"]["state"], "succeeded")
         self.assertEqual(first["visibility"], "public")
@@ -181,7 +183,7 @@ class ReadingRoomImport(unittest.TestCase):
         self.assertIsNotNone(hit)
         member = self.conn.execute("SELECT * FROM users WHERE id=2").fetchone()
         state = server.client_state(self.conn, member, "")
-        self.assertEqual(len(state["items"]), 4)
+        self.assertEqual(len(state["items"]), 2)
 
     def test_03_public_member_can_read_and_download(self):
         item = self.conn.execute("SELECT i.id FROM items i JOIN item_files f ON f.item_id=i.id WHERE f.extension='pdf' ORDER BY i.id LIMIT 1").fetchone()
@@ -219,14 +221,15 @@ class ReadingRoomImport(unittest.TestCase):
                 "version": "1",
                 "modified_time": "2026-12-20T10:00:00.000Z",
             }
-        remote = [remote_for(row, index) for index, row in enumerate(self.rows, start=1)]
+        eligible_rows = [row for row in self.rows if row["extension"] == "pdf"]
+        remote = [remote_for(row, index) for index, row in enumerate(eligible_rows, start=1)]
         baseline = sync.upsert_remote_files(self.conn, remote, baseline=True)
-        self.assertEqual(baseline["new_baseline"], 4)
+        self.assertEqual(baseline["new_baseline"], 2)
         matched = sync.match_local_assets(self.conn, remote)
-        self.assertEqual(matched, 4)
+        self.assertEqual(matched, 2)
         self.conn.commit()
         states = [row["state"] for row in self.conn.execute("SELECT state FROM reading_room_remote_files")]
-        self.assertEqual(states, ["indexed"] * 4)
+        self.assertEqual(states, ["indexed"] * 2)
 
         new_bytes = b"%PDF-1.4 new upload\n"
         changed_bytes = b"%PDF-1.4 wittgenstein revised\n"
@@ -242,11 +245,38 @@ class ReadingRoomImport(unittest.TestCase):
             "version": "1",
             "modified_time": "2026-12-22T12:00:00.000Z",
         }
-        after = sync.upsert_remote_files(self.conn, [changed, remote[1], remote[2], new_remote], baseline=False)
+        bad_remote = {
+            "drive_file_id": "drv-bad",
+            "relative_path": "RP2-9 Research Questions.pdf",
+            "name": "RP2-9 Research Questions.pdf",
+            "mime_type": "application/pdf",
+            "size_bytes": 100,
+            "md5": "a" * 32,
+            "sha256": None,
+            "version": "1",
+            "modified_time": "2026-12-22T12:00:00.000Z",
+        }
+        duplicate_remote = {
+            "drive_file_id": "drv-dup",
+            "relative_path": "Wittgenstein, Ludwig/Wittgenstein, Ludwig - On Certainty copy.pdf",
+            "name": "Wittgenstein, Ludwig - On Certainty copy.pdf",
+            "mime_type": "application/pdf",
+            "size_bytes": 200,
+            "md5": "b" * 32,
+            "sha256": None,
+            "version": "1",
+            "modified_time": "2026-12-22T12:00:00.000Z",
+        }
+        after = sync.upsert_remote_files(self.conn, [changed, remote[1], new_remote, bad_remote, duplicate_remote], baseline=False)
         self.assertEqual(after["new_pending"], 1)
         self.assertEqual(after["changed_pending"], 1)
-        self.assertEqual(after["removed"], 1)
-        self.assertEqual(self.conn.execute("SELECT state FROM reading_room_remote_files WHERE drive_file_id='drv-4'").fetchone()[0], "removed")
+        self.assertEqual(after["ignored"], 2)
+        bad_row = self.conn.execute("SELECT state,last_error FROM reading_room_remote_files WHERE drive_file_id='drv-bad'").fetchone()
+        self.assertEqual(bad_row["state"], "baseline")
+        self.assertIn("ignored_research_proposal_or_questions", bad_row["last_error"])
+        duplicate_row = self.conn.execute("SELECT state,last_error FROM reading_room_remote_files WHERE drive_file_id='drv-dup'").fetchone()
+        self.assertEqual(duplicate_row["state"], "baseline")
+        self.assertIn("ignored_duplicate_of:", duplicate_row["last_error"])
         self.conn.commit()
 
         fake = FakeDriveClient({"drv-new": new_bytes, "drv-1": changed_bytes}, {"drv-new": new_remote, "drv-1": changed})
@@ -270,6 +300,23 @@ class ReadingRoomImport(unittest.TestCase):
         self.assertEqual(original.read_bytes(), changed_bytes)
         updated_asset = self.conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id='drv-1'").fetchone()
         self.assertEqual(updated_asset["sha256"], hashlib.sha256(changed_bytes).hexdigest())
+
+
+    def test_06_only_books_and_journals_are_eligible(self):
+        self.assertFalse(reading_room.is_indexable_asset("Academic Library/The Reading Room/RP2-9 Research Questions.pdf", "RP2-9 Research Questions", "pdf")[0])
+        self.assertFalse(reading_room.is_indexable_asset("Academic Library/The Reading Room/Proposal.pdf", "Research Proposal", "pdf")[0])
+        self.assertFalse(reading_room.is_indexable_asset("Academic Library/The Reading Room/___MFA - Synthetic Encounters 2023-24/Portfolio.pdf", "Portfolio", "pdf")[0])
+        self.assertFalse(reading_room.is_indexable_asset("Academic Library/The Reading Room/Golding, Johnny/Gramsci_s Democratic Theory/13. Index.pdf", "13. Index", "pdf")[0])
+        self.assertFalse(reading_room.is_indexable_asset("Academic Library/The Reading Room/Paganelli Mattia Thesis.pdf", "Paganelli Mattia Thesis", "pdf")[0])
+        self.assertFalse(reading_room.is_indexable_asset("Media/Recordings/Lecture.mp4", "Lecture", "mp4")[0])
+        self.assertFalse(reading_room.is_indexable_asset("Academic Library/The Reading Room/Book/Book.docx", "Book", "docx")[0])
+        self.assertTrue(reading_room.is_indexable_asset("Academic Library/The Reading Room/Wittgenstein, Ludwig/Wittgenstein, Ludwig - On Certainty.pdf", "On Certainty", "pdf")[0])
+        winner, losers = reading_room.dedupe_records([
+            {"asset_id": "a", "relative_path": "Academic Library/The Reading Room/Kant, Immanuel/Kant - Critique of Pure Reason.pdf", "extension": "pdf", "bytes": 1000, "working": {"title": "Critique of Pure Reason", "authors": ["Immanuel Kant"]}},
+            {"asset_id": "b", "relative_path": "Academic Library/The Reading Room/Kant, Immanuel/Kant, Immanuel - Critique of Pure Reason.pdf", "extension": "pdf", "bytes": 5000, "working": {"title": "The Critique of Pure Reason", "authors": ["Immanuel Kant"]}},
+        ])
+        self.assertEqual([item["asset_id"] for item in winner], ["b"])
+        self.assertEqual(losers[0][0]["asset_id"], "a")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ export const LZ = {
   searching: 'Searching the live catalogue…',
   pageOf: (page: number, total: number) => `Page ${page} of ${total}`,
   pagesA11y: 'Live catalogue pages',
-  details: 'Details',
   download: 'Download',
   close: 'Close live result details',
   unknownAuthor: 'Author not provided',

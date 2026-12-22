@@ -172,13 +172,31 @@ class AutoSyncTests(unittest.TestCase):
         self.assertIn("still being edited", result)
         self.assertEqual(self.head(), before)
 
-    def test_secret_and_forbidden_file_block_the_commit(self):
-        before = self.head()
+    def test_refused_new_files_are_left_out_and_the_rest_goes_on(self):
+        sha = self.merged_pr("fix.py", "fixed\n")
+        self.write(self.live, "app.py", "changed\n")
         self.write(self.live, "config.py", "token = '" + "gh" + "p_" + "a" * 36 + "'\n")
-        self.assertIn("possible github-token", self.tool.sync({})[1][0])
-        (self.live / "config.py").unlink()
         self.write(self.live, "prod.env", "A=1\n")
-        self.assertIn("forbidden paths", self.tool.sync({})[1][0])
+        (self.live / "0a1b2c3d").write_bytes(EPUB)
+        result, problems = self.tool.sync({})
+        self.assertEqual(problems, ["left out, move or delete it: " + text for text in (
+            "0a1b2c3d (binary content that is not an image or font)", "config.py (possible github-token)",
+            "prod.env (environment/secret file)")])
+        self.assertIn("Committed", result)
+        self.assertTrue(self.tool.is_ancestor(sha, self.head()))
+        self.assertEqual(self.tip(LIVE), self.head())
+        self.assertEqual(self.g(self.live, "status", "--porcelain"), "?? 0a1b2c3d\n?? config.py\n?? prod.env")
+        self.assertEqual((self.live / "0a1b2c3d").read_bytes(), EPUB)
+        self.assertEqual(self.g(self.origin, "show", LIVE + ":app.py"), "changed")
+        before = self.head()
+        self.assertEqual(self.tool.sync({})[1], problems)
+        self.assertEqual(self.head(), before)
+
+    def test_secret_in_a_tracked_file_stops_the_commit(self):
+        before = self.head()
+        self.write(self.live, "app.py", "token = '" + "gh" + "p_" + "a" * 36 + "'\n")
+        self.write(self.live, "new.py", "x\n")
+        self.assertIn("tracked file: app.py (possible github-token)", self.tool.sync({})[1][0])
         self.assertEqual((self.head(), self.tip(LIVE)), (before, before))
 
     def test_books_are_never_committed(self):
@@ -186,8 +204,16 @@ class AutoSyncTests(unittest.TestCase):
         (self.live / "novel.EPUB").write_bytes(EPUB)
         self.assertIn("novel.EPUB (book or archive file)", self.tool.sync({})[1][0])
         (self.live / "novel.EPUB").rename(self.live / "0a1b2c3d")
-        self.assertIn("binary content that is not an image or font in 0a1b2c3d", self.tool.sync({})[1][0])
+        self.assertIn("0a1b2c3d (binary content that is not an image or font)", self.tool.sync({})[1][0])
         self.assertEqual((self.head(), self.tip(LIVE)), (before, before))
+
+    def test_each_problem_is_reported_once_even_while_another_stays(self):
+        counts, due = {}, []
+        for problems in (["old"], ["old"], ["old"], ["old", "new"], ["old", "new"], ["old", "new"], ["old"]):
+            counts, now = self.tool.count_problems(counts, problems)
+            due.append(now)
+        self.assertEqual(due, [[], [], ["old"], [], [], ["new"], []])
+        self.assertEqual(self.tool.count_problems(None, []), ({}, []))
 
     def test_images_and_code_about_books_are_committed(self):
         (self.live / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0")

@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORED_PARTS = {"__pycache__", "node_modules", ".venv"}
-SPLIT = {"test_webapp": 3, "test_auto_sync": 3, "test_go_live": 6}
+SPLIT = {"test_webapp": 3, "test_auto_sync": 3, "test_go_live": 6, "test_issues": 3}
 SECONDS = {
     "test_webapp": 44.0,
     "test_zlib_live": 16.0,
@@ -21,6 +21,7 @@ SECONDS = {
     "test_zlib_accounts": 11.0,
     "test_auto_sync": 48.0,
     "test_go_live": 200.0,
+    "test_issues": 45.0,
     "test_babel_studio": 5.0,
     "test_babel_worker": 3.0,
 }
