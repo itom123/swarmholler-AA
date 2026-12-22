@@ -285,7 +285,7 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           <SearchTop lib={lib} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((o) => !o)} onSource={onSource} />
         </div>
         <div ref={sentinel} className="sentinel" aria-hidden />
-        <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} chip={chip} status={<Status lib={lib} />} onSearch={onSearch} />
+        <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} chip={chip} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />
         <div className="page-band">
         <Downloads ref={downloads} jobs={lib.jobs} retention={lib.retention} open={jobsOpen} onToggle={() => setJobsOpen((o) => !o)} onClearJobs={onClearJobs} onCancelJob={adapter.cancelJob ? onCancelJob : undefined} demo={!!adapter.demo} savedDemo={savedDemo} onSaveDemo={setSavedDemo} />
         <div className="railed col">
