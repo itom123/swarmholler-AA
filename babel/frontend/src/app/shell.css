@@ -1,8 +1,3 @@
-/* Shell and shared primitives for the new screens (header, page heads, fields, chips, avatars).
-   Tokens come from app.css; nothing here imitates glass — glass is only the kit's components. */
-
-/* ------------------------------------------------------------------------- global header */
-
 .gh {
   position: relative;
   z-index: 5;
@@ -99,7 +94,6 @@
   text-decoration: none;
 }
 
-/* Visitor header on narrow phones (320–399 px): one-line "Sign in", short invite label. */
 .gh__text-link {
   white-space: nowrap;
 }
@@ -132,9 +126,6 @@
   text-underline-offset: 3px;
 }
 
-/* Account trigger. Unlayered, so it wins over the kit trigger's own size utilities (h-10, px-5, gap-2)
-   without depending on utility order. Phones: an exact 44 × 44 circle with the avatar centred.
-   From 640 px: a pill with the display name. */
 .gh__end .gh__account {
   box-sizing: border-box;
   height: 44px;
@@ -151,7 +142,6 @@
 }
 
 .gh__account .avatar {
-  /* The circle must stay round even if the font is late or the row is tight. */
   aspect-ratio: 1;
   flex: none;
   line-height: 1;
@@ -185,7 +175,6 @@
   }
 }
 
-/* Account menu: who is signed in, above the actions. */
 .gh__menu {
   min-width: 232px;
   max-width: min(300px, calc(100vw - 24px));
@@ -220,8 +209,6 @@
   white-space: nowrap;
 }
 
-/* ------------------------------------------------------------------------------ page head */
-
 .phead {
   padding-top: 20px;
 }
@@ -241,9 +228,6 @@
   margin-top: 8px;
 }
 
-/* A profile avatar sits inside the canonical heading line. Centring it on the line (instead of
-   letting an inline-grid sit on the baseline) keeps the heading box the same height as every
-   other page, so the lead text below starts at the same y coordinate everywhere. */
 .phead h1 .avatar {
   vertical-align: top;
   margin-top: 2px;
@@ -256,8 +240,6 @@
   color: var(--ink-2);
   text-wrap: pretty;
 }
-
-/* ---------------------------------------------------------------------------- panels */
 
 .panel__actions {
   display: flex;
@@ -299,8 +281,6 @@
   width: min(100%, 34rem);
   margin-inline: auto;
 }
-
-/* ---------------------------------------------------------------------------- fields */
 
 .fld {
   display: grid;
@@ -422,8 +402,6 @@
   color: var(--ink-3);
 }
 
-/* ----------------------------------------------------------------------------- chips */
-
 .tchip[data-tone='accent'] {
   background: var(--accent-soft);
   color: var(--accent-ink);
@@ -451,8 +429,6 @@
   background: currentColor;
 }
 
-/* -------------------------------------------------------------------- avatar and cover */
-
 .avatar {
   display: inline-grid;
   flex: none;
@@ -477,14 +453,10 @@
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 6px 16px -10px rgba(0, 0, 0, 0.5);
 }
 
-/* ---------------------------------------------------------------------- notices, facts */
-
 .notice {
   margin-top: 16px;
 }
 
-/* A notice without a title: no leading gap, and paragraphs inside use the callout rhythm, not the
-   browser's 1em margins (they made the text sit low in the box). */
 .notice > :first-child {
   margin-top: 0;
 }
@@ -543,8 +515,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Phones: the label column only takes what its words need (up to 45%), so values such as
-   "22.3 MB used of 20 GB" keep one line instead of breaking "20 / GB". */
 @media (max-width: 479px) {
   .facts__row {
     grid-template-columns: fit-content(45%) minmax(0, 1fr);
@@ -563,8 +533,6 @@
   margin-top: 14px;
 }
 
-/* --------------------------------------------------------------------------- misc */
-
 .route-page {
   min-height: 60vh;
 }
@@ -578,21 +546,11 @@
   white-space: nowrap;
 }
 
-/* Fields laid out side by side in a grid row keep one baseline. */
 :where(.fld-row, .mb-field-row, .librarian-field-row, .ac-field-row) > .fld + .fld {
   margin-top: 0;
 }
 
-/* The kit's glass canvases deliberately bleed past their controls (shadows, droplets, the gel
-   pull). At narrow widths that bleed must not become page-level horizontal scroll (R4.5). It is
-   clipped by full-width bands beside or inside the frozen search bar, never around it: iOS Safari
-   shakes a position: sticky element by a few px while scrolling when any of its ancestors has
-   overflow-x: clip (WebKit bug 247130 and later reports). Pages without the bar clip whole. */
 html {
-  /* Reserve the vertical scrollbar track on every route. Without this, a page tall enough to
-     scroll (Profile home) loses ~15px of layout width to the classic scrollbar while shorter
-     pages keep it, shifting the centred column left by half a scrollbar. Every route now
-     measures against the same content width, so Search, Profile home and Admin stay aligned. */
   overflow-y: scroll;
   scrollbar-gutter: stable;
 }
@@ -603,8 +561,6 @@ html {
   overflow-x: clip;
 }
 
-/* Scroll boxes must be positioned, or the glass canvases (position: absolute) inside them escape
-   their clipping and widen the page. */
 .librarian-table-scroll,
 .db-table-scroll,
 .db-grid-wrap,
@@ -612,10 +568,6 @@ html {
   position: relative;
 }
 
-/* Touch: the kit's switches (22 px) and segmented items (28–32 px) are shorter than the 44 pt touch
-   guideline. Grow only the invisible hit area, vertically, the way the kit itself does in
-   glass-accordion.tsx (`after:absolute after:-inset-1`); the drawn control and its glass are unchanged.
-   Both hosts are position: relative already. */
 @media (pointer: coarse) {
   [data-slot='switch']::after,
   [data-slot='segmented-control-item']::after {
@@ -629,7 +581,6 @@ html {
   }
 }
 
-/* The skip link only shows on keyboard focus; give it a full-size target when it does. */
 .skip {
   min-height: 44px;
   display: inline-flex;

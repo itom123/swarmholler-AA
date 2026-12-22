@@ -64,7 +64,6 @@ function saveNotice(): void {
   try {
     localStorage.setItem(NOTICE_KEY, '1')
   } catch {
-    /* A notice that cannot be persisted can still be dismissed for this session. */
   }
 }
 

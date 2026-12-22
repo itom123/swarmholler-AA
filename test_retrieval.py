@@ -208,7 +208,6 @@ class Retrieval(unittest.TestCase):
     def test_torrent_timeout_scales_with_size(self):
         self.assertEqual(torrent_timeout(0, 600), 600)
         self.assertEqual(torrent_timeout(5 * 1024 * 1024, 600), 600)
-        # The Korean book that timed out at 99% under the old 600 s cap.
         self.assertEqual(torrent_timeout(22933680, 600), 1620)
         self.assertEqual(torrent_timeout(256 * 1024 * 1024, 600), 15660)
         self.assertEqual(torrent_timeout(100, 5000), 5000)

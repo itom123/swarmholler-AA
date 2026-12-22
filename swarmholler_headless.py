@@ -1,5 +1,3 @@
-"""Windowless Task Scheduler entry point for Swarmholler."""
-
 from pathlib import Path
 import os
 import runpy
@@ -13,8 +11,6 @@ try:
     log_path.parent.mkdir(exist_ok=True)
     with log_path.open("a", encoding="utf-8") as fh:
         fh.write(f"start cwd={Path.cwd()} exe={sys.executable} root={root}\n")
-    # pythonw launched by Task Scheduler in a non-interactive session has no
-    # console handles, so sys.stdout/sys.stderr are None instead of file objects.
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:

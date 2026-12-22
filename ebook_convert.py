@@ -1,5 +1,3 @@
-"""Convert legacy e-reader formats into an iPhone-friendly EPUB on this PC."""
-
 from __future__ import annotations
 
 import os
@@ -13,8 +11,6 @@ from zipfile import BadZipFile, ZipFile
 import fsutil
 import job_progress
 
-# Formats that Apple Books / iPhone Files do not open as a book. The original
-# verified file stays in downloads; this derived EPUB is what devices receive.
 CONVERT_TO_EPUB = {"lit", "mobi", "azw", "azw3", "fb2", "fb2.zip"}
 
 
@@ -65,7 +61,6 @@ def converter_path():
 
 
 def validate_epub(path):
-    """Raise unless path is a readable EPUB with actual book content."""
     path = Path(path)
     try:
         with ZipFile(path) as archive:
@@ -103,7 +98,6 @@ def _log_tail(path, limit=500):
 
 
 def convert_to_epub(source, *, title="", authors="", timeout=180):
-    """Convert source to <id>.epub beside it and return the validated result."""
     source = Path(source).resolve()
     if not source.is_file() or source.is_symlink():
         raise EbookConversionError("Source ebook is missing")

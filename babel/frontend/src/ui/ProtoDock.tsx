@@ -1,9 +1,3 @@
-/**
- * PROTOTYPE ONLY · the Prototype controls (bottom left) and the box labels.
- * Rendered only with the prototype's simulated service; the live build never shows or bundles it.
- * Deep links: ?as=visitor|member|new|admin&mail=off&worker=offline&llm=off&empty=1&theme=dark#/route
- * Legacy search previews (the frozen baseline): ?preview=<name>&boxes=1&d7=1 (see README.md).
- */
 import { useEffect, useState } from 'react'
 import { navigate } from '@/app/router'
 import { PREVIEWS, type PreviewPlan } from '@/library/preview'
@@ -107,7 +101,6 @@ export function ProtoDock({ plan, onClearJobs }: { plan: PreviewPlan; onClearJob
               onClick={() => {
                 actions.becomeViewer(p.v)
                 replace({ as: p.v === 'visitor' ? null : p.v })
-                // Re-run the route's access rules for the new persona.
                 const h = location.hash.replace(/^#/, '') || '/'
                 navigate(h, { replace: true })
               }}

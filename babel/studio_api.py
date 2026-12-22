@@ -1,9 +1,3 @@
-"""Live database studio API for the Babel administrator console.
-
-This module is deliberately independent of ``server.py``.  The dispatcher passes
-its loaded server module as ``ctx`` so the same code works when the server is
-loaded by a test harness under an arbitrary module name.
-"""
 from __future__ import annotations
 
 import csv
@@ -19,13 +13,10 @@ from pathlib import Path
 from urllib.parse import unquote
 
 
-# Public constants are intentionally easy to override in the test harness.
 MAX_EXPORT_ROWS = 50_000
 READ_TIMEOUT_SECONDS = 3.0
 WRITE_TIMEOUT_SECONDS = 5.0
 
-# The bookkeeping is process-local by design.  A restarted process will take a
-# new before-write backup, which is the conservative behaviour for a live DB.
 _LAST_WRITE_BACKUPS: dict[object, float] = {}
 _BACKUP_LOCK = threading.Lock()
 
@@ -40,7 +31,6 @@ _SENSITIVE_EXACT = {
 }
 _FILTER_OPS = {"eq", "ne", "contains", "starts", "gt", "lt", "is_null", "not_null"}
 _READ_PRAGMAS = {
-    # FTS5 reads this internally whenever the search table is queried; it only reads a counter.
     "data_version",
     "table_info",
     "table_xinfo",
@@ -88,7 +78,6 @@ _HARD_FORBIDDEN_ACTIONS = {
 
 
 def _api_error(ctx, status: int, code: str, message: str):
-    """Construct the host server's error type without importing server.py."""
     return ctx.ApiError(status, code, message)
 
 
@@ -97,12 +86,10 @@ def _utc_now() -> str:
 
 
 def _safe_identifier(name: str) -> str:
-    """Quote a schema-approved SQLite identifier."""
     return '"' + name.replace('"', '""') + '"'
 
 
 def _value(value):
-    """Convert SQLite values to the JSON-safe representation in the contract."""
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"$blob": len(value)}
     return value
@@ -158,7 +145,6 @@ def _forget_connection(connection: sqlite3.Connection) -> None:
 def _open_read(ctx) -> sqlite3.Connection:
     connection = sqlite3.connect(_db_uri(ctx), uri=True, timeout=5)
     connection.row_factory = sqlite3.Row
-    # This setup must happen before installing the restrictive authorizer.
     connection.execute("PRAGMA query_only=ON")
     state = {"reason": None, "timed_out": False, "mode": "read"}
     with _CONNECTION_STATE_LOCK:
@@ -178,7 +164,6 @@ def _open_write(ctx) -> sqlite3.Connection:
 
 
 def _authorizer(state):
-    """Return a SQLite authorizer with a reason suitable for API errors."""
     select = getattr(sqlite3, "SQLITE_SELECT", -1)
     read = getattr(sqlite3, "SQLITE_READ", -1)
     function = getattr(sqlite3, "SQLITE_FUNCTION", -1)
@@ -224,8 +209,6 @@ def _authorizer(state):
         return sqlite3.SQLITE_OK
 
     def callback(action, arg1, arg2, db_name, source):
-        # ``source`` is SQLite's trigger/view name.  FTS5 and timestamp
-        # maintenance triggers need the actions they generate to proceed.
         trigger_action = source is not None
         lower_arg1 = str(arg1 or "").lower()
         lower_arg2 = str(arg2 or "").lower()
@@ -236,15 +219,10 @@ def _authorizer(state):
             return deny("Schema changes are not allowed.")
         if action in (pragma,):
             if state.get("mode") == "write":
-                # Explicit PRAGMA statements are rejected by _validate_one_statement.
-                # SQLite/FTS5 can issue internal PRAGMA callbacks while a safe
-                # INSERT/UPDATE runs, and those callbacks have no source name.
                 return allow()
             return deny("PRAGMA changes are not allowed.")
         if action in (transaction, savepoint):
             if state.get("mode") == "write":
-                # User transaction statements are rejected before execution;
-                # SQLite itself may emit these callbacks for a safe write.
                 return allow()
             return deny("Transaction control statements are not allowed.")
         if action == function and (lower_arg1 == "load_extension" or lower_arg2 == "load_extension"):
@@ -254,10 +232,6 @@ def _authorizer(state):
             if not trigger_action and lower_arg1.startswith("sqlite_"):
                 return deny("Writes to SQLite internal tables are not allowed.")
             if lower_arg1.startswith("items_fts"):
-                # The items search index (FTS5 table and its shadow tables) is kept in step by
-                # triggers and by FTS5's own internal statements, exactly as when the server
-                # writes items. Ignoring part of that maintenance left the index out of step and
-                # is what produced "database disk image is malformed"; allow all of it in write mode.
                 if state.get("mode") == "write":
                     return allow()
                 return deny("Data changes require write mode.")
@@ -269,8 +243,6 @@ def _authorizer(state):
             if action in (select, read, function, recursive):
                 return allow()
             if action == pragma:
-                # Kept for clarity if SQLite ever reports a distinct pragma
-                # action code; the normal branch above handles it.
                 return allow()
             return deny("This statement is not allowed in read mode.")
 
@@ -278,15 +250,10 @@ def _authorizer(state):
             return allow()
         return deny("This statement is not allowed in write mode.")
 
-    # The pragma branch needs the mode and argument checks above without
-    # allowing write pragmas.  Wrap the callback to keep action constants in a
-    # single place while handling read-only inspection pragmas explicitly.
     def wrapped(action, arg1, arg2, db_name, source):
         if action == pragma:
             name = str(arg1 or "").lower()
             if state.get("mode") == "write":
-                # Explicit PRAGMA statements are rejected before SQLite runs;
-                # internal callbacks (including FTS5 data_version) are safe.
                 return sqlite3.SQLITE_OK
             if name in _READ_PRAGMAS:
                 if name in {"journal_mode", "user_version"} and arg2 not in (None, ""):
@@ -325,7 +292,6 @@ def _clear_deadline(connection: sqlite3.Connection):
 
 
 def _mask_sql(sql: str) -> tuple[str, list[int]]:
-    """Mask comments and quoted text, returning outside semicolon positions."""
     out = list(sql)
     semicolons: list[int] = []
     i = 0
@@ -399,8 +365,6 @@ def _validate_one_statement(ctx, sql: str):
         raise _api_error(ctx, 400, "invalid_request", "SQL is required.")
     keyword = first.group(0).lower()
     tokens = [token.lower() for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", masked)]
-    # These are denied before SQLite executes them so both modes have the same
-    # stable contract even on SQLite builds with different authorizer details.
     hard = {
         "attach": "ATTACH is not allowed.",
         "detach": "DETACH is not allowed.",
@@ -422,7 +386,6 @@ def _validate_one_statement(ctx, sql: str):
     if "load_extension" in tokens:
         raise _api_error(ctx, 400, "studio_forbidden_statement", "load_extension is not allowed.")
     if keyword == "pragma":
-        # Parse the pragma name without trusting any user-supplied identifier.
         match = re.search(r"\bpragma\s+([A-Za-z_][A-Za-z0-9_]*)", masked, re.IGNORECASE)
         name = match.group(1).lower() if match else ""
         if name not in _READ_PRAGMAS:
@@ -440,8 +403,6 @@ def _error_message(ctx, exc: Exception) -> str:
         message = message.replace(db_path, "<database>").replace(db_path.replace("\\", "/"), "<database>")
     except Exception:
         pass
-    # SQLite messages are useful to the operator, but should never become a
-    # stack trace or an unbounded response body.
     return message[:500] or "SQLite rejected the statement."
 
 
@@ -608,7 +569,6 @@ def _parse_int(ctx, value, name: str, minimum: int, maximum: int | None = None, 
             return default
         raise _api_error(ctx, 400, "invalid_request", f"{name} must be a number.")
     try:
-        # bool is not present in query strings, but reject it for direct callers.
         result = int(value)
     except (TypeError, ValueError):
         raise _api_error(ctx, 400, "invalid_request", f"{name} must be a number.")
@@ -732,9 +692,6 @@ def _run_query(ctx, handler, conn, user) -> dict:
         try:
             cursor = connection.execute(sql)
             columns = [description[0] for description in (cursor.description or [])]
-            # An unbounded recursive CTE must be allowed to reach the progress
-            # handler.  Fetching only max_rows would otherwise make an infinite
-            # CTE look successful because the first 500 rows are cheap.
             recursive_unbounded = bool(
                 re.search(r"\bWITH\s+RECURSIVE\b", sql, re.IGNORECASE)
                 and not re.search(r"\bLIMIT\b", sql, re.IGNORECASE)
@@ -761,14 +718,12 @@ def _run_query(ctx, handler, conn, user) -> dict:
             _clear_deadline(connection)
             connection.close()
 
-    # Make the before-write backup while holding the process-local bookkeeping
-    # lock.  No database write is started until the backup succeeds.
     backup = None
     admin_id = user["id"] if isinstance(user, dict) else user["id"]
     now_mono = time.monotonic()
     with _BACKUP_LOCK:
-        last = _LAST_WRITE_BACKUPS.get(admin_id, 0.0)
-        if now_mono - last >= 30 * 60:
+        last = _LAST_WRITE_BACKUPS.get(admin_id)
+        if last is None or now_mono - last >= 30 * 60:
             try:
                 backup = ctx.make_backup(conn, "before_write")
             except Exception:
@@ -778,15 +733,8 @@ def _run_query(ctx, handler, conn, user) -> dict:
     connection = _open_write(ctx)
     _set_deadline(connection, WRITE_TIMEOUT_SECONDS)
     try:
-        # Let sqlite3 begin the transaction implicitly.  Explicit BEGIN plus
-        # FTS5 trigger writes is broken on some Windows SQLite builds after a
-        # previous virtual-table update; the driver still gives us one atomic
-        # transaction and rollback below.
         cursor = connection.execute(sql)
         changes = int(connection.execute("SELECT changes()").fetchone()[0])
-        # Use the driver transaction boundary after the statement.  An explicit
-        # COMMIT callback can make FTS5 run a second virtual-table pass on some
-        # Python/SQLite builds.
         connection.commit()
     except sqlite3.Error as exc:
         try:
@@ -808,8 +756,6 @@ def _run_query(ctx, handler, conn, user) -> dict:
         )
         conn.commit()
     except sqlite3.Error as exc:
-        # The write is already committed.  Do not expose a traceback, but make
-        # the audit failure visible to the caller rather than claiming success.
         raise _api_error(ctx, 500, "internal_error", "The database write audit could not be recorded.") from exc
     return {
         "mode": "write",
@@ -915,8 +861,6 @@ def _backups(ctx, handler, conn, user, method: str, subpath: str) -> bool:
         handler.send_json(200, {"backups": [_backup_object(item) for item in ctx.backups_list()]})
         return True
     if method == "POST" and subpath == "/backups":
-        # Consume the request body where one was supplied; the route does not
-        # currently accept options, but the dispatcher has already checked CSRF.
         handler.read_json()
         try:
             item = _backup_object(ctx.make_backup(conn, "manual"))
@@ -952,7 +896,6 @@ def _backups(ctx, handler, conn, user, method: str, subpath: str) -> bool:
 
 
 def handle(handler, conn, method: str, subpath: str, query: dict, user, ctx) -> bool:
-    """Handle one `/admin/database` subpath, returning whether it matched."""
     if method == "GET" and subpath == "/schema":
         handler.send_json(200, _schema_response(ctx))
         return True

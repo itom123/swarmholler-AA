@@ -1,5 +1,3 @@
-"""Thread-local progress reporting used by download workers."""
-
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -11,7 +9,6 @@ _SQLITE_INT_MAX = 2**63 - 1
 
 
 def _count(value):
-    """Coerce a progress counter to a non-negative, SQLite-bindable integer."""
     if isinstance(value, float) and not math.isfinite(value):
         return 0
     try:
@@ -23,7 +20,6 @@ def _count(value):
 
 @contextmanager
 def reporting(callback):
-    """Send progress from the current thread to callback until the block exits."""
     token = _reporter.set(callback)
     try:
         yield
@@ -32,7 +28,6 @@ def reporting(callback):
 
 
 def emit(stage, done=0, total=0, message=""):
-    """Report a stage when a download worker is listening; otherwise do nothing."""
     callback = _reporter.get()
     if callback is not None:
         callback(stage, _count(done), _count(total), message)
@@ -40,7 +35,6 @@ def emit(stage, done=0, total=0, message=""):
 
 @contextmanager
 def tracking_intermediates(callback):
-    """Let a worker declare large staging files that must not outlive the job."""
     token = _intermediate_reporter.set(callback)
     try:
         yield
@@ -49,7 +43,6 @@ def tracking_intermediates(callback):
 
 
 def register_intermediate(path, size=0):
-    """Declare a staging file; the job manager deletes it as soon as the job ends."""
     callback = _intermediate_reporter.get()
     if callback is not None:
         callback(Path(path), _count(size))

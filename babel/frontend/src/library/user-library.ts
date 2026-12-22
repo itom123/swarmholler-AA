@@ -1,11 +1,3 @@
-/**
- * Search over the signed-in member's own uploaded items.
- *
- * Uploads live in the user-library database, not in the legacy D1–D5 indexes or Source Z. Because the
- * server already sends a member's own items with client state, the search page can check this shelf
- * synchronously on every search and rank its hits ahead of the network catalogues: a book the member
- * already uploaded is immediately readable, with no live download and no allowance spent.
- */
 import type { Item, ItemMeta, MetaField } from '@/proto/store'
 
 export type UploadQuery = { q: string; title?: string; author?: string }
@@ -16,7 +8,6 @@ type Token = { text: string; compact: string }
 const EMPTY = (value: unknown) => value === '' || value === null || value === undefined || (Array.isArray(value) && value.length === 0)
 const WORD = /[\p{L}\p{N}]+/gu
 
-/** Case- and diacritic-insensitive form used for matching and ordering. */
 export const normalizeUploadText = (value: unknown): string =>
   String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
@@ -28,7 +19,6 @@ function tokenize(value: string | undefined): Token[] {
   for (const raw of normalizeUploadText(value).split(' ')) {
     const bare = raw.replace(/^\*+|\*+$/g, '')
     if (!bare) continue
-    // ISBNs and similar identifiers are often typed with hyphens; keep the digits together.
     if (/^[\d-]+$/.test(bare) && bare.replace(/-/g, '').length >= 6) {
       const digits = bare.replace(/-/g, '')
       tokens.push({ text: digits, compact: digits })
@@ -50,10 +40,6 @@ function asList(value: unknown): string[] {
   return []
 }
 
-/**
- * Item metadata with enrichment suggestions standing in only for fields the member has not filled yet.
- * Once a member edits or accepts a field, `item.meta` wins.
- */
 export function uploadMeta(item: Item): ItemMeta {
   const meta = { ...item.meta } as Record<MetaField, unknown>
   const suggested = item.suggestion?.fields as Record<string, unknown> | undefined
@@ -70,11 +56,6 @@ export function uploadMeta(item: Item): ItemMeta {
   return meta as unknown as ItemMeta
 }
 
-/**
- * Every query token must match, AND-style. `q` searches the whole record (title, authors, subjects,
- * identifiers, description, filename); the optional `title` and `author` fields narrow to those parts.
- * Hits are ranked with title matches first, then author, then subject/description matches.
- */
 export function searchUploads(items: Item[], ownerId: number | null | undefined, query: UploadQuery): UploadMatch[] {
   if (ownerId == null) return []
   const qTokens = tokenize(query.q)

@@ -2,11 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { LiveApi, LiveError, LiveErrorCode, LiveRow, LiveSearchResult, LiveStatus } from './live-types'
 
 const NOTICE_KEY = 'babel.live.privacy.v1'
-/** Status is re-read on these occasions so a passing state (a running download, a used-up allowance) never sticks. */
 const STATUS_POLL_MS = 60_000
 const STATUS_FOCUS_MIN_MS = 15_000
 const STATUS_AFTER_QUEUE_MS = 8_000
-/** An older library host answers "busy" while another download runs. Nothing was downloaded, so retrying is safe. */
 const BUSY_RETRY_MS = 3_000
 const BUSY_RETRIES = 6
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -18,7 +16,7 @@ function codeOf(error: unknown): LiveViewError {
   return { code: value?.liveCode ?? 'unavailable', retryAfter: value?.retryAfter }
 }
 function hasNotice(): boolean { try { return localStorage.getItem(NOTICE_KEY) === '1' } catch { return false } }
-function saveNotice(): void { try { localStorage.setItem(NOTICE_KEY, '1') } catch { /* session only */ } }
+function saveNotice(): void { try { localStorage.setItem(NOTICE_KEY, '1') } catch { } }
 
 export function useLiveZ(api: LiveApi, query: string) {
   const normalisedQuery = query.replace(/\s+/g, ' ').trim()
@@ -51,7 +49,6 @@ export function useLiveZ(api: LiveApi, query: string) {
     statusAt.current = Date.now()
     try { const next = await api.status(); if (mounted.current) setStatus(next) }
     catch {
-      // Keep the last good status on a transient failure; only fall back when there is none.
       if (mounted.current) setStatus((previous) => previous ?? { search_enabled: false, downloads_enabled: false, available: 'unavailable', quota: 'unknown' })
     }
   }, [api])
@@ -72,7 +69,6 @@ export function useLiveZ(api: LiveApi, query: string) {
     return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus) }
   }, [started, loadStatus])
 
-  /** One page of live results replaces the cards on screen (pages, not an endless list). */
   const runSearch = useCallback(async (page: number, refresh: boolean, flip = false) => {
     if (!queryRef.current) return
     request.current?.abort()
@@ -149,7 +145,6 @@ export function useLiveZ(api: LiveApi, query: string) {
       if (!mounted.current) return
       setQueued({ ...next, title: row.title }); setConfirming(null)
       void loadStatus()
-      // The allowance moves when the job actually starts; read it again shortly after.
       window.setTimeout(() => { if (mounted.current) void loadStatus() }, STATUS_AFTER_QUEUE_MS)
     }
     catch (err) { if (mounted.current) { setQueueError(codeOf(err)); setConfirming(null); void loadStatus() } }

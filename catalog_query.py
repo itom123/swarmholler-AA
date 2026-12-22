@@ -1,5 +1,3 @@
-"""Build a literal, field-aware FTS5 query shared by the offline catalogs."""
-
 import re
 
 

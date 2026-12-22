@@ -1,4 +1,3 @@
-/** Member-facing copy for profile, uploads, item pages and public shelves. */
 export const MB = {
   common: {
     book: 'Book',

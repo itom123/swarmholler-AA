@@ -1,5 +1,3 @@
-/** Source Z live lookup types for the member-facing lane. Wire shapes follow docs/ZLIB_LIVE.md. */
-
 export type LiveLocalMatchState = 'verified' | 'catalogue' | 'possible' | 'none'
 
 export type LiveLocalMatch = {
@@ -30,35 +28,24 @@ export type LiveRow = LiveBook & { local: LiveLocalMatch }
 export type LiveStatus = {
   search_enabled: boolean
   downloads_enabled: boolean
-  /** `busy` is only sent by older library hosts; it never blocks downloads (they queue). */
   available: 'ready' | 'off' | 'signed_out' | 'unavailable' | 'busy'
   quota: 'available' | 'exhausted' | 'unknown'
-  /** A live download is running right now; a new one waits its turn. */
   download_active?: boolean
-  /** Live downloads queued behind the running one. */
   download_waiting?: number
-  /** What this member can start now, split into personal cap and shared pooled supply. */
   allowance?: LiveAllowance | null
   admin?: boolean
 }
 
 export type LiveAllowance = {
-  /** Actually usable now: min(personal remaining, pooled remaining when known). */
   remaining: number
-  /** The member's per-client daily cap. */
   limit: number
-  /** Personal cap remaining before applying the pooled constraint. */
   own_remaining: number
   used: number
-  /** Usable downloads across all ready accounts; null when unknown. */
   pool_remaining: number | null
   pool_limit: number | null
   pool_known: boolean
-  /** True when the shared pool, not the personal cap, is the binding limit. */
   pool_limited: boolean
-  /** Librarian accounts have no personal cap; limit/own_remaining use -1 as the sentinel. */
   unlimited: boolean
-  /** Epoch seconds when the rolling window refreshes (24h after first active download), or null. */
   reset_at: number | null
 }
 

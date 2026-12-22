@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import ast
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+IGNORED_PARTS = {"__pycache__", "node_modules", ".venv"}
+SPLIT = {"test_webapp": 3, "test_auto_sync": 3}
+SECONDS = {
+    "test_webapp": 44.0,
+    "test_zlib_live": 16.0,
+    "test_zlib_accounts_ui": 13.0,
+    "test_scimag_fetch": 12.0,
+    "test_retrieval": 12.0,
+    "test_zlib_accounts": 11.0,
+    "test_auto_sync": 48.0,
+    "test_babel_studio": 5.0,
+    "test_babel_worker": 3.0,
+}
+
+
+def modules() -> list[str]:
+    return sorted(path.stem for path in ROOT.glob("test_*.py"))
+
+
+def units() -> list[tuple[float, list[str]]]:
+    found: list[tuple[float, list[str]]] = []
+    for name in modules():
+        weight = SECONDS.get(name, 1.0)
+        parts = SPLIT.get(name, 1)
+        if parts == 1:
+            found.append((weight, [name]))
+            continue
+        tree = ast.parse((ROOT / (name + ".py")).read_text(encoding="utf-8"))
+        tests = [
+            "%s.%s.%s" % (name, node.name, item.name)
+            for node in tree.body if isinstance(node, ast.ClassDef)
+            for item in node.body if isinstance(item, ast.FunctionDef) and item.name.startswith("test")
+        ]
+        found.extend((weight / parts, tests[index::parts]) for index in range(parts))
+    return found
+
+
+def shards(count: int) -> list[list[str]]:
+    groups: list[list[str]] = [[] for _ in range(count)]
+    weights = [0.0] * count
+    for weight, names in sorted(units(), key=lambda item: (-item[0], item[1])):
+        index = weights.index(min(weights))
+        groups[index].extend(names)
+        weights[index] += weight
+    return groups
+
+
+def snapshot() -> set[str]:
+    raw = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "--ignored", "-uall", "--no-renames"],
+        cwd=ROOT, stdout=subprocess.PIPE, check=True,
+    ).stdout.decode("utf-8", "replace")
+    return {entry for entry in raw.split("\0") if entry and not IGNORED_PARTS & set(entry[3:].split("/"))}
+
+
+def run_shard(names: list[str]) -> tuple[int, float, str]:
+    started = time.monotonic()
+    proc = subprocess.run(
+        [sys.executable, "-B", "-m", "unittest", *names],
+        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    return proc.returncode, time.monotonic() - started, proc.stdout.decode("utf-8", "replace")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run the Python test suite in independent shards")
+    parser.add_argument("--shards", type=int, default=6)
+    parser.add_argument("--shard", type=int)
+    args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    groups = shards(args.shards)
+    if {name.split(".")[0] for group in groups for name in group} != set(modules()):
+        raise SystemExit("shards do not cover every test module")
+    selected = groups if args.shard is None else [groups[args.shard]]
+    before = snapshot()
+    failed = False
+    with ThreadPoolExecutor(max_workers=len(selected)) as pool:
+        for index, (code, seconds, output) in enumerate(pool.map(run_shard, selected)):
+            label = args.shard if args.shard is not None else index
+            verdict = next((line for line in reversed(output.splitlines()) if line.startswith(("OK", "FAILED"))), "no result")
+            print("shard %s: exit %d in %.0fs: %s" % (label, code, seconds, verdict))
+            if code:
+                failed = True
+                print(output)
+    leaked = sorted(snapshot() - before)
+    if leaked:
+        failed = True
+        print("tests wrote into the repository: " + ", ".join(leaked[:20]))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

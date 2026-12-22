@@ -1,11 +1,3 @@
-/**
- * The screen's state: sources, form, results, queue notes, jobs and the connection.
- *
- * The owner's rule for the Search button lives in `lit`: it is true only while the results on screen came
- * from exactly what the form holds now (source, words, title, author and, for D6, collection and format).
- * The button is the kit's GlassActionButton with `resetKey = formKey`, so changing anything in the form
- * returns it from "Searched" to "Search". Turning pages keeps it lit.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { T } from './copy'
 import type { Action, Adapter, Job, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, Source, SpellSuggestion } from './types'
@@ -18,9 +10,7 @@ export type ActState = { state: 'busy' | 'queued' | 'error'; tone?: 'ok' | 'have
 
 export type View = {
   phase: Phase
-  /** A page change is loading: results stay on screen and the button stays lit. */
   paging: boolean
-  /** The page being loaded while `paging` (the same page on a Refresh). */
   pagingTo?: number
   shown: Params | null
   shownKey: string | null
@@ -35,7 +25,6 @@ export type View = {
 
 const START: View = { phase: 'initial', paging: false, shown: null, shownKey: null, items: [], page: 1, pageSize: 40, hasMore: false, remote: false, took: 0, fail: null }
 
-/** Poll the jobs every 700 ms while one is active, every 5 s otherwise; a failed poll means offline. */
 export const POLL_ACTIVE_MS = 700
 export const POLL_IDLE_MS = 5000
 
@@ -95,7 +84,6 @@ export function useLibrary(adapter: Adapter) {
     )
   }, [adapter])
 
-  /** Runs a search. Resolves once results are on screen; rejects when it fails (the button then offers Try again). */
   const run = useCallback(
     (p: Params, page: number, paging = false): Promise<void> => {
       ctrl.current?.abort()
@@ -103,13 +91,10 @@ export function useLibrary(adapter: Adapter) {
       ctrl.current = c
       const id = ++seq.current
       setView((v) => (paging ? { ...v, paging: true, pagingTo: page } : { ...v, phase: 'searching', paging: false, fail: null }))
-      // "Did you mean …?" is asked alongside a new search (not on a page flip) and shown only while
-      // that same search is on screen; it never delays the results.
       if (!paging && adapter.suggest) {
         setSuggestion(null)
         const key = keyOf(p)
         void adapter.suggest({ source: p.source, q: p.q, title: p.title, author: p.author, signal: c.signal }).then((s) => {
-          // Never offer the search that is already on screen (case and spacing aside).
           const same = s && [s.q, s.title, s.author].map((x) => norm(x).toLowerCase()).join('\u0001') === [p.q, p.title, p.author].map((x) => x.toLowerCase()).join('\u0001')
           if (s && !same && id === seq.current) setSuggestion({ key, s })
         })
@@ -135,7 +120,6 @@ export function useLibrary(adapter: Adapter) {
     [adapter],
   )
 
-  /** The Search button's action: the form as it is now, page 1. */
   const submit = useCallback(() => run(params, 1), [run, params])
 
   const goPage = useCallback(
@@ -148,7 +132,6 @@ export function useLibrary(adapter: Adapter) {
     [run, view],
   )
 
-  /** Re-runs what is on screen: the same search and page, keeping the cards up while it loads. */
   const reload = useCallback(() => {
     if (view.paging || view.phase === 'searching') return Promise.resolve()
     if (view.shown && view.phase === 'results') return run(view.shown, view.remote ? 1 : view.page, true).catch(() => {})
@@ -156,11 +139,9 @@ export function useLibrary(adapter: Adapter) {
     return run(params, 1).catch(() => {})
   }, [run, view, params])
 
-  /** Switching source resets the results. Returns true when the form holds words and the new source is local: the caller re-runs. */
   const selectSource = useCallback(
     (code: string) => {
       if (code === source) return false
-      // A source that is under construction is shown but never selected (tabs, phone menu, deep links).
       if (sources.find((s) => s.code === code)?.unavailable) return false
       ctrl.current?.abort()
       seq.current++
@@ -172,15 +153,12 @@ export function useLibrary(adapter: Adapter) {
     [source, sources, empty],
   )
 
-  /** Clear search: empties the form and returns to the first-load state. */
   const clearAll = useCallback(() => {
     ctrl.current?.abort()
     seq.current++
     setForm((f) => ({ ...f, q: '', title: '', author: '' }))
     setView(START)
   }, [])
-
-  /* ---- jobs ---- */
 
   const jobsRef = useRef<Job[]>([])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -231,7 +209,6 @@ export function useLibrary(adapter: Adapter) {
     [adapter, poll],
   )
 
-  /** Clears the given finished jobs and returns the service's counts; the list refreshes after. */
   const clearJobs = useCallback(
     async (ids: string[]) => {
       const result = await adapter.clearJobs?.(ids)

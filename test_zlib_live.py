@@ -286,9 +286,6 @@ class ZlibLiveTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "bad_output")
 
     def test_load_more_accepts_valid_rows_when_cli_returns_zero_total_pages(self):
-        # Stock v0.0.18 falls back pagination.current to the requested page but
-        # leaves total_pages at zero when EAPI omits pagination.  That is valid
-        # CLI JSON and must append page 2, not surface as bad_output.
         book = {
             "id": BOOK_ID, "hash": "04a13c", "name": "The Contract Book", "authors": ["A. Author"],
             "extension": "epub", "size": "398 KB", "page": 2, "total_pages": 0,
@@ -503,8 +500,6 @@ class ZlibLiveTests(unittest.TestCase):
         self.assertNotIn("daily_remaining", json.dumps(loopback))
         self.assertNotIn("version", json.dumps(loopback))
 
-        # A request forwarded by the Library of Babel server arrives from loopback too: without the
-        # admin header (its forwarder drops it) or with proxy markers it must never get admin.
         status, forwarded = get("/api/live/status", True)
         self.assertFalse(forwarded["admin"])
         self.assertEqual(get("/api/admin/live", True)[0], 403)
@@ -559,7 +554,7 @@ class ZlibLiveTests(unittest.TestCase):
             "unlimited": False,
         })
         self.assertEqual(live.member_allowance("member-b")["remaining"], cap)
-        self.assertNotIn("member-b", live._client_downloads)  # reading never creates a window
+        self.assertNotIn("member-b", live._client_downloads)
         live._profile = zlib_live.Profile(True, 1, 10, 9, now)
         self.assertEqual(live.member_allowance("member-b"), {
             "remaining": 1, "limit": cap, "own_remaining": cap, "used": 0,
@@ -708,7 +703,6 @@ class ZlibJobTests(unittest.TestCase):
         done = self.wait_terminal(manager, job["id"])
         self.assertEqual(done["status"], "ready", done.get("error"))
         self.assertTrue(done["available"])
-        # The job title comes from the server's live cache, not the raw upstream id.
         cached = live.cache.get_book(BOOK_ID)
         if cached:
             self.assertTrue(done["title"].startswith(cached["title"]))
@@ -802,10 +796,8 @@ class ZlibJobTests(unittest.TestCase):
         while time.monotonic() < deadline and not live.download_active:
             time.sleep(0.02)
         self.assertTrue(live.download_active)
-        # The HTTP-side admission no longer answers "busy": the job queues.
         admitted = live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False)
         self.assertFalse(admitted["reused"])
-        # Members are never shown a page-wide "busy" state for a running download.
         status = live.status(admin=False, client=CLIENT)
         self.assertEqual(status["available"], "ready")
         self.assertTrue(status["download_active"])
@@ -815,7 +807,6 @@ class ZlibJobTests(unittest.TestCase):
         live = self.make_live()
         self.add_second_book(live)
         self.two_download_scenario()
-        # Two general workers: the live lane must still run the downloads one at a time.
         manager = download_jobs.JobManager(
             lambda *args, **kw: [], self.downloads, self.root / "jobs.db",
             workers=2, timeout=5, retention_seconds=0, live=live,

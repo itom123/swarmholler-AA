@@ -1,5 +1,3 @@
-"""Small live summary of the local catalogs. No network requests."""
-
 import json
 import re
 import sqlite3

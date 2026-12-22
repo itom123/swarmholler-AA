@@ -1,7 +1,3 @@
-/**
- * Line icons, 24-unit grid, 1.75 stroke, round caps (drawn for this pack; the kit ships none).
- * Inside a glass control the control sizes the icon; elsewhere give it a size class.
- */
 import type { SVGProps } from 'react'
 
 type P = SVGProps<SVGSVGElement>
@@ -26,7 +22,6 @@ export const SearchIcon = (p: P) => (
     <path d="m15.5 15.5 4.5 4.5" />
   </svg>
 )
-/** Magnifier with an empty dash: a search that found nothing. */
 export const SearchEmptyIcon = (p: P) => (
   <svg {...base(p)}>
     <circle cx="10.5" cy="10.5" r="6.5" />
@@ -91,7 +86,6 @@ export const ChevronIcon = (p: P) => (
     <path d="m7 10 5 5 5-5" />
   </svg>
 )
-/** Traffic cone: a source that is under construction. */
 export const ConeIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M10 4h4l4 15H6z" />

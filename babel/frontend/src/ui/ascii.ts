@@ -1,14 +1,3 @@
-/**
- * The ASCII glitch for "no result" (the owner's request), drawn on a dark plate like a small terminal.
- *
- *   decode   on entry the art types itself in from noise (8 frames × 60 ms)
- *   flicker  at rest one or two characters blink into a sign every 140 ms
- *   burst    every 1.6 to 3.2 s a fixed list of frames plays, like a looping GIF:
- *            slice (bands slip sideways with teal and coral ghosts) · invert · ascii (~!@#$%^) · slice back
- * The frames and signs are the AG_> brand mark's own (glitchClock.ts). Reduced motion, a hidden tab or
- * the plate off screen: the finished art, still. The art is decorative; real text says "no matches".
- */
-
 export const SIGNS = '~!@#$%^'
 export const BURST: { phase: Phase; ms: number }[] = [
   { phase: 'slice', ms: 70 },
@@ -36,10 +25,6 @@ function rng(seed: number) {
 const sign = (r: () => number) => SIGNS.charAt(Math.floor(r() * SIGNS.length))
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
-/**
- * The art: a framed field of slashes that converge on a cleared plate holding the labels.
- * ASCII only, so every column lines up.
- */
 export function art(cols: number, rows: number, labels: readonly string[]): string[] {
   cols = Math.max(20, Math.floor(cols))
   rows = Math.max(7, Math.floor(rows))
@@ -53,7 +38,6 @@ export function art(cols: number, rows: number, labels: readonly string[]): stri
     g[y][cols - 1] = '|'
   }
   g[0][0] = g[0][cols - 1] = g[rows - 1][0] = g[rows - 1][cols - 1] = '+'
-  // a scan of dots: the empty shelf
   for (let y = 2; y < rows - 2; y += 2) for (let x = 3; x < cols - 3; x += 4) g[y][x] = '.'
   const innerW = cols - 2
   const innerH = rows - 2
@@ -103,7 +87,6 @@ function bands(rows: number, seed: number) {
   })
 }
 
-/** One still frame, for the design sheet. */
 export function still(lines: string[], phase: Phase, seed = 1): { base: string[]; ghost: string[] | null } {
   if (phase === 'ascii') return { base: scramble(lines, TIMING.asciiShare, seed), ghost: null }
   if (phase === 'slice' || phase === 'slice-back') {
@@ -122,7 +105,6 @@ export function still(lines: string[], phase: Phase, seed = 1): { base: string[]
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
-/** Mounts the animated art into `host` (its content is replaced). Returns a function that stops it. */
 export function mount(host: HTMLElement, labels: readonly string[], opts: { still?: boolean; aspect?: number } = {}) {
   const doc = host.ownerDocument
   const box = doc.createElement('div')

@@ -1,13 +1,6 @@
--- The Library of Babel — final schema for the NEW user/library database only.
--- SQLite 3 + JSON1 + FTS5. No catalogue store is attached or referenced here.
--- Binary content remains outside SQLite under <DATA_DIR>/vault.
-
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
-
--- -------------------------------------------------------------------------
--- Accounts, waiting list, opaque credentials and sessions
 
 CREATE TABLE IF NOT EXISTS users (
   id                   INTEGER PRIMARY KEY,
@@ -32,9 +25,6 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS users_status_role ON users(status, role);
 CREATE INDEX IF NOT EXISTS users_created ON users(created_at DESC);
 
--- Optional per-member override for daily Source Z live downloads. A missing
--- row means "use the live service's default" (10/day); an explicit 0 blocks
--- live downloads for that member without suspending the account.
 CREATE TABLE IF NOT EXISTS user_live_limits (
   user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   daily_limit  INTEGER NOT NULL CHECK (daily_limit BETWEEN 0 AND 1000),
@@ -42,8 +32,6 @@ CREATE TABLE IF NOT EXISTS user_live_limits (
   updated_by   INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 
--- Resumable upload state. The temporary key is server-generated and never
--- returned as a filesystem path. The row is deleted after completion or purge.
 CREATE TABLE IF NOT EXISTS upload_sessions (
   id                    TEXT PRIMARY KEY,
   owner_id              INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -94,17 +82,12 @@ CREATE TABLE IF NOT EXISTS waitlist_requests (
   registered_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 
--- There is at most one open request per normalised email. Historical rejected,
--- withdrawn, expired and registered requests remain available to admins.
 CREATE UNIQUE INDEX IF NOT EXISTS waitlist_one_open_per_email
   ON waitlist_requests(email) WHERE status IN ('pending', 'approved');
 CREATE INDEX IF NOT EXISTS waitlist_status_created
   ON waitlist_requests(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS waitlist_email ON waitlist_requests(email);
 
--- Raw verification/status tokens are returned only once over HTTPS. Only their
--- SHA-256 hashes are persisted. Status tokens are read-only and may be used
--- repeatedly until expiry; verification tokens are single-use.
 CREATE TABLE IF NOT EXISTS waitlist_tokens (
   id          INTEGER PRIMARY KEY,
   waitlist_id INTEGER NOT NULL REFERENCES waitlist_requests(id) ON DELETE CASCADE,
@@ -191,9 +174,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS email_change_one_pending_per_user
 CREATE INDEX IF NOT EXISTS email_change_token_expiry
   ON email_change_requests(token_hash, expires_at);
 
--- -------------------------------------------------------------------------
--- Uploaded library items and their files
-
 CREATE TABLE IF NOT EXISTS items (
   id                TEXT PRIMARY KEY,
   owner_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -268,9 +248,6 @@ CREATE TABLE IF NOT EXISTS item_files (
 CREATE INDEX IF NOT EXISTS item_files_sha256 ON item_files(sha256);
 CREATE INDEX IF NOT EXISTS item_files_item ON item_files(item_id);
 
--- -------------------------------------------------------------------------
--- Local enrichment worker
-
 CREATE TABLE IF NOT EXISTS enrichment_jobs (
   id                INTEGER PRIMARY KEY,
   item_id           TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -303,7 +280,6 @@ CREATE TABLE IF NOT EXISTS enrichment_jobs (
   finished_at       TEXT
 );
 
--- A retry reuses the job row; no item can have two queued/running jobs.
 CREATE UNIQUE INDEX IF NOT EXISTS enrichment_one_active_per_item
   ON enrichment_jobs(item_id) WHERE status IN ('queued', 'running');
 CREATE INDEX IF NOT EXISTS enrichment_claim
@@ -339,10 +315,6 @@ CREATE TABLE IF NOT EXISTS worker_heartbeats (
 CREATE INDEX IF NOT EXISTS worker_heartbeats_seen ON worker_heartbeats(last_seen DESC);
 CREATE INDEX IF NOT EXISTS worker_heartbeats_state ON worker_heartbeats(state);
 
--- -------------------------------------------------------------------------
--- Admin settings. Values are JSON scalars; the keys are deliberately closed
--- so a studio write cannot silently invent an unreviewed operational setting.
-
 CREATE TABLE IF NOT EXISTS settings (
   key        TEXT PRIMARY KEY CHECK (key IN (
              'upload_max_bytes', 'user_quota_bytes', 'cover_max_bytes',
@@ -368,9 +340,6 @@ INSERT OR IGNORE INTO settings(key, value) VALUES
   ('mail_transport',        '"console"'),
   ('llm_enabled',           'true'),
   ('worker_concurrency',    '1');
-
--- -------------------------------------------------------------------------
--- Transactional mail and invitation delivery history
 
 CREATE TABLE IF NOT EXISTS email_outbox (
   id                   INTEGER PRIMARY KEY,
@@ -429,9 +398,6 @@ CREATE TABLE IF NOT EXISTS invitation_sends (
 CREATE INDEX IF NOT EXISTS invitation_sends_history
   ON invitation_sends(invitation_id, created_at DESC);
 
--- -------------------------------------------------------------------------
--- Redacted, append-only audit records
-
 CREATE TABLE IF NOT EXISTS audit_log (
   id             INTEGER PRIMARY KEY,
   actor_user_id  INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -468,10 +434,6 @@ CREATE INDEX IF NOT EXISTS audit_actor ON audit_log(actor_user_id, created_at DE
 CREATE INDEX IF NOT EXISTS audit_target ON audit_log(target_type, target_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS audit_action ON audit_log(action, created_at DESC);
 
--- -------------------------------------------------------------------------
--- Full-text search. This indexes all items, but every query MUST join items
--- and apply visibility='public' AND deleted_at IS NULL (see final data model).
-
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
   title,
   subtitle,
@@ -496,19 +458,12 @@ CREATE TRIGGER IF NOT EXISTS items_fts_after_delete AFTER DELETE ON items BEGIN
   VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description);
 END;
 
--- Only when an indexed column changes. items_touch_updated_at runs a nested UPDATE of updated_at; if this
--- trigger fired for it, FTS5 would be asked to 'delete' values it never indexed ("database disk image is
--- malformed"). init_db() replaces older copies of this trigger on existing databases.
 CREATE TRIGGER IF NOT EXISTS items_fts_after_update AFTER UPDATE OF title, subtitle, authors, journal_name, abstract, keywords, subjects, description ON items BEGIN
   INSERT INTO items_fts(items_fts, rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)
   VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description);
   INSERT INTO items_fts(rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)
   VALUES (new.rowid, new.title, new.subtitle, new.authors, new.journal_name, new.abstract, new.keywords, new.subjects, new.description);
 END;
-
--- -------------------------------------------------------------------------
--- Timestamp maintenance. The WHEN clause avoids a write loop and preserves
--- an explicitly supplied timestamp when a migration/import needs one.
 
 CREATE TRIGGER IF NOT EXISTS users_touch_updated_at AFTER UPDATE ON users
 WHEN NEW.updated_at = OLD.updated_at

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Read-only snapshot of file-mapping infrastructure and policy counts."""
 
 from __future__ import annotations
 

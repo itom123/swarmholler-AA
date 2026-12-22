@@ -101,7 +101,6 @@ def build():
 
 
 def search(q="", title="", author="", offset=0, limit=40):
-    """AND across indexed tokens, with optional prefixes or an exact arXiv ID."""
     query = q.strip()
     match = re.fullmatch(
         r"(?:arxiv:|https?://arxiv\.org/(?:abs|pdf)/)?([0-9]{4}\.[0-9]{4,5}|[a-z.-]+/\d{7})(?:v\d+)?(?:\.pdf)?",

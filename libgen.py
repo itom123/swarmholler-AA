@@ -22,7 +22,6 @@ FIELDS = ("id", "md5", "title", "author", "year", "language", "extension")
 
 
 def records(path, family):
-    """Read the selected columns by header, independent of SQL schema order."""
     with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream, escapechar="\\", strict=True)
         header = [s.strip().strip("`").lower() for s in next(reader, ())]

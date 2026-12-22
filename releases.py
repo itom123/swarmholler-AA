@@ -1,5 +1,3 @@
-"""Resolve deterministic source IDs and native paths against a pinned inventory."""
-
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -99,8 +97,6 @@ def native_releases(hit):
         if isinstance(filename, str) and filename:
             yield dict(hit, **release, source_id=source_id, native_file=filename)
         elif release["group_name"].startswith(("libgen_li_", "libgen_rs_")):
-            # AA often names only a release. Resolve nothing until a unique
-            # filename in the verified manifest matches the record MD5.
             yield dict(hit, **release, source_id=source_id, match_hash=True)
 
 

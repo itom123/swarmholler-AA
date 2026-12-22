@@ -1,5 +1,3 @@
-"""Release-age policy shared by mapping, mirroring, recovery and search."""
-
 from __future__ import annotations
 
 SNAPSHOT_DATE = "2026-02-08"
@@ -16,5 +14,4 @@ def is_post_snapshot(record, snapshot=SNAPSHOT_DATE):
 
 
 def is_parked(record, snapshot=SNAPSHOT_DATE):
-    """Post-snapshot releases stay out until at least one seeder exists."""
     return is_post_snapshot(record, snapshot) and int(record.get("seeders") or 0) <= 0

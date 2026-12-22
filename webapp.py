@@ -1,5 +1,3 @@
-"""LAN web server and JSON API for Swarmholler."""
-
 from __future__ import annotations
 
 import gzip
@@ -163,7 +161,6 @@ def interface_addresses():
 
 
 def default_allow_nets():
-    """Loopback plus the local /24(s); override with --allow-net for another LAN."""
     nets = [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128")]
     for address in interface_addresses():
         try:
@@ -174,7 +171,6 @@ def default_allow_nets():
 
 
 def display_urls(bind_host, port):
-    """Return (primary URL, LAN URLs) for a bind address and live port."""
     if bind_host in ("0.0.0.0", ""):
         local = f"http://127.0.0.1:{port}/"
         lan = [f"http://{address}:{port}/" for address in interface_addresses()]
@@ -280,7 +276,6 @@ class Application:
             return True
 
     def status_report(self):
-        """Single-flight cached inventory report; a stale copy is served while refreshing."""
         from inventory import report as inventory_report
 
         now = time.monotonic()
@@ -380,8 +375,6 @@ class Application:
 
 class SwarmServer(ThreadingHTTPServer):
     daemon_threads = True
-    # On Windows SO_REUSEADDR lets a second process bind the same port, which
-    # produced two competing listeners (one old server, one newly launched).
     allow_reuse_address = sys.platform != "win32"
 
     def server_bind(self):
@@ -428,13 +421,6 @@ class Handler(BaseHTTPRequestHandler):
             return False
 
     def _is_live_admin_client(self):
-        """Z-Library live settings: a browser on this PC only.
-
-        Loopback alone is not enough: the Library of Babel server on this PC forwards member
-        requests to this service, so they also arrive from 127.0.0.1. Admin calls must carry
-        the X-Swarmholler-Admin header (sent by this service's own page; not forwarded by that
-        server's header allowlist) and no proxy markers.
-        """
         if not self._is_loopback_client():
             return False
         if any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "Via", "X-Real-IP")):
@@ -607,9 +593,6 @@ class Handler(BaseHTTPRequestHandler):
                 if args.get("mode") == "zlive":
                     client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
                     try:
-                        # A download already running is not a refusal: the job
-                        # joins the serial live lane.  Queued live jobs count
-                        # against the member's cap so queueing cannot exceed it.
                         pending = self.app.jobs.live_pending(client) if hasattr(self.app.jobs, "live_pending") else 0
                         admission = self.app.live.check_download_admission(
                             args.get("id"), client, confirm=bool(args.get("confirm")), reserve_slot=False, client_limit=args.get("client_limit"), pending=pending
@@ -753,7 +736,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True, "tunnel": sg_tunnel.health()})
 
         if path == "/api/live/status":
-            # The Babel proxy puts the member's keyed id in this header (and ignores the browser's value).
             live_client = (self.headers.get("X-Swarmholler-Client") or param("client") or "").strip()[:128]
             raw_limit = (self.headers.get("X-Swarmholler-Live-Limit") or "").strip()
             try:
@@ -1031,7 +1013,6 @@ class Handler(BaseHTTPRequestHandler):
                             break
                         self.wfile.write(chunk)
                         remaining -= len(chunk)
-                # A completed range or probe is not a full device delivery.
                 completed = remaining == 0 and end == size - 1
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
@@ -1065,8 +1046,6 @@ def build_server(
 ):
     downloads = Path(downloads_dir or ROOT / "downloads").resolve()
     db_path = Path(jobs_db or ROOT / "swarmholler-jobs.db").resolve()
-    # Bind first: a second server on an occupied port must fail before it can
-    # reconcile jobs or delete staging directories belonging to the live one.
     server = SwarmServer((host, int(port)), Handler)
     try:
         app = Application(

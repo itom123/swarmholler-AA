@@ -6,8 +6,6 @@ import unittest
 import urllib.request as http
 from pathlib import Path
 
-# Windows cannot execute the extensionless shebang script directly. Run it with
-# the interpreter doing the tests there; elsewhere keep exercising ./swarmholler.
 COMMAND = (
     [sys.executable, "swarmholler"] if sys.platform == "win32" else ["./swarmholler"]
 )
@@ -46,9 +44,6 @@ class Catalog(unittest.TestCase):
         )
 
     def test_browser_api(self):
-        # Never share the live server's jobs DB or downloads directory: starting
-        # a JobManager retires every active row, which would fail real downloads
-        # while the test server is running.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with subprocess.Popen(

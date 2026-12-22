@@ -52,7 +52,6 @@ function rowCountLabel(rows: number | null | undefined) {
   return `${rows} ${rows === 1 ? DB.row : DB.rows}`
 }
 
-/** The old local guard remains advisory only. The server is authoritative for every statement. */
 function statementParts(sql: string) {
   const parts: string[] = []
   let start = 0
@@ -308,7 +307,6 @@ function SqlView({ writeMode, onRequestWrite, onStatus, showSensitive }: { write
       onStatus(DB.statusFailure)
       return
     }
-    // Deliberately do not reject other client hints. The server enforces the contract and returns the authoritative reason.
     setError(null)
     setResult(null)
     setRunning(true)

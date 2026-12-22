@@ -28,7 +28,6 @@ ENTRY = struct.Struct(">12sI16s")
 
 
 def fingerprint(doi):
-    """Use 96 bits to locate a candidate. Verify bytes separately against MD5."""
     return hashlib.sha256(doi.strip().lower().encode()).digest()[:12]
 
 
@@ -40,7 +39,6 @@ def _index(stream, directory):
         raise ValueError("Unexpected scimag columns")
     start = time.monotonic()
     count = missing = skipped = 0
-    # Avoid requiring 256 simultaneous open descriptors on macOS.
     buckets = [bytearray() for _ in range(256)]
 
     def flush(i):
@@ -197,7 +195,6 @@ def reference(num, digest, filesize=0):
 
 
 def lookup(doi):
-    """Combine the 2017 index with exact file links from local native shards."""
     from native_aa import DB, search
 
     matches = older_lookup(doi)

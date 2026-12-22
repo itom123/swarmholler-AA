@@ -1,13 +1,3 @@
-"""Local-only web desk for adding and operating zlib accounts.
-
-Run:  python zlib_accounts_ui.py
-Open: http://127.0.0.1:8765/
-
-The UI binds loopback only.  E-mail/password pairs are stored in plaintext in
-``account_pool.db`` (table ``account_credentials``) as requested by the operator.
-Passwords are never returned by the API; the browser only sees whether a stored
-password exists so it can offer Re-login.
-"""
 from __future__ import annotations
 
 import argparse
@@ -100,7 +90,7 @@ class UIHandler(BaseHTTPRequestHandler):
         if path == "/api/accounts":
             try:
                 self._json(200, {"ok": True, "snapshot": snapshot(self.pool)})
-            except Exception as exc:  # keep the desk responsive on a corrupt DB
+            except Exception as exc:
                 self._error(500, zlib_accounts.redact_error(exc))
             return
         if path == "/api/health":
@@ -136,8 +126,6 @@ class UIHandler(BaseHTTPRequestHandler):
                     try:
                         self.pool.refresh(alias, timeout=20)
                     except zlib_accounts.AccountPoolError as exc:
-                        # The error is already recorded on the account row; return
-                        # a fresh snapshot with a human-readable notice.
                         self._json(400, {"ok": False, "error": zlib_accounts.redact_error(exc), "snapshot": snapshot(self.pool)})
                         return
                     self._json(200, {"ok": True, "snapshot": snapshot(self.pool)})

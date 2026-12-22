@@ -1,4 +1,3 @@
-/** Browser client for Source Z live lookup, through the Library server's forwarded routes. */
 import { csrfHeader } from './csrf'
 import type { LiveApi, LiveBook, LiveError, LiveErrorCode, LiveNotice, LiveRow, LiveSearchResult, LiveStatus } from './live-types'
 

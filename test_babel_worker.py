@@ -1,8 +1,3 @@
-"""Tests for the Library of Babel enrichment worker: Chicago-style metadata and robustness.
-
-Uses a temporary Babel data directory; no model call is made (the model is disabled by
-clearing BABEL_LLM_API_KEY), and no production database is touched.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -27,7 +22,7 @@ import chicago_style  # noqa: E402
 import server  # noqa: E402
 
 server.init_db()
-os.environ["BABEL_LLM_API_KEY"] = ""  # load_env_file may have filled it; keep the model off
+os.environ["BABEL_LLM_API_KEY"] = ""
 import worker  # noqa: E402
 
 os.environ["BABEL_LLM_API_KEY"] = ""
@@ -38,8 +33,6 @@ def tearDownModule():
 
 
 class ChicagoStyleTests(unittest.TestCase):
-    """Examples are the Manual's own (CMOS 18 §§8.160-8.169, 10.14, 14.33)."""
-
     def test_title_case_rules(self):
         cases = {
             "the hitch hikers guide to the galaxy": "The Hitch Hikers Guide to the Galaxy",
@@ -208,8 +201,6 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((beat["state"], beat["current_job_id"]), ("running", job_id))
 
     def test_model_answer_with_per_field_confidence_is_repaired_not_discarded(self):
-        # The real model answer of 22 Dec 2026: confidence keyed per field, which used to fail the
-        # schema and throw the whole (good) answer away in favour of the file name.
         answer = {
             "schema_version": "1.0", "detected_kind": "book", "title": "The hitch hiker's guide to the galaxy", "subtitle": "a trilogy in five parts",
             "authors": ["ADAMS, DOUGLAS"], "language": "en", "year": "1995", "publisher": "William Heinemann Ltd", "isbn": "0-434-00348-4",

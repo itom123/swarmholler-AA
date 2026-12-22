@@ -50,7 +50,6 @@ def github_json(path: str, token: str | None = None, timeout: int = 25) -> Any:
 
 
 def git_blob_sha(data: bytes) -> str:
-    """Git blob object id for LF-normalised bytes (matches GitHub tree entries)."""
     data = data.replace(b"\r\n", b"\n")
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 

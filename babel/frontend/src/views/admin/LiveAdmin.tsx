@@ -23,7 +23,7 @@ async function adminApi(method: string, path: string, body?: unknown): Promise<R
   try { res = await fetch('/api/v2' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' }) }
   catch { throw new Error('The library service is offline.') }
   let data: Raw = {}
-  try { data = await res.json() } catch { /* ignore */ }
+  try { data = await res.json() } catch { }
   if (!res.ok) {
     const err = data?.error
     throw new Error(typeof err === 'string' ? err : err?.message || `Request failed (${res.status})`)

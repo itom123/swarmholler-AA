@@ -1,12 +1,3 @@
-/**
- * PROTOTYPE ONLY · a simulated local service with synthetic placeholders.
- * Everything here is obviously fake: `Sample record NN`, `Contributor A/B/C`, `20XX`, `Format A–G`,
- * `Type 1–3`, `Batch A–C`, `checksum-00NN`. Never put real names, titles, authors, identifiers, counts or
- * addresses in this file. The live build never imports it (see main.tsx).
- *
- * Handy queries: sample record (two pages) · placeholder topic · demo query · sample* (prefix) ·
- * checksum-0007 (one file) · no match (nothing). D6 answers once, after a pause, up to 60 rows.
- */
 import type { Action, Adapter, Job, JobMode, JobStatus, LibraryError, LibraryRecord, LiveAdmin, LiveRow, LiveSearchResult, LiveStatus, QueueResult, RemoteOptions, SearchRequest, SearchResult, Source } from './types'
 
 const LIVE_ROWS: LiveRow[] = Array.from({ length: 6 }, (_, i) => ({
@@ -45,8 +36,6 @@ export const REMOTE_OPTIONS: RemoteOptions = {
   collection: ['All collections', 'Collection A', 'Collection B', 'Collection C'],
   format: ['All formats', 'Format A', 'Format B', 'Format C', 'Format D', 'Format E', 'Format F', 'Format G'],
 }
-
-/* ------------------------------------------------------------------------------ the records */
 
 const AUTHORS = ['Contributor A', 'Contributor B', 'Contributor C']
 const LANGS = ['EN', 'DE', 'FR']
@@ -98,7 +87,6 @@ for (let n = 1; n <= 64; n++) {
     demoJobFails: n === 13,
   }
   RECORDS.push(rec)
-  // The same file in a second index: D0 groups the two into one card.
   if (n % 6 === 0) RECORDS.push({ ...rec, key: `D3:${n}`, source: rec.source === 'D3' ? 'D4' : 'D3' })
 }
 for (let n = 1; n <= 9; n++)
@@ -107,14 +95,11 @@ for (let n = 1; n <= 9; n++)
     format: 'Format E', type: 'Type 1', batch: 'Batch C', fileMapped: true, checksum: `checksum-${pad(70 + n, 4)}`, actions: [DOWNLOAD], links: [LINK_RECORD],
   })
 
-/* ------------------------------------------------------------------------------------ search */
-
 const norm = (q: string) => q.replace(/\s+/g, ' ').trim().toLowerCase()
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const hayOf = (r: LibraryRecord) =>
   [r.title, r.authors.join(' '), r.year, r.language, r.format, r.type, r.batch, r.fileMapped ? 'file mapped' : 'no file mapped', r.checksum].join(' ').toLowerCase()
 
-/** All words must match; a word ending in * is a prefix; `checksum-NNNN` finds one file. */
 function matches(r: LibraryRecord, words: string[], hay: string) {
   return words.every((w) => {
     if (/^checksum-\d{4}$/.test(w)) return r.checksum === w
@@ -161,8 +146,6 @@ function remoteSearch(req: SearchRequest): SearchResult {
   return { page: 1, page_size: 60, has_more: false, remote: true, took_ms: 0, items }
 }
 
-/* -------------------------------------------------------------------------------- transfers */
-
 function fail(code: LibraryError['code'], message: string): LibraryError {
   const e = new Error(message) as LibraryError
   e.code = code
@@ -208,20 +191,15 @@ export type DemoOptions = {
   offline?: boolean
   remoteDown?: boolean
   failSearch?: boolean
-  /** Never answer (holds the Searching state). */
   hang?: boolean
   withD7?: boolean
-  /** Hours a ready file is kept; 0 keeps it until removed. */
   retentionHours?: number
-  /** Live lookup demo state. */
   live?: Partial<LiveStatus>
   liveRows?: LiveRow[]
   liveState?: 'fresh' | 'cached' | 'stale'
   liveNotice?: LiveSearchResult['notice']
-  /** Jobs shown exactly as given (for still previews). */
   fixedJobs?: Job[]
 
-  /** Live jobs started part-way through, as [title, mode, ms already elapsed, stage line]. */
   seedJobs?: [string, JobMode, number, string?][]
 }
 

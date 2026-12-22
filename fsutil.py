@@ -1,5 +1,3 @@
-"""Small filesystem primitives shared by publication and cleanup paths."""
-
 from __future__ import annotations
 
 import os
@@ -16,11 +14,10 @@ except ImportError:  # pragma: no cover - exercised on Windows
 
 
 class ManifestLocked(BlockingIOError):
-    """Another manifest writer holds the shared lock."""
+    pass
 
 
 def try_lock(stream):
-    """Take a non-blocking exclusive lock on an open control file, or raise OSError."""
     if fcntl is not None:
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return
@@ -37,7 +34,6 @@ def try_lock(stream):
 
 @contextmanager
 def manifest_lock(path):
-    """Hold the single manifest-writer lock for the lifetime of the block."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+", encoding="ascii") as stream:
@@ -49,7 +45,6 @@ def manifest_lock(path):
 
 
 def cleanup_stale_temp(parent, prefix=".swarmholler-build-", max_age=86400.0):
-    """Remove abandoned build directories under ``parent`` older than ``max_age``."""
     parent = Path(parent)
     if not parent.is_dir():
         return 0
@@ -73,13 +68,6 @@ def cleanup_stale_temp(parent, prefix=".swarmholler-build-", max_age=86400.0):
 
 
 def publish(staged, target):
-    """Publish a complete file without ever overwriting an existing target.
-
-    Hard-linking is the normal path because the staging file and target share a
-    filesystem. If the filesystem does not support hard links, an atomic rename
-    is used instead. No byte-copy fallback is attempted: a partial copy must
-    never become visible under the final name.
-    """
     staged = Path(staged)
     target = Path(target)
     if target.exists() or target.is_symlink():
@@ -98,7 +86,6 @@ def publish(staged, target):
 
 
 def remove_with_retry(path, total_seconds=30.0, interval=0.25):
-    """Remove a file, symlink or directory, tolerating transient sharing locks."""
     path = Path(path)
     deadline = time.monotonic() + max(0.0, float(total_seconds))
     last_error = None
@@ -122,13 +109,11 @@ def remove_with_retry(path, total_seconds=30.0, interval=0.25):
 
 
 def fsync_path(path):
-    """Flush a finished file to its filesystem before it is linked into place."""
     with Path(path).open("rb+") as stream:
         os.fsync(stream.fileno())
 
 
 def replace_with_retry(source, target, total_seconds=30.0, interval=0.25):
-    """Atomically replace ``target``, retrying transient Windows sharing errors."""
     source = Path(source)
     target = Path(target)
     deadline = time.monotonic() + max(0.0, float(total_seconds))

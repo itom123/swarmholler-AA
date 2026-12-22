@@ -1,13 +1,3 @@
-/**
- * Box 01 · Search (brief B1–B5), in two parts that read as one box:
- *   SearchTop  — scrolls away: eyebrow, heading, hint (B2), source (B3), the phones' Title-and-author
- *                switch, and D6's remote options (B4). It sits on the page's colour field, so the clear
- *                glass of the tabs and selects has something to bend.
- *   SearchBar  — frozen (position: sticky; top: 0): query, title, author, Search (B5), the status line,
- *                the downloads chip and the connection mark (B10). Its background repeats the fixed colour
- *                field, so the page seems to run on behind it while results slide under.
- * B6 moved: the Try terms live in the result empty states, the tip in the Downloads empty state.
- */
 import { forwardRef, useEffect, useState, type ReactNode } from 'react'
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-glass'
@@ -22,7 +12,6 @@ type TopProps = { lib: Library; fieldsOpen: boolean; onToggleFields: () => void;
 
 export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProps) {
   const filled = (lib.form.title ? 1 : 0) + (lib.form.author ? 1 : 0)
-  // Sources under construction stay visible but cannot be picked: a locked pill beside the tabs, a disabled menu row.
   const ready = lib.sources.filter((s) => !s.unavailable)
   const soon = lib.sources.filter((s) => s.unavailable)
   return (
@@ -41,7 +30,6 @@ export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProp
         />
       </div>
 
-      {/* B3 · source: the kit's travelling-lens tabs where 8 fit; one glass select on phones */}
       <div data-box="B3">
         <div className="mt-6 hidden md:flex md:flex-wrap md:items-center md:gap-2">
           <GlassTabs
@@ -83,7 +71,6 @@ export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProp
         </GlassButton>
       </div>
 
-      {/* B4 · D6 only: not local, may cost credits */}
       {lib.remote && (
         <div className="mt-6 grid gap-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] md:items-end" data-box="B4">
           <div className="callout callout--warn md:self-stretch">
@@ -113,7 +100,6 @@ export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProp
   )
 }
 
-/** True from 768 px: phones drop the query's clear droplet so the words keep their room. */
 function useWide() {
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 768px)').matches)
   useEffect(() => {
@@ -125,7 +111,6 @@ function useWide() {
   return wide
 }
 
-/** The Search button's colours once searched: ink with Signal Yellow on paper, Signal Yellow with ink on dark. */
 export const SEARCHED_CLASS = 'bg-[#1d1d1f] text-[#ffd400] dark:bg-[#ffd400] dark:text-[#1d1d1f]'
 
 type BarProps = { lib: Library; fieldsOpen: boolean; stuck: boolean; chip: ReactNode; status: ReactNode; onSearch: () => Promise<void> }
@@ -179,7 +164,6 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
             />
           </Field>
 
-          {/* The screen's one action. resetKey: any change to the form returns it from Searched to Search. */}
           <div className="bar__go">
             <GlassActionButton
               type="submit"
@@ -229,7 +213,6 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
   )
 })
 
-/** In the frozen bar once Downloads has scrolled away: active count and share, or a tick for recent ones. */
 export function DownloadChip({ active, recent, pct, onClick }: { active: number; recent: number; pct: number; onClick: () => void }) {
   return (
     <GlassButton size="sm" icon={active ? <DownloadIcon /> : <CheckIcon />} iconPosition="start" onClick={onClick} aria-label={fill(T.chipA11y, { a: active, r: recent })}>

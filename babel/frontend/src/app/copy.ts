@@ -1,4 +1,3 @@
-/** Strings for the shell (header, account menu, guards). Area strings live in src/copy/<area>.ts. */
 export const S = {
   skip: 'Skip to content',
   brandA11y: '261216 The Library of Babel, home',

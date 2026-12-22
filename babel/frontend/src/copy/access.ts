@@ -1,8 +1,3 @@
-/**
- * Access screens copy deck.
- * Every user-facing string for visitor, waiting-list and account entry screens lives here.
- * Synthetic prototype copy only; no secrets or real addresses are used.
- */
 export const AC = {
   home: {
     label: 'THE LIBRARY OF BABEL',

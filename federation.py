@@ -1,5 +1,3 @@
-"""One search across installed catalogs, with an explicit remote option."""
-
 import importlib
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -120,7 +118,6 @@ def remote(q, title, author, limit, family="all", content_type=None):
 
 
 def sources(book_search, digest, native_cache=None):
-    """Return exact hash matches only. Keep reported hashes separate."""
     import archive_map
 
     hits = []

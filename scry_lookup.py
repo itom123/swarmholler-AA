@@ -1,5 +1,3 @@
-"""Explicit network lookup via the Scry MCP endpoint."""
-
 import json
 import os
 import re
@@ -10,7 +8,7 @@ from urllib.parse import quote, unquote
 
 
 class ScryError(ValueError):
-    """Remote lookup could not be completed or returned an unusable reply."""
+    pass
 
 
 def scry_sql(sql, max_seconds):
@@ -90,8 +88,6 @@ def record(row, requested_doi):
         has_paper_fulltext=bool(has_paper_fulltext),
         filesize=filesize,
     )
-    # These are identifiers merged by the upstream catalogue. Never promote a
-    # candidate digest to a download selector, even if the list has one entry.
     for algorithm, values, length in (
         ("md5", md5, 32),
         ("sha1", sha1, 40),
@@ -111,8 +107,6 @@ def record(row, requested_doi):
     rid = hit["record_id"]
     if re.fullmatch("md5:[0-9a-fA-F]{32}", rid):
         hit["md5"] = rid[4:].lower()
-    # Identifier arrays can contain noisy matches. Prefer an exact query or the
-    # DOI key, and otherwise offer a link only for a single unambiguous DOI.
     dois = {value for raw in row[8] if (value := parse_doi(raw))}
     doi = requested_doi or parse_doi(rid)
     if not doi and len(dois) == 1:
@@ -134,7 +128,6 @@ def lookup(q, title, author, limit, family="files", content_type=None):
         family = "journals"
     conditions = [f"family='{family}'"]
     if doi:
-        # Encode even legacy DOI suffixes with punctuation as a constant.
         conditions.append(f"has(doi, unhex('{doi.encode().hex()}'))")
         q = ""
     isbn = re.sub(
@@ -151,7 +144,6 @@ def lookup(q, title, author, limit, family="files", content_type=None):
     if re.fullmatch("[0-9a-fA-F]{32}", q):
         conditions.append(f"record_id='md5:{q.lower()}'")
         q = ""
-    # Use only Unicode letters and numbers for generated SQL literals.
     tokens = []
     for field, text in [("search_text_lc", q), ("title", title), ("author", author)]:
         for word in re.findall(r"[^\W_]+", text.lower())[:16]:

@@ -1,9 +1,3 @@
-"""Safe, cache-first integration with the heartleo/zlib CLI.
-
-The module deliberately owns no local catalogue or job-store schema.  It wraps the
-third-party CLI behind a small, typed boundary and keeps only disposable metadata
-in a separate SQLite database.  All feature flags default to disabled.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -34,8 +28,6 @@ import zlib_accounts
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
 
-# Phase 0 capture (2026-12-21). Keep this in exactly one constant so a future
-# upstream shape change can be tightened without scattering validation rules.
 BOOK_ID_PATTERN = r"^[0-9]{1,12}:[0-9a-f]{4,64}$"
 BOOK_ID_RE = re.compile(BOOK_ID_PATTERN)
 MAX_QUERY_LENGTH = 512
@@ -48,8 +40,6 @@ LEGACY_EXTENSIONS = {"mobi", "azw", "azw3", "azw", "fb2", "fb2.zip"}
 
 
 class LiveError(RuntimeError):
-    """Typed error surfaced by the live adapter and HTTP layer."""
-
     def __init__(self, code: str, message: str | None = None, *, retry_after: int | None = None):
         self.code = str(code)
         self.retry_after = retry_after
@@ -68,14 +58,9 @@ class DownloadBusy(LiveError):
 
 
 class RunResult(tuple):
-    """Tuple-compatible subprocess result with timeout/cancel metadata."""
-
     __slots__ = ()
 
     def __new__(cls, code, stdout, stderr, *, timed_out=False, cancelled=False):
-        # A tuple subclass cannot carry instance attributes.  The two optional
-        # flags are accepted for callers using the documented constructor shape;
-        # timeout/cancel state is represented by the stable sentinel exit codes.
         if timed_out:
             code = None
         elif cancelled:
@@ -91,8 +76,6 @@ class RunResult(tuple):
         return self[0] == 130
 
 
-# Exit code taxonomy is intentionally numeric.  Never inspect upstream text to
-# decide whether a call was signed out or a network failure.
 EXIT_CLASSES = {
     0: "ok",
     1: "upstream",
@@ -140,11 +123,7 @@ def member_message(code: str) -> str:
 
 
 def redact_text(value: Any, limit: int = 1000) -> str:
-    """Remove URL/host/path/email-like data before it can reach a member/log."""
     text = str(value or "")
-    # URLs first, then email, Windows/UNC and Unix paths, IPs, and common host
-    # names.  This is deliberately conservative: an extra [redacted] is safer
-    # than leaking a mirror or signed URL in a browser-facing error.
     patterns = (
         (r"(?i)\b(?:https?|ftp)://[^\s\"'<>]+", "[redacted-url]"),
         (r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[redacted-email]"),
@@ -227,8 +206,6 @@ def parse_size(value: Any) -> tuple[int | None, str | None]:
 
 
 class LiveBook(dict):
-    """Dict-shaped normalised book; attribute access is provided for adapters."""
-
     def __getattr__(self, name):
         try:
             return self[name]
@@ -277,7 +254,7 @@ def normalize_book(raw: Mapping[str, Any], *, now: float | None = None) -> LiveB
         size_bytes=size_bytes,
         size_text=size_text,
         rating=rating,
-        isbns=[],  # list results do not contain ISBNs in v0.0.17
+        isbns=[],
         first_seen=stamp,
         last_seen=stamp,
     )
@@ -292,12 +269,6 @@ def normalize_search(payload: Any, *, requested_page: int | None = None, page_si
     total_pages = _number(payload.get("total_pages"), integer=True)
     raw_count = len(payload["books"])
     if total_pages is None or total_pages < 1:
-        # The CLI itself falls back to the requested page when EAPI omits
-        # pagination.current, but leaves pagination.total_pages at zero.  That
-        # produced a valid JSON response which this adapter rejected as
-        # bad_output on "Load more".  When upstream omits the total, a full
-        # page proves at least one more page may exist; a short/empty page is
-        # the end.  Normal responses keep the server's total unchanged.
         total_pages = page + 1 if raw_count >= max(1, int(page_size)) else max(1, page)
     elif total_pages < page:
         total_pages = page
@@ -312,7 +283,6 @@ def normalize_search(payload: Any, *, requested_page: int | None = None, page_si
             by_id[book["id"]] = book
             books.append(book)
         else:
-            # Keep the richer duplicate while retaining first-seen ordering.
             for key, value in book.items():
                 if previous.get(key) in (None, "", [], 0) and value not in (None, "", [], 0):
                     previous[key] = value
@@ -329,8 +299,6 @@ class Profile:
 
 
 class Config:
-    """Runtime config. Missing/invalid feature config fails closed."""
-
     DEFAULTS = {
         "search_enabled": False,
         "downloads_enabled": False,
@@ -431,8 +399,6 @@ class Config:
 
 
 class Runner:
-    """Bounded argv-only process runner with concurrent pipe draining."""
-
     def __init__(self, binary: str | os.PathLike[str] | None = None, *, env: Mapping[str, str] | None = None, output_limit: int = MAX_SEARCH_OUTPUT):
         self.binary = str(binary) if binary else None
         self.env = dict(env or {})
@@ -466,8 +432,6 @@ class Runner:
             return RunResult(-127, "", "")
         command = [self.binary, *(str(item) for item in args)]
         environment = os.environ.copy()
-        # Only explicitly supplied upstream variables are overlaid.  Callers do
-        # not pass credentials through argv or duplicate session material.
         for key, value in self.env.items():
             if key.startswith("ZLIB_"):
                 environment[key] = str(value)
@@ -642,8 +606,6 @@ class LiveCache:
                 except sqlite3.OperationalError:
                     pass
             try:
-                # The FTS table is a disposable search aid.  Rebuilding it is
-                # optional and must never make a successful upstream result fail.
                 db.execute("DELETE FROM live_books_fts")
                 db.execute("INSERT INTO live_books_fts(rowid,title,authors,publisher) SELECT rowid,title,authors_json,COALESCE(publisher,'') FROM live_books")
             except sqlite3.OperationalError:
@@ -702,22 +664,16 @@ class LiveCache:
 
 
 class ZlibLive:
-    """Adapter, cache, quota and safety policy for live Z-Library operations."""
-
     def __init__(self, config: Config | None = None, *, runner: Runner | None = None, cache: LiveCache | None = None, local_search: Callable[..., Any] | None = None, accounts: zlib_accounts.AccountPool | None = None):
         self.config = config or Config()
         self.runner = runner or Runner(self.config.binary_path())
         self.cache = cache or LiveCache(self.config.cache_path)
         self.local_search = local_search
-        # A pool file present under the configured root activates multi-account
-        # mode. Existing single-account installs (no pool file) are untouched.
         self.accounts = accounts
         self._maybe_load_accounts()
         self._profile: Profile | None = None
         self._profile_lock = threading.RLock()
         self._profile_last_checked_at = 0.0
-        # None means no sign-in evidence has been observed yet.  Only an exit
-        # code 3 sets this to True; a successful CLI call clears it.
         self._signed_out: bool | None = None
         self._doctor: dict[str, Any] | None = None
         self._version: str | None = None
@@ -728,9 +684,6 @@ class ZlibLive:
         self._circuit_lock = threading.RLock()
         self._network_failures: deque[float] = deque()
         self._circuit_until = 0.0
-        # One upstream download at a time.  The slot records who holds it so a
-        # job can only release its own slot, and a holder that outlives every
-        # download deadline is reclaimed instead of blocking the service.
         self._download_lock = threading.Condition(threading.Lock())
         self._download_active = False
         self._download_owner: str | None = None
@@ -738,7 +691,6 @@ class ZlibLive:
         self._client_downloads: dict[str, deque[float]] = defaultdict(deque)
 
     def _maybe_load_accounts(self) -> None:
-        """Hot-activate a pool created by `zlib_accounts.py add` while the service runs."""
         if self.accounts is not None:
             return
         pool_file = Path(self.config.accounts_root) / "account_pool.db"
@@ -752,7 +704,6 @@ class ZlibLive:
             LOG.warning("zlib account pool unavailable; using single-account mode: %s", redact_text(exc))
 
     def _runner_for(self, account: zlib_accounts.Account | None) -> Runner:
-        """A Runner whose child process sees exactly this account's data dir."""
         if account is None:
             return self.runner
         environment = dict(self.runner.env)
@@ -763,12 +714,6 @@ class ZlibLive:
         return self.accounts.summary() if self.accounts else {}
 
     def _admin_account_pool(self) -> zlib_accounts.AccountPool:
-        """Pool for admin account management, even before the first row exists.
-
-        Unlike _maybe_load_accounts this does not switch the live adapter into
-        pool mode for an empty database; single-account mode stays intact until
-        an account is actually added.
-        """
         self._maybe_load_accounts()
         if self.accounts is not None:
             return self.accounts
@@ -846,8 +791,6 @@ class ZlibLive:
             return self._download_active
 
     def _slot_stale_after(self) -> float:
-        # A download is killed by the runner at download_timeout; anything held
-        # well past that is a leaked slot (for example a crashed caller).
         return float(self.config.download_timeout) + 300.0
 
     def _reclaim_stale_slot_locked(self) -> None:
@@ -859,11 +802,6 @@ class ZlibLive:
             self._download_lock.notify_all()
 
     def acquire_download_slot(self, owner: str | None = None, *, wait: float = 0.0, should_stop: Callable[[], bool] | None = None) -> bool:
-        """Take the single download slot, optionally waiting up to `wait` seconds.
-
-        `owner` identifies the holder (a job id); only that owner can release it.
-        `should_stop` is polled while waiting so a cancelled job stops waiting.
-        """
         deadline = time.monotonic() + max(0.0, float(wait))
         with self._download_lock:
             while True:
@@ -881,7 +819,6 @@ class ZlibLive:
                 self._download_lock.wait(min(remaining, 0.5))
 
     def release_download_slot(self, owner: str | None = None):
-        """Release the slot.  With an owner, only that owner's slot is released."""
         with self._download_lock:
             if owner is not None and self._download_owner not in (None, owner):
                 return
@@ -991,8 +928,6 @@ class ZlibLive:
         with self._profile_lock:
             now = time.time()
             if self.accounts is not None:
-                # Refresh only due accounts (stale cache, unprobed, or an expired
-                # block). force=True on admin_check probes every slot explicitly.
                 try:
                     self.accounts.refresh_many(ttl=self.config.profile_ttl, force=False)
                 except Exception as exc:
@@ -1013,9 +948,6 @@ class ZlibLive:
                 return profile
             if self._profile and not refresh and now - self._profile.fetched_at < self.config.profile_ttl:
                 return self._profile
-            # Keep the attempted-check timestamp even when the CLI fails.  This
-            # prevents status polling from retrying a signed-out/unreachable
-            # profile on every browser request.
             self._profile_last_checked_at = now
             _, payload, _, _ = self._run_json("profile", ["profile", "--json"], 20)
             if not isinstance(payload, Mapping):
@@ -1167,8 +1099,6 @@ class ZlibLive:
             path = Path(fetched.get("path") or "")
             if path.is_file() and not path.is_symlink():
                 return {"state": "verified", "md5": fetched.get("md5"), "source_id": None, "job_id": fetched.get("job_id")}
-        # Existing stores are queried through a callback only.  No writes are
-        # performed and absence of a callback means no local candidate.
         candidates = []
         if self.local_search:
             try:
@@ -1200,7 +1130,6 @@ class ZlibLive:
         return "exhausted" if (self._profile.daily_remaining or 0) <= 0 else "available"
 
     def _client_cap(self, client_limit: int | str | None = None) -> int | None:
-        """Effective personal cap for this request; ``None`` means unlimited."""
         raw = self.config.flags.get("per_client_daily_downloads", 10) if client_limit is None else client_limit
         try:
             value = int(raw)
@@ -1214,11 +1143,6 @@ class ZlibLive:
         return max(0, min(1000, value))
 
     def client_usage(self) -> dict[str, dict[str, int | float]]:
-        """Rolling 24-hour counts and reset moments per opaque member client id.
-
-        A member's allowance window is rolling: it refreshes 24 hours after the
-        first still-active download start, not at a fixed midnight boundary.
-        """
         now = time.time()
         with self._download_lock:
             snapshot = {key: list(calls) for key, calls in self._client_downloads.items()}
@@ -1230,13 +1154,6 @@ class ZlibLive:
         return usage
 
     def member_allowance(self, client: str, client_limit: int | str | None = None) -> dict[str, Any]:
-        """Member allowance split into personal cap and shared pooled supply.
-
-        ``remaining`` is what the member can actually start now.  The response
-        also carries the usable pool total and limit so the search UI can show
-        both instead of implying the personal cap is the library's whole supply.
-        Counts only; no account detail.
-        """
         cap = self._client_cap(client_limit)
         unlimited = cap is None
         now = time.time()
@@ -1284,10 +1201,6 @@ class ZlibLive:
 
     def status(self, admin: bool = False, client: str | None = None, client_limit: int | str | None = None) -> dict[str, Any]:
         flags = self.config.flags
-        # Status is polled by the browser after startup.  Make one bounded,
-        # lazy profile check when live search is enabled so an unknown account
-        # is not misreported as signed out; profile() retains the last good
-        # state when the refresh fails.
         if flags["search_enabled"] and self.runner.binary is not None:
             with self._profile_lock:
                 profile_age = time.time() - self._profile_last_checked_at
@@ -1298,8 +1211,6 @@ class ZlibLive:
                     pass
         quota = self.quota_state()
         signed_in: bool | None = None if self._signed_out is None else not self._signed_out
-        # A download in progress is not "busy" for members: new requests queue
-        # in the serial live lane and start as soon as the slot frees.
         available = "off" if not flags["search_enabled"] else "ready"
         if flags["search_enabled"] and self.runner.binary is None:
             available = "unavailable"
@@ -1352,15 +1263,6 @@ class ZlibLive:
         return self.status(admin=True) | {"version": version.get("version"), "signed_in": signed, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}}
 
     def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True, client_limit: int | str | None = None, pending: int = 0, owner: str | None = None, wait: float = 0.0, should_stop: Callable[[], bool] | None = None) -> dict[str, Any]:
-        """Decide whether a live download may run.
-
-        With `reserve_slot=False` (the HTTP request) this only checks flags,
-        confirmation, quota and the member's cap; another download in progress
-        is *not* a refusal, because jobs queue in the serial live lane.
-        `pending` is the member's already-queued live jobs, so queueing cannot
-        exceed the cap.  With `reserve_slot=True` (the job worker) the slot is
-        taken for `owner`, waiting up to `wait` seconds.
-        """
         self._maybe_load_accounts()
         if not self.config.flags.get("downloads_enabled"):
             raise LiveError("disabled")
@@ -1385,8 +1287,6 @@ class ZlibLive:
             if summary["enabled"] <= 0:
                 raise LiveError("signed_out")
             if summary["available"] <= 0:
-                # Probe stale/unprobed slots once before declaring the pool
-                # empty; this is also the post-reset recovery path.
                 self.profile(refresh=True)
                 summary = self.accounts.summary()
             if summary["available"] <= 0:
@@ -1401,18 +1301,10 @@ class ZlibLive:
             return {"book": book, "reused": False, "fetch": None}
         if not self.acquire_download_slot(owner, wait=wait, should_stop=should_stop):
             raise DownloadBusy()
-        # Slot ownership transfers to the job worker; it is released there.
         calls.append(now)
         return {"book": book, "reused": False, "fetch": None}
 
     def _download_with_pool(self, book_id: str, stage: Path, progress_cb: Callable[[str], None] | None = None) -> tuple[Any, str, int | None]:
-        """Run one download, rotating only on definitive pre-transfer rejections.
-
-        A server quota message, a signed-out session, or a successful result is
-        conclusive.  Timeouts, network failures and generic upstream failures
-        are never rotated because the first attempt may have consumed quota or
-        saved bytes.
-        """
         tried: set[str] = set()
         last_exc: LiveError | None = None
         while True:
@@ -1530,8 +1422,6 @@ def valid_magic(path: Path, extension: str) -> bool:
     return False
 
 
-# Names used by integration code and tests that prefer the architecture memo's
-# terminology.  Keeping aliases avoids coupling future consumers to one name.
 SourceZAdapter = ZlibLive
 SourceZCache = LiveCache
 normalize_live_book = normalize_book

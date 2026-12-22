@@ -1,21 +1,4 @@
-/**
- * PROTOTYPE ONLY · the synthetic community-library service.
- *
- * One in-memory store stands in for the library host's API (see ../../../api-contract-final.md). Every
- * name, address, title and checksum here is synthetic. Nothing is sent anywhere; a reload starts over.
- *
- * URL switches read once at start (handy for screenshots and the Prototype controls):
- *   ?as=visitor|member|admin|new   who is signed in (new = a member with no uploads yet). Default: visitor.
- *   ?mail=off                      the mail connector is not configured (copy-link fallback shows).
- *   ?worker=offline                the enrichment worker has no heartbeat.
- *   ?llm=off                       local extraction only (no model call).
- *   ?empty=1                       empty waiting list, no items (admin empty states).
- *
- * Views read with `useStore(selector)` and change things only through `actions`.
- */
 import { useSyncExternalStore } from 'react'
-
-/* ------------------------------------------------------------------------------------------ types */
 
 export type Role = 'member' | 'admin'
 export type Viewer = 'visitor' | Role
@@ -28,11 +11,9 @@ export type User = {
   role: Role
   status: 'active' | 'suspended'
   bio: string
-  /** Show the display name on public items; false shows "A member". */
   showOnPublic: boolean
   createdAt: number
   lastLoginAt: number | null
-  /** Admin-only rolling-day Source Z allowance fields. */
   liveLimitOverride?: number | null
   liveLimit?: number
   liveDefaultLimit?: number
@@ -45,7 +26,6 @@ export type User = {
 export type WaitlistStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'registered' | 'expired'
 
 export type Invitation = {
-  /** Prototype only: the raw token. The real service stores only its hash and shows the link once. */
   token: string
   expiresAt: number
   usedAt: number | null
@@ -92,7 +72,6 @@ export type ItemMeta = {
 
 export type MetaField = keyof ItemMeta
 
-/** Member-facing worker state. Maps to enrichment_jobs.status (+ phase while running). */
 export type WorkerState = 'queued' | 'extracting' | 'enriching' | 'succeeded' | 'needs_review' | 'failed'
 
 export type ItemFile = {
@@ -106,9 +85,7 @@ export type ItemFile = {
 
 export type Suggestion = {
   fields: Partial<ItemMeta>
-  /** 0–1 per field. */
   confidence: Partial<Record<MetaField, number>>
-  /** `local` = from the file's own metadata only (no model call). */
   source: 'model' | 'local'
   generatedAt: number
   acceptedAt: number | null
@@ -117,11 +94,9 @@ export type Suggestion = {
 export type Job = {
   id: number
   state: WorkerState
-  /** 0–100 while running. */
   progress: number
   attempts: number
   maxAttempts: number
-  /** Neutral code only, e.g. `no_text_layer`, `model_output_invalid`. Never hosts, paths or provider text. */
   errorCode: string | null
   startedAt: number | null
   finishedAt: number | null
@@ -134,7 +109,6 @@ export type Item = {
   meta: ItemMeta
   visibility: Visibility
   file: ItemFile
-  /** Monogram hue for the generated cover (0–360). */
   coverHue: number
   job: Job
   suggestion: Suggestion | null
@@ -142,7 +116,6 @@ export type Item = {
   updatedAt: number
   publishedAt: number | null
   deletedAt: number | null
-  /** Set when an admin unpublished or removed it. */
   moderatedAt: number | null
 }
 
@@ -178,7 +151,6 @@ export type Settings = {
   rejectCooldownDays: number
   registrationOpen: boolean
   emailVerification: boolean
-  /** null = not configured. */
   mailTransport: MailTransport | null
   llmEnabled: boolean
   workerConcurrency: number
@@ -187,7 +159,6 @@ export type Settings = {
 export type WorkerHealth = {
   online: boolean
   lastHeartbeat: number
-  /** Admin-only label. Never shown to members. */
   model: string
   version: string
 }
@@ -205,8 +176,6 @@ export type State = {
   worker: WorkerHealth
   backups: Backup[]
 }
-
-/* ------------------------------------------------------------------------------------- constants */
 
 export const MiB = 1024 * 1024
 export const GiB = 1024 * MiB
@@ -248,9 +217,6 @@ export const EMPTY_META: ItemMeta = {
   description: '',
 }
 
-/* ---------------------------------------------------------------------------------- helpers */
-
-/** Deterministic fake SHA-256 (64 hex chars) from a string. Synthetic; not a real digest. */
 export function fakeSha(seed: string): string {
   let h1 = 0x811c9dc5
   let out = ''
@@ -261,7 +227,6 @@ export function fakeSha(seed: string): string {
   return out.slice(0, 64)
 }
 
-/** "my_file-name.v2.pdf" → "My file name v2". The title placeholder while the worker reads. */
 export function titleFromFilename(name: string): string {
   const base = name.replace(/\.[^.]+$/, '').replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim()
   return base ? base[0].toUpperCase() + base.slice(1) : 'Untitled'
@@ -277,7 +242,6 @@ export function initials(name: string): string {
   return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase()
 }
 
-/** 1.0 MB style, one decimal, binary calculation (documented in the copy deck). A no-break space keeps number and unit together. */
 export function formatSize(bytes: number): string {
   if (bytes >= GiB) return `${(bytes / GiB).toFixed(1)}\u00a0GB`
   if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)}\u00a0MB`
@@ -305,19 +269,10 @@ export function relativeTime(t: number, now = Date.now()): string {
   return formatDate(t)
 }
 
-/** "Good morning" etc., by local hour. */
 export function greeting(now = new Date()): string {
   const h = now.getHours()
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 }
-
-
-/* --------------------------------------------------------------------------- live backend store */
-/*
- * Production adapter: the React views below this module keep the same selectors and action names as
- * the design prototype, while all state comes from the local /api/v2 service and every action calls it.
- * No synthetic records, demo passwords or in-memory fallbacks are used in this build.
- */
 
 const DEFAULT_SETTINGS: Settings = {
   maxFileMiB: 1024, quotaGiB: 20, coverMaxMiB: 50, inviteDays: 7, resetMinutes: 60, softDeleteDays: 7,
@@ -381,7 +336,7 @@ export async function refreshState(): Promise<void> {
     const res = await api('/api/v2/client-state')
     if (res.csrf_token) csrfToken = res.csrf_token
     if (res.state) { state = { ...(res.state as State), loaded: true } as State; notify() }
-  } catch { /* keep last known state; connection errors are handled by individual actions */ }
+  } catch { }
 }
 
 function boot() {
@@ -403,7 +358,6 @@ export const liveItems = (s: State) => s.items.filter((i) => i.deletedAt === nul
 export const publicItems = (s: State) => liveItems(s).filter((i) => i.visibility === 'public')
 export const userById = (s: State, id: number) => s.users.find((u) => u.id === id) ?? null
 
-/** Only signed-in members reach the app; private items remain owner/admin only. */
 export function canSee(s: State, item: Item | undefined | null): item is Item {
   if (!item || item.deletedAt !== null) return false
   const v = viewerOf(s)
@@ -432,7 +386,7 @@ export type UploadResult = { ok: true; item: Item } | { ok: false; error: Upload
 export type InviteCheck = { state: 'valid'; email: string; desiredUsername: string; displayName: string } | { state: 'invalid' }
 
 export const actions = {
-  becomeViewer(_v: Viewer | 'new') { /* prototype-only; no effect in the live build */ },
+  becomeViewer(_v: Viewer | 'new') { },
 
   async signIn(identifier: string, password: string, turnstileToken?: string | null): Promise<{ ok: true; role: Role } | { ok: false; error?: string }> {
     try {
@@ -443,7 +397,7 @@ export const actions = {
   },
 
   async signOut() {
-    try { await api('/api/v2/auth/logout', { method: 'POST', body: {} }) } catch { /* already signed out */ }
+    try { await api('/api/v2/auth/logout', { method: 'POST', body: {} }) } catch { }
     await refreshState()
   },
 
@@ -454,7 +408,7 @@ export const actions = {
     } catch (e) { throw e }
   },
 
-  verifyWaitlistEmail(_id: number) { /* verification uses the emailed HTTPS link */ },
+  verifyWaitlistEmail(_id: number) { },
 
   async approve(id: number): Promise<{ link: string; mailSent: boolean; expiresAt: number }> {
     const res = await api(`/api/v2/admin/waitlist/${id}/approve`, { method: 'POST', body: {} })
@@ -513,7 +467,7 @@ export const actions = {
 
   async requestPasswordReset(identifier: string, turnstileToken?: string | null) {
     try { await api('/api/v2/auth/forgot-password', { method: 'POST', body: { identifier, turnstile_token: turnstileToken ?? '' } }) }
-    catch (e) { const f = e as ApiFailure; if (f.code === 'invalid_request') throw e; /* other failures stay generic */ }
+    catch (e) { const f = e as ApiFailure; if (f.code === 'invalid_request') throw e; }
   },
 
   async resetPassword(token: string, password: string): Promise<{ ok: true } | { ok: false; error: 'invalid_token' | 'weak_password' }> {
@@ -614,7 +568,7 @@ export const actions = {
 
   async retryJob(id: string) {
     patchLocal(id, (i) => ({ ...i, job: { ...i.job, state: 'queued', progress: 0, errorCode: null, attempts: 0 } }))
-    try { await api(`/api/v2/items/${id}/enrichment/retry`, { method: 'POST', body: {} }) } catch { /* state will refresh */ }
+    try { await api(`/api/v2/items/${id}/enrichment/retry`, { method: 'POST', body: {} }) } catch { }
     await refreshState()
   },
 
@@ -651,7 +605,7 @@ export const actions = {
     try { await api('/api/v2/admin/settings', { method: 'PUT', body: patch }) } finally { await refreshState() }
   },
 
-  setWorkerOnline(_online: boolean) { /* prototype-only */ },
+  setWorkerOnline(_online: boolean) { },
 
   async backupNow(trigger: Backup['trigger'] = 'manual'): Promise<Backup> {
     const res = await api('/api/v2/admin/backup', { method: 'POST', body: {} })
@@ -660,6 +614,6 @@ export const actions = {
   },
 
   async auditStatement(digest: string, rows: number) {
-    try { await api('/api/v2/admin/database/audit-statement', { method: 'POST', body: { digest, rows } }) } catch { /* prototype studio only */ }
+    try { await api('/api/v2/admin/database/audit-statement', { method: 'POST', body: { digest, rows } }) } catch { }
   },
 }

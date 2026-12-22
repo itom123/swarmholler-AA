@@ -67,7 +67,6 @@ class EbookConvertTests(unittest.TestCase):
                 self.assertGreater(len(text), 100_000)
                 self.assertIn("Diary", text)
                 self.assertIn("Freud", text)
-            # A second request reuses the validated derived file.
             again = ebook_convert.convert_to_epub(raw, timeout=120)
             self.assertEqual(again, target)
 

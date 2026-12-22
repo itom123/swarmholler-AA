@@ -1,30 +1,8 @@
-"""Chicago Manual of Style (18th ed.) clean-up for catalogue metadata.
-
-Applied by the enrichment worker to every suggestion (model or local) before a member sees it, so
-titles, names and publishers come out in one consistent, CMOS-grounded form. Deliberately small:
-it changes capitalization, spacing and a few well-defined parts of names, never spelling.
-
-Rules implemented (CMOS 18):
-- §8.160 title case for English titles: capitalize first/last words of title and subtitle and all
-  major words; lowercase articles, prepositions of fewer than five letters, and/but/for/or/nor,
-  "to" and "as". §8.162: hyphenated compounds capitalize later elements except those small words.
-- §11.8 titles in other languages use sentence case under that language's conventions. Proper
-  nouns cannot be recovered safely here, so their case is left to the model; only the first
-  letter of title and subtitle is ensured.
-- §8.166 a subtitle always begins with a capital and is separated from the title by a colon;
-  §8.167 only capitalization and title/subtitle punctuation may change, spelling is preserved.
-- §10.14 initials standing for given names take a period and a space ("P. D. James").
-- §14.33 publisher names drop an initial "The" and "Inc.", "Ltd.", "S.A.", "Co.", "& Co.",
-  "Publishing Co." and the like; "Books", "Press", "Sons" are kept. §14.34 "&"/"and" kept as given.
-"""
 from __future__ import annotations
 
 import re
 from typing import Any
 
-# §8.160 rules 2-5: articles, short prepositions, coordinating conjunctions, "to", "as".
-# Particles that are often adverbs (up, out, off, down, over) are left capitalized: §8.160 rule 3
-# capitalizes them when used adverbially, and guessing wrongly there is the more visible error.
 _SMALL = {
     "a", "an", "the",
     "and", "but", "for", "or", "nor",
@@ -32,7 +10,6 @@ _SMALL = {
     "at", "by", "in", "of", "on", "per", "via", "from", "into", "onto", "upon", "with", "unto", "till", "amid",
     "vs.", "vs", "v.",
 }
-# §8.160 rule 6: name particles lowercased in text.
 _PARTICLES = {"de", "von", "van", "der", "den", "du", "da", "di", "del", "della"}
 _ENGLISH_HINTS = {"the", "of", "and", "a", "an", "to", "in", "for", "on", "with", "from", "how", "what", "why", "is", "are", "my", "your", "guide", "introduction", "history", "theory", "book"}
 _ROMAN = re.compile(r"^(?=[MDCLXVI])M{0,4}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$")
@@ -54,9 +31,9 @@ def is_english(text: str, language: str | None) -> bool:
         return lang.startswith("en") or lang in ("english", "eng")
     letters = [ch for ch in text if ch.isalpha()]
     if not letters or any(ord(ch) > 0x24F for ch in letters):
-        return False  # non-Latin script: no case to apply
+        return False
     if any(ord(ch) > 0x7F for ch in letters):
-        return False  # accented Latin letters suggest another language
+        return False
     words = re.findall(r"[A-Za-z']+", text.lower())
     return len(words) <= 3 or any(w in _ENGLISH_HINTS for w in words)
 
@@ -72,13 +49,13 @@ def _keep_as_is(core: str, all_caps_title: bool) -> bool:
     if any(ch.isdigit() for ch in core) or "@" in core or "://" in core:
         return True
     if _ROMAN.match(core.upper()) and core.isupper() and len(core) > 1:
-        return True  # Roman numerals stay uppercase
+        return True
     if all_caps_title:
         return False
     letters = [ch for ch in core if ch.isalpha()]
     if len(letters) >= 2 and all(ch.isupper() for ch in letters):
-        return True  # acronym: NASA, DNA, UK
-    return any(ch.isupper() for ch in core[1:])  # internal capital: iPhone, McCarthy, eBay
+        return True
+    return any(ch.isupper() for ch in core[1:])
 
 
 def _case_word(word: str, *, first: bool, last: bool, all_caps_title: bool) -> str:
@@ -102,23 +79,22 @@ def _case_word(word: str, *, first: bool, last: bool, all_caps_title: bool) -> s
                 out.append(low)
             else:
                 out.append(_cap_first(part))
-        else:  # §8.162: later elements capitalized unless small words
-            inner = i < len(parts) - 1  # "Under-the-Counter", but "Lying-In" (§8.162 examples)
+        else:
+            inner = i < len(parts) - 1
             out.append(low if (low in _SMALL and inner) else _cap_first(part))
     return lead + "-".join(out) + trail
 
 
 def title_case(text: str) -> str:
-    """CMOS 18 §8.160/§8.162 title case for one title or subtitle segment."""
     all_caps = _is_all_caps(text)
     tokens = text.split(" ")
     words = [i for i, t in enumerate(tokens) if t]
     result = list(tokens)
-    restart = True  # first word of the title, or after a colon / question mark / exclamation
+    restart = True
     for n, i in enumerate(words):
         last = n == len(words) - 1 or tokens[words[n]].endswith(":")
         double = n > 0 and tokens[words[n - 1]].endswith((";", ",")) and tokens[i].lower().strip(",") == "or"
-        if double:  # §8.169 double title: "or" stays lowercase, the next word starts a title
+        if double:
             result[i] = tokens[i].lower()
             restart = True
             continue
@@ -132,7 +108,6 @@ def _tidy(text: Any) -> str | None:
         return None
     value = re.sub(r"\s+", " ", str(text)).strip()
     value = value.strip(" ,;")
-    # A closing period is not part of a title (keep it on an abbreviation such as "Inc." or "U.S.").
     if value.endswith(".") and not re.search(r"(\b[A-Za-z]\.|\b(?:Inc|Ltd|Co|Jr|Sr|St|Vol|No|Ed|Eds|etc)\.)$", value):
         value = value[:-1].rstrip()
     return value or None
@@ -144,12 +119,11 @@ def _style_segment(text: str | None, english: bool) -> str | None:
     if english:
         return title_case(text)
     if _is_all_caps(text):
-        return text  # proper nouns unknown in another language; leave for the reader
-    return _cap_first(text)  # §11.8 / §8.166: first word capitalized
+        return text
+    return _cap_first(text)
 
 
 def style_title(title: Any, subtitle: Any = None, language: str | None = None) -> tuple[str | None, str | None]:
-    """Return (title, subtitle) per CMOS 18 §8.160, §8.166, §8.167, §11.8."""
     title, subtitle = _tidy(title), _tidy(subtitle)
     if title and not subtitle and ": " in title:
         head, _, tail = title.partition(": ")
@@ -169,7 +143,6 @@ _SUFFIX = re.compile(r"^(?:Jr\.?|Sr\.?|II|III|IV)$")
 
 
 def _looks_inverted(family: str, given: str) -> bool:
-    """"Family, Given" catalogue order: short name-like parts, not "Organisation, Place"."""
     fam, giv = family.split(), given.split()
     if not (1 <= len(fam) <= 2 and 1 <= len(giv) <= 3):
         return False
@@ -189,7 +162,6 @@ def _name_word(word: str, first: bool) -> str:
 
 
 def style_author(name: Any) -> str | None:
-    """One personal name: natural order, CMOS 18 §10.14 initials, sensible case."""
     value = _tidy(name)
     if not value:
         return None
@@ -199,10 +171,9 @@ def style_author(name: Any) -> str | None:
         value = _LIFE_DATES.sub("", value).strip(" ,")
     parts = [p.strip() for p in value.split(",") if p.strip()]
     if len(parts) == 2 and not _SUFFIX.match(parts[1]) and _looks_inverted(parts[0], parts[1]):
-        value = f"{parts[1]} {parts[0]}"  # "Adams, Douglas" -> "Douglas Adams"; "Le Guin, Ursula K."
+        value = f"{parts[1]} {parts[0]}"
     elif len(parts) == 3 and _SUFFIX.match(parts[2]):
         value = f"{parts[1]} {parts[0]} {parts[2]}"
-    # §10.14: "J.R.R." / "J R R" / "W" -> "J. R. R." / "W."
     value = re.sub(r"\b([A-Z])\.(?=[A-Z]\b|[A-Z]\.)", r"\1. ", value)
     tokens = value.split()
     tokens = [f"{t.upper()}." if re.fullmatch(r"[A-Za-z]", t) and len(tokens) > 1 else t for t in tokens]
@@ -228,7 +199,6 @@ _CORPORATE = re.compile(r"(?:,?\s+(?:&|and)\s+Co\.?|,?\s+Publishing\s+(?:Co\.?|C
 
 
 def style_publisher(name: Any) -> str | None:
-    """CMOS 18 §14.33: drop an initial "The" and corporate suffixes; keep Books/Press/Sons."""
     value = _tidy(name)
     if not value:
         return None
@@ -246,7 +216,6 @@ def style_publisher(name: Any) -> str | None:
 
 
 def apply(payload: dict) -> dict:
-    """Return a copy of an enrichment payload with Chicago-style title, names and publisher."""
     result = dict(payload)
     language = result.get("language")
     title, subtitle = style_title(result.get("title"), result.get("subtitle"), language)

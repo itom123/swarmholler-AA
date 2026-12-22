@@ -1,5 +1,3 @@
-"""Streaming bencode reader for descriptor listings without loading payload pieces."""
-
 from __future__ import annotations
 
 
@@ -142,7 +140,6 @@ def _read_info(reader):
 
 
 def read_torrent(path):
-    """Return (root_name, [(relative_path, size), ...]) without loading piece data."""
     with open(path, "rb") as stream:
         reader = Reader(stream)
         if reader._byte() != b"d":

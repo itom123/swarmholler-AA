@@ -1,14 +1,8 @@
-/**
- * Shared page primitives for the new screens. Plain panels and type from app.css + shell.css; every
- * interactive control is a Liquid Glass kit component (never CSS-imitated glass). Use these so member,
- * admin and access screens read as one family.
- */
 import type { ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { initials } from '@/proto/store'
 
-/** Eyebrow (`261216 · LABEL`), page heading and an optional lead line. `size="sm"` for dense/admin pages. */
 export function PageHead({ title, lead, aside, id }: { label?: string; title: ReactNode; lead?: ReactNode; aside?: ReactNode; size?: 'sm' | 'md'; id?: string }) {
   return (
     <header className="phead">
@@ -23,7 +17,6 @@ export function PageHead({ title, lead, aside, id }: { label?: string; title: Re
   )
 }
 
-/** A plain rounded panel, optionally with a title row (actions sit at the end). */
 export function Panel({ title, actions, children, className = '', id, labelledBy, tone }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string; labelledBy?: string; tone?: 'warn' | 'crit' | 'good' }) {
   const headId = id ? `${id}-title` : undefined
   return (
@@ -43,7 +36,6 @@ export function Panel({ title, actions, children, className = '', id, labelledBy
   )
 }
 
-/** A narrow centred column for forms (sign-in, waiting list, register). */
 export function Narrow({ children }: { children: ReactNode }) {
   return <div className="narrow">{children}</div>
 }
@@ -55,7 +47,6 @@ type TextFieldProps = {
   onChange: (v: string) => void
   type?: 'text' | 'email' | 'password' | 'search' | 'url' | 'number'
   hint?: ReactNode
-  /** Inline error text; marks the field invalid (and the glass shakes once). */
   error?: string | null
   required?: boolean
   optional?: boolean
@@ -65,16 +56,10 @@ type TextFieldProps = {
   end?: ReactNode
   disabled?: boolean
   maxLength?: number
-  /** Marks a value the worker suggested ("✦ Suggested"). */
   suggested?: boolean
   className?: string
 }
 
-/**
- * Label above a full-width glass input, then hint or error.
- * `type="number"` renders a text input with the numeric keypad and digits only: no desktop spinner
- * beside the kit's clear button, no "e" / "-" input, and iOS shows the number pad.
- */
 export function TextField({ label, name, value, onChange, type = 'text', hint, error, required, optional, autoComplete, placeholder, inputMode, end, disabled, maxLength, suggested, className = '' }: TextFieldProps) {
   const numeric = type === 'number'
   return (
@@ -113,7 +98,6 @@ export function TextField({ label, name, value, onChange, type = 'text', hint, e
   )
 }
 
-/** Multi-line text in a plain field (textareas are not glass in the kit). */
 export function TextArea({ label, name, value, onChange, rows = 4, hint, optional, suggested, maxLength }: { label: string; name: string; value: string; onChange: (v: string) => void; rows?: number; hint?: ReactNode; optional?: boolean; suggested?: boolean; maxLength?: number }) {
   return (
     <div className="fld">
@@ -138,7 +122,6 @@ export function SuggestedMark() {
 
 export type ChipTone = 'neutral' | 'accent' | 'good' | 'warn' | 'crit'
 
-/** A small status/kind chip. Text always carries the meaning; tone only supports it. */
 export function Chip({ children, tone = 'neutral', dot, title }: { children: ReactNode; tone?: ChipTone; dot?: boolean; title?: string }) {
   return (
     <span className="chip tchip" data-tone={tone} title={title}>
@@ -148,7 +131,6 @@ export function Chip({ children, tone = 'neutral', dot, title }: { children: Rea
   )
 }
 
-/** Initials avatar. */
 export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
   return (
     <span className="avatar" style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }} aria-hidden>
@@ -157,7 +139,6 @@ export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
   )
 }
 
-/** Generated monogram cover for an item without a cover image. */
 export function Monogram({ title, hue, size = 56 }: { title: string; hue: number; size?: number }) {
   const letters = title.replace(/[^A-Za-z0-9 ]/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '·'
   return (
@@ -167,7 +148,6 @@ export function Monogram({ title, hue, size = 56 }: { title: string; hue: number
   )
 }
 
-/** Empty state: small tile, title, text, optional action. */
 export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
@@ -179,7 +159,6 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
   )
 }
 
-/** Inline notice in the existing callout style. */
 export function Notice({ tone = 'warn', title, children, action }: { tone?: 'warn' | 'crit' | 'info' | 'good'; title?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className={`callout notice notice--${tone}`} role={tone === 'crit' ? 'alert' : 'status'}>
@@ -190,7 +169,6 @@ export function Notice({ tone = 'warn', title, children, action }: { tone?: 'war
   )
 }
 
-/** Key/value rows for detail pages and drawers. */
 export function Facts({ rows }: { rows: [string, ReactNode][] }) {
   return (
     <dl className="facts">

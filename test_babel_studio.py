@@ -1,8 +1,3 @@
-"""Focused integration tests for the live database studio API.
-
-The suite uses an isolated temporary BABEL_DATA_DIR and the real HTTP handler;
-it never opens or modifies the production database.
-"""
 from __future__ import annotations
 
 import csv
@@ -16,10 +11,13 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
+import types
 import unittest
 import urllib.parse
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 
@@ -95,8 +93,6 @@ class StudioIntegration(unittest.TestCase):
         for method, suffix, body in routes:
             status, payload, _ = self.req(method, "/api/v2/admin/database" + suffix, body=body, csrf=False)
             if method == "POST":
-                # The outer dispatcher enforces CSRF before the route can
-                # authenticate a visitor; this is the server-wide contract.
                 self.assertEqual(status, 403, (method, suffix, payload))
             else:
                 self.assertEqual(status, 401, (method, suffix, payload))
@@ -153,8 +149,6 @@ class StudioIntegration(unittest.TestCase):
         status, data, _ = self.query(sql="UPDATE items SET title='new' WHERE id='item-a'", mode="write")
         self.assertEqual(status, 400)
         self.assertEqual(data["error"]["code"], "studio_write_unconfirmed")
-        # A fresh route-level write after the unconfirmed request exercises the
-        # backup window; the follow-up write must reuse it.
         status, data, _ = self.query(sql="UPDATE items SET title='changed' WHERE id='item-a'", mode="write", confirm_write=True)
         self.assertEqual(status, 200)
         self.assertEqual(data["changes"], 1)
@@ -165,6 +159,16 @@ class StudioIntegration(unittest.TestCase):
         audits = self.conn.execute("SELECT * FROM audit_log WHERE action='database.write'").fetchall()
         self.assertTrue(audits)
         self.assertNotIn("changed-again", audits[-1]["detail_json"])
+
+    def test_first_write_after_boot_is_backed_up(self):
+        self.assertEqual(self.req("GET", "/api/v2/admin/database/schema", uid=1)[0], 200)
+        booted = time.monotonic() - 60
+        studio = self.mod._BABEL_STUDIO_API
+        clock = types.SimpleNamespace(monotonic=lambda: time.monotonic() - booted)
+        with patch.object(studio, "time", clock), patch.dict(studio._LAST_WRITE_BACKUPS, clear=True):
+            status, data, _ = self.query(sql="UPDATE items SET visibility='private' WHERE id='item-a'", mode="write", confirm_write=True)
+        self.assertEqual(status, 200)
+        self.assertIsNotNone(data["backup"])
 
     def test_05_sql_error_timeout_and_export(self):
         status, data, _ = self.query(sql="SELECT * FROM no_such_table", mode="read")
@@ -202,15 +206,12 @@ class StudioIntegration(unittest.TestCase):
 
 
     def test_07_title_edits_keep_search_index_consistent_and_old_trigger_migrates(self):
-        # Regression: items_touch_updated_at's nested UPDATE used to fire the FTS trigger and fail
-        # with "database disk image is malformed" for edits such as 'one two' -> 'one two-three'.
         for title in ("one two", "one two-three", "alpha-beta", "=formula"):
             status, data, _ = self.query(sql=f"UPDATE items SET title='{title}' WHERE id='item-a'", mode="write", confirm_write=True)
             self.assertEqual(status, 200, (title, data))
         check = sqlite3.connect(Path(self.tmp) / "user-library.sqlite3")
         try:
             check.execute("INSERT INTO items_fts(items_fts) VALUES('integrity-check')")
-            # Put the old, unscoped trigger back and confirm init_db() migrates it.
             check.executescript("""
                 DROP TRIGGER items_fts_after_update;
                 CREATE TRIGGER items_fts_after_update AFTER UPDATE ON items BEGIN

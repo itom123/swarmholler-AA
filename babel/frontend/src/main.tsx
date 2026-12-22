@@ -1,8 +1,3 @@
-/**
- * Entry. Two builds from one source:
- *   npm run build       → ../index.html  the design prototype: simulated service, previews, Prototype controls
- *   npm run build:live  → dist-live/index.html  the live page: live-adapter.ts only (no sample data, no previews)
- */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/geist'
@@ -17,7 +12,6 @@ import type { ComponentType } from 'react'
 
 const params = new URLSearchParams(location.search)
 
-// Theme follows the system unless ?theme= forces it (index.html also sets it before paint).
 const forced = params.get('theme')
 const media = matchMedia('(prefers-color-scheme: dark)')
 const applyTheme = () =>
@@ -47,6 +41,5 @@ async function boot() {
   )
 }
 
-// A stray file drop never makes the browser open or download the file and leave the Library.
 installDropGuard()
 void boot()
