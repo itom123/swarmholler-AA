@@ -470,12 +470,12 @@
 }
 
 .notice--info {
-  background: var(--accent-soft);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft));
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .notice--good {
-  background: var(--good-soft);
+  background: linear-gradient(var(--good-soft), var(--good-soft));
   border-color: color-mix(in srgb, var(--good) 30%, transparent);
 }
 

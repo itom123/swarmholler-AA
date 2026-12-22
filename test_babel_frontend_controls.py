@@ -47,20 +47,98 @@ class SpellingSuggestionTests(unittest.TestCase):
         self.assertIn("onSuggest && !compact ? lib.suggestion : null", source)
 
 
-class AccountActionControlsTests(unittest.TestCase):
-    def test_account_actions_use_native_buttons_instead_of_glass_layer(self):
+SEE_THROUGH_SURFACES = {
+    "babel/frontend/src/app.css": [".job", ".rec", ".callout--warn", ".callout--crit"],
+    "babel/frontend/src/app/shell.css": [".notice--info", ".notice--good"],
+    "babel/frontend/src/views/admin/admin.css": [
+        ".librarian-request-card",
+        ".librarian-table tbody tr:hover td",
+        ".librarian-row-private td",
+    ],
+    "babel/frontend/src/views/member/member.css": [
+        ".mb-drop",
+        ".mb-drop:hover, .mb-drop:focus-within, .mb-drop[data-active='true']",
+        ".mb-suggestion-list",
+        ".mb-worker",
+        ".mb-file-pill",
+    ],
+    "babel/frontend/src/views/studio/studio.css": [".db-filter"],
+    "live-ui/src/app.css": [
+        ".job",
+        ".rec",
+        ".live-entry",
+        ".callout--warn",
+        ".callout--crit",
+        ".live-privacy",
+        ".live-state",
+        ".live-state--empty",
+        ".live-confirm",
+    ],
+}
+
+
+def opening_tags(source, name):
+    for match in re.finditer(rf"<{name}\b", source):
+        index, depth = match.end(), 0
+        while depth or source[index] != ">":
+            depth += {"{": 1, "}": -1}.get(source[index], 0)
+            index += 1
+        yield source[match.start():index]
+
+
+def own_attributes(tag):
+    depth, kept = 0, []
+    for char in tag:
+        depth -= char == "}"
+        if not depth:
+            kept.append(char)
+        depth += char == "{"
+    return "".join(kept)
+
+
+class LiquidGlassControlsTests(unittest.TestCase):
+    def test_account_actions_are_liquid_glass(self):
         source = (FRONTEND / "views" / "admin" / "LiveAdmin.tsx").read_text(encoding="utf-8")
         css = (FRONTEND / "views" / "admin" / "admin.css").read_text(encoding="utf-8")
         actions = re.search(r'<div className="librarian-table-actions live-accounts-actions">(.*?)</div>', source, re.S)
         self.assertIsNotNone(actions)
-        self.assertNotIn("<GlassButton", actions.group(1))
-        self.assertEqual(actions.group(1).count('className="live-account-action'), 4)
+        self.assertEqual(actions.group(1).count("<GlassButton"), 4)
+        self.assertNotIn("<button", actions.group(1))
         toolbar = source[source.index('className="live-accounts-toolbar"'):source.index('{poolAccounts.length === 0')]
-        self.assertNotIn("<GlassButton", toolbar)
-        self.assertEqual(toolbar.count('className="live-account-action"'), 2)
-        self.assertIn(".live-account-action:hover:not(:disabled)", css)
-        self.assertIn(".live-account-action:focus-visible", css)
+        self.assertEqual(toolbar.count("<GlassButton"), 2)
+        self.assertNotIn("<button", toolbar)
         self.assertIn("flex-wrap: nowrap;", css)
+
+    def test_see_through_fills_behind_glass_are_layers_not_background_colours(self):
+        for path, selectors in SEE_THROUGH_SURFACES.items():
+            css = (ROOT / path).read_text(encoding="utf-8")
+            for selector in selectors:
+                with self.subTest(path=path, selector=selector):
+                    rules = re.findall(rf"^{re.escape(selector)} \{{([^}}]*)\}}", css, re.M)
+                    fills = [fill for rule in rules for fill in re.findall(r"background(?:-color)?:\s*([^;}]+)", rule)]
+                    self.assertTrue(fills)
+                    for fill in fills:
+                        self.assertTrue(fill.startswith("linear-gradient("), fill)
+
+    def test_tinted_glass_buttons_have_a_colour_to_tint(self):
+        styles = "".join(path.read_text(encoding="utf-8") for path in FRONTEND.rglob("*.css"))
+        for path in FRONTEND.rglob("*.tsx"):
+            if "liquid-glass" in path.parts:
+                continue
+            for tag in opening_tags(path.read_text(encoding="utf-8"), "GlassButton"):
+                attributes = own_attributes(tag)
+                if 'material="tinted"' not in attributes:
+                    continue
+                with self.subTest(path=path.name, tag=tag):
+                    self.assertIn("className=", attributes)
+                    literal = re.search(r'className="([^"]*)"', attributes)
+                    if literal:
+                        self.assertTrue(
+                            any(
+                                name.startswith("bg-") or re.search(rf"\.{re.escape(name)}\b[^{{}}]*\{{[^}}]*background", styles)
+                                for name in literal.group(1).split()
+                            )
+                        )
 
 
 if __name__ == "__main__":
