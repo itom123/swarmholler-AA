@@ -1,7 +1,7 @@
 param(
     [switch]$Remove,
     [string]$TaskName = 'Swarmholler AA - local authority sync',
-    [int]$IntervalMinutes = 5
+    [int]$IntervalMinutes = 2
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +26,7 @@ $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $repeating = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-$description = 'Local-authority auto-sync for E:\Documents E\swarmholler-AA. Checkpoints stable edits after a quiet interval and mirrors the local tree to itom123/swarmholler-AA main and review branch. Never pulls into the live checkout.'
+$description = 'Two-way sync for the live Swarmholler checkout. Commits stable edits, pushes the live branch, promotes it to main when CI passes and merges green main back.'
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogon, $repeating) -Settings $settings -Principal $principal -Description $description -Force | Out-Null
 $task = Get-ScheduledTask -TaskName $TaskName

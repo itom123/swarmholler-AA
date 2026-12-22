@@ -78,7 +78,6 @@ def prepare(db, records, path, cache=None):
                 fsutil.fsync_path(saved)
                 os.link(saved, cache / (h + ".torrent"))
                 cached.add(h)
-    # A release in the reverse index need not still have a cached manifest.
     return done & cached
 
 
@@ -91,7 +90,6 @@ def queue(records, done, cached, deferred, skip=()):
         if h in done or h in skip or is_parked(row):
             continue
         when = 0 if h in cached else deferred.get(h, 0)
-        # Rotate through collections rather than starving the largest files.
         group = (row["obsolete"], row["group_name"])
         priority = (
             h not in cached,
@@ -136,9 +134,6 @@ def _run_locked(path, records):
             db.execute("select key,until from backoff where until>?", (time.time(),))
         )
         until = deferred.pop("*", 0)
-        # Long backoffs are missing Wayback captures already recorded for a day.
-        # Leave them out of this pass so it can finish instead of idling on them;
-        # the recovery helper retries them against alternate frontend hosts.
         skip = {k for k, v in deferred.items() if v - time.time() > 3600}
         deferred = {k: v for k, v in deferred.items() if k not in skip}
         done = prepare(db, records, path)
@@ -234,14 +229,11 @@ def _run_locked(path, records):
                         elif not isinstance(exc, (ValueError, sqlite3.Error)):
                             consecutive += 1
                         if code in (403, 429, 503) or pause or consecutive >= 3:
-                            # Simultaneous connection failures are one outage.
                             if until <= time.time() or pause:
                                 cooldown_seconds = max(pause, 120)
                                 until = max(until, time.time() + cooldown_seconds)
                                 print("Waiting until", time.ctime(until), flush=True)
                                 cooldown("*", until)
-                            # A 404 tail never produces the success that used to
-                            # reset this; do not let stray 503s escalate the pause.
                             consecutive = 0
                         delay = 86400 if code in (404, 410) else 300 * (attempt + 1)
                         retry = time.time() + delay
@@ -263,9 +255,6 @@ def _run_locked(path, records):
         )
 
 
-# Wayback sometimes captured a manifest under an older Anna's Archive frontend
-# host even though the pinned .gl URL has no replay. Only consulted after a 404,
-# and only in a recovery pass: trying them inline slows the main mirror.
 ALTERNATE_HOSTS = ()
 
 
@@ -279,8 +268,6 @@ def candidates(row):
 def get(row, target):
     if target.exists():
         return target
-    # A refused or reset connection is usually a single dead Wayback frontend;
-    # retry the same replay a couple of times before deferring the release.
     missing = None
     for candidate in candidates(row):
         for attempt in range(2):
@@ -291,13 +278,12 @@ def get(row, target):
                 if exc.code in (404, 410):
                     missing = exc
                     exc.close()
-                    break  # try the next frontend host
+                    break
                 if attempt == 1 or exc.code in (403, 429, 503):
                     raise
                 exc.close()
                 time.sleep(2 * (attempt + 1))
             except ValueError:
-                # A capture of some other frontend can be an HTML landing page.
                 if attempt == 1 or candidate is row:
                     raise
                 break

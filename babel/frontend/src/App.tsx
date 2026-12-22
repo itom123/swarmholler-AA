@@ -1,8 +1,3 @@
-/**
- * The page (brief B0): one column on every width, in the order of the owner's layout sketch —
- * 01 Search (its form bar frozen), 02 Downloads, 03 Results — then the footer notes (B11).
- * Glass is on the controls (the kit's components, verbatim); the boxes are plain panels over a fixed colour field.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { toast as sharedToast } from '@/app/toast'
 import { T, fill } from '@/library/copy'
@@ -25,7 +20,6 @@ const liveApi = createLiveApi()
 
 type DockProps = { plan: PreviewPlan; onClearJobs: () => void }
 
-/** `preview` and `Dock` come from main.tsx in prototype builds only; the live build passes neither. */
 export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: PreviewPlan | null; Dock?: ComponentType<DockProps> }) {
   const lib = useLibrary(adapter)
   const liveQuery = (lib.form.q.trim() || [lib.form.title, lib.form.author].filter(Boolean).join(' ').trim())
@@ -43,10 +37,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
   const results = useRef<HTMLElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
 
-  /* Priority lane: the member's own uploads that match the query on screen. This is checked before any
-     network catalogue, so a book already on the library host is the first result and needs no Source Z
-     download. While a new search is running it uses the form being submitted; otherwise it follows the
-     results currently shown. */
   const viewPhase = lib.view.phase
   const uploadParams =
     lib.empty ? null
@@ -65,16 +55,10 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     [uploadQ, uploadTitle, uploadAuthor],
   )
 
-  /* Every search a person starts goes through the Search button, so it plays its own states
-     (Search → Searching → Searched): Enter, a Try term, a source switch with words in the form. */
   const [press, setPress] = useState(0)
   const pressSearch = useCallback(() => setPress((n) => n + 1), [])
   useEffect(() => {
     if (!press) return
-    // Right after a search the button still shows "Searched" and ignores clicks; the form change
-    // returns it to idle one render later. Wait (a few frames at most) instead of dropping the press,
-    // which used to make a Try chip or no-match suggestion do nothing when tapped straight away.
-    // A short timer, not requestAnimationFrame, which does not run while the page is in the background.
     let timer = 0
     let tries = 0
     const attempt = () => {
@@ -94,12 +78,9 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
 
   const onSearch = useCallback(() => {
     const run = lib.submit()
-    // One Search button: local and Source Z live lookup start together. The live
-    // hook is a no-op when the operator has turned live search off or unavailable.
     if (!adapter.demo) live.begin()
     run.then(
       () => {
-        // On a phone the results start below the fold: bring them up under the frozen bar.
         const top = results.current?.getBoundingClientRect().top ?? 0
         if (top > window.innerHeight * 0.6) scrollTo(results.current)
       },
@@ -108,14 +89,11 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     return run
   }, [adapter.demo, lib, live, scrollTo])
 
-  /* One Refresh for the whole Results panel: the library index page on screen and the Source Z page on screen. */
   const onRefreshAll = useCallback(() => {
     void lib.reload()
     if (!adapter.demo && live.started) live.refresh()
   }, [adapter.demo, lib, live])
 
-  /* "Did you mean": put the corrected words back in the fields they came from and search again
-     (the Search button runs local and Source Z together, as for any search). */
   const onSuggest = useCallback(
     (s: SpellSuggestion) => {
       lib.setForm((f) => ({ ...f, q: s.q, title: s.title, author: s.author }))
@@ -127,7 +105,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
 
   const onSource = useCallback((code: string) => lib.selectSource(code) && pressSearch(), [lib, pressSearch])
 
-  /* A Try term resets the form, fills the query and searches (copy deck B6). */
   const onTry = useCallback(
     (q: string) => {
       lib.setForm((f) => ({ ...f, q, title: '', author: '' }))
@@ -155,7 +132,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     [lib, toast, scrollTo],
   )
 
-  /* Toasts for transfers that finish while the person looks elsewhere. */
   const seen = useRef<Record<string, string>>({})
   useEffect(() => {
     for (const j of lib.jobs) {
@@ -168,7 +144,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     }
   }, [lib.jobs, toast])
 
-  /* Clear finished downloads: the toast reports the service's own counts. */
   const { clearJobs: clearDownloads, cancelJob: cancelJobRequest } = lib
   const onClearJobs = useCallback(
     async (ids: string[]) => {
@@ -200,7 +175,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     [cancelJobRequest, toast],
   )
 
-  /* Frozen bar: a sentinel above it says when it has stuck (its hairline and shadow show). */
   useEffect(() => {
     const el = sentinel.current
     if (!el) return
@@ -209,7 +183,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     return () => io.disconnect()
   }, [])
 
-  /* The downloads chip shows in the bar once Downloads has slid under it. */
   useEffect(() => {
     let frame = 0
     const check = () => {
@@ -231,7 +204,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     }
   }, [])
 
-  /* First load: the query field takes focus where there is a fine pointer (not on touch screens). */
   const focused = useRef(false)
   useEffect(() => {
     if (focused.current || !lib.ready || (preview && preview.name !== 'default')) return
@@ -239,7 +211,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     if (window.matchMedia?.('(pointer: fine)').matches) bar.current?.querySelector<HTMLInputElement>('input[name="q"]')?.focus({ preventScroll: true })
   }, [lib.ready, preview])
 
-  /* "/" jumps to the query field. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -251,7 +222,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
-  /* Prototype previews: replay what a person would do, once the sources are in. */
   const step = useRef<'start' | 'searching' | 'done'>('start')
   useEffect(() => {
     if (!preview || !lib.ready) return
@@ -327,7 +297,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
   )
 }
 
-/** The status line (B7's live status, in the frozen bar so it is always in view). */
 function Status({ lib }: { lib: Library }) {
   const { view } = lib
   const shownQ = view.shown ? view.shown.q || view.shown.title || view.shown.author : ''

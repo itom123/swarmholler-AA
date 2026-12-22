@@ -1,10 +1,3 @@
-"""Local mail connector for The Library of Babel.
-
-Claims queued email_outbox rows and delivers them through the configured transport:
-  console/file : writes a preview file under data/mail-preview and marks sent (also done inline by server)
-  cloudflare   : POSTs rendered mail to the Cloudflare Email Worker endpoint in BABEL_MAIL_CONNECTOR_URL
-                 with bearer BABEL_MAIL_CONNECTOR_TOKEN. Secrets come from env only.
-"""
 from __future__ import annotations
 
 import json
@@ -25,7 +18,6 @@ WORKER = f"mail-{uuid.uuid4().hex[:8]}"
 def claim(conn):
     now = server.now_iso()
     conn.execute("BEGIN IMMEDIATE")
-    # Requeue expired sending leases.
     conn.execute("UPDATE email_outbox SET status='queued', lease_expires_at=NULL, claimed_by=NULL, updated_at=? WHERE status='sending' AND lease_expires_at IS NOT NULL AND lease_expires_at<?", (now, now))
     row = conn.execute("SELECT * FROM email_outbox WHERE status='queued' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY id LIMIT 1", (now,)).fetchone()
     if not row:
@@ -67,7 +59,7 @@ def deliver(row) -> tuple[bool, str | None, str | None]:
 
 
 def main():
-    from logsetup import setup as setup_logs  # rotating logs/mail.log
+    from logsetup import setup as setup_logs
     setup_logs("mail")
     server.load_env_file(); server.init_db()
     conn = server.db()

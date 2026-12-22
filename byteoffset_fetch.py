@@ -1,5 +1,3 @@
-"""Fetch one catalogued PDF by MD5 from its verified torrent byte offset."""
-
 from __future__ import annotations
 
 import hashlib
@@ -48,7 +46,6 @@ def verified_length(data, digest, hint=0):
 
 
 def fetch_file(md5, manifest, btih, target, stage, timeout, hint_size=0):
-    """Return a published target, or None when no verified offset result exists."""
     located = byteoffset_index.locate(md5)
     if not located or located["btih"] != btih:
         return None

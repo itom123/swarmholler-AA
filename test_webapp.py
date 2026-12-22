@@ -175,7 +175,6 @@ class WebAppTests(unittest.TestCase):
         )
         self.assertEqual(status, 416)
 
-        # A second device asking for the same mapped book gets the same ready job.
         status, _, raw = self.request(
             "POST",
             "/api/jobs",
@@ -421,8 +420,6 @@ class WebAppTests(unittest.TestCase):
             manager._on_progress(job_id, state, "downloading", 400000, 0, "Downloading")
             clock.value = 1.25
             manager._on_progress(job_id, state, "downloading", 500000, 0, "Downloading")
-            # The peer stalls: the exponentially smoothed speed decays toward
-            # zero while bytes remain. ETA used to become a 20+ digit int here.
             for _ in range(120):
                 clock.value += 0.25
                 manager._on_progress(job_id, state, "downloading", 500000, 0, "Downloading")
@@ -695,8 +692,6 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(done["intermediate_bytes"], len(archive_bytes))
         self.assertTrue(done["intermediate_cleared"])
         self.assertIsNotNone(done["intermediate_cleaned_at"])
-        # Retention is disabled, yet the staging archive is still gone and the
-        # final PDF remains available to the device.
         self.assertIsNone(done["expires_at"])
         archive, stage = seen_stages[0]
         self.assertFalse(archive.exists())
@@ -934,7 +929,6 @@ class WebAppTests(unittest.TestCase):
         job, leased = manager.acquire_file(job_id)
         self.assertIsNotNone(job)
         self.assertEqual(leased, path.resolve())
-        # Even though the old expiry has passed, an in-flight response keeps it.
         self.assertEqual(manager._sweep_expired(now=time.time()), 0)
         self.assertTrue(path.exists())
 
@@ -1077,9 +1071,12 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw)["jobs"], [])
 
-        status, _, raw = self.request(
-            "GET", "/search?catalog=books&q=12345678901234567890123456789012"
-        )
+        books = self.root / "books.db"
+        books.write_bytes(b"fixture")
+        with patch.dict(webapp.fed.DATABASES, {"books": books}):
+            status, _, raw = self.request(
+                "GET", "/search?catalog=books&q=12345678901234567890123456789012"
+            )
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw), [])
 

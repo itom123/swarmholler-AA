@@ -1,8 +1,3 @@
-/**
- * "In your library" lane: the member's own uploads that match the current search, rendered inside the
- * Results panel above the Source Z live catalogue. These files are already on the library host, so they
- * open and download immediately without a live lookup or an allowance spend.
- */
 import { GlassButton } from '@/components/liquid-glass'
 import { navigate } from '@/app/router'
 import type { UploadMatch } from '@/library/user-library'

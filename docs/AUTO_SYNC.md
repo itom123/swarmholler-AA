@@ -1,57 +1,66 @@
-# Local-authority auto-sync (local → GitHub)
+# Sync, CI and issue automation
 
-The live checkout on this PC is the single source of truth. A Windows scheduled task mirrors it to `https://github.com/itom123/swarmholler-AA` automatically. Nothing is ever pulled, merged, rebuilt or deployed by the sync.
+```
+live checkout ──commit, push──▶ review-implementation-20261221 ──CI green──▶ main
+      ▲                                                                       │ ▲
+      └──────────────── merge when CI is green on main ◀──────────────────────┘ │
+                                                                                │
+you ─▶ issue-reporter ─▶ GitHub issue (agent-fix) ─▶ fixing agent ─▶ PR ─▶ CI ──┘ auto-merge
+```
 
-## Installed task
+`main` only moves to commits whose `ci` check passed. A ruleset enforces that on GitHub and blocks force pushes and deletion.
 
-| Field | Value |
-|---|---|
-| Task name | `Swarmholler AA - local authority sync` |
-| Runs | at logon, then every **5 minutes**; ignored if the previous run is still active |
-| Command | `C:\Python314\pythonw.exe -I -B "E:\Documents E\swarmholler-AA\tools\auto_sync.py"` |
-| Working directory | `E:\Documents E\swarmholler-AA` |
-| Principal | current interactive user (`KUSCHONINK-UK\X`), limited token |
-| State / lock / log | `%LOCALAPPDATA%\SwarmhollerAutoSync\state.json`, `sync.lock`, `sync.log` (rotates at 512 KiB) |
-| Installer | `ops\windows\install_autosync_task.ps1` (`-Remove` to uninstall, `-IntervalMinutes N` to change cadence) |
+## Sync
 
-Check it manually:
+Scheduled task `Swarmholler AA - local authority sync` runs `tools\auto_sync.py` at logon and every 2 minutes. Install or change it with `ops\windows\install_autosync_task.ps1` (`-Remove`, `-IntervalMinutes N`). State and log are in `%LOCALAPPDATA%\SwarmhollerAutoSync\`.
+
+Each run:
+
+1. **Guard.** Expected origin, branch and GitHub account, and no git operation in progress.
+2. **Commit.** Scans the edits, waits 60 seconds, scans again, and commits only if both scans match. Refuses secrets, databases, logs, keys, runtime folders, more than 300 files, files over 16 MiB and totals over 64 MiB.
+3. **Take in `main`.** When a merged pull request is on `main` and its CI passed, merges it into the live checkout. Uncommitted edits are never overwritten: the merge waits. On a conflict the live files stay as they are and you get an alert.
+4. **Push** the live branch. Unknown commits on it are saved to `autosync-backup/*` first.
+5. **Promote.** Fast-forwards `main` to the newest live commit with a green `ci` check.
+
+The same problem on three runs in a row raises a desktop card through agent-autoloop.
 
 ```powershell
-Get-ScheduledTask -TaskName 'Swarmholler AA - local authority sync' | Get-ScheduledTaskInfo
-Get-Content "$env:LOCALAPPDATA\SwarmhollerAutoSync\state.json"
-Get-Content "$env:LOCALAPPDATA\SwarmhollerAutoSync\sync.log" -Tail 10
 .venv\Scripts\python.exe tools\auto_sync.py --status
 ```
 
-## What each run does
+| Result | Meaning |
+|---|---|
+| `Current` | live, GitHub and `main` are identical |
+| `WAITING: …` | normal: edits in progress or CI running |
+| `REVIEW: …` | needs a person: blocked file, conflict or red CI |
 
-1. **Identity guard.** Requires the checked-out branch to be `review-implementation-20261221`, origin push/fetch URL exactly `https://github.com/itom123/swarmholler-AA.git`, no merge/rebase/cherry-pick in progress, and `gh api user` = `itom123`. Otherwise it pauses without changing anything.
-2. **Candidate scan in a temporary index.** Stages the whole worktree into a throw-away index (`GIT_INDEX_FILE`), leaving the real index untouched. Ignored files never enter.
-3. **Safety gates.**
-   - Paths: refuses environment/secret files (`*.env`, `secrets.env`), databases, logs, keys, `node_modules`, runtime folders, `connectors/`, `incognito-*`, recovery files, `incognito-*` handovers, `live-ui/dist-proto`, `live-ui/releases`.
-   - Size: at most **300** changed files, **16 MiB** per file, **64 MiB** total per run.
-   - Secrets: scans added lines for private keys, GitHub tokens/PATs, `sk-…` tokens, AWS access key IDs, Slack tokens and explicit bearer headers. It also searches every staged blob for the actual values of `*KEY|TOKEN|SECRET|PASSWORD` entries in the local (ignored) `babel/secrets.env` and `babel/.env`. Minified live bundles are exempt from the generic regexes (their WASM base64 produces false positives) but not from the actual-secret-value search.
-4. **Quiet interval.** The first scan records `pending.tree` in `state.json` and pauses. The edit set must be byte-identical on a later run at least **60 seconds** after the first; a changed tree restarts the timer. This prevents committing half-written edits. With a 5-minute cadence, a new edit is normally committed on the following cycle.
-5. **Checkpoint commit.** Re-stages for real, confirms the real index tree equals the approved tree, then commits `Auto-sync live workspace YYYY-MM-DD HH:MM UTC`. Any file changed between scan and commit aborts the run and resets the index.
-6. **Mirror to GitHub.** Fetches `main` and `review-implementation-20261221`, then for each branch:
-   - remote already equals local HEAD → nothing to push;
-   - remote is an ancestor of local HEAD → normal fast-forward push with an exact `--force-with-lease` expectation;
-   - remote has commits the local checkout does not → **local wins.** The remote tip is first pushed to `refs/heads/autosync-backup/<branch>-<UTC time>` so no remote-only commit is lost, then the branch is replaced by the local tree with `--force-with-lease`. If remote moved after the fetch, the lease fails and the run retries on the next cycle rather than overwriting unseen work.
-7. **Readback.** Each pushed branch is checked with `git ls-remote`; the local `main` ref is fast-forwarded to the same HEAD when possible. State records `head`, `pushed`, `backups` and SHA-256/byte length of both live artifacts.
+The sync does not restart services. Python changes take effect after the restart described in [OPERATIONS.md](OPERATIONS.md). The served pages change only through a deploy.
 
-## Authority rules
+**Resolving a conflict:** edit the live file so it contains both changes, let it commit, then run `git merge origin/main` in the live checkout and resolve what is left.
 
-- **The live files are never overwritten by the cloud.** The script contains no `pull`, `merge`, `reset --hard`, `checkout`, build or deploy command. Remote commits can only be saved to a backup branch and replaced by the local tree.
-- **The live artifacts are ordinary tracked files.** `index.html` is what `:8743` serves; `babel/frontend/dist-live/index.html` is what `:8750` and the public domain serve. When a deploy changes either file, the next stable scan checkpoints and pushes that exact byte content. `babel/frontend/dist-staging/` is build staging and is ignored until promoted to `dist-live`.
-- **GitHub is the mirror, not a deployment trigger.** There is no workflow that deploys on push; publishing a commit does not restart services or change live files.
-- **Do not run two writers.** The lock file serializes sync runs. Other deploy/session work may edit the checkout; the quiet-interval rule waits for it to settle, and each run only commits a consistent scanned tree.
-- **Manual recovery.** If a run reports `PAUSED: Review: …`, fix or ignore the named local file, then wait for the next cycle. If a wrong commit reached GitHub, the previous local commit is still in local reflog; revert only deliberately. Tags are never pushed or moved by auto-sync.
-- **pinning upstreams remains separate.** `tools/check_upstreams.py` stays a read-only drift report; auto-sync does not upgrade or re-vendor anything.
+## CI
 
-## Incident log
+`.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, and the live adapter tests. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
 
-- **2026-12-22, 00:48–02:43 UTC: no sync for two hours.**
-  - Cause: every run stopped with `git cat-file failed … does not exist` after a tracked file was deleted (`babel/frontend/src/views/studio/schema.sql`, removed by a session that also staged the deletion). `validate_candidate()` listed deleted paths and then asked git for their size and content, which deleted paths do not have.
-  - Fix in `tools/auto_sync.py`: deleted paths are still counted and path-checked, but are skipped in the size and secret scans (they add no content). Tested in a throwaway repository: the old code failed on a deletion; the new code passed it and still flagged a planted token. A dry run on the live checkout passed.
-  - The 02:48 UTC run committed `90788a7` and pushed both branches.
-  - Failures are only visible in `sync.log` / `state.json`; nothing alerted anyone during the outage.
+## Issues that fix themselves
+
+**File one:** tell the `issue-reporter` agent, run `tools\issues.py new`, or open an "Agent task" on GitHub. The tool refuses text that contains credentials, email addresses or IP addresses, because the repository is public.
+
+**What happens:** the agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5 minutes, and at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored.
+
+| Label | Meaning |
+|---|---|
+| `agent-fix` | queued |
+| `agent-working` | being fixed |
+| `agent-pr` | pull request open |
+| `needs-owner` | stopped; the comment and the desktop card say why |
+
+Limits:
+
+- The agent works in its own clone. It can read and edit there, but cannot run commands or read other files. Its code runs first on GitHub's runners.
+- Up to 3 rounds per issue; CI failures and merge conflicts go back to the agent. Up to 5 USD per round.
+- A change to the automation, dependencies, deployment, the remote worker or the served pages is never merged automatically. `OWNER_ONLY` in `tools/issues.py` is the list.
+
+**Retry a stopped issue:** remove `needs-owner` and delete its number from `rounds` in `swarmholler-agent-work\agent\state.json`.
+
+**Pause:** `agent-autoloop pause "swarmholler issues"`. Resume with `agent-autoloop resume "swarmholler issues"`.

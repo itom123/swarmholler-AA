@@ -18,7 +18,7 @@ from pathlib import Path
 
 try:
     import fcntl
-except ImportError:  # Windows has no flock; msvcrt locks one byte instead.
+except ImportError:
     fcntl = None
     import msvcrt
 
@@ -28,7 +28,6 @@ import fsutil
 
 
 def lock_exclusive(stream):
-    """Take a non-blocking exclusive lock on an open control file, or raise OSError."""
     if fcntl is not None:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return
@@ -132,11 +131,6 @@ def _transfer(folder, ids, listing, headroom):
         raise OSError(
             f"Paused before {ids}. Need {(need + headroom) / GIB:.1f} GiB free including import headroom."
         )
-    # aria2c 1.37 creates every file of the torrent even with --select-file, but
-    # only downloads the selected ones (the rest stay zero-length). It also sets
-    # each selected file to its full length when it starts writing, so file size
-    # is not progress. Let aria2c finish on its own; --seed-time=0 makes it exit
-    # once the selected files are complete. Then check each gzip member below.
     process = subprocess.Popen(
         [
             "aria2c",
@@ -238,7 +232,6 @@ def process(mode, limit, worker):
             if limit and count >= limit:
                 drain_pending()
                 return
-            # Isolate control files so boundary pieces cannot damage another shard.
             folder = DATA / ("shards" if idx == 136 else f"shard-{idx}")
             headroom = 15 * GIB
             print("Preparing", name, flush=True)

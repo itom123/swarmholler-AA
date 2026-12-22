@@ -1,5 +1,3 @@
-"""Explicit, user-initiated downloads for the loopback interface."""
-
 import re
 import subprocess
 import threading

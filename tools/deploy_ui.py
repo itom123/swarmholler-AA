@@ -40,11 +40,8 @@ KEEP_RELEASES = 10
 REPLACE_ATTEMPTS = 20
 REPLACE_DELAY_S = 0.05
 
-# The live build must carry all of these.
 REQUIRED_MARKERS = ("/api/jobs", "swarmholler.client")
-# The prototype build (and the old demo page) carries at least one of these.
 FORBIDDEN_MARKERS = ("Sample record", "Contributor A", "checksum-00", "Prototype controls")
-# data-build="%MODE%" in live-ui/index.html becomes data-build="live" only in the live build.
 LIVE_HTML_TAG = re.compile(r'<html\b[^>]*\bdata-build="live"')
 
 RELEASE_GLOB = "index.*.html"
@@ -56,11 +53,11 @@ LOG_HEADER = (
 
 
 class GateError(RuntimeError):
-    """The candidate page is not a live build; nothing was changed."""
+    pass
 
 
 class DeployError(RuntimeError):
-    """A step after the gate failed; the message says what state the files are in."""
+    pass
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -72,7 +69,6 @@ def sha256_file(path: Path) -> str:
 
 
 def gate_failures(data: bytes) -> list[str]:
-    """Return every reason the bytes are not a deployable live page (empty list = pass)."""
     text = data.decode("utf-8", errors="replace")
     problems: list[str] = []
     head = text[:4096]
@@ -92,13 +88,11 @@ def _utc_now() -> datetime:
 
 
 def _release_path(releases: Path, now: datetime) -> Path:
-    """A new, unused release filename; microsecond UTC stamp keeps names in time order."""
     stamp = now
     while True:
         candidate = releases / ("index." + stamp.strftime("%Y%m%dT%H%M%S.%fZ") + ".html")
         if not candidate.exists():
             return candidate
-        # Same microsecond twice: step forward so name order still equals time order.
         stamp += timedelta(microseconds=1)
 
 
@@ -116,7 +110,6 @@ def _fsync_write(path: Path, data: bytes) -> None:
 
 
 def _atomic_replace(new_path: Path, target: Path) -> None:
-    """os.replace with a short retry: on Windows a reader holding the target blocks the move."""
     for attempt in range(REPLACE_ATTEMPTS):
         try:
             os.replace(new_path, target)
@@ -128,7 +121,6 @@ def _atomic_replace(new_path: Path, target: Path) -> None:
 
 
 def _stage_and_replace(target: Path, data: bytes) -> None:
-    """Write <target>.new in the target's own directory, then swap it in with one os.replace."""
     target.parent.mkdir(parents=True, exist_ok=True)
     new_path = target.with_name(target.name + ".new")
     try:
@@ -165,7 +157,6 @@ def append_log(log_path: Path, action: str, before: str | None, after: str, back
 
 
 def deploy(dist: Path = DIST, target: Path = TARGET, releases: Path = RELEASES, log: Path = LOG, keep: int = KEEP_RELEASES) -> dict:
-    """Gate the build, back up the current page, swap the new page in atomically, log it."""
     dist, target, releases, log = Path(dist), Path(target), Path(releases), Path(log)
     if not dist.is_file():
         raise GateError(f"build output not found: {dist}")
@@ -197,7 +188,6 @@ def deploy(dist: Path = DIST, target: Path = TARGET, releases: Path = RELEASES, 
 
 
 def rollback(target: Path = TARGET, releases: Path = RELEASES, log: Path = LOG) -> dict:
-    """Restore the newest saved release over the root page (one atomic os.replace)."""
     target, releases, log = Path(target), Path(releases), Path(log)
     files = _releases(releases)
     if not files:
@@ -220,7 +210,6 @@ def rollback(target: Path = TARGET, releases: Path = RELEASES, log: Path = LOG) 
 
 
 def check(dist: Path = DIST) -> tuple[bool, str, list[str]]:
-    """Run the gate on a build without changing anything."""
     dist = Path(dist)
     if not dist.is_file():
         return False, "", [f"build output not found: {dist}"]

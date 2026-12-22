@@ -308,6 +308,7 @@ class RecoverTests(unittest.TestCase):
         cache = folder / "cache"
         records = {"a" * 40: self._record("a" * 40)}
         self.enterContext(patch.object(recover, "CACHE", cache))
+        self.enterContext(patch.object(recover, "ROOT", folder))
         self.enterContext(patch.object(archive_map, "DB", db))
         out = io.StringIO()
         with (
@@ -339,6 +340,7 @@ class RecoverTests(unittest.TestCase):
             raise ValueError("unusable capture")
 
         self.enterContext(patch.object(recover, "CACHE", cache))
+        self.enterContext(patch.object(recover, "ROOT", folder))
         self.enterContext(patch.object(archive_map, "DB", db))
         self.enterContext(patch.object(recover.mirror, "INVENTORY", inventory))
         self.enterContext(patch.object(recover.mirror, "RESERVE", 0))
@@ -375,6 +377,7 @@ class RecoverTests(unittest.TestCase):
         inventory = folder / "inventory.json"
         inventory.write_text("[]")
         self.enterContext(patch.object(recover, "CACHE", cache))
+        self.enterContext(patch.object(recover, "ROOT", folder))
         self.enterContext(patch.object(archive_map, "DB", db))
         self.enterContext(patch.object(recover.mirror, "INVENTORY", inventory))
         self.enterContext(patch.object(recover.mirror, "RESERVE", 0))

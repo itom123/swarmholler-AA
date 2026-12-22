@@ -9,7 +9,6 @@
   min-width: 0;
 }
 
-/* Wide tables scroll inside their own panel; the page never scrolls sideways. */
 .librarian-content > * {
   min-width: 0;
 }
@@ -29,8 +28,6 @@
   display: none;
 }
 
-/* Phones: the tab row scrolls. Fade its trailing edge so the cut-off tab reads as "more this way",
-   with end padding so the last tab can scroll clear of the fade. */
 @media (max-width: 767px) {
   .librarian-tabs-wrap {
     padding-right: 32px;
@@ -43,7 +40,6 @@
     display: none;
   }
 
-  /* Two stat cards per row: give every title room for two lines so the numbers line up. */
   .librarian-stat:not(.librarian-stat--wide) .panel__title {
     min-height: 2.6em;
     font-size: 16px;
@@ -65,10 +61,6 @@
   gap: 14px;
 }
 
-/* Overview, Worker and Settings can open with a grid wrapper, or a Notice (Worker offline / mail
-   off) instead of a Panel. Give the leading block the same top offset as .panel so it clears the
-   tabs by the same standard gap used by Waiting list, Members and Items. A grid that follows a
-   notice is not :first-child, so it keeps only the normal content gap. */
 .librarian-content > :is(.librarian-stat-grid, .librarian-worker-grid, .librarian-settings-grid, .notice):first-child {
   margin-top: 20px;
 }
@@ -216,8 +208,6 @@
 
 .librarian-activity {
   display: grid;
-  /* Fixed time track + shared proportions: every row computes the same four column edges.
-     (An `auto` time track made longer labels like "4 minutes ago" shift Target and Actor left.) */
   grid-template-columns: minmax(10rem, 0.8fr) minmax(0, 2.2fr) minmax(5rem, 0.5fr) 8rem;
   gap: 10px;
   align-items: baseline;
@@ -440,8 +430,6 @@
   white-space: nowrap;
 }
 
-/* Filters: one left-aligned row across the panel. They sit in the panel head's actions slot, which
-   otherwise pushes them right and wraps them beside an empty head. */
 .librarian-list-panel > .panel__head .panel__actions:has(.librarian-select-row) {
   flex: 1 1 100%;
   margin-left: 0;
@@ -472,9 +460,6 @@
 
 .librarian-table-scroll {
   max-width: none;
-  /* Room for the glass buttons' deliberate canvas bleed (about 8px): without it the wrapper scrolled
-     both ways and Windows drew two scrollbars around a table that fits. The negative margin keeps
-     the table exactly where it was. */
   padding: 10px;
   margin: -10px;
   overflow-x: auto;
@@ -531,7 +516,6 @@
 
 .librarian-item-cell {
   display: flex;
-  /* Narrow enough that the table fits the panel from about 860px; the filename wraps instead. */
   min-width: 13rem;
   align-items: center;
   gap: 10px;
@@ -667,7 +651,6 @@
   margin-top: 3px;
 }
 
-/* Source Z account pool manager (LiveAdmin.tsx). */
 .live-default-limit {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 92px auto;
@@ -1055,7 +1038,6 @@
     justify-content: flex-start;
   }
 
-  /* Phones: Reject | Approve as two equal halves (same order as on desktop, primary on the right). */
   .librarian-request-card__actions:has(.librarian-approve-button) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1077,8 +1059,6 @@
     grid-column: 2 / -1;
   }
 
-  /* "More actions" takes its own row under the details, so the email keeps the full width
-     (it used to break before its last letter). */
   .librarian-member-row {
     grid-template-columns: auto minmax(0, 1fr);
   }
@@ -1090,7 +1070,6 @@
     margin-top: 4px;
   }
 
-  /* The member search spans the panel on phones. */
   .panel__actions:has(.librarian-search-field) {
     flex: 1 1 100%;
     margin-left: 0;
@@ -1110,7 +1089,6 @@
     grid-column: 1 / -1;
   }
 
-  /* Secondary metadata on phones: lets a full 32-character live_job id sit on one line at 320px. */
   .librarian-activity > span:nth-child(2) {
     font-size: 12.5px;
   }
@@ -1138,10 +1116,6 @@
   }
 }
 
-/* Phones: the wide admin tables (items, jobs, outbox) become stacked cards instead of a 780 px table
-   cut off mid-column. The first cell is the row's title; every other cell shows its column name
-   from data-label. The table semantics stay in the DOM for assistive tech. */
-/* Up to 959px: below that the seven columns no longer fit the panel without scrolling. */
 @media (max-width: 959px) {
   .librarian-table-scroll {
     overflow: visible;

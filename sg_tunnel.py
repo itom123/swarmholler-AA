@@ -1,12 +1,3 @@
-"""Dedicated per-job SSH tunnel to the SG-01 download worker.
-
-The local process never contacts trackers, peers, or open-access hosts for a
-job sent through this module. It writes a request and (for BitTorrent) the
-manifest into one encrypted SSH channel, reads progress events from stderr, and
-writes the returned file bytes from stdout. SG-01 runs aria2c/curl inside a
-private temporary directory and removes it when the channel closes.
-"""
-
 from __future__ import annotations
 
 import json
@@ -31,8 +22,6 @@ _DIRECT = {"", "local", "direct", "off", "none", "0"}
 _HEALTH_LOCK = threading.Lock()
 _HEALTH = {"last_ok": None, "last_error": None}
 
-# Tunnel wording reaches job cards and /api/health. Never carry endpoint, region, account or
-# role names into it: call them by what they do instead. Specific codes go before bare SG / UK.
 _PRIVATE_WORDING = (
     (re.compile(r"\bSG[-\s]?0?1\b", re.I), "Remote"),
     (re.compile(r"\bSG\b", re.I), "Remote"),
@@ -46,7 +35,6 @@ _PRIVATE_WORDING = (
 
 
 def public_wording(text, host=""):
-    """Return error text that is safe to show readers: no location or infrastructure names."""
     out = str(text or "")
     if host:
         out = re.sub(re.escape(str(host)), "remote worker", out, flags=re.I)
@@ -56,19 +44,17 @@ def public_wording(text, host=""):
 
 
 class TunnelUnavailable(subprocess.SubprocessError):
-    """The SSH process could not start or exited before doing any work."""
+    pass
 
 
 class WorkerError(subprocess.SubprocessError):
-    """The remote worker reported a non-timeout error."""
-
     def __init__(self, kind, message):
         self.kind = kind
         super().__init__(message)
 
 
 class TransferStalled(TimeoutError):
-    """The worker received no new bytes for the configured stall window."""
+    pass
 
 
 def _mark_ok():
@@ -122,7 +108,6 @@ def _ssh_executable():
 
 
 def worker_argv(host):
-    """Command line that starts the SG-01 worker over its dedicated SSH tunnel."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+", str(host)):
         raise ValueError("Invalid SSH host alias")
     base = [
@@ -185,7 +170,7 @@ def _run_request(header, blob, output_path, message, timeout, host):
                         break
                     out.write(chunk)
                 out.flush()
-        except BaseException as exc:  # Surface receiver failures to the caller.
+        except BaseException as exc:
             copy_errors.append(exc)
             if process.poll() is None:
                 try:
@@ -335,7 +320,6 @@ def fetch_torrent_file(
     stall_seconds=None,
     expected_size=None,
 ):
-    """Download one selected torrent file through SG-01 into output_path."""
     host = host or tunnel_host()
     if not host:
         raise ValueError("No remote download tunnel host configured")
@@ -375,7 +359,6 @@ def fetch_torrent_range(
     host=None,
     stall_seconds=None,
 ):
-    """Fetch only pieces overlapping one relative byte range of one file."""
     host = host or tunnel_host()
     if not host:
         raise ValueError("No SG tunnel host configured")
@@ -406,7 +389,6 @@ def fetch_torrent_range(
 
 
 def fetch_metadata(btih, output_path, timeout, host=None):
-    """Ask the worker to exchange only a torrent descriptor via DHT/peers."""
     host = host or tunnel_host()
     if not host:
         raise ValueError("No SG tunnel host configured")
@@ -422,7 +404,6 @@ def fetch_metadata(btih, output_path, timeout, host=None):
 
 
 def fetch_http(url, output_path, max_filesize, timeout, host=None):
-    """Fetch one HTTPS URL through SG-01; return curl status/redirect and size."""
     host = host or tunnel_host()
     if not host:
         raise ValueError("No remote download tunnel host configured")

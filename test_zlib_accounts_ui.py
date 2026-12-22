@@ -1,4 +1,3 @@
-"""Offline HTTP contract tests for the local Account Desk UI."""
 from __future__ import annotations
 
 import json
@@ -125,14 +124,12 @@ class AccountDeskTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/accounts", {"alias": "acct01", "email": "a@example.invalid", "password": "pw1"})[0], 200)
         self.assertEqual(self.call("POST", "/api/accounts", {"alias": "acct02", "email": "b@example.invalid", "password": "pw2"})[0], 200)
 
-        # Probe reflects a changed server profile.
         self.set_accounts({"acct01": {"profile": {"daily_allowed": 10, "daily_amount": 7}}, "acct02": {"profile": {"daily_allowed": 10, "daily_amount": 0}}})
         status, data, _ = self.call("POST", "/api/accounts/acct01/probe", {})
         self.assertEqual(status, 200)
         acct = next(a for a in data["snapshot"]["accounts"] if a["alias"] == "acct01")
         self.assertEqual((acct["used"], acct["remaining"]), (7, 3))
 
-        # Server-limit block then Reset clears it and re-probes.
         self.pool.mark_quota_hit("acct01", "Daily download limit reached")
         self.assertFalse(self.pool.has_available() and self.pool.pick(touch=False).alias == "acct01")
         status, data, _ = self.call("POST", "/api/accounts/acct01/reset", {})
@@ -141,14 +138,12 @@ class AccountDeskTests(unittest.TestCase):
         self.assertEqual(acct["state"], "available")
         self.assertEqual(acct["remaining"], 3)
 
-        # Re-login uses the saved password and succeeds.
         logins_before = len([line for line in self.fake.calls() if line.startswith("acct01 login")])
         status, data, _ = self.call("POST", "/api/accounts/acct01/relogin", {})
         self.assertEqual(status, 200)
         logins_after = len([line for line in self.fake.calls() if line.startswith("acct01 login")])
         self.assertEqual(logins_after, logins_before + 1)
 
-        # Delete purges the account, saved credential and session folder.
         folder = Path(self.pool.get("acct02").data_dir)
         self.assertTrue(folder.exists())
         status, data, raw = self.call("DELETE", "/api/accounts/acct02?purge=1")
@@ -165,7 +160,6 @@ class AccountDeskTests(unittest.TestCase):
         self.pool.mark_quota_hit("acct01", "Daily download limit reached")
         status, data, _ = self.call("POST", "/api/probe-all", {})
         self.assertEqual(status, 200)
-        # Probe preserves an active server-limit block while updating numbers.
         acct = next(a for a in data["snapshot"]["accounts"] if a["alias"] == "acct01")
         self.assertEqual(acct["state"], "blocked")
         status, data, _ = self.call("POST", "/api/reset-all", {})
@@ -175,7 +169,6 @@ class AccountDeskTests(unittest.TestCase):
     def test_unknown_routes_and_imported_account_without_password(self):
         status, _, _ = self.call("GET", "/api/nope")
         self.assertEqual(status, 404)
-        # Imported session has no saved credential; Relogin returns a clear error.
         session = self.root / "existing-session.json"
         session.write_text(json.dumps({"cookies": {"remix_userkey": "x"}, "domain": "fixture.invalid"}), encoding="utf-8")
         self.set_accounts({"acct01": {"profile": {"daily_allowed": 10, "daily_amount": 0}}})

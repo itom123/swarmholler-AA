@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Local-authority auto-sync: checkpoint the live workspace and mirror it to GitHub.
-
-Local files are the single source of truth. The script never pulls, merges,
-rebuilds or deploys. It commits stable working-tree edits after a quiet
-interval, pushes them to origin/main and origin/review-implementation-20261221,
-and if the remote has commits the local checkout does not, it first saves the
-remote tip under refs/heads/autosync-backup/* and then replaces it with the
-local tree using --force-with-lease.
-
-State, lock and log live outside the repository:
-  %LOCALAPPDATA%\\SwarmhollerAutoSync\\state.json
-  %LOCALAPPDATA%\\SwarmhollerAutoSync\\sync.lock
-  %LOCALAPPDATA%\\SwarmhollerAutoSync\\sync.log
-"""
 from __future__ import annotations
 
 import argparse
@@ -34,8 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO_SLUG = "itom123/swarmholler-AA"
 ORIGIN_URL = "https://github.com/%s.git" % REPO_SLUG
 GITHUB_LOGIN = "itom123"
-AUTHORITY_BRANCH = "review-implementation-20261221"
-MIRROR_BRANCHES = ("main", AUTHORITY_BRANCH)
+LIVE_BRANCH = "review-implementation-20261221"
+MAIN_BRANCH = "main"
+CHECK_NAME = "ci"
 LIVE_ARTIFACTS = ("index.html", "babel/frontend/dist-live/index.html")
 
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "SwarmhollerAutoSync"
@@ -48,10 +35,17 @@ MAX_CHANGED_FILES = 300
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 LOG_ROTATE_BYTES = 512 * 1024
+PROMOTE_DEPTH = 20
+ALERT_AFTER = 3
+AUTOLOOP = Path.home() / ".agent-autoloop" / "app" / "bin" / "agent-autoloop.ts"
 
 
 class Pause(Exception):
-    """Expected hold: the workspace is not ready to sync this cycle."""
+    pass
+
+
+class Review(Pause):
+    pass
 
 
 def utc_now() -> str:
@@ -84,7 +78,9 @@ BASE_ENV.update(
 )
 
 
-def run(args: list[str], extra_env: dict[str, str] | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
+def run(
+    args: list[str], extra_env: dict[str, str] | None = None, timeout: int = 120, ok: tuple[int, ...] = (0,),
+) -> subprocess.CompletedProcess:
     env = dict(BASE_ENV)
     if extra_env:
         env.update(extra_env)
@@ -93,26 +89,29 @@ def run(args: list[str], extra_env: dict[str, str] | None = None, timeout: int =
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    if proc.returncode != 0:
+    if proc.returncode not in ok:
         err = proc.stderr.decode("utf-8", "replace").strip()
         out = proc.stdout.decode("utf-8", "replace").strip()
         detail = (err or out or "exit %d" % proc.returncode).splitlines()[-1][:300]
         verb = Path(args[0]).stem
         sub = next((a for a in args[1:] if a in (
             "fetch", "push", "commit", "add", "status", "diff", "ls-remote",
-            "rev-parse", "read-tree", "write-tree", "cat-file", "update-ref", "api",
+            "rev-parse", "write-tree", "cat-file", "update-ref", "merge-tree", "commit-tree", "merge", "api",
         )), "run")
         raise RuntimeError("%s %s failed (exit %d): %s" % (verb, sub, proc.returncode, detail))
     return proc
 
 
-def git(*args: str, extra_env: dict[str, str] | None = None, timeout: int = 120) -> str:
+def git_command(*args: str) -> list[str]:
     credential = 'credential.helper=!"%s" auth git-credential' % Path(GH).as_posix()
-    cmd = [
+    return [
         GIT, "-c", "core.hooksPath=NUL", "-c", "credential.helper=", "-c", credential,
         "-c", "push.followTags=false", *args,
     ]
-    return run(cmd, extra_env=extra_env, timeout=timeout).stdout.decode("utf-8", "replace").rstrip("\n")
+
+
+def git(*args: str, extra_env: dict[str, str] | None = None, timeout: int = 120) -> str:
+    return run(git_command(*args), extra_env=extra_env, timeout=timeout).stdout.decode("utf-8", "replace").rstrip("\n")
 
 
 def gh(*args: str, timeout: int = 30) -> str:
@@ -197,8 +196,8 @@ def check_identity() -> None:
     if push_urls != [ORIGIN_URL] or fetch_urls != [ORIGIN_URL]:
         raise Pause("unexpected origin URL")
     branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
-    if branch != AUTHORITY_BRANCH:
-        raise Pause("not on authority branch (on %s)" % branch)
+    if branch != LIVE_BRANCH:
+        raise Pause("not on live branch (on %s)" % branch)
     for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer", "BISECT_START", "AUTO_MERGE"):
         if (ROOT / ".git" / marker).exists():
             raise Pause("git operation active (%s)" % marker)
@@ -236,6 +235,8 @@ def forbidden_reason(rel: str) -> str | None:
         return "local-only or handover material"
     if any(part in FORBIDDEN_DIRS for part in parts[:-1]):
         return "runtime/dependency directory"
+    if lower.endswith(".claude/settings.local.json") or lower.startswith(".claude/worktrees/"):
+        return "local agent settings"
     if name in FORBIDDEN_NAMES or name.endswith(".env"):
         return "environment/secret file"
     if name.endswith(FORBIDDEN_SUFFIXES) or ".db-" in name:
@@ -275,6 +276,16 @@ def secret_env_values() -> list[tuple[str, bytes]]:
     return values
 
 
+def secret_rule(diff: str) -> str | None:
+    if "Binary files " in diff or "\x00" in diff:
+        return None
+    added = [line.encode("utf-8") for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    for rule, pattern in SECRET_PATTERNS:
+        if any(pattern.search(line) for line in added):
+            return rule
+    return None
+
+
 def diff_flag(*args: str, extra_env: dict[str, str] | None = None) -> str:
     return run([GIT, *args], extra_env=extra_env).stdout.decode("utf-8", "replace")
 
@@ -283,31 +294,20 @@ def scan_staged(names: list[str], extra_env: dict[str, str]) -> None:
     env_values = secret_env_values()
     for rel in names:
         if any(ch in rel for ch in ("\r", "\n")):
-            raise Pause("Review: suspicious path name")
+            raise Review("suspicious path name")
         blob = run([GIT, "show", ":" + rel], extra_env=extra_env).stdout
         for key, value in env_values:
-            # Search every staged version, including generated bundles.
             if value in blob:
-                raise Pause("Review: value of %s appears in staged %s" % (key, rel))
+                raise Review("value of %s appears in staged %s" % (key, rel))
         if rel in GENERATED_BUNDLES:
             continue
         diff = diff_flag("diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "--", rel, extra_env=extra_env)
-        if "Binary files " in diff or "\x00" in diff:
-            continue
-        added = [line.encode("utf-8") for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
-        for rule, pattern in SECRET_PATTERNS:
-            for line in added:
-                if pattern.search(line):
-                    raise Pause("Review: possible %s in staged %s" % (rule, rel))
+        rule = secret_rule(diff)
+        if rule:
+            raise Review("possible %s in staged %s" % (rule, rel))
 
 
 def build_candidate_tree(state_dir: str = str(STATE_DIR)):
-    """Stage the whole worktree into a copy of the real index; return (tree, names, env, tempdir).
-
-    Starting from a copy of .git/index (not a fresh read-tree) keeps the stat
-    cache identical to what a real `git add -A` will see, so the approved tree
-    and the tree committed later cannot disagree over racily-clean entries.
-    """
     td = tempfile.mkdtemp(prefix="index-", dir=state_dir)
     idx = Path(td) / "index"
     shutil.copy2(ROOT / ".git" / "index", idx)
@@ -327,16 +327,14 @@ def validate_candidate(names: list[str], extra_env: dict[str, str]) -> None:
     if not names:
         raise Pause("no staged changes")
     if len(names) > MAX_CHANGED_FILES:
-        raise Pause("Review: %d changed files exceeds per-run limit %d" % (len(names), MAX_CHANGED_FILES))
+        raise Review("%d changed files exceeds per-run limit %d" % (len(names), MAX_CHANGED_FILES))
     bad = []
     for rel in names:
         reason = forbidden_reason(rel)
         if reason:
             bad.append("%s (%s)" % (rel, reason))
     if bad:
-        raise Pause("Review: forbidden paths in changes: " + ", ".join(bad[:6]) + (" ..." if len(bad) > 6 else ""))
-    # Deleted paths are real changes (counted and path-checked above) but have no staged content:
-    # `git cat-file :path` fails for them, which used to stop every run after the first deletion.
+        raise Review("forbidden paths in changes: " + ", ".join(bad[:6]) + (" ..." if len(bad) > 6 else ""))
     deleted_raw = run([GIT, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D"], extra_env=extra_env).stdout
     deleted = {n for n in deleted_raw.decode("utf-8", "replace").split("\0") if n}
     present = [rel for rel in names if rel not in deleted]
@@ -344,137 +342,231 @@ def validate_candidate(names: list[str], extra_env: dict[str, str]) -> None:
     for rel in present:
         size = int(run([GIT, "cat-file", "-s", ":" + rel], extra_env=extra_env).stdout.decode().strip())
         if size > MAX_FILE_BYTES:
-            raise Pause("Review: %s is %d bytes (limit %d)" % (rel, size, MAX_FILE_BYTES))
+            raise Review("%s is %d bytes (limit %d)" % (rel, size, MAX_FILE_BYTES))
         total += size
     if total > MAX_TOTAL_BYTES:
-        raise Pause("Review: staged total %d bytes exceeds limit %d" % (total, MAX_TOTAL_BYTES))
+        raise Review("staged total %d bytes exceeds limit %d" % (total, MAX_TOTAL_BYTES))
     scan_staged(present, extra_env)
 
 
-def checkpoint_if_stable(state: dict[str, Any]) -> str | None:
-    """Commit local edits once two scans >= QUIET_SECONDS apart agree. Returns short sha or None."""
-    status_raw = git("status", "--porcelain=v1", "-z", "-uall", "--no-renames")
-    entries = [e for e in status_raw.split("\0") if e]
+def scan_worktree() -> tuple[str, list[str]] | None:
+    entries = [e for e in git("status", "--porcelain=v1", "-z", "-uall", "--no-renames").split("\0") if e]
     if not entries:
-        state.pop("pending", None)
         return None
     if len(entries) > MAX_CHANGED_FILES:
-        raise Pause("Review: %d working-tree changes exceeds per-run limit %d" % (len(entries), MAX_CHANGED_FILES))
-    head = git("rev-parse", "HEAD").strip()
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
+        raise Review("%d working-tree changes exceeds per-run limit %d" % (len(entries), MAX_CHANGED_FILES))
     tree, names, extra_env, td = build_candidate_tree()
     try:
         validate_candidate(names, extra_env)
     finally:
         shutil.rmtree(td, ignore_errors=True)
-    now = time.time()
-    pending = state.get("pending") if isinstance(state.get("pending"), dict) else None
-    if pending and pending.get("tree") == tree and pending.get("head") == head:
-        since = float(pending.get("since", now))
-        if now - since < QUIET_SECONDS:
-            state["pending"] = {**pending, "last_seen": now}
-            raise Pause("Waiting for quiet interval (%ds of %ds)" % (int(now - since), QUIET_SECONDS))
-    else:
-        state["pending"] = {"tree": tree, "head": head, "since": now, "count": len(names), "files": names[:40]}
-        raise Pause("Waiting for unchanged second scan (%d files)" % len(names))
+    return tree, names
 
-    # Stable and approved: stage for real, confirm the tree is identical, then commit.
+
+def checkpoint() -> str | None:
+    first = scan_worktree()
+    if first is None:
+        return None
+    head = git("rev-parse", "HEAD").strip()
+    time.sleep(QUIET_SECONDS)
+    second = scan_worktree()
+    if second is None or second[0] != first[0] or git("rev-parse", "HEAD").strip() != head:
+        raise Pause("Files are still being edited (%d changed)" % len((second or first)[1]))
+    tree = second[0]
     git("add", "-A")
-    real_tree = git("write-tree").strip()
-    if real_tree != tree:
+    if git("write-tree").strip() != tree:
         git("reset", "-q")
-        state.pop("pending", None)
-        raise Pause("Files changed during commit; retry next cycle")
-    message = "Auto-sync live workspace %s" % datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    git("commit", "-q", "-m", message)
-    new_head = git("rev-parse", "HEAD").strip()
-    parent = git("rev-parse", "HEAD^").strip()
-    if parent != head or git("rev-parse", "HEAD^{tree}").strip() != tree:
+        raise Pause("Files changed during commit")
+    git("commit", "-q", "-m", "Auto-sync live workspace %s" % datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
+    if git("rev-parse", "HEAD^").strip() != head or git("rev-parse", "HEAD^{tree}").strip() != tree:
         raise RuntimeError("commit readback mismatch")
-    state.pop("pending", None)
-    return new_head[:7]
+    return git("rev-parse", "HEAD").strip()
 
 
-def sync_branches(head: str) -> tuple[list[str], list[str]]:
-    pushed: list[str] = []
-    backups: list[str] = []
+def ci_state(sha: str) -> str:
+    raw = gh("api", "repos/%s/commits/%s/check-runs?check_name=%s&per_page=50" % (REPO_SLUG, sha, CHECK_NAME))
+    runs = [r for r in json.loads(raw)["check_runs"] if r["app"]["slug"] == "github-actions"]
+    if any(r["conclusion"] == "success" for r in runs):
+        return "success"
+    if any(r["status"] != "completed" for r in runs):
+        return "pending"
+    return "failure" if runs else "missing"
+
+
+def remote_tip(branch: str) -> str:
+    return git("rev-parse", "--verify", "refs/remotes/origin/%s" % branch).strip()
+
+
+def fetch() -> None:
     git("fetch", "--no-tags", "--no-recurse-submodules", "--atomic", "origin",
-        *["refs/heads/%s:refs/remotes/origin/%s" % (b, b) for b in MIRROR_BRANCHES])
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    for target in MIRROR_BRANCHES:
-        remote_ref = "refs/remotes/origin/%s" % target
-        remote_sha = git("rev-parse", "--verify", remote_ref).strip()
-        if remote_sha == head:
-            continue
-        if not is_ancestor(remote_sha, head):
-            # Remote has commits the local authority does not. Preserve them under a backup ref.
-            backup_name = "autosync-backup/%s-%s" % (target, stamp)
-            git("push", "--no-follow-tags", "--recurse-submodules=no", "origin",
-                "%s:refs/heads/%s" % (remote_sha, backup_name))
-            backups.append("refs/heads/" + backup_name)
-        # Fast-forward when possible; otherwise local wins via lease-protected replacement.
-        git("push", "--no-follow-tags", "--recurse-submodules=no",
-            "--force-with-lease=refs/heads/%s:%s" % (target, remote_sha),
-            "origin", "%s:refs/heads/%s" % (head, target))
-        remote_after = git("ls-remote", "origin", "refs/heads/%s" % target).split()[0]
-        if remote_after != head:
-            raise RuntimeError("remote readback mismatch for %s" % target)
-        pushed.append(target)
-    return pushed, backups
+        *["+refs/heads/%s:refs/remotes/origin/%s" % (b, b) for b in (MAIN_BRANCH, LIVE_BRANCH)])
 
 
-def align_local_main(head: str) -> None:
+def integrate_main() -> str | None:
+    head = git("rev-parse", "HEAD").strip()
+    main = remote_tip(MAIN_BRANCH)
+    if is_ancestor(main, head):
+        return None
+    status = ci_state(main)
+    if status != "success":
+        raise (Review if status == "failure" else Pause)("main %s has CI %s; not merged into live" % (main[:7], status))
+    target = main
+    if not is_ancestor(head, main):
+        merged = run(git_command("merge-tree", "--write-tree", "--name-only", "--no-messages", head, main), ok=(0, 1))
+        lines = merged.stdout.decode("utf-8", "replace").splitlines()
+        if merged.returncode:
+            raise Review("main %s conflicts with live edits in %s" % (main[:7], ", ".join(lines[1:6])))
+        target = git("commit-tree", lines[0], "-p", head, "-p", main, "-m", "Merge main %s into live workspace" % main[:7]).strip()
     try:
-        old = git("rev-parse", "--verify", "refs/heads/main").strip()
+        git("merge", "--ff-only", "-q", target)
+    except RuntimeError as exc:
+        if git("rev-parse", "HEAD").strip() != head:
+            raise
+        raise Pause("main %s waits for uncommitted live edits: %s" % (main[:7], exc))
+    if git("rev-parse", "HEAD").strip() != target:
+        raise RuntimeError("merge readback mismatch")
+    return main
+
+
+def push_live() -> tuple[bool, str | None]:
+    head = git("rev-parse", "HEAD").strip()
+    remote = remote_tip(LIVE_BRANCH)
+    if remote == head:
+        return False, None
+    backup = None
+    if not is_ancestor(remote, head):
+        backup = "refs/heads/autosync-backup/%s-%s" % (LIVE_BRANCH, datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+        git("push", "--no-follow-tags", "origin", "%s:%s" % (remote, backup))
+    git("push", "--no-follow-tags", "--force-with-lease=refs/heads/%s:%s" % (LIVE_BRANCH, remote),
+        "origin", "%s:refs/heads/%s" % (head, LIVE_BRANCH))
+    if git("ls-remote", "origin", "refs/heads/%s" % LIVE_BRANCH).split()[0] != head:
+        raise RuntimeError("remote readback mismatch for %s" % LIVE_BRANCH)
+    return True, backup
+
+
+def promote() -> str | None:
+    head = git("rev-parse", "HEAD").strip()
+    main = remote_tip(MAIN_BRANCH)
+    if main == head or not is_ancestor(main, head):
+        return None
+    commits = git("rev-list", "--first-parent", "--max-count=%d" % PROMOTE_DEPTH, "%s..%s" % (main, head)).split()
+    for sha in commits:
+        if not is_ancestor(main, sha):
+            continue
+        status = ci_state(sha)
+        if status == "success":
+            git("push", "--no-follow-tags", "origin", "%s:refs/heads/%s" % (sha, MAIN_BRANCH))
+            if git("ls-remote", "origin", "refs/heads/%s" % MAIN_BRANCH).split()[0] != sha:
+                raise RuntimeError("remote readback mismatch for %s" % MAIN_BRANCH)
+            return sha
+        if status == "failure" and sha == head:
+            raise Review("CI failed on live commit %s; main stays at %s" % (sha[:7], main[:7]))
+    return None
+
+
+def align_local_main() -> None:
+    main = remote_tip(MAIN_BRANCH)
+    try:
+        old = git("rev-parse", "--verify", "refs/heads/%s" % MAIN_BRANCH).strip()
     except RuntimeError:
         return
-    if old != head and is_ancestor(old, head):
-        git("update-ref", "refs/heads/main", head, old)
+    if old != main and is_ancestor(old, main):
+        git("update-ref", "refs/heads/%s" % MAIN_BRANCH, main, old)
 
 
-def sync(state: dict[str, Any]) -> str:
+def alert(key: str, text: str) -> None:
+    node = shutil.which("node")
+    if not node or not AUTOLOOP.is_file():
+        return
+    try:
+        subprocess.run(
+            [node, "--disable-warning=ExperimentalWarning", str(AUTOLOOP), "tell", key],
+            input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def sync(state: dict[str, Any]) -> tuple[str, list[str]]:
     check_identity()
-    checkpointed = checkpoint_if_stable(state)
-    head = git("rev-parse", "HEAD").strip()
-    pushed, backups = sync_branches(head)
-    align_local_main(head)
-    parts = []
-    if checkpointed:
-        parts.append("Checkpointed " + checkpointed)
+    done: list[str] = []
+    waiting: list[str] = []
+    problems: list[str] = []
+
+    def step(action) -> Any:
+        try:
+            return action()
+        except Review as exc:
+            problems.append(str(exc))
+        except Pause as exc:
+            waiting.append(str(exc))
+        return None
+
+    committed = step(checkpoint)
+    if committed:
+        done.append("Committed %s" % committed[:7])
+    fetch()
+    merged = step(integrate_main)
+    if merged:
+        done.append("Merged main %s into live" % merged[:7])
+    pushed, backup = push_live()
     if pushed:
-        parts.append("Pushed %s to %s" % (head[:7], ", ".join(pushed)))
-    if backups:
-        parts.append("Remote-only commits preserved at " + ", ".join(backups))
-    if not parts:
-        parts.append("Current")
-    state["result"] = "; ".join(parts)
-    state["head"] = head
-    state["pushed"] = pushed
-    state["backups"] = backups
-    state["live"] = live_hashes()
-    return state["result"]
+        done.append("Pushed live %s" % git("rev-parse", "HEAD").strip()[:7])
+    if backup:
+        done.append("Remote-only commits preserved at %s" % backup)
+    promoted = step(promote)
+    if promoted:
+        done.append("Promoted %s to main" % promoted[:7])
+        fetch()
+    align_local_main()
+    if remote_tip(MAIN_BRANCH) != git("rev-parse", "HEAD").strip() and not problems and not waiting:
+        waiting.append("live is ahead of main until CI passes")
+    parts = done + ["WAITING: " + w for w in waiting] + ["REVIEW: " + p for p in problems]
+    return "; ".join(parts) or "Current", problems
+
+
+def check_range(base: str, head: str) -> int:
+    names = [n for n in git("diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", "%s...%s" % (base, head)).split("\0") if n]
+    problems = ["%s: %s" % (rel, reason) for rel in names if (reason := forbidden_reason(rel))]
+    for rel in names:
+        if rel in GENERATED_BUNDLES:
+            continue
+        diff = git("diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "%s...%s" % (base, head), "--", rel)
+        rule = secret_rule(diff)
+        if rule:
+            problems.append("%s: possible %s" % (rel, rule))
+    for problem in problems:
+        print(problem)
+    print("checked %d files, %d problems" % (len(names), len(problems)))
+    return 1 if problems else 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Local-authority Swarmholler workspace sync")
+    parser = argparse.ArgumentParser(description="Two-way Swarmholler workspace sync gated by CI")
     parser.add_argument("--status", action="store_true", help="print the last state and exit")
+    parser.add_argument("--check-range", nargs=2, metavar=("BASE", "HEAD"), help="scan a commit range for forbidden files and secrets")
     args = parser.parse_args(argv)
     if args.status:
         print(json.dumps(read_state(), indent=2, ensure_ascii=False))
         return 0
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if args.check_range:
+        return check_range(*args.check_range)
     lock = acquire_lock()
     if lock is None:
         print("sync already running")
         return 0
     state = read_state()
+    problems: list[str] = []
     code = 0
     try:
-        result = sync(state)
+        result, problems = sync(state)
     except Pause as exc:
         result = "PAUSED: " + str(exc)
-    except Exception as exc:  # keep the task result diagnostic without dumping a traceback into the log
+        problems = [str(exc)]
+    except Exception as exc:
         result = "ERROR: %s: %s" % (type(exc).__name__, str(exc)[:300])
+        problems = [result]
         code = 1
     finally:
         try:
@@ -484,17 +576,23 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             pass
         lock.close()
-    state["checkedUTC"] = utc_now()
+    count = int(state.get("problemRuns") or 0) + 1 if problems else 0
+    new_state: dict[str, Any] = {"checkedUTC": utc_now(), "result": result, "problems": problems, "problemRuns": count}
     try:
-        state["localBranch"] = git("symbolic-ref", "--quiet", "--short", "HEAD")
-        state["head"] = git("rev-parse", "HEAD").strip()
-        state["live"] = live_hashes()
+        new_state.update(
+            localBranch=git("symbolic-ref", "--quiet", "--short", "HEAD"),
+            head=git("rev-parse", "HEAD").strip(),
+            main=remote_tip(MAIN_BRANCH),
+            live=live_hashes(),
+        )
     except Exception:
         pass
-    state["result"] = result
-    write_state(state)
+    write_state(new_state)
     log(result)
     print(result)
+    if count == ALERT_AFTER:
+        digest = hashlib.sha256(problems[0].encode("utf-8")).hexdigest()[:10]
+        alert("swarmholler-sync-%s-%s" % (utc_now()[:10], digest), "Swarmholler sync needs attention\n" + "\n".join(problems))
     return code
 
 

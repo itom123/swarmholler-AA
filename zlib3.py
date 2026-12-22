@@ -143,7 +143,6 @@ def file_rows(stream, releases, first, last):
 
 
 def map_files(source, inventory):
-    """Require agreement between record ID, file ID, digest and a unique release."""
     target = DB.with_name("zlib3_files.db")
     if target.exists():
         raise SystemExit("zlib3_files.db already exists")
@@ -152,7 +151,6 @@ def map_files(source, inventory):
         raise ValueError("Missing zlib3_files release names")
     with tempfile.TemporaryDirectory(dir=DB.parent) as tmp:
         work = Path(tmp) / target.name
-        # uri=True is needed on Windows for a file: URI as an attached database.
         with closing(sqlite3.connect(work, uri=True)) as db:
             db.execute(
                 "attach database ? as catalog", (DB.as_uri() + "?mode=ro&immutable=1",)
@@ -189,7 +187,6 @@ def map_files(source, inventory):
 
 
 def search(q="", title="", author="", offset=0, limit=40):
-    """Fielded search, or lookup by reported hash, source ID or AA record ID."""
     query = q.strip()
     conditions = []
     params = []

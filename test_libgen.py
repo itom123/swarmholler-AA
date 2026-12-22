@@ -14,7 +14,6 @@ class TestLibgen(unittest.TestCase):
         self.root = Path(tmp.name)
         self.enterContext(patch.object(libgen, "DB", self.root / "libgen.db"))
         for table in ("updated", "fiction"):
-            # Windows text mode defaults to the ANSI code page, not UTF-8.
             with gzip.open(
                 self.root / f"allthethings.libgenrs_{table}.00000.dat.gz",
                 "wt",

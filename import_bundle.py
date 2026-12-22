@@ -73,7 +73,6 @@ def stream(source, db, records, parser):
                 raise ValueError("Oversize torrent")
             if checked % 100 == 0 and shutil.disk_usage(CACHE).free < RESERVE:
                 raise OSError("Low disk space")
-            # Member paths never reach the filesystem. Cache names are hashes.
             with tar.extractfile(member) as inp:
                 data = inp.read()
             checked += 1

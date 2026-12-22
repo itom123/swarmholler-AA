@@ -9,11 +9,8 @@ import { Pager } from './Results'
 const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
 const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
 const ZLIB_BTN = 'bg-[#0a84ff] text-white sz-btn-glow'
-/** Cancel in the confirmation: tinted glass coloured by an ordinary background, the kit's documented way (no !important). */
 const CANCEL_BTN = 'bg-white text-[#0b3f8f] ring-[1.5px] ring-inset ring-[#0a6ed2]/55 hover:bg-[#eef7ff] dark:bg-[#244a78] dark:text-white dark:ring-[#a0d7ff]/70 dark:hover:bg-[#2f5d94]'
 
-/** Source Z page arrows: the same glass group as the library index pager, in the lane's blue. */
-/** Rows per live page; matches SEARCH_PAGE_SIZE in zlib_live.py. */
 const LIVE_PAGE_SIZE = 20
 const pad = (n: number, w: number) => String(n).padStart(w, '0')
 const ZLIB_PAGER = 'bg-[#0a84ff]/[0.10] text-[#0a3d86] dark:bg-[#0a84ff]/20 dark:text-[#eaf5ff]'
@@ -67,11 +64,9 @@ function statusMessage(lookup: LiveLookup): string | null {
   }
   if (lookup.status?.available === 'signed_out') return LZ.signedOut
   if (lookup.status?.available === 'unavailable') return LZ.unavailable
-  // A running download ('busy' from older hosts) is not an error: new downloads queue behind it.
   return null
 }
 
-/** Why no live download can start right now, for every row alike (shown once, in the lane). */
 function laneGate(lookup: LiveLookup): string | null {
   const status = lookup.status
   if (!status) return null
@@ -79,16 +74,12 @@ function laneGate(lookup: LiveLookup): string | null {
   if (status.available === 'signed_out') return LZ.signedOutAction
   if (status.quota === 'exhausted') return LZ.quotaOut
   if (status.allowance?.remaining === 0) return LZ.quotaExceeded
-  // 'busy' (a download already running, older hosts) is deliberately allowed: the request queues.
   if (status.available !== 'ready' && status.available !== 'busy') return statusMessage(lookup) ?? LZ.unavailable
   return null
 }
 
-/** A reason that applies to this row only (shown on the card). */
 function rowGate(row: LiveRow): string | null {
   if (row.local.state === 'verified') return null
-  // ZIP collections fail the library host's file check after the download has already used an
-  // allowance, so they are not offered until ZIP handling exists (report §11, §12.5).
   if (/^zip$/i.test((row.extension ?? '').replace(/^\./, ''))) return LZ.zipUnsupported
   return null
 }
@@ -141,18 +132,15 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
   const count = result?.rows.length ?? 0
   const age = ageLabel(result?.cached_at)
   const paged = !!result && result.total_pages > 1
-  // Numbers continue across pages, like the library index (page 2 starts at 21).
   const offset = result ? (result.page - 1) * LIVE_PAGE_SIZE : 0
   const width = offset + count > 99 ? 3 : 2
   const lane = useRef<HTMLElement>(null)
   const shownPage = useRef(result?.page ?? 1)
   useEffect(() => {
-    // After a page flip from the arrows at the end of the lane, bring the new page's first card into view.
     const page = result?.page ?? 1
     if (page !== shownPage.current && !lookup.paging) {
       shownPage.current = page
       const top = lane.current?.getBoundingClientRect().top ?? 0
-      // Instant: a smooth scroll is cancelled by the layout shift of the new cards arriving.
       if (top < 0) lane.current?.scrollIntoView({ block: 'start' })
     }
   }, [result?.page, lookup.paging])

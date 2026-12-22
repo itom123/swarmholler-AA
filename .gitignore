@@ -48,3 +48,6 @@ babel/frontend/dist-staging/
 SESSION-*-NOTE.md
 # Did you mean: generated word-frequency list (python spelling.py build)
 suggest_dictionary.txt*
+
+.claude/settings.local.json
+.claude/worktrees/

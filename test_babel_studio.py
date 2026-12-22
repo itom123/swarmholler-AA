@@ -1,8 +1,3 @@
-"""Focused integration tests for the live database studio API.
-
-The suite uses an isolated temporary BABEL_DATA_DIR and the real HTTP handler;
-it never opens or modifies the production database.
-"""
 from __future__ import annotations
 
 import csv
@@ -95,8 +90,6 @@ class StudioIntegration(unittest.TestCase):
         for method, suffix, body in routes:
             status, payload, _ = self.req(method, "/api/v2/admin/database" + suffix, body=body, csrf=False)
             if method == "POST":
-                # The outer dispatcher enforces CSRF before the route can
-                # authenticate a visitor; this is the server-wide contract.
                 self.assertEqual(status, 403, (method, suffix, payload))
             else:
                 self.assertEqual(status, 401, (method, suffix, payload))
@@ -153,8 +146,6 @@ class StudioIntegration(unittest.TestCase):
         status, data, _ = self.query(sql="UPDATE items SET title='new' WHERE id='item-a'", mode="write")
         self.assertEqual(status, 400)
         self.assertEqual(data["error"]["code"], "studio_write_unconfirmed")
-        # A fresh route-level write after the unconfirmed request exercises the
-        # backup window; the follow-up write must reuse it.
         status, data, _ = self.query(sql="UPDATE items SET title='changed' WHERE id='item-a'", mode="write", confirm_write=True)
         self.assertEqual(status, 200)
         self.assertEqual(data["changes"], 1)
@@ -202,15 +193,12 @@ class StudioIntegration(unittest.TestCase):
 
 
     def test_07_title_edits_keep_search_index_consistent_and_old_trigger_migrates(self):
-        # Regression: items_touch_updated_at's nested UPDATE used to fire the FTS trigger and fail
-        # with "database disk image is malformed" for edits such as 'one two' -> 'one two-three'.
         for title in ("one two", "one two-three", "alpha-beta", "=formula"):
             status, data, _ = self.query(sql=f"UPDATE items SET title='{title}' WHERE id='item-a'", mode="write", confirm_write=True)
             self.assertEqual(status, 200, (title, data))
         check = sqlite3.connect(Path(self.tmp) / "user-library.sqlite3")
         try:
             check.execute("INSERT INTO items_fts(items_fts) VALUES('integrity-check')")
-            # Put the old, unscoped trigger back and confirm init_db() migrates it.
             check.executescript("""
                 DROP TRIGGER items_fts_after_update;
                 CREATE TRIGGER items_fts_after_update AFTER UPDATE ON items BEGIN

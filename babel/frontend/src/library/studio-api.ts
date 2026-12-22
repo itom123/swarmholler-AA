@@ -1,4 +1,3 @@
-/** Typed client for the live admin database studio endpoints. */
 import { csrfHeader } from './csrf'
 
 const BASE = '/api/v2/admin/database'
@@ -136,7 +135,7 @@ function errorParts(data: unknown, status: number): { code: string; message: str
 
 async function errorFromResponse(response: Response): Promise<StudioApiError> {
   let data: unknown = null
-  try { data = await response.json() } catch { /* The server may return an empty error body. */ }
+  try { data = await response.json() } catch { }
   const { code, message } = errorParts(data, response.status)
   return new StudioApiError(code, message, response.status)
 }

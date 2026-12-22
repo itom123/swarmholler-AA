@@ -1,9 +1,3 @@
-/**
- * PROTOTYPE ONLY · deep links for review: index.html?preview=<name>&boxes=1&d7=1&theme=dark
- * The pack's names are kept (default, results, none, error, offline, remote, jobs-active, jobs-ready);
- * the rest show states the glass design adds. Each preview sets the simulated service, then replays
- * what a person would do, so the picture is real behaviour. The live build never imports this file.
- */
 import { createDemoService, type DemoOptions } from './demo-service'
 import type { Adapter, Job } from './types'
 
@@ -59,7 +53,6 @@ export function previewService(name: string, d7: boolean): Adapter {
   return createDemoService(o)
 }
 
-/** What main.tsx hands the page in prototype builds. */
 export type PreviewPlan = { name: string; script: PreviewScript; d7: boolean; boxes: boolean; still: boolean }
 
 export type PreviewScript = {
@@ -69,7 +62,6 @@ export type PreviewScript = {
   author?: string
   fieldsOpen?: boolean
   showAllJobs?: boolean
-  /** Press Search through the button, so it plays its own states. */
   search?: boolean
   then?: 'stale' | 'page2' | 'queue' | 'scroll'
 }

@@ -1,5 +1,3 @@
-/** Copy deck for every admin-console surface. Keep operational wording here so screens stay calm,
- * sentence case, and easy to audit against the handover. */
 export const AD = {
   head: {
     label: 'ADMIN',

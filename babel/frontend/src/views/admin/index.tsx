@@ -124,13 +124,11 @@ export function AdminArea({ section }: { section: string }) {
   const audit = useStore((s) => s.audit)
   const pendingCount = useMemo(() => waitlist.filter((request) => request.status === 'pending').length, [waitlist])
   const navOptions = useMemo(() => NAV.map((item) => ({ value: item.value, label: item.value === 'waitlist' && pendingCount ? AD.nav.pending(pendingCount) : item.label })), [pendingCount])
-  // Match the URL segment by path (/admin/users → members); a bare value is accepted too.
   const active = NAV.find((item) => item.path === `/admin/${section}` || item.value === section)?.value ?? 'overview'
-  // Phones show only part of the section tabs: keep the current one scrolled into view.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const wrap = document.querySelector<HTMLElement>('.librarian-tabs-wrap')
-      const tab = wrap?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') // the kit's segmented control
+      const tab = wrap?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
       if (!wrap || !tab) return
       const w = wrap.getBoundingClientRect()
       const t = tab.getBoundingClientRect()

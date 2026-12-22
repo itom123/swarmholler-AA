@@ -1,7 +1,4 @@
 @echo off
-rem Windows launcher for Swarmholler (counterpart of Swarmholler.command).
-rem No arguments: start the always-on LAN server on port 8743 and open this PC's browser.
-rem With arguments: pass them straight to the CLI, e.g. Swarmholler.cmd --serve --port 9000
 setlocal
 chcp 65001 >nul
 title Swarmholler - keep this window open

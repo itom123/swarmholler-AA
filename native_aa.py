@@ -46,7 +46,6 @@ CREATE VIRTUAL TABLE terms USING fts5(title,author,content='items',
 
 
 def rows(path):
-    """Production dumps are JSONL. Some small development fixtures use arrays."""
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rb") as stream:
         for line in stream:
@@ -86,7 +85,6 @@ def release_paths(src, data):
 
 
 def source_links(src, rid):
-    """Bind release-specific identifiers only to their verified source hash."""
     scimag = set()
     files = {}
     if not isinstance(rid, bytes):
@@ -102,8 +100,6 @@ def source_links(src, rid):
         )
         if not isinstance(identified, str) or identified.lower() != digest:
             continue
-        # File references are stored in different source-specific shapes.
-        # The parent must match this MD5 and no child may contradict it.
         children = [record.get(k) for k in ("aac_file", "aa_ia_file", "duxiu_file")]
         if kind == "aac_upload":
             children.extend(record.get("files") or [])
@@ -252,7 +248,6 @@ def _shard_destination(path):
 
 
 def import_shard(path):
-    """Keep immutable export shards separate so searches never block a large import."""
     if not re.fullmatch(r"aarecords(?:_journals)?__\d+\.json\.gz", path.name):
         raise ValueError("Unknown native export")
     if _shard_destination(path).exists():
@@ -280,7 +275,6 @@ def import_shard(path):
 
 
 def add(path):
-    """Legacy single-store import retained for tests and small fixtures only."""
     path = Path(path)
     if DB.exists():
         with closing(sqlite3.connect(DB, timeout=60)) as db:
@@ -386,7 +380,6 @@ def search(q="", title="", author="", offset=0, limit=40):
 
 
 def search_digests(digests):
-    """Batch exact record lookups by 32-hex digest, one query per shard chunk."""
     wanted = sorted(
         {
             str(value).lower()

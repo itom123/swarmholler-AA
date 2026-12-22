@@ -1,9 +1,3 @@
-"""Integration tests for the Source Z live lane through the next-version Library server.
-
-Starts a synthetic loopback "legacy service" that records forwarded headers/bodies, then
-drives the real Babel HTTP handler with member/admin/visitor sessions in a temporary DB.
-No real upstream CLI, account, or production database is touched.
-"""
 from __future__ import annotations
 
 import http.client
@@ -30,7 +24,7 @@ class FakeLegacy(BaseHTTPRequestHandler):
     cleared = 0
     checked = 0
 
-    def log_message(self, *args):  # quiet
+    def log_message(self, *args):
         pass
 
     def _send(self, status, obj):
@@ -182,7 +176,6 @@ class BabelLiveIntegration(unittest.TestCase):
         return self.req("POST", path, uid=1, body=body or {}, headers={"Cookie": f"babel_session={self.tokens[1]}; babel_csrf={csrf}", "X-CSRF-Token": csrf})
 
     def member_unsafe(self, method, path, uid=2, body=None):
-        """An unsafe request carrying the CSRF cookie and matching header, as the live page sends it."""
         csrf = "synthetic-csrf-token-member-0987654321"
         return self.req(method, path, uid=uid, body=body, headers={"Cookie": f"babel_session={self.tokens[uid]}; babel_csrf={csrf}", "X-CSRF-Token": csrf})
 
@@ -332,7 +325,6 @@ class BabelLiveIntegration(unittest.TestCase):
         parsed = urllib.parse.urlsplit(seen["path"])
         self.assertEqual(parsed.path, f"/api/jobs/{job}")
         q = urllib.parse.parse_qs(parsed.query)
-        # Even a browser that names another member's id acts only as itself.
         self.assertEqual(q["client"], [self.mod.legacy_client_id({"id": 2})])
         self.assertEqual(seen["headers"]["x-swarmholler-client"], self.mod.legacy_client_id({"id": 2}))
 

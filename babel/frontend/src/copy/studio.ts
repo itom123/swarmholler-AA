@@ -1,4 +1,3 @@
-/** Copy for the admin database studio. Keep user-facing language here so the view stays quiet. */
 export const DB = {
   eyebrow: 'DATABASE STUDIO',
   title: 'The library database, at a glance',

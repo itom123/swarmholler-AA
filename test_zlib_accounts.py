@@ -1,4 +1,3 @@
-"""Offline tests for the quota-aware zlib account pool and its adapter wiring."""
 from __future__ import annotations
 
 import base64
@@ -183,8 +182,6 @@ class AccountPoolTests(unittest.TestCase):
         self.assertTrue((Path(two.data_dir) / "session.json").is_file())
         self.assertEqual(len(self.account_calls("acct01", "login")), 1)
         self.assertEqual(len(self.account_calls("acct02", "login")), 1)
-        # The operator-requested local backup keeps e-mail/password in plaintext,
-        # while every public/admin snapshot must omit the password field.
         self.assertEqual(self.pool.get_credentials("acct01")["email"], "one@example.invalid")
         self.assertEqual(self.pool.get_credentials("acct01")["password"], "secret-one")
         self.assertEqual(self.pool.get_credentials("acct02")["password"], "secret-two")
@@ -309,7 +306,6 @@ class AccountPoolTests(unittest.TestCase):
         login_line = [line for line in self.account_calls("acct02", "login")][-1]
         self.assertIn("--domain https://z-lib.gd", login_line)
 
-        # Explicit/environment domain still wins for a future different mirror.
         with mock.patch.dict(os.environ, {"SWARMHOLLER_ZLIB_DOMAIN": "https://mirror.example"}, clear=False):
             self.assertEqual(self.pool.resolve_domain(), "https://mirror.example")
         self.assertEqual(self.pool.resolve_domain("https://explicit.example/"), "https://explicit.example")
@@ -508,7 +504,6 @@ class ZlibLivePoolTests(unittest.TestCase):
             "pool_remaining": 20, "pool_limit": 20, "pool_known": True, "pool_limited": True,
             "unlimited": False,
         })
-        # With a lower personal cap, the personal allowance is the binding limit.
         self.live.config.save_flags({"per_client_daily_downloads": 5})
         allowance = self.live.member_allowance("member-a")
         allowance.pop("reset_at")
@@ -517,7 +512,6 @@ class ZlibLivePoolTests(unittest.TestCase):
             "pool_remaining": 20, "pool_limit": 20, "pool_known": True, "pool_limited": False,
             "unlimited": False,
         })
-        # When the shared pool is the binding constraint, remaining follows the pool.
         self.set_accounts({
             "acct01": {"profile": {"daily_allowed": 10, "daily_amount": 9}},
             "acct02": {"profile": {"daily_allowed": 10, "daily_amount": 10}},

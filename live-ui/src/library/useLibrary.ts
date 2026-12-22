@@ -1,15 +1,3 @@
-/**
- * The screen's state: sources, form, results, queue notes, jobs and the connection.
- *
- * The owner's rule for the Search button lives in `lit`: it is true only while the results on screen came
- * from exactly what the form holds now (source, words, title, author and, for D6, collection and format).
- * The button is the kit's GlassActionButton with `resetKey = formKey`, so changing anything in the form
- * returns it from "Searched" to "Search". Turning pages keeps it lit.
- *
- * Job polling: one request in flight at a time (a call while one is running sets a "run again" bit),
- * failures back off 0.7 s → 15 s, the timer pauses while the tab is hidden and polls once when it
- * returns, and the job list is only replaced when something in it actually changed.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { T } from './copy'
 import type { Action, Adapter, Job, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, Source } from './types'
@@ -22,7 +10,6 @@ export type ActState = { state: 'busy' | 'queued' | 'error'; tone?: 'ok' | 'have
 
 export type View = {
   phase: Phase
-  /** A page change is loading: results stay on screen and the button stays lit. */
   paging: boolean
   shown: Params | null
   shownKey: string | null
@@ -33,9 +20,7 @@ export type View = {
   remote: boolean
   took: number
   fail: FailKind | null
-  /** The service's own message for a 4xx refusal; null for every other failure. */
   failMessage: string | null
-  /** The service's HTTP status when it answered with an error. */
   failStatus: number | null
 }
 
@@ -44,13 +29,10 @@ const START: View = {
   fail: null, failMessage: null, failStatus: null,
 }
 
-/** Poll the jobs every 700 ms while one is active, every 5 s otherwise; a failed poll means offline. */
 export const POLL_ACTIVE_MS = 700
 export const POLL_IDLE_MS = 5000
 export const POLL_MAX_BACKOFF_MS = 15000
-/** Every this many successful polls ask for a full listing, so deletions made elsewhere are noticed. */
 export const FULL_RESYNC_EVERY = 10
-/** The source list is retried with this backoff while it is still empty (page opened during a restart). */
 export const SOURCES_RETRY_MIN_MS = 1000
 export const SOURCES_RETRY_MAX_MS = 15000
 
@@ -62,7 +44,6 @@ export const isActive = (j: Job) => j.status !== 'ready' && j.status !== 'failed
 
 const FALLBACK: Source = { code: 'D0', label: 'All local', kind: 'aggregate', queryLabel: 'Title, author or identifier', description: '', examples: [] }
 
-/** Every field of Job that reaches the screen; used to skip `setJobs` when a poll changed nothing. */
 const JOB_FIELDS: (keyof Job)[] = [
   'id', 'title', 'mode', 'status', 'total', 'loaded', 'speed', 'eta_s', 'message', 'stage', 'error', 'clears_at',
   'file_url', 'filename', 'delivery_count', 'intermediate_bytes', 'intermediate_cleared',
@@ -112,8 +93,6 @@ export function useLibrary(adapter: Adapter) {
   const formKey = keyOf(params)
   const empty = !params.q && !params.title && !params.author
   const lit = !!view.shownKey && view.shownKey === formKey && (view.phase === 'results' || view.phase === 'none')
-
-  /* ---- sources: load, and retry with backoff while the list is still empty ---- */
 
   const sourcesRef = useRef<Source[]>([])
   const sourcesGen = useRef(0)
@@ -181,14 +160,10 @@ export function useLibrary(adapter: Adapter) {
     }
   }, [loadSources])
 
-  /* When the connection mark comes back and the tabs never loaded, try the source list at once. */
   useEffect(() => {
     if (online && sourcesRef.current.length === 0) loadSources()
   }, [online, loadSources])
 
-  /* ---- search ---- */
-
-  /** Runs a search. Resolves once results are on screen; rejects when it fails (the button then offers Try again). */
   const run = useCallback(
     (p: Params, page: number, paging = false): Promise<void> => {
       ctrl.current?.abort()
@@ -213,7 +188,6 @@ export function useLibrary(adapter: Adapter) {
           const refused = status != null && status >= 400 && status < 500
           if (fail === 'offline') setOnline(false)
           if (paging) {
-            // A failed page turn keeps the page already on screen; the caller shows a toast.
             setView((v) => ({ ...v, paging: false }))
           } else {
             setView({ ...START, phase: 'error', fail, failMessage: refused ? err.message : null, failStatus: status })
@@ -225,7 +199,6 @@ export function useLibrary(adapter: Adapter) {
     [adapter],
   )
 
-  /** The Search button's action: the form as it is now, page 1. */
   const submit = useCallback(() => run(params, 1), [run, params])
 
   const pageErrSeq = useRef(0)
@@ -241,7 +214,6 @@ export function useLibrary(adapter: Adapter) {
     [run, view],
   )
 
-  /** Switching source resets the results. Returns true when the form holds words and the new source is local: the caller re-runs. */
   const selectSource = useCallback(
     (code: string) => {
       if (code === source) return false
@@ -255,15 +227,12 @@ export function useLibrary(adapter: Adapter) {
     [source, sources, empty],
   )
 
-  /** Clear search: empties the form and returns to the first-load state. */
   const clearAll = useCallback(() => {
     ctrl.current?.abort()
     seq.current++
     setForm((f) => ({ ...f, q: '', title: '', author: '' }))
     setView(START)
   }, [])
-
-  /* ---- jobs ---- */
 
   const jobsRef = useRef<Job[]>([])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -297,7 +266,6 @@ export function useLibrary(adapter: Adapter) {
       return
     }
     if (polling.current) {
-      // One chain only: remember that another pass was asked for and run it when this one settles.
       again.current = true
       if (forceFull) againFull.current = true
       return
@@ -327,7 +295,6 @@ export function useLibrary(adapter: Adapter) {
         () => {
           if (id !== pollId.current) return
           pollFailures.current = Math.min(pollFailures.current + 1, 12)
-          // A failed full request is retried as a full request.
           if (wantFull) fullNext.current = true
           setOnline(false)
         },
@@ -378,7 +345,6 @@ export function useLibrary(adapter: Adapter) {
     }
   }, [poll])
 
-  /* Pause while the tab is hidden; one full poll as soon as it is visible again. */
   useEffect(() => {
     const onVisibility = () => {
       if (!document.hidden && alive.current) poll(true)

@@ -1,10 +1,3 @@
-"""One process owns a queue database at a time.
-
-The lock is an operating-system advisory lock on a sibling ``.lock`` file. The
-kernel releases it if the process dies, so a stale lock file is harmless. The
-PID stored inside is for diagnostics only.
-"""
-
 from __future__ import annotations
 
 import os
@@ -18,8 +11,6 @@ except ImportError:  # pragma: no cover - exercised on Windows
 
 
 class InstanceRunning(OSError):
-    """Another live JobManager already owns this queue database."""
-
     def __init__(self, pid=None, path=None):
         self.pid = pid
         self.path = Path(path) if path is not None else None
@@ -37,14 +28,12 @@ def _read_pid(stream):
 
 
 def acquire(lock_path):
-    """Take a non-blocking exclusive lock and keep its handle open."""
     path = Path(lock_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = path.open("a+", encoding="ascii")
     try:
         stream.seek(0, os.SEEK_END)
         if stream.tell() == 0:
-            # Some platforms refuse a byte-range lock past end of file.
             stream.write("\n")
             stream.flush()
         stream.seek(0)
@@ -68,7 +57,6 @@ def acquire(lock_path):
 
 
 def release(stream):
-    """Release a handle returned by acquire(). Safe to call once."""
     if stream is None:
         return
     try:

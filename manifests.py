@@ -1,5 +1,3 @@
-"""Opt-in metadata-only BitTorrent client. No book payloads."""
-
 import os
 import re
 import subprocess

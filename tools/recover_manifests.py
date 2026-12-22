@@ -30,7 +30,6 @@ from release_policy import is_parked  # noqa: E402
 
 
 def verified(records):
-    """Read-only verification set: indexed releases with a cached manifest."""
     if not archive_map.DB.is_file():
         indexed = set()
     else:
@@ -60,8 +59,6 @@ def _run_locked(records, hosts, args):
             wanted = [line.strip().lower() for line in args.hashes_file.read_text().splitlines() if line.strip()]
             missing = [h for h in wanted if h in records and h not in done]
         else:
-            # r_collection was added after the catalog snapshot and Wayback has
-            # no captures for it; other post-snapshot unseeded releases wait too.
             missing = [
                 h
                 for h, row in records.items()
@@ -108,7 +105,6 @@ def _run_locked(records, hosts, args):
             row = records[h]
             target = CACHE / (h + ".torrent")
             if target.exists():
-                # Cached earlier but not in the reverse index: index it directly.
                 try:
                     count = archive_map.add(
                         db, target, (h, row["display_name"], row["group_name"], row["url"])
@@ -165,7 +161,6 @@ def _run_locked(records, hosts, args):
                             break
                         time.sleep(4 * (attempt + 1))
                     except ValueError as exc:
-                        # capture exists but is not a valid torrent for this infohash
                         print("INVALID", h, host, str(exc)[:80], flush=True)
                         break
                     except (OSError, HTTPException) as exc:

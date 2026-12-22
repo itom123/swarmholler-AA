@@ -1,9 +1,3 @@
-"""Partial ZIP access for Sci-Hub container jobs.
-
-Only the ZIP end record, central directory and one selected member's compressed
-bytes are fetched through the worker's ranged BitTorrent path.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -67,7 +61,6 @@ def _cache_put(key, btih, index, size, entries):
 
 
 def parse_eocd(tail, tail_offset):
-    """Return (central_offset, central_size, entries) for a normal ZIP."""
     pos = tail.rfind(b"PK\x05\x06", max(0, len(tail) - 65557))
     if pos < 0 or len(tail) - pos < 22:
         raise ZipRangeError("ZIP end-of-central-directory record not found")
@@ -153,7 +146,6 @@ def _key(btih, index, size):
 
 
 def directory(manifest_path, zip_index, zip_size, btih, timeout, fetch=None):
-    """Return parsed central-directory entries, cached on disk by descriptor+index+size."""
     key = _key(btih, zip_index, zip_size)
     cached = _cache_get(key)
     if cached is not None:
@@ -192,7 +184,6 @@ def _slug(value):
 
 
 def candidate_members(entries, doi="", expected_size=None):
-    """Rank regular PDF members by DOI-style name, then catalog file size."""
     files = [entry for entry in entries if not entry["directory"]]
     pdfs = [entry for entry in files if entry["name"].lower().endswith(".pdf")]
     pool = pdfs or files
@@ -216,7 +207,6 @@ def candidate_members(entries, doi="", expected_size=None):
 
 
 def fetch_member(manifest_path, zip_index, zip_size, entry, target_dir, timeout, fetch=None):
-    """Fetch one member's compressed range, decompress, and return (bytes, actual_crc)."""
     if entry.get("flags", 0) & 0x1:
         raise ZipRangeError("encrypted ZIP members are not supported")
     fetch = fetch or sg_tunnel.fetch_torrent_range

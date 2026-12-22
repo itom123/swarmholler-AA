@@ -1,12 +1,3 @@
-"""Rotating, privacy-safe log files for the Babel services (server, worker, mail connector).
-
-The scheduled tasks start python.exe without any output redirection, so anything written to
-stdout/stderr used to vanish. `setup(name)` sends it — plus uncaught exceptions from any thread —
-to `babel/logs/<name>.log` (2 MiB x 5 rotations). Every line passes a redaction filter: URL query
-strings are dropped (search words, tokens, file names) and bearer/key-like values are masked.
-Call it once, at the start of a service's entry point; importing this module does nothing.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -21,13 +12,10 @@ LOG_DIR = Path(os.environ.get("BABEL_LOG_DIR") or Path(__file__).resolve().paren
 MAX_BYTES = 2 * 1024 * 1024
 BACKUPS = 5
 
-# "/path?anything" up to whitespace or a quote -> "/path?…"
 _QUERY = re.compile(r"(/[^\s?\"']*)\?[^\s\"']*")
-# Authorization headers, bearer tokens and key=value secrets that might be echoed by a library.
 _SECRET = re.compile(
     r"(?i)\b(authorization:\s*(?:bearer|basic|token)\s+|authorization:\s*|bearer\s+|(?:api[_-]?key|token|secret|password|passwd)\s*[=:]\s*)[^\s,;\"']+"
 )
-# Key-shaped strings wherever they appear (provider keys, GitHub/Slack-style tokens).
 _KEYSHAPE = re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}")
 
 
@@ -48,8 +36,6 @@ class _RedactFilter(logging.Filter):
 
 
 class _StreamToLog:
-    """File-like object that turns writes into log records (one record per completed write)."""
-
     def __init__(self, logger: logging.Logger, level: int):
         self._logger, self._level, self._buf = logger, level, ""
         self._lock = threading.Lock()
@@ -82,7 +68,6 @@ class _StreamToLog:
 
 
 def setup(name: str) -> logging.Logger:
-    """Configure file logging for one service. Safe to call once per process."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     root = logging.getLogger()
     if any(getattr(h, "_babel_log", False) for h in root.handlers):
@@ -94,7 +79,7 @@ def setup(name: str) -> logging.Logger:
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     handler.addFilter(_RedactFilter())
     root.addHandler(handler)
-    if console is not None:  # a manual run in a terminal still shows output
+    if console is not None:
         echo = logging.StreamHandler(console)
         echo.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         echo.addFilter(_RedactFilter())

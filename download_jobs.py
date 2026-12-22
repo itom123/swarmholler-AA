@@ -1,5 +1,3 @@
-"""Persistent, concurrent download queue for the LAN web interface."""
-
 from __future__ import annotations
 
 import hashlib
@@ -33,17 +31,12 @@ ACTIVE = ("queued", "resolving", "downloading", "verifying", "converting")
 LOG = logging.getLogger(__name__)
 MAX_ACTIVE_PER_CLIENT = 10
 MAX_ACTIVE_TOTAL = 100
-# The live lane is serial, so its slot is normally free when a job starts;
-# this only bounds the wait if something else still holds it.
 LIVE_SLOT_WAIT_SECONDS = 60
 ORPHAN_PATTERNS = (
     re.compile(r"^[0-9a-f]{32}\.[a-z0-9.]{1,8}$"),
     re.compile(r"^[a-z0-9._-]{1,125}-[0-9a-f]{12}\.pdf$"),
 )
 
-# SQLite INTEGER is a signed 64-bit value. Progress numbers are telemetry: an
-# out-of-range value must never be allowed to abort the transfer that produced
-# it. Every numeric field goes through _normalize_field() before a write.
 SQLITE_INT_MAX = 2**63 - 1
 MAX_ETA_SECONDS = 30 * 24 * 60 * 60
 ETA_WARMUP_SECONDS = 3.0
@@ -55,11 +48,11 @@ TERMINAL_STATUSES = ("ready", "failed", "expired")
 
 
 class JobCancelled(Exception):
-    """Internal control-flow signal raised from a progress callback."""
+    pass
 
 
 class JobLimitExceeded(ValueError):
-    """The queue has reached a client or global admission limit."""
+    pass
 
 
 def _retention_label(seconds):
@@ -93,7 +86,6 @@ def _bounded_int(value, default=0):
 
 
 def _clear_transfer_speed(state):
-    """Forget throughput samples so the next download starts a fresh warm-up."""
     state["speed"] = 0.0
     state["last_time"] = 0.0
     state["last_bytes"] = 0
@@ -105,14 +97,6 @@ def _clear_transfer_speed(state):
 
 
 def _update_transfer_speed(state, now, done, total):
-    """Update smoothed throughput and return (speed_bps, eta_seconds or None).
-
-    The first few seconds use the cumulative average and do not publish an ETA.
-    Once warm, the rate is an exponentially weighted average over roughly six
-    seconds. A transfer that stops producing bytes for five seconds is marked
-    stalled: its speed becomes zero and its ETA becomes unknown rather than
-    keeping an optimistic countdown from before the pause.
-    """
     done = max(0, done)
     bounded = min(done, total) if total > 0 else done
     speed = max(0.0, float(state.get("speed") or 0.0))
@@ -134,9 +118,6 @@ def _update_transfer_speed(state, now, done, total):
 
     if done > max_bytes:
         if stalled:
-            # Resume timing from the old high-water mark. Dividing bytes that
-            # arrived after the pause by the whole pause would understate the
-            # recovered rate and leave a misleading ETA on screen.
             start_bytes = max_bytes
             started = now
             last_time = now
@@ -197,7 +178,6 @@ def _update_transfer_speed(state, now, done, total):
 
 
 def _normalize_field(column, value):
-    """Return a value that sqlite3 can always bind for the given job column."""
     if column in ("bytes_downloaded", "bytes_total"):
         return _bounded_int(value)
     if column == "intermediate_bytes":
@@ -209,8 +189,6 @@ def _normalize_field(column, value):
             seconds = int(value)
         except (TypeError, ValueError, OverflowError):
             return None
-        # A tiny positive EMA speed can produce an enormous or infinite ETA.
-        # Treat anything past the cap as "unknown" instead of displaying it.
         return seconds if 0 <= seconds <= MAX_ETA_SECONDS else None
     if column == "progress":
         number = _finite_float(value)
@@ -317,9 +295,6 @@ class JobManager:
         ]
         for worker in self._workers:
             worker.start()
-        # Live-source downloads run one at a time on their own lane.  They
-        # queue behind each other (FIFO) instead of being refused as "busy",
-        # and they never occupy the general transfer workers while waiting.
         self._live_queue = queue.Queue() if live is not None else None
         self._live_worker = None
         if self._live_queue is not None:
@@ -334,9 +309,6 @@ class JobManager:
         cached = getattr(self._local, "db", None)
         if cached is not None:
             return cached
-        # Each worker thread owns one connection; shutdown closes every cached
-        # connection from the main thread, which sqlite only permits when the
-        # creation-thread check is disabled.
         db = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=15000")
@@ -435,9 +407,6 @@ class JobManager:
                 """,
                 (now, now),
             ).rowcount
-            # An alternate copy is only ever delivered as the extracted PDF.
-            # If an older build left the containing ZIP as the deliverable,
-            # remove that archive immediately and make the job requestable again.
             invalid_alternates = db.execute(
                 """
                 SELECT id, local_path FROM jobs
@@ -467,9 +436,6 @@ class JobManager:
                         invalid["id"],
                     ),
                 )
-            # Older versions delivered raw .lit/.mobi files. Those cannot be
-            # opened as books on an iPhone; retire them so the next request
-            # goes through the EPUB conversion path.
             db.execute(
                 """
                 UPDATE jobs SET status='failed',
@@ -488,9 +454,6 @@ class JobManager:
                 (now, now),
             )
             if self.retention_seconds > 0:
-                # Existing ready files get the same keep window measured from
-                # when they became ready. NULL means they predate expiry
-                # tracking (or an older row created by a test).
                 db.execute(
                     """
                     UPDATE jobs SET expires_at = COALESCE(finished_at, updated_at, created_at) + ?
@@ -504,8 +467,6 @@ class JobManager:
                     "marked %d interrupted job(s) failed during startup reconciliation",
                     failed_active,
                 )
-        # Temp staging directories are owned by the process, not by retention.
-        # Anything left here at startup belongs to an interrupted job.
         _, failed_staging = self._sweep_stale_staging()
         if not failed_staging:
             with self._lock, self._db() as db:
@@ -583,7 +544,6 @@ class JobManager:
             return None
 
     def _delivery_path(self, row):
-        """Return the device-deliverable path, never an alternate source archive."""
         path = self._validated_path(row.get("local_path"))
         if path is None:
             return None
@@ -592,7 +552,6 @@ class JobManager:
         return path
 
     def _intermediate_path(self, raw):
-        """Validate a staging file without requiring it to still exist."""
         if not raw:
             return None
         candidate = Path(raw)
@@ -608,7 +567,6 @@ class JobManager:
             return None
 
     def _sweep_stale_staging(self):
-        """Delete private staging directories from interrupted workers."""
         try:
             entries = list(self.downloads.iterdir())
         except OSError:
@@ -629,7 +587,6 @@ class JobManager:
         return removed, failed
 
     def _sweep_orphan_files(self, now=None):
-        """Remove only old, program-shaped files that no live/ready job references."""
         if self.retention_seconds <= 0:
             return 0
         now = time.time() if now is None else float(now)
@@ -677,7 +634,6 @@ class JobManager:
         self._update(job_id, intermediate_bytes=entry["bytes"])
 
     def _cleanup_intermediates(self, job_id, intermediates):
-        """Immediately remove staging archives; this is independent of retention."""
         if not intermediates:
             return
         total = 0
@@ -763,7 +719,6 @@ class JobManager:
         return [self._public(dict(row)) for row in rows]
 
     def list_all(self, limit=100):
-        """Internal administrative listing across clients; never expose directly."""
         limit = max(1, min(500, int(limit)))
         with self._db() as db:
             rows = db.execute(
@@ -772,7 +727,6 @@ class JobManager:
         return [self._public(dict(row)) for row in rows]
 
     def clear_jobs(self, client_id="", ids=None):
-        """Remove this client's finished subscriptions and delete only orphaned files."""
         client = self._client_id(client_id)
         if not client:
             raise ValueError("A client identifier is required")
@@ -872,7 +826,6 @@ class JobManager:
         return self._public(row), path
 
     def acquire_file(self, job_id):
-        """Lease a ready file to an HTTP response so expiry cannot unlink it."""
         with self._lock:
             row = self._row(job_id)
             if not row or row["status"] != "ready":
@@ -884,7 +837,6 @@ class JobManager:
             return self._public(row), path
 
     def release_file(self, job_id, completed=False):
-        """Release a response lease; a completed delivery extends retention."""
         with self._lock:
             remaining = self._serving.get(job_id, 0) - 1
             if remaining > 0:
@@ -951,7 +903,6 @@ class JobManager:
     def submit(self, args, client_id=""):
         mode, params, title, dedupe_key = self._normalize_request(args)
         if mode == "zlive" and self.live is not None:
-            # Title comes from the server's own live cache (the browser does not send one and is not trusted to).
             try:
                 cached = self.live.cache.get_book(params["id"])
             except Exception:
@@ -1038,7 +989,6 @@ class JobManager:
         return self._queue
 
     def live_pending(self, client_id=""):
-        """Live jobs not started yet: all of them, or one client's."""
         client = str(client_id or "").strip()
         with self._db() as db:
             if client:
@@ -1051,7 +1001,6 @@ class JobManager:
             ).fetchone()[0]
 
     def cancel(self, job_id, client_id):
-        """Cancel a queued or active job owned by this client."""
         client = self._client_id(client_id)
         if not client:
             raise ValueError("A client identifier is required")
@@ -1088,7 +1037,6 @@ class JobManager:
                 jobs.task_done()
 
     def _requeue_pending(self):
-        """Resume rows that never started; only the same process owns the lock."""
         with self._db() as db:
             rows = db.execute(
                 "SELECT id, mode FROM jobs WHERE status='queued' ORDER BY created_at, id"
@@ -1185,9 +1133,6 @@ class JobManager:
                     raise ValueError("Converted EPUB was not written to downloads")
             zlive_published = False
             if params.get("mode") == "zlive":
-                # The CLI writes into a private per-job staging directory.  Do
-                # not expose that path as a ready file: publish the verified
-                # result atomically into the normal downloads directory first.
                 staged = delivered
                 published = self.downloads / delivered.name
                 fsutil.publish(staged, published)
@@ -1282,7 +1227,7 @@ class JobManager:
                 ),
                 state=state,
             )
-        except Exception as exc:  # Keep the worker alive and persist the reason.
+        except Exception as exc:
             if params.get("mode") == "zlive" and self.live is not None:
                 self.live.release_download_slot(job_id)
                 if isinstance(exc, TimeoutError) or isinstance(exc, subprocess.TimeoutExpired) or getattr(exc, "code", None) == "timeout":
@@ -1298,7 +1243,6 @@ class JobManager:
                 self._fail(job_id, str(exc) or type(exc).__name__, state=state)
         finally:
             if params.get("mode") == "zlive" and self.live is not None:
-                # Owner-scoped, so this can never free another job's slot.
                 self.live.release_download_slot(job_id)
             if target["intermediates"] and not target["intermediates_cleared"]:
                 try:
@@ -1378,7 +1322,6 @@ class JobManager:
         raise ValueError("Unknown retrieval method")
 
     def _prepare_delivery(self, raw_path, title, params):
-        """Verify the downloaded book, then make it readable on iPhone if needed."""
         if params["mode"] == "file":
             with raw_path.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "md5").hexdigest()
@@ -1390,8 +1333,6 @@ class JobManager:
         if params["mode"] == "zlive":
             import zlib_live
             extension = zlib_live._clean_text(params.get("extension"), 20) or ebook_convert.file_extension(raw_path)
-            # The live adapter has already checked magic bytes and size.  Keep
-            # the existing conversion path for legacy formats only.
             if extension not in zlib_live.LEGACY_EXTENSIONS:
                 return raw_path
         if not ebook_convert.needs_epub(raw_path):
@@ -1411,7 +1352,6 @@ class JobManager:
         )
 
     def _on_zlive_progress(self, job_id, text):
-        """Translate captured CLI progress to the existing queue callback."""
         if not job_id:
             return
         match = re.search(r"(\d+)%\s*\(([\d.]+)\s*([KMG]B)\s*/\s*([\d.]+)\s*([KMG]B)\)", text or "", re.I)
@@ -1537,8 +1477,6 @@ class JobManager:
         intermediates=(),
         state=None,
     ):
-        # Staging archives never enter the retention queue. Remove them before
-        # the final PDF becomes visible to any web or phone client.
         self._cleanup_intermediates(job_id, intermediates)
         size = path.stat().st_size
         if converted:
@@ -1586,9 +1524,6 @@ class JobManager:
         for root in sorted(roots, key=len, reverse=True):
             if root:
                 text = re.sub(re.escape(root), "downloads", text, flags=re.I)
-        # Job errors are shown on the public page and returned by the API. Remove region codes,
-        # endpoint aliases, account/role names and stale "this PC" wording that a worker or SSH
-        # diagnostic may carry; describe the remote side only by what it does.
         for pattern, replacement in (
             (r"\bSG[-\s]?0?1\b", "Remote"),
             (r"\bSG\b", "Remote"),
@@ -1657,7 +1592,6 @@ class JobManager:
         )
 
     def _legacy_siblings(self, delivered):
-        """Raw LIT/MOBI/etc. stored beside a converted EPUB before source_path existed."""
         if delivered.suffix.lower() != ".epub":
             return []
         siblings = []
@@ -1668,7 +1602,6 @@ class JobManager:
         return siblings
 
     def _sweep_expired(self, now=None):
-        """Remove ready files whose keep window elapsed; return jobs expired."""
         if self.retention_seconds <= 0:
             return 0
         now = time.time() if now is None else float(now)
@@ -1691,7 +1624,6 @@ class JobManager:
                 candidates = [path for path in (delivered, source) if path is not None]
                 if delivered is not None and source is None and not row.get("source_path"):
                     candidates.extend(self._legacy_siblings(delivered))
-                # Deduplicate while preserving the delivered path first.
                 unique = []
                 for path in candidates:
                     if path not in unique and not self._path_in_use(db, path, job_id):

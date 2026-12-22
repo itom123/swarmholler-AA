@@ -1,5 +1,3 @@
-"""Resolve one DOI to a freely accessible PDF through OpenAlex."""
-
 import hashlib
 import json
 import os
@@ -72,8 +70,6 @@ def _fetch(url, path, limit, deadline):
                 )
                 stdout, returncode = result.stdout, result.returncode
             else:
-                # curl writes the body as it arrives. Watching that file gives a
-                # live byte count even before the total length is known.
                 process = subprocess.Popen(
                     command,
                     stdout=subprocess.PIPE,
@@ -116,7 +112,6 @@ def _fetch(url, path, limit, deadline):
 
 
 def _fetch_tunnel(url, path, limit, deadline):
-    """Fetch an HTTPS resource through the dedicated SG-01 tunnel."""
     return net.fetch_https(url, path, limit, deadline)
 
 
@@ -141,7 +136,6 @@ def _validate(path, deadline):
 
 
 def target_path(doi, folder):
-    """Return the deterministic local filename for an open-access DOI."""
     doi = normalize(doi)
     slug = re.sub(r"[^a-z0-9.-]", "_", doi)[:125]
     return Path(folder) / (
@@ -150,7 +144,6 @@ def target_path(doi, folder):
 
 
 def download(doi, folder, timeout=60):
-    """Download the first working OpenAlex OA copy, returning its local path."""
     deadline = time.monotonic() + timeout
     doi = normalize(doi)
     folder = Path(folder)

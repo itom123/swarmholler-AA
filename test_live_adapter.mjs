@@ -1,5 +1,3 @@
-// Node checks for the live adapter's job polling (incremental merge, full resync, clear, cancel).
-// Run: node --no-warnings --test test_live_adapter.mjs   (Node >= 22.18 runs the .ts source directly)
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -28,7 +26,6 @@ function json(body) {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }
 
-/** Emulates the service: full listing without `since`, changed-only listing with it. */
 function fakeService(list) {
   const requests = []
   const handler = async (input, init = {}) => {
@@ -81,7 +78,6 @@ test('first poll is full; incremental polls send since and merge changed jobs by
   assert.equal(svc.requests[0].url.searchParams.get('limit'), '14')
   assert.ok(svc.requests[0].init.signal instanceof AbortSignal, 'every poll carries an abort signal')
 
-  // A progresses, D is queued; B and C did not change and are NOT in this response.
   list[0] = rawJob(A, 'downloading', 12, { bytes_downloaded: 800 })
   list.push(rawJob(D, 'queued', 11))
   const second = await adapter.jobs()
@@ -90,14 +86,12 @@ test('first poll is full; incremental polls send since and merge changed jobs by
   assert.equal(second.jobs[0].loaded, 800)
   assert.equal(second.jobs[1].status, 'queued')
 
-  // B turns terminal and updates; it moves to the terminal group but stays in the list.
   list[1] = rawJob(B, 'expired', 13)
   const third = await adapter.jobs()
   assert.equal(svc.requests[2].since, '12')
   assert.deepEqual(ids(third), [A, D, B, C])
   assert.equal(third.jobs[2].status, 'expired')
 
-  // Nothing changed: the incremental answer is empty and the merged list is unchanged.
   const fourth = await adapter.jobs()
   assert.equal(svc.requests[3].since, '13')
   assert.deepEqual(ids(fourth), [A, D, B, C])
@@ -110,7 +104,7 @@ test('deletions are reconciled by a full listing (no since)', async () => {
   const adapter = createLiveAdapter()
   await adapter.jobs()
 
-  list.splice(2, 1) // C removed elsewhere
+  list.splice(2, 1)
   const incremental = await adapter.jobs()
   assert.equal(svc.requests[1].since, '10')
   assert.deepEqual(ids(incremental), [A, B, C], 'a cursor cannot report deletions')
@@ -126,11 +120,9 @@ test('an incremental page at the limit triggers an authoritative full re-read', 
   const svc = fakeService(list)
   globalThis.fetch = svc.handler
   const adapter = createLiveAdapter()
-  // Even the first full page is cut at 14; that is the service's normal top-14 listing.
   const first = await adapter.jobs()
   assert.equal(first.jobs.length, 14)
 
-  // Now >14 jobs change at once; the incremental page is full (14) and may be truncated.
   for (const job of list) job.updated_at += 1000
   list[0] = rawJob(list[0].id, 'downloading', 2500, { bytes_downloaded: 900 })
   const before = svc.requests.length
@@ -167,7 +159,6 @@ test('clearJobs passes through the server counts when the server clears fewer', 
   const list = [rawJob(A, 'downloading', 10), rawJob(B, 'ready', 9)]
   const svc = fakeService(list)
   globalThis.fetch = svc.handler
-  // Simulate a ready job that is being served and therefore not clearable right now.
   const original = svc.handler
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input), 'http://127.0.0.1')

@@ -1,8 +1,3 @@
-/**
- * PROTOTYPE ONLY · the Prototype controls (bottom left) and the box labels.
- * Rendered only with the prototype's simulated service; the live build never shows or bundles it.
- * Deep links: ?preview=<name>&boxes=1&d7=1&theme=dark (see README.md).
- */
 import { useEffect, useState } from 'react'
 import { PREVIEWS, type PreviewPlan } from '@/library/preview'
 
