@@ -1,7 +1,8 @@
 # Working in this repository
 
 - **No comments or docstrings in code.** Names and tests carry the meaning; rationale goes in `docs/`. Keep only shebangs, tool directives (`type: ignore`, `eslint-disable`), licence notices, and a module docstring that `argparse` prints.
-- **The checkout on the workstation is live.** `tools/auto_sync.py` commits and publishes what you save there within minutes. Finish an edit before you leave it. Never commit, switch branches, reset or stash in it.
+- **Do not take changes live yourself.** Send every change through an issue or a pull request from a separate worktree, then stop: CI, merge and sync are automatic. No deploying, no restarting services, no pushing to `main`, unless the owner asks for exactly that in this session. [README.md](README.md) has the steps.
+- **The checkout on branch `review-implementation-20261221` is the live folder.** `tools/auto_sync.py` publishes what is saved there within minutes. Do not edit, build, commit, switch branches, reset or stash in it.
 - **The repository is public.** No credentials, personal data, hostnames or addresses.
 - **Never put a book on GitHub**, not even as a test fixture. That covers whole books, extracts and catalogue data. Book storage stays outside this checkout; tests generate their own made-up files. The sync, the issue worker and CI refuse book formats, archives and any binary that is not an image or font.
 - **Tests:** `.venv\Scripts\python.exe tools\run_tests.py`. They must pass from a clean clone: no real databases, and nothing written into the repository.
