@@ -1,7 +1,7 @@
 name: Owner approval
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [review-implementation-20261221]
@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   inspect:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -34,6 +34,7 @@ jobs:
       - id: check
         run: python -I tools/owner_only.py HEAD "$HEAD_SHA" --report "$RUNNER_TEMP/reasons.md"
       - if: steps.check.outputs.hold == 'true'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

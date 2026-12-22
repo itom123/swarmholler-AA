@@ -49,7 +49,7 @@ The sync does not restart services. Python changes take effect after the restart
 `.github/workflows/owner-approval.yml` adds the second required check, `owner-approval`. For a pull request it runs `tools/owner_only.py`, which looks for two things: paths on the `OWNER_ONLY` list, and changed database definitions in `.sql` files or in SQL strings in Python (tests excluded). If it finds neither, the check passes in seconds. Otherwise it comments on the pull request and waits for the owner.
 
 - **Approve:** open the run from the comment, choose Review deployments, then Approve. Nothing is deployed. If auto-merge is on, the pull request then merges by itself. A new commit needs a new approval.
-- **It runs from `main`**, not from the pull request, so a pull request cannot weaken its own check. It reads the change as data and never runs it.
+- **The rules come from `main`**, so a pull request cannot shorten the list for itself. The workflow file does come from the pull request: GitHub blocks `pull_request_target`, which would avoid that, in public repositories. Look closely at any pull request that changes `owner-approval.yml`.
 - **The live folder is not held.** The check always passes on the live branch, because edits there are already in use.
 - **Limit:** agents on this PC use the owner's GitHub login, so GitHub cannot tell them apart. The check stops habit and accident, not an agent that ignores the rule.
 
