@@ -2,6 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { LiveApi, LiveError, LiveErrorCode, LiveRow, LiveSearchResult, LiveStatus } from './live-types'
 
 const NOTICE_KEY = 'babel.live.privacy.v1'
+/** Status is re-read on these occasions so a passing state (a running download, a used-up allowance) never sticks. */
+const STATUS_POLL_MS = 60_000
+const STATUS_FOCUS_MIN_MS = 15_000
+const STATUS_AFTER_QUEUE_MS = 8_000
+/** An older library host answers "busy" while another download runs. Nothing was downloaded, so retrying is safe. */
+const BUSY_RETRY_MS = 3_000
+const BUSY_RETRIES = 6
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 export type LiveViewError = { code: LiveErrorCode | 'unavailable'; retryAfter?: number }
 
@@ -30,16 +38,22 @@ export function useLiveZ(api: LiveApi, query: string) {
   const [confirming, setConfirming] = useState<LiveRow | null>(null)
   const [queued, setQueued] = useState<{ job_id: string; already?: boolean; title: string } | null>(null)
   const [queueing, setQueueing] = useState(false)
+  const [slotRetrying, setSlotRetrying] = useState(false)
   const [queueError, setQueueError] = useState<LiveViewError | null>(null)
   const [openingLocal, setOpeningLocal] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
   const request = useRef<AbortController | null>(null)
   const mounted = useRef(true)
   const pendingBegin = useRef(false)
+  const statusAt = useRef(0)
 
   const loadStatus = useCallback(async () => {
+    statusAt.current = Date.now()
     try { const next = await api.status(); if (mounted.current) setStatus(next) }
-    catch { if (mounted.current) setStatus({ search_enabled: false, downloads_enabled: false, available: 'unavailable', quota: 'unknown' }) }
+    catch {
+      // Keep the last good status on a transient failure; only fall back when there is none.
+      if (mounted.current) setStatus((previous) => previous ?? { search_enabled: false, downloads_enabled: false, available: 'unavailable', quota: 'unknown' })
+    }
   }, [api])
 
   useEffect(() => {
@@ -47,6 +61,16 @@ export function useLiveZ(api: LiveApi, query: string) {
     void loadStatus()
     return () => { mounted.current = false; request.current?.abort() }
   }, [loadStatus])
+
+  useEffect(() => {
+    if (!started) return
+    const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+    const onFocus = () => { if (visible() && Date.now() - statusAt.current >= STATUS_FOCUS_MIN_MS) void loadStatus() }
+    const timer = window.setInterval(() => { if (visible()) void loadStatus() }, STATUS_POLL_MS)
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus) }
+  }, [started, loadStatus])
 
   const runSearch = useCallback(async (page: number, refresh: boolean) => {
     if (!queryRef.current) return
@@ -77,7 +101,8 @@ export function useLiveZ(api: LiveApi, query: string) {
     setStarted(true); setQueued(null); setQueueError(null)
     if (!hasNotice()) setShowPrivacy(true)
     void runSearch(1, false)
-  }, [runSearch, status?.search_enabled])
+    void loadStatus()
+  }, [runSearch, loadStatus, status?.search_enabled])
 
   useEffect(() => {
     if (status && pendingBegin.current) {
@@ -90,7 +115,7 @@ export function useLiveZ(api: LiveApi, query: string) {
     }
   }, [status, runSearch])
 
-  const refresh = useCallback(() => { if (!started) setStarted(true); void runSearch(1, true) }, [runSearch, started])
+  const refresh = useCallback(() => { if (!started) setStarted(true); setQueueError(null); void runSearch(1, true); void loadStatus() }, [runSearch, loadStatus, started])
   const loadMore = useCallback(() => { if (!result || loadingMore || result.page >= result.total_pages) return; void runSearch(result.page + 1, false) }, [loadingMore, result, runSearch])
 
   const openRow = useCallback(async (row: LiveRow) => {
@@ -105,10 +130,26 @@ export function useLiveZ(api: LiveApi, query: string) {
   const cancelFetch = useCallback(() => { if (!queueing) setConfirming(null) }, [queueing])
   const confirmFetch = useCallback(async () => {
     if (!confirming || queueing) return
+    const row = confirming
     setQueueing(true); setQueueError(null)
-    try { const next = await api.queueLive(confirming); if (!mounted.current) return; setQueued({ ...next, title: confirming.title }); setConfirming(null); void loadStatus() }
-    catch (err) { if (mounted.current) { setQueueError(codeOf(err)); setConfirming(null) } }
-    finally { if (mounted.current) setQueueing(false) }
+    try {
+      let next: { job_id: string; already?: boolean } | null = null
+      for (let attempt = 0; ; attempt++) {
+        try { next = await api.queueLive(row); break }
+        catch (err) {
+          if (codeOf(err).code !== 'busy' || attempt >= BUSY_RETRIES || !mounted.current) throw err
+          setSlotRetrying(true)
+          await sleep(BUSY_RETRY_MS)
+        }
+      }
+      if (!mounted.current) return
+      setQueued({ ...next, title: row.title }); setConfirming(null)
+      void loadStatus()
+      // The allowance moves when the job actually starts; read it again shortly after.
+      window.setTimeout(() => { if (mounted.current) void loadStatus() }, STATUS_AFTER_QUEUE_MS)
+    }
+    catch (err) { if (mounted.current) { setQueueError(codeOf(err)); setConfirming(null); void loadStatus() } }
+    finally { if (mounted.current) { setQueueing(false); setSlotRetrying(false) } }
   }, [api, confirming, queueing, loadStatus])
 
   const openLocal = useCallback(async (row: LiveRow) => {
@@ -128,9 +169,9 @@ export function useLiveZ(api: LiveApi, query: string) {
 
   return useMemo(() => ({
     query: normalisedQuery, status, started, rows, result, loading, refreshing, loadingMore, error,
-    selected, detailLoading, detailUnavailable, confirming, queued, queueing, queueError, openingLocal, showPrivacy,
+    selected, detailLoading, detailUnavailable, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy,
     begin, refresh, loadMore, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy,
-  }), [normalisedQuery, status, started, rows, result, loading, refreshing, loadingMore, error, selected, detailLoading, detailUnavailable, confirming, queued, queueing, queueError, openingLocal, showPrivacy, begin, refresh, loadMore, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy])
+  }), [normalisedQuery, status, started, rows, result, loading, refreshing, loadingMore, error, selected, detailLoading, detailUnavailable, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy, begin, refresh, loadMore, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy])
 }
 
 export type LiveLookup = ReturnType<typeof useLiveZ>

@@ -96,6 +96,8 @@ export function createLiveApi(): LiveApi {
         downloads_enabled: data.downloads_enabled === true,
         available: (['ready', 'off', 'signed_out', 'unavailable', 'busy'].includes(text(data.available)) ? text(data.available) : 'unavailable') as LiveStatus['available'],
         quota: (['available', 'exhausted', 'unknown'].includes(text(data.quota)) ? text(data.quota) : 'unknown') as LiveStatus['quota'],
+        download_active: data.download_active === true || text(data.available) === 'busy',
+        download_waiting: Math.max(0, Math.floor(num(data.download_waiting) ?? 0)),
         allowance: (() => {
           const a = data.allowance as Record<string, unknown> | undefined
           const remaining = num(a?.remaining)

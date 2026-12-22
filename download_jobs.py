@@ -33,6 +33,9 @@ ACTIVE = ("queued", "resolving", "downloading", "verifying", "converting")
 LOG = logging.getLogger(__name__)
 MAX_ACTIVE_PER_CLIENT = 10
 MAX_ACTIVE_TOTAL = 100
+# The live lane is serial, so its slot is normally free when a job starts;
+# this only bounds the wait if something else still holds it.
+LIVE_SLOT_WAIT_SECONDS = 60
 ORPHAN_PATTERNS = (
     re.compile(r"^[0-9a-f]{32}\.[a-z0-9.]{1,8}$"),
     re.compile(r"^[a-z0-9._-]{1,125}-[0-9a-f]{12}\.pdf$"),
@@ -314,6 +317,17 @@ class JobManager:
         ]
         for worker in self._workers:
             worker.start()
+        # Live-source downloads run one at a time on their own lane.  They
+        # queue behind each other (FIFO) instead of being refused as "busy",
+        # and they never occupy the general transfer workers while waiting.
+        self._live_queue = queue.Queue() if live is not None else None
+        self._live_worker = None
+        if self._live_queue is not None:
+            self._live_worker = threading.Thread(
+                target=self._worker, args=(self._live_queue,),
+                name="swarmholler-live-0", daemon=True,
+            )
+            self._live_worker.start()
         self._requeue_pending()
 
     def _connect(self):
@@ -1003,7 +1017,7 @@ class JobManager:
                         mode,
                         json.dumps(params, ensure_ascii=False),
                         title,
-                        "Waiting for a download slot",
+                        "Waiting for the live source" if mode == "zlive" else "Waiting for a download slot",
                         now,
                         now,
                     ),
@@ -1015,8 +1029,26 @@ class JobManager:
                     )
                 db.commit()
                 row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-        self._queue.put(job_id)
+        self._queue_for(mode).put(job_id)
         return self._public(dict(row))
+
+    def _queue_for(self, mode):
+        if mode == "zlive" and self._live_queue is not None:
+            return self._live_queue
+        return self._queue
+
+    def live_pending(self, client_id=""):
+        """Live jobs not started yet: all of them, or one client's."""
+        client = str(client_id or "").strip()
+        with self._db() as db:
+            if client:
+                return db.execute(
+                    "SELECT count(*) FROM jobs WHERE mode='zlive' AND status='queued' AND client_id=?",
+                    (client,),
+                ).fetchone()[0]
+            return db.execute(
+                "SELECT count(*) FROM jobs WHERE mode='zlive' AND status='queued'"
+            ).fetchone()[0]
 
     def cancel(self, job_id, client_id):
         """Cancel a queued or active job owned by this client."""
@@ -1044,24 +1076,25 @@ class JobManager:
                 return self.get_job(job_id)
             return self.get_job(job_id)
 
-    def _worker(self):
+    def _worker(self, jobs=None):
+        jobs = self._queue if jobs is None else jobs
         while not self._stopping.is_set():
-            job_id = self._queue.get()
+            job_id = jobs.get()
             try:
                 if job_id is None or self._stopping.is_set():
                     return
                 self._run(job_id)
             finally:
-                self._queue.task_done()
+                jobs.task_done()
 
     def _requeue_pending(self):
         """Resume rows that never started; only the same process owns the lock."""
         with self._db() as db:
             rows = db.execute(
-                "SELECT id FROM jobs WHERE status='queued' ORDER BY created_at, id"
+                "SELECT id, mode FROM jobs WHERE status='queued' ORDER BY created_at, id"
             ).fetchall()
         for row in rows:
-            self._queue.put(row["id"])
+            self._queue_for(row["mode"]).put(row["id"])
         if rows:
             LOG.info("requeued %d job(s) that had not started", len(rows))
 
@@ -1209,7 +1242,7 @@ class JobManager:
             self._fail(job_id, str(exc), state=state)
         except subprocess.TimeoutExpired:
             if params.get("mode") == "zlive":
-                self.live.release_download_slot()
+                self.live.release_download_slot(job_id)
                 self._fail(
                     job_id,
                     "Outcome uncertain — not retried automatically",
@@ -1223,7 +1256,7 @@ class JobManager:
                 )
         except TimeoutError as exc:
             if params.get("mode") == "zlive":
-                self.live.release_download_slot()
+                self.live.release_download_slot(job_id)
                 self._fail(
                     job_id,
                     "Outcome uncertain — not retried automatically",
@@ -1251,7 +1284,7 @@ class JobManager:
             )
         except Exception as exc:  # Keep the worker alive and persist the reason.
             if params.get("mode") == "zlive" and self.live is not None:
-                self.live.release_download_slot()
+                self.live.release_download_slot(job_id)
                 if isinstance(exc, TimeoutError) or isinstance(exc, subprocess.TimeoutExpired) or getattr(exc, "code", None) == "timeout":
                     reason = "Outcome uncertain — not retried automatically"
                 elif getattr(exc, "code", None) == "ambiguous":
@@ -1264,6 +1297,9 @@ class JobManager:
                     LOG.exception("job %s failed unexpectedly", job_id[:8])
                 self._fail(job_id, str(exc) or type(exc).__name__, state=state)
         finally:
+            if params.get("mode") == "zlive" and self.live is not None:
+                # Owner-scoped, so this can never free another job's slot.
+                self.live.release_download_slot(job_id)
             if target["intermediates"] and not target["intermediates_cleared"]:
                 try:
                     self._cleanup_intermediates(job_id, target["intermediates"])
@@ -1280,7 +1316,13 @@ class JobManager:
             if self.live is None:
                 raise ValueError("Live source is not configured")
             job_id = target.get("job_id")
-            admission = self.live.check_download_admission(params["id"], params.get("client", ""), confirm=params.get("confirm", False), reserve_slot=True, client_limit=params.get("client_limit"))
+            admission = self.live.check_download_admission(
+                params["id"], params.get("client", ""),
+                confirm=params.get("confirm", False), reserve_slot=True,
+                client_limit=params.get("client_limit"),
+                owner=job_id, wait=LIVE_SLOT_WAIT_SECONDS,
+                should_stop=lambda: self._stopping.is_set() or job_id in self._cancelled,
+            )
             if admission.get("reused"):
                 fetch = admission.get("fetch") or {}
                 existing_path = Path(fetch.get("path") or "")
@@ -1294,6 +1336,7 @@ class JobManager:
             result = self.live.download(
                 params["id"], stage_root,
                 progress_cb=lambda text: self._on_zlive_progress(job_id, text),
+                owner=job_id,
             )
             target["zlive_result"] = result
             params["extension"] = result.get("extension")
@@ -1710,11 +1753,16 @@ class JobManager:
         self._stopping.set()
         for _ in self._workers:
             self._queue.put(None)
+        if self._live_queue is not None:
+            self._live_queue.put(None)
         if self._cleaner is not None:
             self._cleaner.join(timeout=2)
-        for worker in self._workers:
+        workers = list(self._workers)
+        if self._live_worker is not None:
+            workers.append(self._live_worker)
+        for worker in workers:
             worker.join(timeout=2)
-        if any(worker.is_alive() for worker in self._workers):
+        if any(worker.is_alive() for worker in workers):
             LOG.warning(
                 "shutdown requested while a job worker is still running; "
                 "the instance lock stays held until process exit"

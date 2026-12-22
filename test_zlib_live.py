@@ -440,7 +440,7 @@ class ZlibLiveTests(unittest.TestCase):
         status = live.status(admin=False)
         self.assertEqual(
             set(status),
-            {"search_enabled", "downloads_enabled", "available", "quota", "admin"},
+            {"search_enabled", "downloads_enabled", "available", "quota", "admin", "download_active"},
         )
         text = json.dumps(status)
         self.assertNotIn("daily_remaining", text)
@@ -770,7 +770,30 @@ class ZlibJobTests(unittest.TestCase):
         self.assertEqual(second["id"], first["id"])
         self.assertEqual(self.fake.calls("download"), 1)
 
-    def test_concurrent_second_download_is_busy(self):
+    SECOND_ID = "24119346:05b24d"
+
+    def add_second_book(self, live):
+        book = zlib_live.normalize_book({
+            "id": self.SECOND_ID, "name": "The Second Book",
+            "authors": ["B. Author"], "extension": "epub", "size": "398 KB",
+        })
+        key = live.cache.key("second", 1, live._filters())
+        live.cache.put_search(
+            key, "second", live._filters(), 1, 1, [book],
+            fetched_at=time.time(), duration_ms=1, version="0.0.17",
+        )
+
+    def two_download_scenario(self, sleep=0.6):
+        spec = {
+            "write": True, "sleep": sleep,
+            "file_base64": base64.b64encode(self.EPUB_BYTES).decode(),
+        }
+        self.fake.set_scenario({"download": [
+            dict(spec, file_name="First Book.epub"),
+            dict(spec, file_name="Second Book.epub"),
+        ]})
+
+    def test_download_in_progress_does_not_refuse_a_new_request(self):
         live = self.make_live()
         self.valid_scenario(sleep=0.8)
         manager = self.make_manager(live)
@@ -779,9 +802,121 @@ class ZlibJobTests(unittest.TestCase):
         while time.monotonic() < deadline and not live.download_active:
             time.sleep(0.02)
         self.assertTrue(live.download_active)
-        with self.assertRaises(zlib_live.DownloadBusy):
-            live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False)
+        # The HTTP-side admission no longer answers "busy": the job queues.
+        admitted = live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False)
+        self.assertFalse(admitted["reused"])
+        # Members are never shown a page-wide "busy" state for a running download.
+        status = live.status(admin=False, client=CLIENT)
+        self.assertEqual(status["available"], "ready")
+        self.assertTrue(status["download_active"])
         self.wait_terminal(manager, first["id"])
+
+    def test_concurrent_live_jobs_queue_and_both_finish(self):
+        live = self.make_live()
+        self.add_second_book(live)
+        self.two_download_scenario()
+        # Two general workers: the live lane must still run the downloads one at a time.
+        manager = download_jobs.JobManager(
+            lambda *args, **kw: [], self.downloads, self.root / "jobs.db",
+            workers=2, timeout=5, retention_seconds=0, live=live,
+        )
+        self.addCleanup(manager.shutdown)
+        first = self.submit(manager)
+        second = manager.submit({"mode": "zlive", "id": self.SECOND_ID, "confirm": True}, "otherclient0123456789")
+        self.assertEqual(second["status"], "queued")
+        done_first = self.wait_terminal(manager, first["id"])
+        done_second = self.wait_terminal(manager, second["id"])
+        self.assertEqual(done_first["status"], "ready", done_first.get("error"))
+        self.assertEqual(done_second["status"], "ready", done_second.get("error"))
+        self.assertEqual(self.fake.calls("download"), 2)
+        started = sorted([manager.get_job(first["id"]), manager.get_job(second["id"])], key=lambda job: job["id"])
+        self.assertFalse(live.download_active)
+        self.assertTrue(all(job["status"] == "ready" for job in started))
+
+    def test_live_jobs_never_overlap_on_the_upstream(self):
+        live = self.make_live()
+        self.add_second_book(live)
+        self.two_download_scenario(sleep=0.5)
+        overlap = []
+        original = live.download
+
+        def guarded(*args, **kwargs):
+            if getattr(guarded, "running", False):
+                overlap.append(True)
+            guarded.running = True
+            try:
+                return original(*args, **kwargs)
+            finally:
+                guarded.running = False
+
+        live.download = guarded
+        manager = download_jobs.JobManager(
+            lambda *args, **kw: [], self.downloads, self.root / "jobs.db",
+            workers=2, timeout=5, retention_seconds=0, live=live,
+        )
+        self.addCleanup(manager.shutdown)
+        first = self.submit(manager)
+        second = manager.submit({"mode": "zlive", "id": self.SECOND_ID, "confirm": True}, CLIENT)
+        self.wait_terminal(manager, first["id"])
+        self.wait_terminal(manager, second["id"])
+        self.assertEqual(overlap, [])
+
+    def test_slot_release_is_owner_scoped(self):
+        live = self.make_live()
+        self.assertTrue(live.acquire_download_slot("job-a"))
+        self.assertFalse(live.acquire_download_slot("job-b"))
+        live.release_download_slot("job-b")
+        self.assertTrue(live.download_active, "another job must not free job-a's slot")
+        live.release_download_slot("job-a")
+        self.assertFalse(live.download_active)
+        self.assertTrue(live.acquire_download_slot("job-b"))
+        live.release_download_slot("job-b")
+
+    def test_waiting_for_the_slot_succeeds_when_it_frees(self):
+        live = self.make_live()
+        self.assertTrue(live.acquire_download_slot("job-a"))
+        threading.Timer(0.2, live.release_download_slot, args=("job-a",)).start()
+        self.assertTrue(live.acquire_download_slot("job-b", wait=3))
+        live.release_download_slot("job-b")
+
+    def test_waiting_for_the_slot_stops_when_cancelled(self):
+        live = self.make_live()
+        self.assertTrue(live.acquire_download_slot("job-a"))
+        started = time.monotonic()
+        self.assertFalse(live.acquire_download_slot("job-b", wait=10, should_stop=lambda: True))
+        self.assertLess(time.monotonic() - started, 2)
+        live.release_download_slot("job-a")
+
+    def test_stale_slot_is_reclaimed(self):
+        live = self.make_live()
+        live._slot_stale_after = lambda: 0.05
+        self.assertTrue(live.acquire_download_slot("leaked-job"))
+        time.sleep(0.1)
+        self.assertFalse(live.download_active)
+        self.assertTrue(live.acquire_download_slot("next-job"))
+        live.release_download_slot("next-job")
+
+    def test_cancelled_running_live_job_frees_the_slot(self):
+        live = self.make_live()
+        self.valid_scenario(sleep=0.6)
+        manager = self.make_manager(live)
+        job = self.submit(manager)
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline and not live.download_active:
+            time.sleep(0.02)
+        manager.cancel(job["id"], CLIENT)
+        self.wait_terminal(manager, job["id"])
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and live.download_active:
+            time.sleep(0.02)
+        self.assertFalse(live.download_active)
+
+    def test_queued_live_jobs_count_against_the_member_cap(self):
+        live = self.make_live()
+        with self.assertRaises(zlib_live.LiveError) as capped:
+            live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False, pending=5)
+        self.assertEqual(capped.exception.code, "client_cap")
+        self.assertFalse(live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False, pending=4)["reused"])
 
     def test_confirm_quota_and_unknown_quota_admission(self):
         live = self.make_live()

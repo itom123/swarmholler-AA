@@ -728,8 +728,13 @@ class ZlibLive:
         self._circuit_lock = threading.RLock()
         self._network_failures: deque[float] = deque()
         self._circuit_until = 0.0
-        self._download_lock = threading.Lock()
+        # One upstream download at a time.  The slot records who holds it so a
+        # job can only release its own slot, and a holder that outlives every
+        # download deadline is reclaimed instead of blocking the service.
+        self._download_lock = threading.Condition(threading.Lock())
         self._download_active = False
+        self._download_owner: str | None = None
+        self._download_since = 0.0
         self._client_downloads: dict[str, deque[float]] = defaultdict(deque)
 
     def _maybe_load_accounts(self) -> None:
@@ -837,18 +842,52 @@ class ZlibLive:
     @property
     def download_active(self) -> bool:
         with self._download_lock:
+            self._reclaim_stale_slot_locked()
             return self._download_active
 
-    def acquire_download_slot(self) -> bool:
-        with self._download_lock:
-            if self._download_active:
-                return False
-            self._download_active = True
-            return True
+    def _slot_stale_after(self) -> float:
+        # A download is killed by the runner at download_timeout; anything held
+        # well past that is a leaked slot (for example a crashed caller).
+        return float(self.config.download_timeout) + 300.0
 
-    def release_download_slot(self):
-        with self._download_lock:
+    def _reclaim_stale_slot_locked(self) -> None:
+        if self._download_active and time.monotonic() - self._download_since > self._slot_stale_after():
+            LOG.warning("live download slot held past every deadline; reclaiming it")
+            self.cache.event("download", exit_class="slot_reclaimed")
             self._download_active = False
+            self._download_owner = None
+            self._download_lock.notify_all()
+
+    def acquire_download_slot(self, owner: str | None = None, *, wait: float = 0.0, should_stop: Callable[[], bool] | None = None) -> bool:
+        """Take the single download slot, optionally waiting up to `wait` seconds.
+
+        `owner` identifies the holder (a job id); only that owner can release it.
+        `should_stop` is polled while waiting so a cancelled job stops waiting.
+        """
+        deadline = time.monotonic() + max(0.0, float(wait))
+        with self._download_lock:
+            while True:
+                self._reclaim_stale_slot_locked()
+                if not self._download_active:
+                    self._download_active = True
+                    self._download_owner = owner
+                    self._download_since = time.monotonic()
+                    return True
+                if owner is not None and self._download_owner == owner:
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or (should_stop is not None and should_stop()):
+                    return False
+                self._download_lock.wait(min(remaining, 0.5))
+
+    def release_download_slot(self, owner: str | None = None):
+        """Release the slot.  With an owner, only that owner's slot is released."""
+        with self._download_lock:
+            if owner is not None and self._download_owner not in (None, owner):
+                return
+            self._download_active = False
+            self._download_owner = None
+            self._download_lock.notify_all()
 
     def _rate_check(self, client: str) -> int | None:
         now = time.monotonic()
@@ -1259,7 +1298,9 @@ class ZlibLive:
                     pass
         quota = self.quota_state()
         signed_in: bool | None = None if self._signed_out is None else not self._signed_out
-        available = "off" if not flags["search_enabled"] else "busy" if self.download_active else "ready"
+        # A download in progress is not "busy" for members: new requests queue
+        # in the serial live lane and start as soon as the slot frees.
+        available = "off" if not flags["search_enabled"] else "ready"
         if flags["search_enabled"] and self.runner.binary is None:
             available = "unavailable"
         elif self._signed_out is True and flags["search_enabled"]:
@@ -1271,6 +1312,7 @@ class ZlibLive:
                 "available": available,
                 "quota": quota,
                 "admin": False,
+                "download_active": self.download_active,
             }
             if client is not None:
                 result["allowance"] = self.member_allowance(client, client_limit)
@@ -1309,7 +1351,16 @@ class ZlibLive:
         self._profile = profile
         return self.status(admin=True) | {"version": version.get("version"), "signed_in": signed, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}}
 
-    def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True, client_limit: int | str | None = None) -> dict[str, Any]:
+    def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True, client_limit: int | str | None = None, pending: int = 0, owner: str | None = None, wait: float = 0.0, should_stop: Callable[[], bool] | None = None) -> dict[str, Any]:
+        """Decide whether a live download may run.
+
+        With `reserve_slot=False` (the HTTP request) this only checks flags,
+        confirmation, quota and the member's cap; another download in progress
+        is *not* a refusal, because jobs queue in the serial live lane.
+        `pending` is the member's already-queued live jobs, so queueing cannot
+        exceed the cap.  With `reserve_slot=True` (the job worker) the slot is
+        taken for `owner`, waiting up to `wait` seconds.
+        """
         self._maybe_load_accounts()
         if not self.config.flags.get("downloads_enabled"):
             raise LiveError("disabled")
@@ -1327,7 +1378,7 @@ class ZlibLive:
         while calls and now - calls[0] >= 86400:
             calls.popleft()
         cap = self._client_cap(client_limit)
-        if cap is not None and len(calls) >= cap:
+        if cap is not None and len(calls) + max(0, int(pending or 0)) >= cap:
             raise LiveError("client_cap")
         if self.accounts is not None:
             summary = self.accounts.summary()
@@ -1347,11 +1398,8 @@ class ZlibLive:
             if profile.quota_known and (profile.daily_remaining or 0) <= 0:
                 raise LiveError("quota_exhausted")
         if not reserve_slot:
-            with self._download_lock:
-                if self._download_active:
-                    raise DownloadBusy()
             return {"book": book, "reused": False, "fetch": None}
-        if not self.acquire_download_slot():
+        if not self.acquire_download_slot(owner, wait=wait, should_stop=should_stop):
             raise DownloadBusy()
         # Slot ownership transfers to the job worker; it is released there.
         calls.append(now)
@@ -1414,7 +1462,7 @@ class ZlibLive:
             self.cache.event("download", duration_ms=elapsed, exit_class=classification, detail=stderr)
             raise LiveError(classification, retry_after=120 if classification == "network" else None)
 
-    def download(self, book_id: str, stage_dir: str | os.PathLike[str], *, progress_cb: Callable[[str], None] | None = None) -> dict[str, Any]:
+    def download(self, book_id: str, stage_dir: str | os.PathLike[str], *, progress_cb: Callable[[str], None] | None = None, owner: str | None = None) -> dict[str, Any]:
         self._maybe_load_accounts()
         validate_book_id(book_id)
         stage = Path(stage_dir).resolve()
@@ -1425,7 +1473,7 @@ class ZlibLive:
             else:
                 _, payload, stderr, duration = self._run_json("download", ["download", book_id, "--dir", str(stage), "--json", "--no-embed"], self.config.download_timeout, progress_cb=progress_cb, stall_timeout=120)
         except LiveError as exc:
-            self.release_download_slot()
+            self.release_download_slot(owner)
             self.cache.remember_fetch(book_id, ambiguous=1 if exc.code == "timeout" else 0)
             raise
         try:
@@ -1455,7 +1503,7 @@ class ZlibLive:
                 raise
             raise LiveError("verification_failed", redact_text(exc)) from exc
         finally:
-            self.release_download_slot()
+            self.release_download_slot(owner)
 
 
 def valid_magic(path: Path, extension: str) -> bool:
