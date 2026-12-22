@@ -38,6 +38,8 @@ Start-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
 Get-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)' | Select-Object State
 ```
 
+This works from the owner's normal account, without an administrator window. The service is back within a few seconds; confirm with `http://127.0.0.1:8743/api/info`.
+
 A second server on the same queue database is refused by the instance lock before it can touch jobs. A second process on the same port also fails at bind before constructing `JobManager`.
 
 ## Worker deployment and rollback
