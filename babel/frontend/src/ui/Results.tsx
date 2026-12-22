@@ -68,8 +68,6 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
         )}
       </header>
 
-      {lib.suggestion && onSuggest && view.phase === 'results' && <DidYouMean s={lib.suggestion} onSuggest={onSuggest} />}
-
       {uploadedSlot}
       {liveSlot}
       <div id="sec-index" className="sec-index" data-paged="">
@@ -160,21 +158,9 @@ function TryRow({ examples, onTry }: { examples: readonly string[]; onTry: (q: s
   )
 }
 
-function DidYouMean({ s, onSuggest }: { s: SpellSuggestion; onSuggest: (s: SpellSuggestion) => void }) {
-  return (
-    <p className="didyou" role="status">
-      <SearchIcon className="didyou__icon" aria-hidden />
-      <span className="didyou__label">{T.didYouMean}</span>
-      <GlassButton size="sm" material="tinted" className={`${SOFT} didyou__btn`} onClick={() => onSuggest(s)} aria-label={fill(T.didYouMeanA11y, { text: s.text })}>
-        {s.text}
-      </GlassButton>
-    </p>
-  )
-}
-
 function NoMatches({ lib, compact, onTry, onLocal, onSuggest }: { lib: Library; compact: boolean; onTry: (q: string) => void; onLocal: () => void; onSuggest?: (s: SpellSuggestion) => void }) {
   const { src, view } = lib
-  const suggestion = onSuggest ? lib.suggestion : null
+  const suggestion = onSuggest && !compact ? lib.suggestion : null
   const shown = view.shown
   const q = (shown?.q || [shown?.title, shown?.author].filter(Boolean).join(' ') || '').trim()
   const shownQ = q.length > 60 ? q.slice(0, 57) + '…' : q
@@ -184,8 +170,8 @@ function NoMatches({ lib, compact, onTry, onLocal, onSuggest }: { lib: Library; 
   const actions = (
     <div className="nomatch__acts">
       {suggestion && onSuggest && (
-        <GlassButton size={compact ? 'sm' : 'md'} material="tinted" className={INK} icon={<SearchIcon />} iconPosition="start" onClick={() => onSuggest(suggestion)} aria-label={fill(T.didYouMeanA11y, { text: suggestion.text })}>
-          {compact ? `${T.didYouMean} “${suggestion.text}”?` : fill(T.noneSuggest, { text: suggestion.text })}
+        <GlassButton size="md" material="tinted" className={INK} icon={<SearchIcon />} iconPosition="start" onClick={() => onSuggest(suggestion)} aria-label={fill(T.didYouMeanA11y, { text: suggestion.text })}>
+          {fill(T.noneSuggest, { text: suggestion.text })}
         </GlassButton>
       )}
       {prefix && (
@@ -215,7 +201,7 @@ function NoMatches({ lib, compact, onTry, onLocal, onSuggest }: { lib: Library; 
             <p className="grp-head__meta">{shownQ ? fill(T.noneCompact, { q: shownQ, src: src.label }) : fill(T.noneCompactBare, { src: src.label })}</p>
           </div>
         </header>
-        {(suggestion || prefix || allLocal) && actions}
+        {(prefix || allLocal) && actions}
       </div>
     )
   }

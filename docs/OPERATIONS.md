@@ -86,7 +86,7 @@ Edits in this checkout are committed and published automatically, `main` follows
 
 ## "Did you mean" spelling suggestions
 
-- **What:** `GET /api/suggest?catalog=&q=&title=&author=` returns `{"suggestion": {q,title,author,text,hits,original_hits} | null}` for a local search (`spelling.py`). The Babel page shows it above the results, or as the main action when nothing matched. Members only, through the Babel forwarder; no model, nothing leaves the PC.
+- **What:** `GET /api/suggest?catalog=&q=&title=&author=` returns `{"suggestion": {q,title,author,text,hits,original_hits} | null}` for a local search (`spelling.py`). The Babel page shows it in the search bar next to the result status ("No matches"), so it stays in view above the uploaded and Z-Library results. When nothing at all matched, it is also the main action of the empty state. Members only, through the Babel forwarder; no model, nothing leaves the PC.
 - **Engine:** [symspellpy](https://github.com/mammothb/symspellpy) 6.10.2 with editdistpy 0.5.0 (MIT, pinned in `requirements.txt`, unmodified). It's the Python port of SymSpell listed in SymSpell's README. `spelling.py` adds only the dictionary export and the check of each suggestion against the catalogue indexes.
 - **Dictionary:** `suggest_dictionary.txt` (git-ignored, about 7.5 MB), symspellpy's standard `word count` format: every title/author word of the installed catalogues that occurs at least 20 times (about 560,000 words). The service loads it in the background at start: about 10 s and about 700 MB of RAM. Until it is loaded, `/api/suggest` answers `null`.
 - **Rebuild after a catalogue import or sync, then restart the service** ("Before restarting the service" above):

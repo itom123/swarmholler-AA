@@ -4,6 +4,7 @@ import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-g
 import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { T, fill } from '@/library/copy'
+import type { SpellSuggestion } from '@/library/types'
 import type { Library } from '@/library/useLibrary'
 import { PageHead } from '@/ui/kit'
 import { CheckIcon, ConeIcon, DownloadIcon, GlobeIcon, SearchIcon, SlidersIcon } from './icons'
@@ -113,9 +114,9 @@ function useWide() {
 
 export const SEARCHED_CLASS = 'bg-[#1d1d1f] text-[#ffd400] dark:bg-[#ffd400] dark:text-[#1d1d1f]'
 
-type BarProps = { lib: Library; fieldsOpen: boolean; stuck: boolean; chip: ReactNode; status: ReactNode; onSearch: () => Promise<void> }
+type BarProps = { lib: Library; fieldsOpen: boolean; stuck: boolean; chip: ReactNode; status: ReactNode; onSearch: () => Promise<void>; onSuggest: (s: SpellSuggestion) => void }
 
-export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBar({ lib, fieldsOpen, stuck, chip, status, onSearch }, ref) {
+export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBar({ lib, fieldsOpen, stuck, chip, status, onSearch, onSuggest }, ref) {
   const s = lib.src
   const set = (k: 'q' | 'title' | 'author') => (v: string) => lib.setForm((f) => ({ ...f, [k]: v }))
   const wide = useWide()
@@ -196,6 +197,7 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
 
         <div className="bar__status">
           {status}
+          {lib.lit && lib.suggestion && <DidYouMean s={lib.suggestion} onSuggest={onSuggest} />}
           <div className="bar__end">
             {chip}
             <span className="conn" data-box="B10" data-state={lib.online ? 'online' : 'offline'} role="status">
@@ -212,6 +214,17 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
     </form>
   )
 })
+
+function DidYouMean({ s, onSuggest }: { s: SpellSuggestion; onSuggest: (s: SpellSuggestion) => void }) {
+  return (
+    <p className="didyou" role="status">
+      <span className="didyou__label">{T.didYouMean}</span>
+      <GlassButton size="sm" className="didyou__btn" onClick={() => onSuggest(s)} aria-label={fill(T.didYouMeanA11y, { text: s.text })}>
+        <span className="didyou__text">{s.text}</span>
+      </GlassButton>
+    </p>
+  )
+}
 
 export function DownloadChip({ active, recent, pct, onClick }: { active: number; recent: number; pct: number; onClick: () => void }) {
   return (
