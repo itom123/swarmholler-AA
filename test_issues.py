@@ -72,6 +72,15 @@ class IssueRules(unittest.TestCase):
             result = self.tool.new_issue("search fails", "A long enough description.", "bug", True)
         self.assertEqual((result, gh.call_count), ("Already open: https://example.invalid/3", 1))
 
+    def test_worker_is_woken_only_once_the_issue_is_listed(self):
+        replies = iter([[], [], [{"number": 5}]])
+        with (
+            patch.object(self.tool, "queued_issues", side_effect=lambda: next(replies)) as listed,
+            patch.object(self.tool.time, "sleep") as sleep,
+        ):
+            self.tool.wait_until_queued(5)
+        self.assertEqual((listed.call_count, sleep.call_count), (3, 2))
+
     def test_automation_and_served_pages_are_owner_only(self):
         paths = [
             ".github/workflows/ci.yml", ".claude/agents/x.md", "tools/issues.py", "index.html", "sg_worker.py",
