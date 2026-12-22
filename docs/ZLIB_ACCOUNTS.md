@@ -83,10 +83,31 @@ message from blocking an account.
 
 Z-Library's EAPI profile exposes no reset timestamp. The block boundary is
 therefore estimated as the next local `reset_hour:reset_minute` (default
-`00:00`) with a minimum block (default 300 s). If a later probe observes a
+`21:00`, matching the observed UTC reset window) with a minimum block (default
+300 s). If a later probe observes a
 server-reported `daily_amount` below the previous server high-water mark, the
 rollover is accepted immediately, whether or not the account was blocked.
 Override the estimate when the real reset window is known.
+
+## Automatic reset-window probe
+
+The legacy live service and the standalone Account Desk start a lightweight
+background scheduler with the account pool. Each day it waits for the configured
+reset boundary, then force-probes every enabled account using the raw
+`zlib profile --json` response. The first probe runs five seconds after the
+boundary and retries every ten seconds for sixty seconds, so a reset that lands
+slightly after the top of the hour is still picked up. With the server
+high-water rollover logic, the fresh raw counters replace the cached values and
+the dashboard reflects the restored allowance without a manual **Probe all**
+click.
+
+`admin_snapshot()["auto_probe"]` reports `enabled`, `running`, `window_start`,
+`window_end`, `interval_seconds`, `last_probe_at` and `last_error`. The scheduler
+is process-local and idempotent; service shutdown joins it cleanly. Set
+`SWARMHOLLER_ZLIB_AUTO_PROBE=0` to disable it. The window can be tuned with the
+delay, window and interval variables below; `reset_hour` and `reset_minute`
+describe local time, so use the local equivalent of the observed UTC boundary
+on a host outside UTC.
 
 ## Setup: any number of accounts (ten-account example)
 
@@ -300,9 +321,13 @@ and secret assignments are stripped) and truncated to 360 characters.
 |---|---|---|
 | `SWARMHOLLER_ZLIB_ACCOUNTS` | `<project>/data/zlib-accounts` | Pool root (also `--root`) |
 | `SWARMHOLLER_ZLIB_BIN` | PATH / WinGet link | `zlib` executable (also `--binary`) |
-| `SWARMHOLLER_ZLIB_RESET_HOUR` | `0` | Local hour of estimated quota reset |
+| `SWARMHOLLER_ZLIB_RESET_HOUR` | `21` | Local hour of estimated quota reset and auto-probe boundary |
 | `SWARMHOLLER_ZLIB_RESET_MINUTE` | `0` | Local minute of estimated quota reset |
 | `SWARMHOLLER_ZLIB_MIN_BLOCK` | `300` | Minimum seconds a quota-blocked slot stays blocked |
+| `SWARMHOLLER_ZLIB_AUTO_PROBE` | `1` | Force-probe all accounts around the reset window |
+| `SWARMHOLLER_ZLIB_AUTO_PROBE_DELAY` | `5` | Seconds after the reset boundary before the first probe |
+| `SWARMHOLLER_ZLIB_AUTO_PROBE_WINDOW` | `60` | Seconds to keep retrying after the first probe is due |
+| `SWARMHOLLER_ZLIB_AUTO_PROBE_INTERVAL` | `10` | Seconds between probes inside the window |
 | `SWARMHOLLER_ZLIB_CACHE` | `<root>/zlib_live.db` | Existing metadata cache path |
 | `SWARMHOLLER_ZLIB_STAGE` | `<root>/downloads/.zlive-staging` | Existing download stage |
 

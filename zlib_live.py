@@ -670,6 +670,7 @@ class ZlibLive:
         self.cache = cache or LiveCache(self.config.cache_path)
         self.local_search = local_search
         self.accounts = accounts
+        self._auto_probe_requested = False
         self._maybe_load_accounts()
         self._profile: Profile | None = None
         self._profile_lock = threading.RLock()
@@ -700,6 +701,8 @@ class ZlibLive:
             candidate_pool = zlib_accounts.AccountPool(self.config.accounts_root, binary=self.config.binary_path())
             if candidate_pool.count() > 0:
                 self.accounts = candidate_pool
+                if self._auto_probe_requested:
+                    candidate_pool.start_auto_probe()
         except Exception as exc:
             LOG.warning("zlib account pool unavailable; using single-account mode: %s", redact_text(exc))
 
@@ -720,12 +723,27 @@ class ZlibLive:
         return zlib_accounts.AccountPool(self.config.accounts_root, binary=self.config.binary_path())
 
     def _accounts_changed(self, pool: zlib_accounts.AccountPool) -> None:
+        previous = self.accounts
         if pool.count() > 0:
             self.accounts = pool
-        elif self.accounts is pool:
+        elif previous is pool:
             self.accounts = None
+        if previous is not None and previous is not self.accounts:
+            previous.stop_auto_probe()
+        if self.accounts is not None and self._auto_probe_requested:
+            self.accounts.start_auto_probe()
         self._profile = None
         self._profile_last_checked_at = 0.0
+
+    def start_auto_probe(self) -> bool:
+        self._auto_probe_requested = True
+        self._maybe_load_accounts()
+        return bool(self.accounts and self.accounts.start_auto_probe())
+
+    def stop_auto_probe(self) -> None:
+        self._auto_probe_requested = False
+        if self.accounts is not None:
+            self.accounts.stop_auto_probe()
 
     def admin_accounts(self) -> dict[str, Any]:
         return self._admin_account_pool().admin_snapshot()

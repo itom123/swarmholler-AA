@@ -249,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Pool database: {pool.db_path}")
     print(f"Accounts: {pool.count()} enabled · binary: {pool.binary or 'not found'}")
     print("Press Ctrl+C to stop.")
+    pool.start_auto_probe()
     if not args.no_browser:
         threading.Timer(0.45, lambda: webbrowser.open(url)).start()
     try:
@@ -256,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
+        pool.stop_auto_probe()
         server.server_close()
     return 0
 
