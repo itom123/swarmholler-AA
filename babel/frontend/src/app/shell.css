@@ -583,11 +583,12 @@
   margin-top: 0;
 }
 
-/* The kit's glass canvases deliberately bleed past their controls (shadows, droplets). At narrow
-   widths that bleed must not become page-level horizontal scroll (R4.5). `clip` (not `hidden`)
-   keeps the frozen search bar's position: sticky working. */
+/* The kit's glass canvases deliberately bleed past their controls (shadows, droplets, the gel
+   pull). At narrow widths that bleed must not become page-level horizontal scroll (R4.5). It is
+   clipped by full-width bands beside or inside the frozen search bar, never around it: iOS Safari
+   shakes a position: sticky element by a few px while scrolling when any of its ancestors has
+   overflow-x: clip (WebKit bug 247130 and later reports). Pages without the bar clip whole. */
 html {
-  overflow-x: clip;
   /* Reserve the vertical scrollbar track on every route. Without this, a page tall enough to
      scroll (Profile home) loses ~15px of layout width to the classic scrollbar while shorter
      pages keep it, shifting the centred column left by half a scrollbar. Every route now
@@ -596,10 +597,9 @@ html {
   scrollbar-gutter: stable;
 }
 
-/* Clip at the page column too, so glass canvases near the screen edge never widen the document
-   (some mobile browsers still pan a document wider than the viewport). */
-.page,
-body {
+.page-band,
+.bar__band,
+.route-page {
   overflow-x: clip;
 }
 

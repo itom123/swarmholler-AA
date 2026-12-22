@@ -142,11 +142,13 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
       aria-labelledby="lib-h1"
       className="bar"
       data-box="B5"
+      data-glass-layer=""
       data-stuck={stuck ? 'true' : 'false'}
       data-remote={lib.remote ? 'true' : 'false'}
       noValidate
       onSubmit={(e) => e.preventDefault()}
     >
+      <div className="bar__band">
       <div className="col">
         <div className="bar__row">
           <Field className="bar__q relative">
@@ -221,6 +223,7 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
             </span>
           </div>
         </div>
+      </div>
       </div>
     </form>
   )

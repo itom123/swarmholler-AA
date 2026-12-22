@@ -46,3 +46,5 @@ babel/frontend/dist-staging/
 
 # Per-session working notes are local context, not project sources
 SESSION-*-NOTE.md
+# Did you mean: generated word-frequency list (python spelling.py build)
+suggest_dictionary.txt*

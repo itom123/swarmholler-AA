@@ -596,3 +596,104 @@ _Times in §24–§26 were first written as estimates. They were corrected on 22
   - `npm run build:live`. SHA-256 `f5471557…` → `69432119…`; `:8750` serves it.
   - Service restarted with 0 active jobs at 17:14:30. Live: `/api/suggest?q=Jan+Auste` → "Jane Austen" (1 → 5,924 records); `q=Jane+Austen` → null; anonymous via Babel → 401.
   - The `suggest.next.db` swap-in added afterwards loads at the next restart.
+
+## 30. "Did you mean" moved onto symspellpy, the SymSpell port, unmodified (2026-12-22, service 17:28:40 GMT)
+
+- **Owner's request:** "remove your code 注释, check their repo, go to theirs and complement unchangingly use their code and implement into our system for further stability".
+- **Upstream checked:**
+  - `wolfgarbe/SymSpell` (MIT) lists `mammothb/symspellpy` as its Python port. symspellpy is a port of SymSpell v6.7.2 that runs the original project's unit tests.
+  - Installed **unmodified** from PyPI: `symspellpy==6.10.2` (latest release, 7 Nov 2026) with its fast-distance extra `editdistpy==0.5.0` (prebuilt Python 3.14 wheel). Both are MIT, pinned in `requirements.txt` and recorded with their licence texts in `THIRD_PARTY_NOTICES.md`.
+- **`spelling.py` rewritten without my comments.**
+  - symspellpy now does the dictionary, candidate generation and edit distance: `SymSpell(max_dictionary_edit_distance=2, prefix_length=7, DAMERAU_OSA_FAST)`, `load_dictionary`, `lookup(…, Verbosity.ALL)`.
+  - My own SymSpell re-implementation (SQLite delete keys, Damerau-Levenshtein, typo-cost weights) is removed, along with `suggest.db` (447 MB).
+  - **Kept as integration code:**
+    - the export of catalogue vocabulary to symspellpy's standard `word count` dictionary file;
+    - the policy on which candidates to offer (likely typo when 20× more common, plural pairs skipped, acronyms and prefix searches skipped, first-letter change costs 1.5);
+    - the collation that checks each suggestion against real FTS result counts.
+  - Comments were also removed from the `/api/suggest` route in `webapp.py`.
+- **Dictionary:** `suggest_dictionary.txt` (git-ignored), 559,570 words occurring at least 20 times, 7.5 MB.
+  - Measured: the ≥20 dictionary takes about 10 s and about 700 MB of RAM; the ≥5 dictionary (1.29M words) would take 21 s and 1.4 GB, for no better suggestions. The PC has 63 GB.
+  - The service loads it in the background at start (`spelling.warm()` in the `swarmholler` launcher before `serve_forever`). Until it is ready, `/api/suggest` answers `null`.
+- **Results on the real catalogues:**
+  - All 17 misspellings in the test set are corrected, including "agatha christy" and "Jan Auste".
+  - New: "steven hawking" → "stephen hawking", which the old code could not do.
+  - No suggestion on the other 39 correct searches. Median 35 ms; slowest about 380 ms.
+- **Tests:** `test_spelling` 9/9 (symspellpy with a synthetic dictionary loaded through its own loader) and `test_webapp` 30/30 pass.
+- **Live:** service restarted with 0 active jobs at 17:28:40.
+  - The first call during loading returned `null`.
+  - Then: "Jan Auste" → "Jane Austen" (1 → 5,924), "agatha christy" → "agatha christie", "steven hawking" → "stephen hawking" (19 → 2,157), "Jane Austen" → `null`.
+  - The page needed no change.
+
+## 31. Phone view: glass blobs, blur and scroll glitches (2026-12-22, published 17:38 GMT)
+
+- **Owner's report:** two iPhone screenshots and a 9.6 s screen recording, with "blurry liquid effect that cause UI bug; the glitching of scrolling effect when users scroll, fix all of these".
+- **What the recording showed** (frames extracted at 10 fps, top bar cropped):
+  - While scrolling, the yellow glass "Searched" button grew dark tendrils towards the "✓ 2" downloads chip and the search field.
+  - The frozen bar's glass smeared.
+  - In a still screenshot, the first Source Z title stayed underlined and blue.
+- **Causes:**
+  1. **Pull.** Every kit button has "pull" on by default (`GlassLayer` `pull`, PULL in `engine.ts`): hold the glass and drag, and it stretches after the pointer like gel. On a phone a scroll that starts on the button is such a drag, hence the tendrils.
+  2. **Stale refraction.** Glass in the frozen bar sits over content that scrolls beneath it. Its refraction is a picture of the page taken when still, so while scrolling it bends a stale picture, which reads as blur and dark smears.
+  3. **Fixed background.** The colour field uses `background-attachment: fixed` on `body` and `.bar`. iOS does not support it; Android repaints the whole page on every scroll frame.
+  4. **Sticky hover.** A tapped element keeps `:hover` on touch screens, so `.sz-row__title:hover` stayed underlined.
+- **Fixes:**
+  - **Kit (`components/liquid-glass/glass-layer.tsx`, two lines at existing decision points; shader and engine untouched):**
+    - a layer inside `[data-glass-flat]` keeps the host's CSS look, the kit's own fallback (as `disabled`);
+    - `pull` is off on coarse pointers (`(pointer: coarse)`).
+  - **`ui/SearchArea.tsx`:** the frozen bar carries `data-glass-flat` on touch screens. The Search button, fields and downloads chip use the CSS look there; glass elsewhere (cards, Download buttons, tabs) keeps rendering.
+  - **`app.css` `@media (pointer: coarse)`:** `body` background scrolls with the page, and `.bar` is the plain page colour. A scrolling second copy of the colour field showed as a lighter band.
+  - **`live-z.css`:** hover-only underline and colour on `.sz-row__title`, `.sz-details-link` and `.mylib-row__title`, now inside `@media (hover: hover)`.
+- **Verified in the mock browser:**
+  - Phone emulation (375×812, touch, dark): the bar is flat (0 of 4 glass layers draw), `(hover: hover)` is false, and the body background scrolls. The stuck bar over scrolling cards is solid dark, with a clean "Searched ✓" pill and no blob; the cards' glass buttons still draw.
+  - Desktop is unchanged: glass in the bar, fixed colour field.
+  - `npm run typecheck` passes; no console errors.
+  - Not yet checked on a real iPhone, since emulation cannot reproduce iOS touch scrolling.
+- **Published:** `npm run build:live`. SHA-256 `69432119…` → `1ac730f9…` at 17:38; `:8750` serves it. The served bundle has `.sz-row__title:hover` inside `@media (hover:hover)`.
+
+## 32. Glass visuals restored on phones; frozen-bar pixel shift fixed (2026-12-22, published 17:50 GMT)
+
+- **Owner's response to §31:** "i don't want these flat looks, i still want the pull and gel and blur and smears or whatever other visuals". Also: "one other key bug you didn't fix, there is constant pixel shift … of the frozen search bar, when scrolling".
+- **Reverted from §31:**
+  - The flat CSS look of the bar on touch screens (`data-glass-flat`) and "no pull on touch".
+  - `components/liquid-glass/` has no diff against git again.
+  - The touch-only scrolling background and solid bar are gone; the colour field is `fixed` again everywhere.
+  - Kept: hover-only underline on titles (it removes no visual).
+- **Pixel shift, measured:** every frame of the recording (30 fps, 216 frames) was cropped to the top bar, and the yellow button's top edge and the "ALL LOCAL" label's top were tracked.
+  - At rest the bar sits at y=189/159; while scrolling both jump together by 1–7 video px (about 1–5 CSS px) frame to frame.
+  - So the whole `position: sticky` bar moves, not just its glass.
+- **Cause:** `overflow-x: clip` on the bar's ancestors (`html`, `body`, `.page`, added for R4.5 so glass bleed never widens the page).
+  - iOS Safari shakes a sticky element while scrolling and toolbar resizing when an ancestor has `overflow-x: clip`.
+  - Sources: WebKit bug 247130; the Nomadware write-up "The bug our agents couldn't see", where only removing the clip helped and `translateZ(0)`/`backface-visibility` did not.
+- **Fix:**
+  - The clip moves to full-width bands beside or inside the bar, never around it: `.page-band` around the header (Shell), the search header and the content after the bar (App), and `.bar__band` inside the bar (SearchArea).
+  - Routes without the bar keep a page-level clip (`.route-page`).
+  - The bands are full width, so glass is clipped only at the screen edges; vertical overflow (gel pull below the bar) stays visible.
+- **Verified in the mock browser:**
+  - The bar's ancestors no longer clip (`main` and `body` visible; `html` is the page scroller).
+  - No sideways overflow (`scrollWidth === clientWidth`) at 320 px (start, results, scrolled with the bar stuck) and 375 px, on `/me` and `/me/upload` at 320 px, and on desktop at 1,164 px.
+  - The bar glass draws again on phones; the bar sticks at top 0; no console errors; `npm run typecheck` passes.
+  - **Not verifiable here:** the jitter itself is iOS-only. Confirm by re-recording on the iPhone.
+- **Published:** `npm run build:live`. SHA-256 `1ac730f9…` → `3a2c62c0…` at 17:50; `:8750` serves it.
+
+## 33. Refresh drawn over the frozen bar; status line moving at "03 Results" (2026-12-22, published 18:07 GMT)
+
+- **Owner's report (new phone recording):** "the refresh button is as it were one layer above the frozen pane, fix it, this is causing the mixed blur effect mentioned above; the distance between [showing 1-17 ,etc.] and the search bar changes when enters 03 results zone … fix all, no visual design or style change".
+- **§32 confirmed on the device:** in the new recording the stuck bar holds its position while scrolling (129/130 video px, ±1). The sticky jitter is gone.
+- **Cause 1: glass melting across the frozen bar.**
+  - The Liquid Glass engine's cohesion melts button glasses that come within 6 px of each other into one body. It paired them by screen position only.
+  - Page buttons scrolling under the bar (Refresh, Download, Save) melted with the bar's "Searched" button and the "✓ N" / "1·0%" downloads chip.
+  - The melted body was drawn in the bar's canvases. Refresh comes later in the DOM, so it counted as the upper glass and its top was drawn over the bar edge.
+  - Reproduced in WebKit (iPhone 13, dark): the chip grew a dark tail toward Refresh at every offset from 11 to 16 px under the bar.
+- **Cause 2: the status row changed height.**
+  - `.bar__status` had `min-height: 32px` in border-box, so the 12 px bottom padding sat inside the 32 px.
+  - Without the chip the row was 32 px tall (bar 122 px, gap above "Showing …" 10 px). When the Downloads panel scrolls under the bar and the 32 px chip appears, the row was 44 px (bar 134 px, gap 16 px). That happens just before "03 Results".
+- **Fix (no visual design change):**
+  - `components/liquid-glass/engine.ts`: each melt candidate records the `[data-glass-layer]` it sits in. Glasses on different layers are never neighbours, so they never melt. Glass with no layer is the page itself, so page↔page and bar↔bar melting is unchanged.
+  - `ui/SearchArea.tsx`: `form.bar` carries `data-glass-layer`.
+  - `app.css`: `.bar__status` is `box-sizing: content-box`. The row is the same height with or without the chip.
+  - Effect: the gap under the bar is now always the chip-present value (16 px; bar 134 px). Before, it was 10 px at rest and jumped to 16 px.
+- **Verified:**
+  - WebKit iPhone 13: no melt tail at offsets 11–16 px, and Refresh passes under the bar edge.
+  - Status row: 44/134/16 px with and without the chip (WebKit, and Chromium at 375 px and 1,179 px).
+  - No sideways overflow at either width; `npm run typecheck` passes.
+- **Published:** `npm run build:live`. SHA-256 `3a2c62c0…` → `09c45558…` at 18:07; `:8750` serves it, and the served bundle contains `data-glass-layer` and the content-box rule.
