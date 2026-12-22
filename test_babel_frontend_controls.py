@@ -32,6 +32,21 @@ class ResultCardControlsTests(unittest.TestCase):
         self.assertIn("lookup.openRow(row)", source)
 
 
+class SpellingSuggestionTests(unittest.TestCase):
+    def test_suggestion_sits_beside_the_status_in_the_search_bar(self):
+        source = (FRONTEND / "ui" / "SearchArea.tsx").read_text(encoding="utf-8")
+        row = source[source.index('className="bar__status"'):source.index('className="bar__end"')]
+        self.assertLess(row.index("{status}"), row.index("<DidYouMean"))
+        self.assertIn("lib.lit && lib.suggestion", row)
+        app = (FRONTEND / "App.tsx").read_text(encoding="utf-8")
+        self.assertRegex(app, r"<SearchBar [^\n]*onSuggest=\{onSuggest\}")
+
+    def test_suggestion_is_not_repeated_below_other_results(self):
+        source = (FRONTEND / "ui" / "Results.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("didyou", source)
+        self.assertIn("onSuggest && !compact ? lib.suggestion : null", source)
+
+
 class AccountActionControlsTests(unittest.TestCase):
     def test_account_actions_use_native_buttons_instead_of_glass_layer(self):
         source = (FRONTEND / "views" / "admin" / "LiveAdmin.tsx").read_text(encoding="utf-8")
