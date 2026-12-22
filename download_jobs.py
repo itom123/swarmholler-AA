@@ -1143,15 +1143,6 @@ class JobManager:
                     pass
                 delivered = published.resolve(strict=True)
                 zlive_published = True
-            self._ready(
-                job_id,
-                delivered,
-                reused and delivered == raw_path,
-                converted=(delivered != raw_path and not zlive_published),
-                source_path=raw_path if delivered != raw_path and not zlive_published else None,
-                intermediates=target["intermediates"],
-                state=state,
-            )
             if params.get("mode") == "zlive" and self.live is not None:
                 result = target.get("zlive_result") or {}
                 self.live.cache.remember_fetch(
@@ -1166,6 +1157,15 @@ class JobManager:
                     ambiguous=0,
                     downloaded_at=time.time(),
                 )
+            self._ready(
+                job_id,
+                delivered,
+                reused and delivered == raw_path,
+                converted=(delivered != raw_path and not zlive_published),
+                source_path=raw_path if delivered != raw_path and not zlive_published else None,
+                intermediates=target["intermediates"],
+                state=state,
+            )
             target["intermediates_cleared"] = True
         except JobCancelled:
             self._fail(job_id, "Cancelled", state=state)
