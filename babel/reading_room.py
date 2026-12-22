@@ -161,11 +161,14 @@ def parse_people(value: str) -> list[str]:
 
 
 def authors_from_collection(collection: str, relative_path: str) -> list[str]:
-    folder = clean_display_text(collection)
+    parts = PurePosixPath(str(relative_path or "")).parts
+    folder = ""
+    if len(parts) >= 4 and parts[0] == "Academic Library" and parts[1] == "The Reading Room":
+        folder = clean_display_text(parts[2])
+    elif len(parts) >= 3 and parts[0] == "Academic Library" and parts[1] == "Books and articles":
+        folder = ""
     if not folder:
-        parts = PurePosixPath(relative_path).parts
-        if len(parts) > 3 and parts[0] == "Academic Library" and parts[1] == "The Reading Room":
-            folder = clean_display_text(parts[2])
+        folder = clean_display_text(collection)
     if not folder or folder.startswith(("-", "_")):
         return []
     low = folder.casefold()
@@ -401,6 +404,226 @@ def build_item_record(row: dict[str, str], asset_id: str, item_id: str, file_id:
     }
 
 
+NON_BOOK_TOP_FOLDERS = {
+    "____PAINTING HANDBOOK 26-27",
+    "____PHD - Official Admin [handbook, PHD forms etc]",
+    "___MFA - Synthetic Encounters 2023-24",
+    "Gramsci_s Democratic Theory",
+    "The Stack",
+}
+NON_BOOK_PATH_MARKERS = ("/POSTER/", "/Screenshots/", "/Player splits_master/")
+NON_BOOK_FRAGMENT_SUFFIXES = {
+    "abstract", "acknowledgements", "acknowledgments", "back cover", "bibliography",
+    "contents", "credits", "copyright", "cover", "foreword", "front matter", "glossary",
+    "imprint", "index", "introduction", "notes", "preface", "references",
+    "series foreword", "table of contents", "title page",
+}
+LEGACY_DUPLICATE_LOSERS = {
+    "DL00146": "DL01981",
+    "DL00151": "DL02541",
+    "DL00167": "DL01907",
+    "DL00194": "DL02817",
+    "DL00248": "DL00247",
+    "DL00256": "DL00257",
+    "DL00388": "DL00406",
+    "DL00507": "DL00501",
+    "DL00770": "DL00767",
+    "DL01000": "DL01002",
+    "DL01203": "Data Loam cover",
+    "DL01390": "DL01391",
+    "DL01438": "DL01437",
+    "DL01451": "DL01453",
+    "DL01490": "DL01465",
+    "DL01535": "DL01534",
+    "DL01536": "DL01534",
+    "DL01626": "DL01627",
+    "DL01635": "DL01644",
+    "DL01636": "DL01644",
+    "DL01638": "DL01646",
+    "DL01664": "DL01639",
+    "DL01671": "DL01644",
+    "DL01701": "DL01726",
+    "DL01702": "DL01726",
+    "DL01705": "DL01730",
+    "DL01727": "DL01726",
+    "DL01728": "DL01726",
+    "DL01729": "DL01726",
+    "DL01738": "DL01740",
+    "DL01863": "DL01869",
+    "DL01923": "DL01924",
+    "DL02238": "DL02239",
+    "DL02619": "DL02298",
+    "DL02622": "DL02618",
+    "DL02626": "DL02621",
+    "DL02715": "DL02539",
+    "DL02716": "DL00003",
+    "DL02718": "DL02798",
+    "DL02746": "DL02747",
+}
+
+
+def _ascii_lower(value: Any) -> str:
+    import unicodedata
+    text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii")
+    return text.lower()
+
+
+def normalize_work_title(value: Any) -> str:
+    text = _ascii_lower(value).replace("&", " and ")
+    for _ in range(3):
+        text = re.sub(r"^\s*(?:a\s+)?copy\s+of\s+", "", text)
+    text = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", text)
+    text = re.sub(r"^\s*(?:\d{1,3}|[ivxlcdm]{1,6})[.)]\s*", "", text)
+    text = re.sub(r"[\-–—]*\s*(?:\d+\s*)?copy\s*\d*\s*$", " ", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    words = text.split()
+    while words and words[0] in ("the", "a", "an"):
+        words = words[1:]
+    return " ".join(words)
+
+
+def _key_surnames(authors: list[str], relative_path: str) -> set[str]:
+    names = [str(a) for a in (authors or []) if str(a).strip()]
+    if not names:
+        names = authors_from_collection("", relative_path)
+    out: set[str] = set()
+    for name in names:
+        cleaned = re.sub(r"(?i)^(?:trans\.?|translated by|edited by|ed\.?|by)\s*", "", name).strip(" ,")
+        if not cleaned or re.search(r"(?i)\btrans\b|translated", cleaned):
+            continue
+        tokens = re.findall(r"[A-Za-zÀ-ɏ][A-Za-zÀ-ɏ'’.-]*", cleaned)
+        tokens = [t for t in tokens if t.lower().strip(".") not in ("ed", "eds", "jr", "sr", "ii", "iii", "iv")]
+        if tokens:
+            surname = re.sub(r"[^a-z]", "", _ascii_lower(tokens[-1]))
+            if surname:
+                out.add(surname)
+    return out
+
+
+def work_key(record: dict[str, Any]) -> tuple[str, str]:
+    title = record.get("working", {}).get("title") or record.get("title") or ""
+    authors = record.get("working", {}).get("authors") or record.get("authors") or []
+    surnames = _key_surnames(authors, str(record.get("relative_path") or ""))
+    words = normalize_work_title(title).split()
+    for surname in surnames:
+        if words and words[0] == surname:
+            words = words[1:]
+        if words and words[-1] == surname:
+            words = words[:-1]
+    return (" ".join(words), min(surnames) if surnames else "")
+
+
+def is_indexable_asset(relative_path: str, title: str, extension: str, collection: str = "") -> tuple[bool, str]:
+    ext = str(extension or Path(str(relative_path)).suffix.lstrip(".")).lower().lstrip(".")
+    if ext not in BOOK_EXTENSIONS:
+        return False, "non_book_file_type"
+    rel = str(relative_path or "").replace("\\", "/")
+    parts = PurePosixPath(rel).parts
+    if parts and parts[0] == "Media":
+        return False, "media_collection"
+    for folder in NON_BOOK_TOP_FOLDERS:
+        if folder in parts:
+            return False, "non_book_collection"
+    if "_DATA LOAM - SOMETIMES HARD, USUALLY SOFT" in parts and "complete book" not in _ascii_lower(title):
+        return False, "book_front_or_back_matter"
+    if "_Entanglement recordings" in rel and any(marker.lower() in f"/{rel}/".lower() for marker in NON_BOOK_PATH_MARKERS):
+        return False, "recording_or_poster_material"
+    raw_candidates = [clean_display_text(title).lower(), strip_extension(Path(rel).name).lower()]
+    candidates = [normalize_work_title(title), normalize_work_title(strip_extension(Path(rel).name))]
+    for text in candidates:
+        if not text:
+            continue
+        if re.search(r"\bresearch\s+(?:questions?|proposals?)\b", text):
+            return False, "research_proposal_or_questions"
+        if re.search(r"\b(?:attendees\s+for|pptx\s+by|zoom\s+link|presenting\s+order|minor\s+workshop|please\s+read\s+me|read\s+me\s+indexing|conflicted\s+copy|lexicographic\s*entanglement)\b", text):
+            return False, "non_book_document"
+        if (text.endswith(" thesis") and "how to write a thesis" not in text) or text == "thesis":
+            return False, "thesis"
+        if text in NON_BOOK_FRAGMENT_SUFFIXES:
+            return False, "book_fragment"
+        if "stack on software and sovereignty" in text and ("contents" in text or "preface" in text or "foreword" in text or "glossary" in text or "acknowledgments" in text or "credits" in text or "the models" in text or "the layers" in text or "the projects" in text):
+            return False, "split_book_chapter"
+    markers = "|".join(sorted(re.escape(item).replace("\\ ", r"\s+") for item in NON_BOOK_FRAGMENT_SUFFIXES))
+    trailing_marker = re.compile(rf"(?:(?:^|\d+[\.\)]|[\-–—_:.(])\s*(?:{markers})\s*\)?|\(\s*(?:{markers})\s*\))\s*$", re.I)
+    for raw in raw_candidates:
+        if trailing_marker.search(raw):
+            return False, "book_fragment"
+    return True, ""
+
+
+def score_copy(record: dict[str, Any]) -> float:
+    import math
+    rel = str(record.get("relative_path") or "").replace("\\", "/")
+    path = rel.casefold()
+    parts = PurePosixPath(rel).parts
+    ext = str(record.get("extension") or "").lower()
+    size = int(record.get("bytes") or 0)
+    score = {"pdf": 100.0, "epub": 90.0, "txt": 80.0}.get(ext, 40.0)
+    if path.startswith("academic library/the reading room/"):
+        score += 10.0
+        if len(parts) >= 4 and not parts[2].startswith(("_", "-")):
+            score += 5.0
+    if "/readings thus far/" in path or "/past recordings" in path:
+        score -= 25.0
+    if "/_decolonialism materials/" in path:
+        score -= 15.0
+    base = parts[-1].casefold() if parts else ""
+    if "copy of" in base or re.search(r"\(\d+\)", base):
+        score -= 25.0
+    if re.search(r"conflicted copy|introduction missing|selections|cover|imprint|contents|index|abstract|notes$|foreword|preface|acknowledg", base):
+        score -= 40.0
+    surnames = _key_surnames(record.get("working", {}).get("authors") or [], rel)
+    if len(parts) >= 4 and surnames:
+        folder = _ascii_lower(parts[2])
+        if any(surname and surname in folder for surname in surnames):
+            score += 10.0
+    try:
+        score += min(20.0, math.log10(max(1, size)) * 2.0)
+    except Exception:
+        pass
+    return score
+
+
+def dedupe_records(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], dict[str, Any], str]]]:
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        title_key, _ = work_key(record)
+        if not title_key:
+            continue
+        buckets.setdefault(title_key, []).append(record)
+    winners: list[dict[str, Any]] = []
+    losers: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+    processed: set[int] = set()
+
+    def surnames(record: dict[str, Any]) -> set[str]:
+        return _key_surnames(record.get("working", {}).get("authors") or [], str(record.get("relative_path") or ""))
+
+    for bucket in buckets.values():
+        clusters: list[list[dict[str, Any]]] = []
+        for record in bucket:
+            sn = surnames(record)
+            placed = False
+            for cluster in clusters:
+                cluster_surnames: set[str] = set().union(*(surnames(item) for item in cluster))
+                if not sn or not cluster_surnames or (sn & cluster_surnames):
+                    cluster.append(record)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([record])
+        for cluster in clusters:
+            winner = max(cluster, key=lambda item: (score_copy(item), str(item.get("asset_id") or "")))
+            winners.append(winner)
+            for item in cluster:
+                processed.add(id(item))
+                if item is not winner:
+                    losers.append((item, winner, "same_work"))
+    for record in records:
+        if id(record) not in processed:
+            winners.append(record)
+    return winners, losers
+
+
 def insert_item(conn, record: dict[str, Any], owner_id: int, stamp: str, storage_key: str, source: str = "local_manifest", drive_file_id: str | None = None) -> None:
     working = record["working"]
     extra = dict(record["extra"])
@@ -451,8 +674,9 @@ def import_manifest(conn, root: Path | str = DEFAULT_READING_ROOM_ROOT, owner_id
     rows = read_manifest(root_path)
     if limit is not None:
         rows = rows[: max(0, int(limit))]
-    stats = {"seen": 0, "imported": 0, "skipped_existing": 0, "missing_file": 0, "invalid": 0, "by_kind": {}, "by_extension": {}, "bytes": 0}
+    stats = {"seen": 0, "imported": 0, "skipped_existing": 0, "skipped_duplicate": 0, "filtered_non_book": 0, "missing_file": 0, "invalid": 0, "filter_reasons": {}, "by_kind": {}, "by_extension": {}, "bytes": 0}
     stamp = now_iso()
+    prepared: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         stats["seen"] += 1
         rel = reading_room_row_relative(row)
@@ -462,16 +686,37 @@ def import_manifest(conn, root: Path | str = DEFAULT_READING_ROOM_ROOT, owner_id
         if not rel or len(sha) != 64 or size <= 0:
             stats["invalid"] += 1
             continue
-        existing = conn.execute("SELECT asset_id,item_id FROM reading_room_assets WHERE asset_id=? OR relative_path=?", (asset_id, rel)).fetchone()
-        if existing and not refresh:
-            stats["skipped_existing"] += 1
+        if asset_id in LEGACY_DUPLICATE_LOSERS:
+            stats["skipped_duplicate"] += 1
             continue
-        item_id = str(existing["item_id"]) if existing else deterministic_uuid("reading-room-item", asset_id)
-        file_id = deterministic_uuid("reading-room-file", asset_id)
-        record = build_item_record(row, asset_id, item_id, file_id)
+        record = build_item_record(row, asset_id, deterministic_uuid("reading-room-item", asset_id), deterministic_uuid("reading-room-file", asset_id))
+        ok, reason = is_indexable_asset(record["relative_path"], record["working"]["title"], record["extension"], record["collection"])
+        if not ok:
+            stats["filtered_non_book"] += 1
+            stats["filter_reasons"][reason] = stats["filter_reasons"].get(reason, 0) + 1
+            continue
         if record["bytes"] <= 0 or len(record["sha256"]) != 64:
             stats["invalid"] += 1
             continue
+        prepared.append(record)
+    winners, losers = dedupe_records(prepared)
+    stats["skipped_duplicate"] += len(losers)
+    winner_ids = {str(record["asset_id"]) for record in winners}
+    for record in winners:
+        if record["asset_id"] not in winner_ids:
+            continue
+        rel = record["relative_path"]
+        asset_id = record["asset_id"]
+        existing = conn.execute("SELECT asset_id,item_id,drive_file_id FROM reading_room_assets WHERE asset_id=? OR relative_path=?", (asset_id, rel)).fetchone()
+        if existing and not refresh:
+            stats["skipped_existing"] += 1
+            continue
+        if existing and existing["drive_file_id"]:
+            record["extra"]["drive_file_id"] = existing["drive_file_id"]
+        item_id = str(existing["item_id"]) if existing else deterministic_uuid("reading-room-item", asset_id)
+        file_id = deterministic_uuid("reading-room-file", asset_id)
+        record["item_id"] = item_id
+        record["file_id"] = file_id
         disk_path = os.path.join(str(root_path), rel.replace("/", os.sep))
         if os.name == "nt" and len(disk_path) >= 240 and not disk_path.startswith("\\\\?\\"):
             disk_path = "\\\\?\\" + disk_path
@@ -506,7 +751,7 @@ def import_manifest(conn, root: Path | str = DEFAULT_READING_ROOM_ROOT, owner_id
     if not dry_run and stats["imported"]:
         conn.execute(
             "INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?)",
-            (owner_id, "database.write", "reading_room", "manifest", json.dumps({"imported": stats["imported"], "seen": stats["seen"], "parser": PARSER_VERSION}, ensure_ascii=False), stamp),
+            (owner_id, "database.write", "reading_room", "manifest", json.dumps({"imported": stats["imported"], "seen": stats["seen"], "filtered_non_book": stats["filtered_non_book"], "skipped_duplicate": stats["skipped_duplicate"], "parser": PARSER_VERSION}, ensure_ascii=False), stamp),
         )
     return stats
 
