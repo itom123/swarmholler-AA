@@ -53,11 +53,31 @@ The sync does not restart services. Python changes take effect after the restart
 - **The live folder is not held.** The check always passes on the live branch, because edits there are already in use.
 - **Limit:** agents on this PC use the owner's GitHub login, so GitHub cannot tell them apart. The check stops habit and accident, not an agent that ignores the rule.
 
+## Pull requests that repair themselves
+
+The agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5 minutes. Each run takes one step, in this order:
+
+1. **Red `main` or live branch.** Repeats the failed jobs once. If CI fails again and nobody commits for 15 minutes, it fixes the cause in a pull request from `agent/repair-main` or `agent/repair-live`. While `main` is red, other repairs and new issues wait, because they would fail for the same reason.
+2. **Open pull requests** from the owner's account into `main`, whichever agent opened them:
+
+| State | What happens |
+|---|---|
+| CI failed | Repeats the failed jobs once, then commits a repair to the same branch |
+| Conflicts with `main` | Merges `main` into the branch and resolves the conflict |
+| Both checks passed, but not set to merge | Turns on auto-merge. One that still waits for your approval is left alone |
+
+3. **Queued issues**, described below.
+
+- Another agent's branch is left alone until 15 minutes pass without a new commit. The fixing agent only adds commits. If the author pushes meanwhile, its repair is dropped.
+- **Draft pull requests are ignored.** Use a draft for work that is not ready.
+- Up to 3 rounds per pull request and up to 5 USD per round. After that it gets the label `needs-owner` and a desktop card. Remove the label for another 3 rounds.
+- Every repair goes through the same `ci` and `owner-approval` checks.
+
 ## Issues that fix themselves
 
 **File one:** tell the `issue-reporter` agent, run `tools\issues.py new`, or open an "Agent task" on GitHub. The tool refuses text that contains credentials, email addresses or IP addresses, because the repository is public.
 
-**What happens:** the agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5 minutes, and at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored.
+**What happens:** the same rule also runs at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored.
 
 | Label | Meaning |
 |---|---|
@@ -69,9 +89,9 @@ The sync does not restart services. Python changes take effect after the restart
 Limits:
 
 - The agent works in its own clone. It can read and edit there, but cannot run commands or read other files. Its code runs first on GitHub's runners.
-- Up to 3 rounds per issue; CI failures and merge conflicts go back to the agent. Up to 5 USD per round.
+- Up to 3 rounds per issue, counting repairs. Up to 5 USD per round.
 - A change that needs owner approval is never merged automatically. Approve it as above, then merge it.
 
-**Retry a stopped issue:** remove `needs-owner` and delete its number from `rounds` in `swarmholler-agent-work\agent\state.json`.
+**Retry a stopped issue:** remove `needs-owner`.
 
 **Pause:** `agent-autoloop pause "swarmholler issues"`. Resume with `agent-autoloop resume "swarmholler issues"`.
