@@ -52,8 +52,12 @@ the live CLI session stay only in each account's `session.json`.
 
 Rotation order is least-recently-used (`last_used_at`, then `added_at`). Every
 successful download decrements the cached quota by one and increments the used
-count. A profile response that lags the download and reports a lower same-day
-counter does not raise the cached allowance back up.
+count. The pool keeps the highest `daily_amount` the server has reported
+(`reported_used`). A lagging profile that only trails local download
+decrements does not raise the cached allowance back up; once the server reports
+a count below that high-water mark, the drop is treated as a rollover and the
+raw profile values replace the cache, even for an unblocked account on the same
+local date.
 
 ## Limit detection
 
@@ -79,10 +83,10 @@ message from blocking an account.
 
 Z-Library's EAPI profile exposes no reset timestamp. The block boundary is
 therefore estimated as the next local `reset_hour:reset_minute` (default
-`00:00`) with a minimum block (default 300 s). If a later probe observes
-`daily_amount` lower than the cached value while the account is blocked, the
-rollover is accepted immediately. Override the estimate when the real reset
-window is known.
+`00:00`) with a minimum block (default 300 s). If a later probe observes a
+server-reported `daily_amount` below the previous server high-water mark, the
+rollover is accepted immediately, whether or not the account was blocked.
+Override the estimate when the real reset window is known.
 
 ## Setup: any number of accounts (ten-account example)
 
