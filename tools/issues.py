@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +121,17 @@ def wake_worker() -> None:
         )
 
 
+def queued_issues() -> list[dict[str, Any]]:
+    return json.loads(gh("issue", "list", "-R", REPO, "--state", "open", "--label", QUEUE, "--limit", "100", "--json", "number,title,body,author,labels"))
+
+
+def wait_until_queued(number: int, attempts: int = 10) -> None:
+    for _ in range(attempts):
+        if any(row["number"] == number for row in queued_issues()):
+            return
+        time.sleep(2)
+
+
 def new_issue(title: str, body: str, kind: str, queue: bool) -> str:
     title = " ".join(title.split())
     if not title or len(body.strip()) < 20:
@@ -136,6 +148,7 @@ def new_issue(title: str, body: str, kind: str, queue: bool) -> str:
     url = gh("issue", "create", "-R", REPO, "--title", title, "--body-file", "-", *[x for name in labels for x in ("--label", name)], stdin=body)
     if queue:
         try:
+            wait_until_queued(int(url.rsplit("/", 1)[-1]))
             wake_worker()
         except (OSError, subprocess.SubprocessError):
             pass
@@ -337,8 +350,7 @@ def tick() -> tuple[str, dict[str, str] | None]:
         return fix_issue(issue, count + 1, "\nAn earlier fix conflicted with newer changes on main. Fix it again on the current code.")
     if active:
         return "没事可做：PR #%d is waiting for CI" % active[0]["number"], None
-    issues = json.loads(gh("issue", "list", "-R", REPO, "--state", "open", "--label", QUEUE, "--limit", "100", "--json", "number,title,body,author,labels"))
-    queue = sorted((issue for issue in issues if eligible(issue)), key=lambda issue: issue["number"])
+    queue = sorted((issue for issue in queued_issues() if eligible(issue)), key=lambda issue: issue["number"])
     if not queue:
         return "没事可做：no queued issue", None
     issue = queue[0]
