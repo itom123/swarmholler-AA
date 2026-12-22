@@ -914,12 +914,17 @@ class Handler(BaseHTTPRequestHandler):
         # never forward the local-admin header.
         if path == "/api/admin/live" or path.startswith("/api/admin/live/"):
             raise ApiError(403, "forbidden", "This area is for the librarian only.")
+        # Unsafe legacy calls (queue, clear, cancel, remote search) need the same CSRF token as /api/v2.
+        if method not in ("GET", "HEAD", "OPTIONS"):
+            self.require_csrf()
         member_client = legacy_client_id(user)
         target_path = path
         target_query = query
         live_request_body: dict | None = None
         is_live_read = path.startswith("/api/live/")
-        is_jobs = path == "/api/jobs"
+        # /api/jobs and /api/jobs/<id> (cancel) both act for the signed-in member only: the browser's
+        # own client value is always replaced by the member's keyed id.
+        is_jobs = path == "/api/jobs" or re.fullmatch(r"/api/jobs/[0-9a-f]{32}", path) is not None
         if is_jobs and method in ("GET", "HEAD", "DELETE"):
             pairs = [(k, v) for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True) if k != "client"]
             pairs.append(("client", member_client))
@@ -964,7 +969,7 @@ class Handler(BaseHTTPRequestHandler):
                 parsed_response = None
             if status_code < 400 and isinstance(parsed_response, dict):
                 self._legacy_audit_live_request(member_id, live_request_body, parsed_response)
-        if is_jobs and method in ("GET", "HEAD") and status_code == 200:
+        if path == "/api/jobs" and method in ("GET", "HEAD") and status_code == 200:
             try:
                 self._legacy_audit_live_jobs(member_id, json.loads(data.decode("utf-8")))
             except Exception:

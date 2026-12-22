@@ -848,6 +848,64 @@ body {
   margin-top: 10px;
 }
 
+
+/* Clear confirmation (ported from the Swarmholler page): shown when a finished entry holds a ready
+   file never saved to a device. */
+.clear-confirm {
+  /* Same inset and vertical rhythm as the route/job blocks around it: 14px all round on phones, 20px gutters from 768px. */
+  margin: 14px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--crit);
+  border-radius: 16px;
+  background: var(--crit-soft);
+  color: var(--ink);
+}
+
+@media (min-width: 768px) {
+  .clear-confirm {
+    margin: 14px 20px;
+  }
+}
+
+.clear-confirm:focus {
+  outline: none;
+}
+
+.clear-confirm:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.clear-confirm__title {
+  margin: 0;
+  font: 600 13px/1.35 var(--font-sans);
+  color: var(--crit-ink);
+}
+
+.clear-confirm__text {
+  margin: 4px 0 0;
+  font: 400 12px/1.5 var(--font-sans);
+  color: var(--ink-2);
+}
+
+.clear-confirm__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.keep.keep--swarm {
+  margin-top: 10px;
+  margin-bottom: 0;
+}
+
+@media (min-width: 768px) {
+  .keep.keep--swarm {
+    margin-top: 12px;
+  }
+}
+
 .keep {
   display: flex;
   gap: 8px;

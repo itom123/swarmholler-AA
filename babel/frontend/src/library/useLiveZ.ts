@@ -106,10 +106,10 @@ export function useLiveZ(api: LiveApi, query: string) {
   const confirmFetch = useCallback(async () => {
     if (!confirming || queueing) return
     setQueueing(true); setQueueError(null)
-    try { const next = await api.queueLive(confirming); if (!mounted.current) return; setQueued({ ...next, title: confirming.title }); setConfirming(null) }
+    try { const next = await api.queueLive(confirming); if (!mounted.current) return; setQueued({ ...next, title: confirming.title }); setConfirming(null); void loadStatus() }
     catch (err) { if (mounted.current) { setQueueError(codeOf(err)); setConfirming(null) } }
     finally { if (mounted.current) setQueueing(false) }
-  }, [api, confirming, queueing])
+  }, [api, confirming, queueing, loadStatus])
 
   const openLocal = useCallback(async (row: LiveRow) => {
     if (openingLocal) return

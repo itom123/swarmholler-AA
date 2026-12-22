@@ -3,18 +3,21 @@
  * 01 Search (its form bar frozen), 02 Downloads, 03 Results — then the footer notes (B11).
  * Glass is on the controls (the kit's components, verbatim); the boxes are plain panels over a fixed colour field.
  */
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { toast as sharedToast } from '@/app/toast'
 import { T, fill } from '@/library/copy'
 import { createLiveApi } from '@/library/live-api'
 import type { PreviewPlan } from '@/library/preview'
 import type { Action, Adapter, LibraryError, LibraryRecord } from '@/library/types'
+import { searchUploads } from '@/library/user-library'
 import { useLiveZ } from '@/library/useLiveZ'
 import { isActive, useLibrary, type Library } from '@/library/useLibrary'
+import { useStore, viewerOf } from '@/proto/store'
 import { Downloads } from '@/ui/Downloads'
 import { LiveZ } from '@/ui/LiveZ'
-import { Results } from '@/ui/Results'
+import { Results, wordsOf } from '@/ui/Results'
 import { DownloadChip, SearchBar, SearchTop } from '@/ui/SearchArea'
+import { UploadedResults } from '@/ui/UploadedResults'
 import './live-z.css'
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -27,6 +30,8 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
   const lib = useLibrary(adapter)
   const liveQuery = (lib.form.q.trim() || [lib.form.title, lib.form.author].filter(Boolean).join(' ').trim())
   const live = useLiveZ(liveApi, liveQuery)
+  const viewer = useStore(viewerOf)
+  const libraryItems = useStore((s) => s.items)
   const [fieldsOpen, setFieldsOpen] = useState(false)
   const [jobsOpen, setJobsOpen] = useState(false)
   const [stuck, setStuck] = useState(false)
@@ -37,6 +42,28 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
   const downloads = useRef<HTMLElement>(null)
   const results = useRef<HTMLElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
+
+  /* Priority lane: the member's own uploads that match the query on screen. This is checked before any
+     network catalogue, so a book already on the library host is the first result and needs no Source Z
+     download. While a new search is running it uses the form being submitted; otherwise it follows the
+     results currently shown. */
+  const viewPhase = lib.view.phase
+  const uploadParams =
+    lib.empty ? null
+    : viewPhase === 'results' || viewPhase === 'none' ? lib.view.shown
+    : viewPhase === 'searching' || viewPhase === 'error' ? lib.params
+    : null
+  const uploadQ = uploadParams?.q ?? ''
+  const uploadTitle = uploadParams?.title ?? ''
+  const uploadAuthor = uploadParams?.author ?? ''
+  const uploadMatches = useMemo(
+    () => searchUploads(libraryItems, viewer?.id, { q: uploadQ, title: uploadTitle, author: uploadAuthor }),
+    [libraryItems, viewer?.id, uploadQ, uploadTitle, uploadAuthor],
+  )
+  const uploadWords = useMemo(
+    () => [...new Set([...wordsOf(uploadQ), ...wordsOf(uploadTitle), ...wordsOf(uploadAuthor)])],
+    [uploadQ, uploadTitle, uploadAuthor],
+  )
 
   /* Every search a person starts goes through the Search button, so it plays its own states
      (Search → Searching → Searched): Enter, a Try term, a source switch with words in the form. */
@@ -112,6 +139,38 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
       seen.current[j.id] = j.status
     }
   }, [lib.jobs, toast])
+
+  /* Clear finished downloads: the toast reports the service's own counts. */
+  const { clearJobs: clearDownloads, cancelJob: cancelJobRequest } = lib
+  const onClearJobs = useCallback(
+    async (ids: string[]) => {
+      try {
+        const result = await clearDownloads(ids)
+        const out = result && typeof result === 'object' ? result : null
+        const cleared = out?.cleared ?? 0
+        const remaining = out?.remaining ?? 0
+        const removed = out?.files_removed ?? 0
+        let description = cleared === 1 ? T.toast.clearedDescOne : fill(T.toast.clearedDesc, { n: cleared })
+        if (removed > 0) description += ' ' + (removed === 1 ? T.toast.clearedDeletedOne : fill(T.toast.clearedDeleted, { f: removed }))
+        if (remaining > 0) description += ' ' + (remaining === 1 ? T.toast.clearedRemainOne : fill(T.toast.clearedRemain, { r: remaining }))
+        toast.success(T.toast.cleared, { description })
+      } catch (err) {
+        toast.error(T.toast.clearFailed, { description: err instanceof Error ? err.message : undefined })
+      }
+    },
+    [clearDownloads, toast],
+  )
+
+  const onCancelJob = useCallback(
+    async (id: string) => {
+      try {
+        await cancelJobRequest(id)
+      } catch (err) {
+        toast.error(T.toast.cancelFailed, { description: err instanceof Error ? err.message : undefined })
+      }
+    },
+    [cancelJobRequest, toast],
+  )
 
   /* Frozen bar: a sentinel above it says when it has stuck (its hairline and shadow show). */
   useEffect(() => {
@@ -208,7 +267,7 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
         <SearchTop lib={lib} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((o) => !o)} onSource={onSource} />
         <div ref={sentinel} className="sentinel" aria-hidden />
         <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} chip={chip} status={<Status lib={lib} />} onSearch={onSearch} />
-        <Downloads ref={downloads} jobs={lib.jobs} retention={lib.retention} open={jobsOpen} onToggle={() => setJobsOpen((o) => !o)} demo={!!adapter.demo} savedDemo={savedDemo} onSaveDemo={setSavedDemo} />
+        <Downloads ref={downloads} jobs={lib.jobs} retention={lib.retention} open={jobsOpen} onToggle={() => setJobsOpen((o) => !o)} onClearJobs={onClearJobs} onCancelJob={adapter.cancelJob ? onCancelJob : undefined} demo={!!adapter.demo} savedDemo={savedDemo} onSaveDemo={setSavedDemo} />
         <Results
           ref={results}
           lib={lib}
@@ -217,6 +276,8 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           onTry={onTry}
           onQueue={onQueue}
           onLocal={() => onSource('D0')}
+          uploadedSlot={uploadMatches.length ? <UploadedResults matches={uploadMatches} words={uploadWords} demo={!!adapter.demo} /> : undefined}
+          uploadedCount={uploadMatches.length}
           liveSlot={!adapter.demo ? <LiveZ lookup={live} onQueued={onLiveQueued} onOpenDownloads={() => scrollTo(downloads.current)} /> : undefined}
         />
         <footer className="foot col" data-box="B11">
@@ -224,7 +285,7 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           <p>{T.footRight}</p>
         </footer>
       </main>
-      {preview && Dock && <Dock plan={preview} onClearJobs={lib.clearJobs} />}
+      {preview && Dock && <Dock plan={preview} onClearJobs={() => void clearDownloads(lib.jobs.map((j) => j.id))} />}
     </>
   )
 }

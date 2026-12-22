@@ -112,3 +112,170 @@ A screenshot showed Cancel nearly invisible (dark-on-dark). Fixed with a dedicat
 ## 11. Known remaining item (not UI)
 
 - Source Z `.zip` collection results (e.g. a multi-book ZIP bundle) currently fail local verification because `zlib_live.py` allows only `epub/pdf/mobi/azw3/azw/fb2/fb2.zip/djvu/txt`, not plain `.zip`. This surfaces as `The live download failed file verification.` despite upstream success and quota use. Needs a future ZIP handling/product decision; not caused by UI.
+
+## 12. Review — gaps, conflicts and options (2026-12-21, about 23:55 GMT)
+
+Added by a later session after the iPhone detail revision went live (see §13). Nothing below has been changed yet: each item lists the evidence, why it matters and options, so the owner can choose. **R** marks the recommended option. Effort: S = under an hour, M = a few hours, L = a day or more.
+
+### 12.1 "Clear all" / "Clear finished" is missing from Downloads (owner noticed)
+
+- **Evidence.** `babel/frontend/src/ui/Downloads.tsx` has no clear action, and `library/live-adapter.ts` implements only `sources`, `search`, `queue` and `jobs`; its header comment still claims `clearJobs(ids)` and `cancelJob(id)`. The older Swarmholler page (`live-ui/`, port 8743) has them: **Clear all** (reads **Clear finished** while a transfer runs), a confirmation when a ready file was never handed to a device, per-job **Cancel**, the torrent speed notice and stage line, and the `ETA estimating…` wording.
+- **Cause.** Lineage, not a regression in Babel itself: the design hand-over was forked from the design pack before those live additions were made to `live-ui/`, and `babel/frontend` was forked from the design. So Babel never had them.
+- **Server side is mostly ready.** `server.py` already forwards `DELETE /api/jobs?ids=…` and replaces `client` with the member's own keyed id (`legacy_client_id`), so a member can only clear their own jobs.
+- **Options.**
+  - **A (R, M):** port the `live-ui` Downloads features into Babel: `clearJobs`/`cancelJob` in the adapter, Clear all/finished with the never-delivered confirmation, the toast with `cleared` / `files_removed` / `remaining`, Cancel on active jobs (after 12.2), torrent notice and ETA wording. Copy already exists in `live-ui/src/library/copy.ts`.
+  - **B (S):** Clear finished only (no Cancel), so the 12.2 server change is not needed yet.
+  - **C:** leave as is; finished jobs disappear only through the 24-hour retention.
+
+### 12.2 Single-job Cancel would trust a browser-supplied client id (fix before 12.1 Cancel)
+
+- **Evidence.** In `server.py` `handle_legacy`, `is_jobs = path == "/api/jobs"`. `DELETE /api/jobs/<id>` therefore passes the browser's own `client=` through and gets no `X-Swarmholler-Client` header.
+- **Risk.** Cancel is not wired in Babel today, so nothing is exposed now. Wiring it naively would let the browser choose whose job to cancel. I have not checked whether the legacy service itself refuses a mismatched client.
+- **Option (R, S):** treat `path.startswith("/api/jobs/")` like `/api/jobs`: strip any `client`, append the member's id, send the header; add a test that one member cannot cancel another member's job.
+
+### 12.3 No "recent downloads" for members (owner request: avoid spending limited downloads twice)
+
+- **Evidence.** Profile home (`views/member`) shows uploads only. The Downloads panel reads the legacy job list, which is per member but short-lived: entries go about 24 hours after the last completed device download, or at once when cleared, and the list is capped (`limit` ≤ 100). Babel's own database keeps only audit rows for Source Z jobs (`live.fetch.*`, hashed book reference, no title), so there is no durable per-member history to show.
+- **Related.** "Open saved copy" (a cached Source Z file, no allowance used) is only discoverable by searching for the same book again.
+- **Options.**
+  - **A (S–M):** a "Recent downloads" panel on Profile home that reads the same legacy job list (title, source, state, time, Save/Open). No schema change, but it only covers about the last 24 hours and empties when the member clears Downloads.
+  - **B (R, M–L):** a durable Babel table, for example `member_downloads` (user id, job id, mode/source, title, authors, format, size, state, requested/ready times, still-on-host flag). `server.py` writes it where it already sees job responses (`_legacy_audit_live_request` / `_legacy_audit_live_jobs`, extended to all modes). Profile home gets "Recent downloads" with **Open saved copy** while the file is on the host, otherwise **Download again** with "uses one of today's live downloads". Members can remove entries; retention e.g. 90 days (an operator decision); admins see counts, not titles, unless the operator decides otherwise.
+  - **C (S, add-on to B):** a duplicate guard. Before a Source Z download, the confirmation sheet says "You downloaded this on <date>" and offers the saved copy first.
+- **Privacy decision needed for B/C:** storing titles per member is new personal data. Choose the retention period and whether admins can see it.
+
+### 12.4 The remaining daily allowance is never shown
+
+- **Evidence.** `live-types.ts` status carries `quota: { known, remaining, limit }`, but `LiveZ.tsx` and the confirmation sheet only use generic copy ("Uses one of the library's daily live downloads"). Members cannot see how many are left before they spend one.
+- **Option (R, S):** show "N of M live downloads left today" in the Source Z lane header and in the confirmation sheet; "unknown" keeps the existing warning. Show it again in the 12.3 panel if built.
+
+### 12.5 ZIP results spend allowance and then fail verification (§11)
+
+- **Impact.** Same concern as 12.3: a member loses one of the limited downloads and gets an error.
+- **Options.** **A (R, S):** until ZIP handling is decided, disable **Download** on `.zip` results with a short reason ("Collections (ZIP) can't be downloaded yet"). **B (M–L):** accept ZIP: unpack, verify each member, list contents.
+
+### 12.6 Conflict with the design rules and the Liquid Glass kit
+
+- **Evidence.** `08-design-system.md` says: "Never fake glass with CSS `backdrop-filter` or override its surface CSS." `live-z.css` uses `backdrop-filter` five times (`blur(3px)` to `blur(26px)` on the lane, cards, drawer and confirmation backdrops) and overrides the Cancel button's surface with `!important` background, colour and box-shadow (§6).
+- **Why it matters.** It is a second, CSS-made "glass" beside the kit's WebGL glass (they look different, and blur is costly on phones). The `!important` surface override fights the tinted glass layer, which takes its colour from the button's own CSS background. The owner asked to avoid any bug with the kit (`bilalgursen/liquid-glass`).
+- **Options.**
+  - **A (R, S–M):** drop `backdrop-filter`. Use plain translucent fills and borders for the lane and cards (as other panels do), and a plain dimmed overlay for modal backdrops. Style Download and Cancel the documented way: `GlassButton material="tinted"` plus an ordinary background class, no `!important`. Keep the blue identity through colour, border and the `Z` badge. Check contrast again after the change.
+  - **B:** keep, and record a deliberate exception in the design system.
+
+### 12.7 Touch targets in Source Z and Downloads are under 44 px
+
+- **Evidence.** §7 says touch targets are "standard GlassButton sizes", but `sm` is 32 px and `md` 40 px tall. Got it, Refresh, Open Downloads, the state Retry and Downloads' Show all/fewer use `sm`; Load more and card Download use `md`.
+- **Options.** **A (R, S):** `md` minimum for touch-only actions; lane actions become full-width `md` on phones. **B:** keep the sizes and grow only the hit area (the iPhone revision did this for switches and segmented controls via `::after`). Plain GlassButtons are not `position: relative`, so this needs a wrapper; check carefully.
+
+### 12.8 Not yet verified on a device
+
+- **Evidence.** The iPhone revision (§13) covered every design screen and the public signed-out pages. It did not render the signed-in Source Z lane, drawer (phone bottom sheet), confirmation sheet or librarian Source Z tab, because that needs a signed-in session on the live service.
+- **Options.** **A (R, S):** the owner signs in on an iPhone and checks those; or **B (M):** a test member account for an automated WebKit pass (the owner creates it; credentials are not stored in the repo); or **C (M):** a synthetic prototype mode for `LiveZ` so it can be audited like the design screens.
+
+### 12.9 Documentation drift
+
+- §10's bundle details are superseded: the served `dist-live/index.html` was replaced at about 23:42 GMT by a build of the same source plus the iPhone revision (see §13).
+- The `live-adapter.ts` header lists `clearJobs`/`cancelJob` that do not exist (12.1).
+- §7's touch-target claim (12.7).
+- **Option (R, S):** correct these together with whichever routes are chosen.
+
+### 12.10 Two member-facing pages with different features
+
+- The older Swarmholler page (port 8743) and the Babel Library (public address) both show Downloads, but only the old one has Clear/Cancel and the torrent notice.
+- **Decision needed:** keep `live-ui/` as a maintained page or retire it to a backend-only legacy service. If retired, port its remaining UI features (12.1) and stop maintaining two Downloads panels.
+
+### Suggested order if all recommended routes are taken
+
+1. 12.2 server client-id fix.
+2. 12.1 A Downloads parity.
+3. 12.4 allowance counter.
+4. 12.5 A ZIP guard.
+5. 12.3 B durable recent downloads plus 12.3 C duplicate guard (after the privacy decision).
+6. 12.6 A glass cleanup and 12.7 A sizes.
+7. 12.8 check on a device.
+8. 12.9 docs.
+
+## 13. iPhone detail revision — live since about 23:42 GMT
+
+- Ported from the design pack to `babel/frontend/src` (15 files):
+  - account button: exact 44 px circle on phones, name pill from 640 px, menu header with name and `@username`;
+  - visitor header short label under 400 px;
+  - public result covers;
+  - uploader overflow, numeric fields;
+  - profile card alignment;
+  - admin `/admin/users` route bug, tab scrolling, stat alignment, Reject | Approve, phone table cards, members row;
+  - studio phone fixes and iOS zoom;
+  - 44 px touch hit areas for kit switches and segmented controls;
+  - shorter sign-in placeholder.
+- The Source Z files (`LiveZ.tsx`, `live-z.css`, `LiveAdmin.tsx`) were not changed by this revision.
+- Published by an atomic replace of `babel/frontend/dist-live/index.html` (SHA-256 `52ed3dbb…` → `aa4ec30e…`). The local service and the public address both serve the identical file. Anonymous `/api/v2/me` still returns 401. A WebKit iPhone 16 render of `/`, `/login` and `/waitlist` (light and dark) has no horizontal scroll and no page errors.
+- Rollback: restore `dist-live/index.html` from commit `77e3279`; no restart needed.
+- Full record: the design pack's `final/checks/verification-record.md` ("Detail revision") and the Obsidian note "Handover - 6 Library of Babel next version".
+
+## 14. Downloads clear-confirmation spacing fix (2026-12-22 ~00:02 GMT)
+
+- **Finding (owner screenshot):** the red `Remove finished downloads?` confirmation in `02 Downloads` sat flush against the `Library host → Your device` route box below it (computed gap `0px`). On phones the confirmation also used wider `20px` side gutters than the route/job blocks (`14px`).
+- **Fix:** `babel/frontend/src/app.css` `.clear-confirm` margin changed from `14px 20px 0` to `14px 14px` on phones and `14px 20px` from `768px` up, matching the route/job blocks' gutter and `14px` vertical rhythm. Top gap stays `14px`; no TSX/behaviour changed.
+- **Built and served:** `npm run typecheck` and `npm run build:live` passed; `dist-live/index.html` rewritten at `00:01:52` local (`2,437,400` bytes) and `http://127.0.0.1:8750/` serves the new rules. Hard-refresh to load it.
+- **Checked:** computed layout in headless Chromium against the served CSS at `1440`, `1100`, `768`, `640`, `390`, `360`, `320` px wide. Confirm→route gap is `14px` at every width; confirm and route left/right edges align at every width; `scrollWidth <= clientWidth` at every width.
+
+## 14. Implemented from §12 (2026-12-22, about 00:05 GMT) — live since about 00:08 GMT (see §15)
+
+Owner: "go with the suggested order, start with clear all". Done in this order. **Nothing below is published yet**: `dist-live/index.html` and the running services still serve the §13 state.
+
+| §12 item | Status | What changed |
+|---|---|---|
+| 12.1 Downloads parity | Done | `ui/Downloads.tsx`:<br>• **Clear all** (reads **Clear finished** while a transfer runs);<br>• the "Remove finished downloads?" confirmation when a ready file was never saved to a device;<br>• toast with the service's `cleared` / `files_removed` / `remaining`;<br>• **Cancel** on active jobs;<br>• torrent speed notice and stage line;<br>• `ETA estimating…` instead of a fake `1s`.<br>`live-adapter.ts` now implements `clearJobs(ids)` / `cancelJob(id)` and maps `delivery_count`; `useLibrary` / `App.tsx` are wired. |
+| 12.2 Cancel identity + CSRF | Done | `server.py`:<br>• `/api/jobs/<32 hex>` is treated like `/api/jobs`: the browser's `client` is dropped and the member's keyed id is sent as query and header;<br>• every unsafe legacy call (`POST`/`PUT`/`PATCH`/`DELETE` on `/api/*`, `/archive`) now needs the `babel_csrf` cookie and matching `X-CSRF-Token`, like `/api/v2`.<br>The page sends it via `library/csrf.ts` (queue, remote search, Source Z queue, clear, cancel). Every page load issues the cookie. |
+| 12.4 Allowance counter | Done | `zlib_live.member_allowance(client)`: own rolling 24-hour cap, never above the shared pool (pool counted only when every account's quota is known); counts only. Member `/api/live/status` returns `allowance {remaining, limit, pool_known}`; the proxy's member header wins over a browser `client` value (`webapp.py`). Lane header shows "N of M live downloads left today"; the confirmation sheet says "This uses one of your N live downloads left today"; 0 left disables Download with the existing limit message. Status refreshes after each live download. |
+| 12.5 ZIP guard | Done (UI) | Plain `.zip` rows: Download disabled with "Collections (ZIP) can't be downloaded yet, so no live download is used." (`fb2.zip` unaffected). A server-side refusal before admission is still optional. |
+| 12.6 Glass rule | Done | All `backdrop-filter` removed from `live-z.css`. Confirmation sheet and dimmer slightly more opaque instead. Cancel in the sheet uses ordinary tinted-glass colour classes (no `!important`). The Download glow (outer shadow) is kept as the Source Z identity. |
+| 12.7 Touch sizes | Done | All `sm` GlassButtons in `LiveZ.tsx` and `Downloads.tsx` are now `md`. |
+| 12.3 Recent downloads | Waiting | Needs the owner's privacy/retention decision (titles per member, retention period, admin visibility). |
+| 12.8 Device check | Partly | See verification below. A real-iPhone pass of the signed-in live screens is still owed after publishing. |
+| 12.9 Docs | Partly | This section; the `live-adapter.ts` header is now true. `docs/ZLIB_LIVE.md` / `babel/README.md` still to update after go-live. |
+| 12.10 Two pages | Waiting | Owner decision. |
+
+**Found and fixed while verifying.**
+- Inside a job card, the shared translucent `SOFT` button style renders as white glass in dark mode (the kit shows its snapshot of the card behind it), so white "Cancel" text was unreadable. The job Cancel now has an opaque fill (`JOB_CANCEL`).
+- Other `SOFT` buttons outside job cards looked right. Watch for the same effect wherever `SOFT` sits on a card.
+- Toast grammar: "1 entry remains".
+
+**Verification.**
+- Front end: `npm run typecheck` passes, and the live build goes to `dist-staging/` only.
+- Tests: `test_babel_live.py` **18/18**. Test 07 now sends CSRF; new tests 15–18 cover: unsafe legacy calls without CSRF refused and not forwarded; clear forwarded with the member's id; cancel forwarded with the member's id even when the browser names another member; two members get distinct ids.
+- Also `test_zlib_live.py` **22/22** (new allowance test: rolling window, cap, pool limit, counts-only reply) and `test_webapp.py` **30/30**.
+- Signed-in check without touching production: a throwaway Babel server (temporary database, one synthetic member, fake legacy service with sample jobs and Source Z rows, staging page), driven in WebKit with an iPhone 16 profile, light and dark. Results:
+  - Clear finished → confirmation → toast "Removed 3 finished entries… 1 ready file deleted… 1 entry remains";
+  - Cancel → job stops;
+  - torrent notice and `ETA estimating…` shown;
+  - lane shows "3 of 5 live downloads left today";
+  - ZIP row disabled with its reason;
+  - confirmation sheet shows the allowance line and a legible Cancel;
+  - no page errors;
+  - nothing ran against the live services.
+
+**To go live (needs the owner's go-ahead).**
+1. Rebuild and publish `dist-live` (atomic replace).
+2. Restart **Babel Library Service** (loads the `server.py` CSRF/cancel change). Do this after step 1, because the old page sends no CSRF token. A member with an old tab open gets "Refresh and try again" on their next queue.
+3. Restart **Swarmholler Library (loopback 8743)** (loads `zlib_live.py` / `webapp.py`). No transfers were running at 00:03 GMT; re-check first. Its per-member 24-hour counters are in memory and reset on restart.
+
+**Coordination note.** Another session is editing the same files right now: an "In your library" lane (`ui/UploadedResults.tsx`, `library/user-library.ts`, `.mylib` rules in `live-z.css`, `Results.tsx`, `App.tsx`, `app.css`), plus an "Accept all" fix in `views/member/index.tsx` and `babel/README.md`. All changes from both sessions are intact and the combined source typechecks. But a build now would also publish that lane mid-work, so publishing should wait until it is finished or the owner says to ship both.
+
+## 15. Shipped (2026-12-22, about 00:08 GMT)
+
+Owner: "ship all". This includes the other session's "In your library" lane.
+
+- **Before shipping.**
+  - No edits in the shared source for several minutes.
+  - Combined source checked: typecheck passes, the live build works, and tests pass (`test_babel_live` 18/18, `test_zlib_live` 22/22, `test_webapp` 30/30).
+  - The new lane searches the member's already-loaded uploads and needs no new endpoint.
+  - Signed-in smoke test on the throwaway harness (iPhone 16 profile): Clear finished with confirmation, Cancel, allowance counter, ZIP block and confirmation sheet all worked; no page errors.
+- **Page.** `dist-live/index.html` was already byte-identical to the combined build (SHA-256 `7d4dcf53…`; the other session had published the same source). The local service and the public address serve it.
+- **Babel Library Service** restarted with `Stop-/Start-ScheduledTask` (README procedure); new process listening on 8750 at 00:07:33 and serving member job polls. CSRF on unsafe legacy calls and member-scoped cancel are now in force.
+- **Swarmholler Library (loopback 8743)** restarted after the read-only queue check in `docs/OPERATIONS.md` showed no active transfers; listening at 00:07:55. Member `/api/live/status` now returns `allowance {remaining, limit, pool_known}`. Per-member 24-hour counters restarted at 00:07 GMT, as expected.
+- **Checks after restart.** Public `/` 200; anonymous `/api/v2/me`, `/api/jobs` and `POST /api/jobs` 401; the older local page on 8743 200.
+- **Still open.**
+  - The owner checks the signed-in screens on a real iPhone.
+  - §12.3 durable recent downloads (privacy/retention decision).
+  - `docs/ZLIB_LIVE.md` and `babel/README.md` updates for the new UI.
+  - §12.10 keep or retire the old Swarmholler page.

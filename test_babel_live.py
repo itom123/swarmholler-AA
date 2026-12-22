@@ -65,6 +65,16 @@ class FakeLegacy(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": {"code": "not_found", "message": "no"}})
 
+    def do_DELETE(self):
+        self._record()
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/jobs":
+            self._send(200, {"cleared": 2, "remaining": 1, "files_removed": 1})
+        elif path.startswith("/api/jobs/"):
+            self._send(200, {"job": {"id": path.rsplit("/", 1)[-1], "status": "failed"}})
+        else:
+            self._send(404, {"error": {"code": "not_found", "message": "no"}})
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
@@ -171,6 +181,11 @@ class BabelLiveIntegration(unittest.TestCase):
         csrf = "synthetic-csrf-token-1234567890"
         return self.req("POST", path, uid=1, body=body or {}, headers={"Cookie": f"babel_session={self.tokens[1]}; babel_csrf={csrf}", "X-CSRF-Token": csrf})
 
+    def member_unsafe(self, method, path, uid=2, body=None):
+        """An unsafe request carrying the CSRF cookie and matching header, as the live page sends it."""
+        csrf = "synthetic-csrf-token-member-0987654321"
+        return self.req(method, path, uid=uid, body=body, headers={"Cookie": f"babel_session={self.tokens[uid]}; babel_csrf={csrf}", "X-CSRF-Token": csrf})
+
     def audit_rows(self, action):
         return self.conn.execute("SELECT actor_user_id,target_id,detail_json FROM audit_log WHERE action=?", (action,)).fetchall()
 
@@ -223,7 +238,7 @@ class BabelLiveIntegration(unittest.TestCase):
         self.assertEqual(seen["headers"]["x-swarmholler-client"], self.mod.legacy_client_id({"id": 2}))
 
     def test_07_zlive_fetch_injects_member_client_and_audits_request(self):
-        status, data = self.req("POST", "/api/jobs", uid=2, body={"mode": "zlive", "id": "1:abcd", "confirm": True, "client": "attacker-token-123", "title": "Synthetic Live Title"})
+        status, data = self.member_unsafe("POST", "/api/jobs", body={"mode": "zlive", "id": "1:abcd", "confirm": True, "client": "attacker-token-123", "title": "Synthetic Live Title"})
         self.assertEqual(status, 202)
         sent = FakeLegacy.requests[-1]["body"]
         self.assertEqual(sent["client"], self.mod.legacy_client_id({"id": 2}))
@@ -291,6 +306,42 @@ class BabelLiveIntegration(unittest.TestCase):
         status, _ = self.req("GET", "/api/live/status", uid=None, headers={"Cookie": "babel_session=not-a-real-token"})
         self.assertEqual(status, 401)
         self.assertEqual(FakeLegacy.requests, [])
+
+    def test_15_unsafe_legacy_calls_require_csrf(self):
+        for method, path, body in (("POST", "/api/jobs", {"mode": "file", "md5": "0" * 32, "id": "x"}), ("DELETE", "/api/jobs?ids=" + "a" * 32, None), ("DELETE", "/api/jobs/" + "a" * 32, None)):
+            status, _ = self.req(method, path, uid=2, body=body)
+            self.assertEqual(status, 403, (method, path))
+        self.assertEqual(FakeLegacy.requests, [])
+
+    def test_16_clear_jobs_forwarded_with_member_identity(self):
+        ids = ",".join(("a" * 32, "b" * 32))
+        status, data = self.member_unsafe("DELETE", "/api/jobs?client=someone-else&ids=" + ids)
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"cleared": 2, "remaining": 1, "files_removed": 1})
+        seen = FakeLegacy.requests[-1]
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(seen["path"]).query)
+        self.assertEqual(q["client"], [self.mod.legacy_client_id({"id": 2})])
+        self.assertEqual(q["ids"], [ids])
+        self.assertEqual(seen["headers"]["x-swarmholler-client"], self.mod.legacy_client_id({"id": 2}))
+
+    def test_17_cancel_job_forwarded_with_member_identity_not_browser_value(self):
+        job = "c" * 32
+        status, _ = self.member_unsafe("DELETE", f"/api/jobs/{job}?client=" + self.mod.legacy_client_id({"id": 3}), uid=2)
+        self.assertEqual(status, 200)
+        seen = FakeLegacy.requests[-1]
+        parsed = urllib.parse.urlsplit(seen["path"])
+        self.assertEqual(parsed.path, f"/api/jobs/{job}")
+        q = urllib.parse.parse_qs(parsed.query)
+        # Even a browser that names another member's id acts only as itself.
+        self.assertEqual(q["client"], [self.mod.legacy_client_id({"id": 2})])
+        self.assertEqual(seen["headers"]["x-swarmholler-client"], self.mod.legacy_client_id({"id": 2}))
+
+    def test_18_cancel_for_two_members_uses_distinct_identities(self):
+        job = "d" * 32
+        self.member_unsafe("DELETE", f"/api/jobs/{job}", uid=2)
+        self.member_unsafe("DELETE", f"/api/jobs/{job}", uid=3)
+        clients = [urllib.parse.parse_qs(urllib.parse.urlsplit(r["path"]).query)["client"][0] for r in FakeLegacy.requests[-2:]]
+        self.assertNotEqual(clients[0], clients[1])
 
 
 if __name__ == "__main__":

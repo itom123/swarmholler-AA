@@ -29,6 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
 
+import zlib_accounts
+
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
 
@@ -339,11 +341,13 @@ class Config:
         search_timeout: float = 30,
         download_timeout: float = 20 * 60,
         max_download_size: int = MAX_DOWNLOAD_SIZE,
+        accounts_root: str | os.PathLike[str] | None = None,
     ):
         self.root = Path(root).resolve()
         self.flags_path = Path(flags_path or self.root / "zlib_live.json").resolve()
         self.cache_path = Path(cache_path or os.environ.get("SWARMHOLLER_ZLIB_CACHE") or self.root / "zlib_live.db").resolve()
         self.stage_path = Path(stage_path or os.environ.get("SWARMHOLLER_ZLIB_STAGE") or self.root / "downloads" / ".zlive-staging").resolve()
+        self.accounts_root = Path(accounts_root or os.environ.get("SWARMHOLLER_ZLIB_ACCOUNTS") or self.root / "data" / "zlib-accounts").resolve()
         self._binary_override = str(binary or os.environ.get("SWARMHOLLER_ZLIB_BIN") or "").strip()
         self.search_ttl = float(search_ttl)
         self.empty_ttl = float(empty_ttl)
@@ -688,11 +692,15 @@ class LiveCache:
 class ZlibLive:
     """Adapter, cache, quota and safety policy for live Z-Library operations."""
 
-    def __init__(self, config: Config | None = None, *, runner: Runner | None = None, cache: LiveCache | None = None, local_search: Callable[..., Any] | None = None):
+    def __init__(self, config: Config | None = None, *, runner: Runner | None = None, cache: LiveCache | None = None, local_search: Callable[..., Any] | None = None, accounts: zlib_accounts.AccountPool | None = None):
         self.config = config or Config()
         self.runner = runner or Runner(self.config.binary_path())
         self.cache = cache or LiveCache(self.config.cache_path)
         self.local_search = local_search
+        # A pool file present under the configured root activates multi-account
+        # mode. Existing single-account installs (no pool file) are untouched.
+        self.accounts = accounts
+        self._maybe_load_accounts()
         self._profile: Profile | None = None
         self._profile_lock = threading.RLock()
         self._profile_last_checked_at = 0.0
@@ -711,6 +719,31 @@ class ZlibLive:
         self._download_lock = threading.Lock()
         self._download_active = False
         self._client_downloads: dict[str, deque[float]] = defaultdict(deque)
+
+    def _maybe_load_accounts(self) -> None:
+        """Hot-activate a pool created by `zlib_accounts.py add` while the service runs."""
+        if self.accounts is not None:
+            return
+        pool_file = Path(self.config.accounts_root) / "account_pool.db"
+        if not pool_file.is_file():
+            return
+        try:
+            candidate_pool = zlib_accounts.AccountPool(self.config.accounts_root, binary=self.config.binary_path())
+            if candidate_pool.count() > 0:
+                self.accounts = candidate_pool
+        except Exception as exc:
+            LOG.warning("zlib account pool unavailable; using single-account mode: %s", redact_text(exc))
+
+    def _runner_for(self, account: zlib_accounts.Account | None) -> Runner:
+        """A Runner whose child process sees exactly this account's data dir."""
+        if account is None:
+            return self.runner
+        environment = dict(self.runner.env)
+        environment["ZLIB_DATA_DIR"] = str(Path(account.data_dir).resolve())
+        return Runner(self.runner.binary, env=environment, output_limit=self.runner.output_limit)
+
+    def _pool_summary(self) -> dict[str, Any]:
+        return self.accounts.summary() if self.accounts else {}
 
     @property
     def download_active(self) -> bool:
@@ -761,15 +794,16 @@ class ZlibLive:
             self._network_failures.clear()
             self._circuit_until = 0.0
 
-    def _run_json(self, operation: str, args: list[str], timeout: float, *, retry_search: bool = False, progress_cb: Callable[[str], None] | None = None, stall_timeout: float | None = None) -> tuple[str, Any, str, int | None]:
+    def _run_json(self, operation: str, args: list[str], timeout: float, *, retry_search: bool = False, progress_cb: Callable[[str], None] | None = None, stall_timeout: float | None = None, account: zlib_accounts.Account | None = None) -> tuple[str, Any, str, int | None]:
         if not self.runner.binary:
             self.cache.event(operation, exit_class="not_installed")
             raise LiveError("not_installed")
+        runner = self._runner_for(account)
         attempts = 2 if retry_search else 1
         result: RunResult | None = None
         for attempt in range(attempts):
             started = time.monotonic()
-            result = self.runner.run(args, timeout, progress_cb=progress_cb, stall_timeout=stall_timeout)
+            result = runner.run(args, timeout, progress_cb=progress_cb, stall_timeout=stall_timeout)
             elapsed = int((time.monotonic() - started) * 1000)
             code, stdout, stderr = result
             classification = classify_exit(code)
@@ -784,6 +818,16 @@ class ZlibLive:
                 self._signed_out = True
             elif code == 0:
                 self._signed_out = False
+            if account is not None:
+                if code == 1 and zlib_accounts.is_quota_error(stderr, code):
+                    classification = "quota_exhausted"
+                    self.accounts.mark_quota_hit(account.alias, stderr)
+                elif code == 3:
+                    self.accounts.mark_error(account.alias, "signed_out", stderr)
+                elif code == 4:
+                    self.accounts.mark_error(account.alias, "network", stderr)
+                elif code == 0:
+                    self.accounts.note_ok(account.alias)
             if code != 0:
                 self.cache.event(operation, duration_ms=elapsed, exit_class=classification, detail=stderr)
                 raise LiveError(classification, retry_after=120 if classification == "network" else None)
@@ -815,8 +859,30 @@ class ZlibLive:
             return {"available": True, "version": None, "error": "upstream"}
 
     def profile(self, refresh: bool = False) -> Profile:
+        self._maybe_load_accounts()
         with self._profile_lock:
             now = time.time()
+            if self.accounts is not None:
+                # Refresh only due accounts (stale cache, unprobed, or an expired
+                # block). force=True on admin_check probes every slot explicitly.
+                try:
+                    self.accounts.refresh_many(ttl=self.config.profile_ttl, force=False)
+                except Exception as exc:
+                    LOG.warning("zlib account probe failed: %s", redact_text(exc))
+                summary = self.accounts.summary()
+                known = summary["quota_known"] > 0
+                profile = Profile(
+                    known,
+                    int(summary["remaining"]) if known and summary["remaining"] is not None else None,
+                    int(summary["limit"]) if known and summary["limit"] is not None else None,
+                    int(summary["used"]) if known and summary["used"] is not None else None,
+                    time.time(),
+                )
+                self._profile = profile
+                self._profile_last_checked_at = profile.fetched_at
+                enabled = int(summary.get("enabled") or 0)
+                self._signed_out = enabled > 0 and int(summary.get("signed_out") or 0) >= enabled
+                return profile
             if self._profile and not refresh and now - self._profile.fetched_at < self.config.profile_ttl:
                 return self._profile
             # Keep the attempted-check timestamp even when the CLI fails.  This
@@ -868,6 +934,7 @@ class ZlibLive:
         return output
 
     def search(self, query: str, page: int = 1, extensions=None, languages=None, client: str = "", refresh: bool = False, year_from=None, year_to=None, order=None) -> dict[str, Any]:
+        self._maybe_load_accounts()
         if not self.config.flags.get("search_enabled"):
             raise LiveDisabled()
         query = normalize_query(query)
@@ -920,7 +987,25 @@ class ZlibLive:
                 args.extend(["--to-year", str(year_to)])
             if order:
                 args.extend(["--order", str(order)])
-            _, payload, _, duration = self._run_json("search", args, self.config.search_timeout, retry_search=True)
+            if self.accounts is not None:
+                tried: set[str] = set()
+                last_exc: LiveError | None = None
+                while True:
+                    try:
+                        account = self.accounts.pick_any(exclude=tried)
+                    except zlib_accounts.NoAccountsAvailable:
+                        raise last_exc or LiveError("signed_out" if self._signed_out else "upstream")
+                    try:
+                        _, payload, _, duration = self._run_json("search", args, self.config.search_timeout, retry_search=True, account=account)
+                        break
+                    except LiveError as exc:
+                        if exc.code in {"signed_out", "quota_exhausted"}:
+                            tried.add(account.alias)
+                            last_exc = exc
+                            continue
+                        raise
+            else:
+                _, payload, _, duration = self._run_json("search", args, self.config.search_timeout, retry_search=True)
             books, actual_page, total_pages = normalize_search(payload)
             fetched = time.time()
             self.cache.put_search(key, query, filters, actual_page, total_pages, books, fetched_at=fetched, duration_ms=duration, version=self._version)
@@ -986,7 +1071,30 @@ class ZlibLive:
             return "unknown"
         return "exhausted" if (self._profile.daily_remaining or 0) <= 0 else "available"
 
-    def status(self, admin: bool = False) -> dict[str, Any]:
+    def member_allowance(self, client: str) -> dict[str, Any]:
+        """Live downloads this member can still start today: their own rolling 24-hour cap, never
+        more than the library's shared pool has left. Counts only; no account detail."""
+        cap = int(self.config.flags.get("per_client_daily_downloads", 5))
+        now = time.time()
+        with self._download_lock:
+            calls = self._client_downloads.get(client or "anonymous")
+            used = sum(1 for t in (calls or ()) if now - t < 86400)
+        left = max(0, cap - used)
+        pool: int | None = None
+        try:
+            if self.accounts is not None:
+                summary = self.accounts.summary()
+                if int(summary.get("unknown_quota") or 0) == 0 and summary.get("remaining") is not None:
+                    pool = max(0, int(summary["remaining"]))
+            elif self._profile and self._profile.quota_known and self._profile.daily_remaining is not None:
+                pool = max(0, int(self._profile.daily_remaining))
+        except Exception:
+            pool = None
+        if pool is not None:
+            left = min(left, pool)
+        return {"remaining": left, "limit": cap, "pool_known": pool is not None}
+
+    def status(self, admin: bool = False, client: str | None = None) -> dict[str, Any]:
         flags = self.config.flags
         # Status is polled by the browser after startup.  Make one bounded,
         # lazy profile check when live search is enabled so an unknown account
@@ -1008,18 +1116,24 @@ class ZlibLive:
         elif self._signed_out is True and flags["search_enabled"]:
             available = "signed_out"
         if not admin:
-            return {
+            result = {
                 "search_enabled": bool(flags["search_enabled"]),
                 "downloads_enabled": bool(flags["downloads_enabled"]),
                 "available": available,
                 "quota": quota,
                 "admin": False,
             }
+            if client is not None:
+                result["allowance"] = self.member_allowance(client)
+            return result
         version = self.version()
         doctor = self._doctor or {"working": 0, "count": 0, "checked_at": None, "error": None}
         profile = self._profile
         stats = self.cache.stats()
-        return {"flags": flags, "version": version.get("version"), "binary_found": bool(version.get("available")), "signed_in": signed_in, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}, "quota": {"known": bool(profile and profile.quota_known), "remaining": profile.daily_remaining if profile and profile.quota_known else None, "limit": profile.daily_limit if profile and profile.quota_known else None}, "cache": {key: stats[key] for key in ("books", "queries", "fetches", "size_bytes")}, "circuit": {"state": "open" if self._circuit_is_open() else "closed", "open_until": self._circuit_until if self._circuit_is_open() else None, "consecutive_failures": len(self._network_failures)}, "events": stats["events"]}
+        result = {"flags": flags, "version": version.get("version"), "binary_found": bool(version.get("available")), "signed_in": signed_in, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}, "quota": {"known": bool(profile and profile.quota_known), "remaining": profile.daily_remaining if profile and profile.quota_known else None, "limit": profile.daily_limit if profile and profile.quota_known else None}, "cache": {key: stats[key] for key in ("books", "queries", "fetches", "size_bytes")}, "circuit": {"state": "open" if self._circuit_is_open() else "closed", "open_until": self._circuit_until if self._circuit_is_open() else None, "consecutive_failures": len(self._network_failures)}, "events": stats["events"]}
+        if self.accounts is not None:
+            result["accounts"] = self._pool_summary()
+        return result
 
     def admin_check(self) -> dict[str, Any]:
         self.config.reload_flags()
@@ -1028,16 +1142,25 @@ class ZlibLive:
             doctor = self.doctor(refresh=True)
         except LiveError:
             doctor = self._doctor or {"working": 0, "checked_at": time.time(), "error": "unavailable"}
+        if self.accounts is not None:
+            try:
+                self.accounts.refresh_many(force=True, include_blocked=True)
+            except Exception as exc:
+                LOG.warning("zlib account refresh failed: %s", redact_text(exc))
         try:
-            profile = self.profile(refresh=True)
+            profile = self.profile(refresh=self.accounts is None)
             signed = True
         except LiveError as exc:
             profile = self._profile
             signed = None if self._signed_out is None else not self._signed_out
+        if self.accounts is not None:
+            summary = self.accounts.summary()
+            signed = bool(int(summary.get("enabled") or 0) > 0 and int(summary.get("signed_out") or 0) < int(summary.get("enabled") or 0))
         self._profile = profile
         return self.status(admin=True) | {"version": version.get("version"), "signed_in": signed, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}}
 
     def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True) -> dict[str, Any]:
+        self._maybe_load_accounts()
         if not self.config.flags.get("downloads_enabled"):
             raise LiveError("disabled")
         validate_book_id(book_id)
@@ -1055,9 +1178,23 @@ class ZlibLive:
             calls.popleft()
         if len(calls) >= int(self.config.flags.get("per_client_daily_downloads", 5)):
             raise LiveError("client_cap")
-        profile = self.profile(refresh=True)
-        if profile.quota_known and (profile.daily_remaining or 0) <= 0:
-            raise LiveError("quota_exhausted")
+        if self.accounts is not None:
+            summary = self.accounts.summary()
+            if summary["enabled"] <= 0:
+                raise LiveError("signed_out")
+            if summary["available"] <= 0:
+                # Probe stale/unprobed slots once before declaring the pool
+                # empty; this is also the post-reset recovery path.
+                self.profile(refresh=True)
+                summary = self.accounts.summary()
+            if summary["available"] <= 0:
+                if summary["signed_out"] >= summary["enabled"]:
+                    raise LiveError("signed_out")
+                raise LiveError("quota_exhausted")
+        else:
+            profile = self.profile(refresh=True)
+            if profile.quota_known and (profile.daily_remaining or 0) <= 0:
+                raise LiveError("quota_exhausted")
         if not reserve_slot:
             with self._download_lock:
                 if self._download_active:
@@ -1069,12 +1206,73 @@ class ZlibLive:
         calls.append(now)
         return {"book": book, "reused": False, "fetch": None}
 
+    def _download_with_pool(self, book_id: str, stage: Path, progress_cb: Callable[[str], None] | None = None) -> tuple[Any, str, int | None]:
+        """Run one download, rotating only on definitive pre-transfer rejections.
+
+        A server quota message, a signed-out session, or a successful result is
+        conclusive.  Timeouts, network failures and generic upstream failures
+        are never rotated because the first attempt may have consumed quota or
+        saved bytes.
+        """
+        tried: set[str] = set()
+        last_exc: LiveError | None = None
+        while True:
+            try:
+                account = self.accounts.pick(exclude=tried)
+            except zlib_accounts.NoAccountsAvailable:
+                raise last_exc or LiveError("quota_exhausted")
+            started = time.monotonic()
+            result = self._runner_for(account).run(
+                ["download", book_id, "--dir", str(stage), "--json", "--no-embed"],
+                self.config.download_timeout,
+                progress_cb=progress_cb,
+                stall_timeout=120,
+            )
+            elapsed = int((time.monotonic() - started) * 1000)
+            code, stdout, stderr = result
+            classification = classify_exit(code)
+            if code == 0:
+                self._network_success()
+                self._signed_out = False
+                self.accounts.mark_success(account.alias)
+                try:
+                    payload = json.loads(stdout)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    self.cache.event("download", duration_ms=elapsed, exit_class="bad_output", detail="invalid JSON")
+                    raise LiveError("bad_output", member_message("protocol_mismatch"))
+                self.cache.event("download", duration_ms=elapsed, exit_class="ok")
+                return payload, stderr, elapsed
+            if code == 1 and zlib_accounts.is_quota_error(stderr, code):
+                self.accounts.mark_quota_hit(account.alias, stderr)
+                self.cache.event("download", duration_ms=elapsed, exit_class="quota_exhausted", detail=stderr)
+                tried.add(account.alias)
+                last_exc = LiveError("quota_exhausted")
+                continue
+            if code == 3:
+                self._signed_out = True
+                self.accounts.mark_error(account.alias, "signed_out", stderr)
+                self.cache.event("download", duration_ms=elapsed, exit_class="signed_out", detail=stderr)
+                tried.add(account.alias)
+                last_exc = LiveError("signed_out")
+                continue
+            if code == 4:
+                self._network_failure()
+                self.accounts.mark_error(account.alias, "network", stderr)
+            else:
+                self.accounts.mark_error(account.alias, classification, stderr)
+            self.cache.event("download", duration_ms=elapsed, exit_class=classification, detail=stderr)
+            raise LiveError(classification, retry_after=120 if classification == "network" else None)
+
     def download(self, book_id: str, stage_dir: str | os.PathLike[str], *, progress_cb: Callable[[str], None] | None = None) -> dict[str, Any]:
+        self._maybe_load_accounts()
         validate_book_id(book_id)
         stage = Path(stage_dir).resolve()
         stage.mkdir(parents=True, exist_ok=True)
         try:
-            _, payload, stderr, duration = self._run_json("download", ["download", book_id, "--dir", str(stage), "--json", "--no-embed"], self.config.download_timeout, progress_cb=progress_cb, stall_timeout=120)
+            if self.accounts is not None:
+                payload, stderr, duration = self._download_with_pool(book_id, stage, progress_cb)
+            else:
+                _, payload, stderr, duration = self._run_json("download", ["download", book_id, "--dir", str(stage), "--json", "--no-embed"], self.config.download_timeout, progress_cb=progress_cb, stall_timeout=120)
         except LiveError as exc:
             self.release_download_slot()
             self.cache.remember_fetch(book_id, ambiguous=1 if exc.code == "timeout" else 0)

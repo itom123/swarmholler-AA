@@ -48,6 +48,16 @@ function FieldEditor({ kind, meta, setMeta, typed, setTyped, suggestions, showSu
       setMeta({ [field]: suggestions.fields[field] } as Partial<ItemMeta>)
     }
   }
+  const acceptAll = () => {
+    if (!suggestions) return
+    const patch: Partial<ItemMeta> = {}
+    for (const [field, value] of Object.entries(suggestions.fields) as [MetaField, unknown][]) {
+      if (value === undefined) continue
+      setTyped(field)
+      ;(patch as Record<string, unknown>)[field] = value
+    }
+    if (Object.keys(patch).length) setMeta(patch)
+  }
   const suggestionChip = (field: MetaField) => suggested(field) ? <button type="button" className="mb-suggestion-chip" onClick={() => acceptField(field)}>{MB.edit.suggestedPrefix} {String(suggestions!.fields[field])} <span>{MB.edit.acceptSuggestion}</span></button> : null
   return <div className="mb-fields">
     <div className="mb-field-row">
@@ -80,7 +90,7 @@ function FieldEditor({ kind, meta, setMeta, typed, setTyped, suggestions, showSu
       <TextArea label={MB.fields.abstract} name="abstract" value={value('abstract')} onChange={(v) => set('abstract', v)} optional rows={5} suggested={!!suggestions?.fields.abstract && !typed.has('abstract') && !showSuggested} />
       <TextField label={MB.fields.keywords} name="keywords" value={listText(meta.keywords)} onChange={(v) => set('keywords', commaList(v))} optional hint={MB.fields.keywordsHint} suggested={!!suggestions?.fields.keywords && !typed.has('keywords') && !showSuggested} />
     </>}
-    {showSuggested && suggestions && <div className="mb-suggestion-list"><div className="mb-suggestion-heading"><span>{MB.edit.suggestionsTitle}</span><span className="mb-suggestion-source">{suggestions.source === 'local' ? MB.worker.localOnly : 'Suggested from the file'}</span><GlassButton size="sm" onClick={() => actions.acceptSuggestion('')}>{MB.common.acceptAll}</GlassButton></div><p>{MB.edit.suggestionsHint}</p>{Object.entries(suggestions.fields).filter(([field]) => typed.has(field as MetaField) || !fieldEmpty(meta[field as MetaField])).map(([field, suggestion]) => <button type="button" className="mb-suggestion-chip" key={field} onClick={() => acceptField(field as MetaField)}>{MB.edit.suggestedPrefix} {String(suggestion)} <span>{MB.edit.acceptSuggestion}</span></button>)}</div>}
+    {showSuggested && suggestions && <div className="mb-suggestion-list"><div className="mb-suggestion-heading"><span>{MB.edit.suggestionsTitle}</span><span className="mb-suggestion-source">{suggestions.source === 'local' ? MB.worker.localOnly : 'Suggested from the file'}</span><GlassButton size="sm" onClick={acceptAll}>{MB.common.acceptAll}</GlassButton></div><p>{MB.edit.suggestionsHint}</p>{Object.entries(suggestions.fields).filter(([field]) => typed.has(field as MetaField) || !fieldEmpty(meta[field as MetaField])).map(([field, suggestion]) => <button type="button" className="mb-suggestion-chip" key={field} onClick={() => acceptField(field as MetaField)}>{MB.edit.suggestedPrefix} {String(suggestion)} <span>{MB.edit.acceptSuggestion}</span></button>)}</div>}
   </div>
 }
 

@@ -714,7 +714,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True, "tunnel": sg_tunnel.health()})
 
         if path == "/api/live/status":
-            payload = self.app.live.status(admin=False)
+            # The Babel proxy puts the member's keyed id in this header (and ignores the browser's value).
+            live_client = (self.headers.get("X-Swarmholler-Client") or param("client") or "").strip()[:128]
+            payload = self.app.live.status(admin=False, client=live_client)
             payload["admin"] = self._is_live_admin_client()
             return self._json(payload)
         if path == "/api/live/search":

@@ -14,9 +14,11 @@
  * Public labels stay anonymous (All local, D1–D7); anything the underlying
  * rows carry is mapped into the neutral LibraryRecord shape before rendering.
  */
+import { csrfHeader } from './csrf'
 import type {
   Action,
   Adapter,
+  ClearResult,
   FailCode,
   Job,
   JobMode,
@@ -414,6 +416,7 @@ function mapJob(raw: RawJob): Job {
     error: publicWording(text(raw.error)) || undefined,
     clears_at: expiresRaw == null || !Number.isFinite(Number(expiresRaw)) ? null : Math.round(Number(expiresRaw) * 1000),
     file_url: text(raw.file_url) || undefined,
+    delivery_count: Math.max(0, finite(raw.delivery_count)),
   }
   return job
 }
@@ -546,7 +549,7 @@ export function createLiveAdapter(): Adapter {
             cache: 'no-store',
             credentials: 'same-origin',
             signal: req.signal,
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...csrfHeader() },
             body: JSON.stringify({
               q: req.q,
               title: req.title,
@@ -641,6 +644,7 @@ export function createLiveAdapter(): Adapter {
             'Content-Type': 'application/json',
             Accept: 'application/json',
             'X-Swarmholler-Client': CLIENT_ID,
+            ...csrfHeader(),
           },
           body: JSON.stringify(body),
         })
@@ -687,6 +691,58 @@ export function createLiveAdapter(): Adapter {
         entries = new Map(keep)
       }
       return { retention_hours: retentionHours, jobs: orderedJobs() }
+    },
+
+    async clearJobs(ids: string[]): Promise<ClearResult> {
+      // Only the finished entries the member saw are sent. The library host replaces `client`
+      // with the member's own id, so nobody can clear another member's jobs.
+      const params = new URLSearchParams({ client: CLIENT_ID, ids: ids.join(',') })
+      const t = timed()
+      let res: Response
+      let data: unknown
+      try {
+        res = await fetch('/api/jobs?' + params.toString(), {
+          method: 'DELETE',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          signal: t.signal,
+          headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID, ...csrfHeader() },
+        })
+        data = await readJson(res)
+      } catch {
+        throw fail('OFFLINE', 'The library service is offline.')
+      } finally {
+        t.done()
+      }
+      if (!res.ok) throw fail('QUEUE_FAILED', errorMessage(data, `Could not clear Downloads (${res.status})`))
+      // Drop the cleared entries now; the next poll is a full listing, so a clear from another tab shows too.
+      for (const id of ids) entries.delete(id)
+      jobCursor = null
+      const out = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+      return { cleared: finite(out.cleared), remaining: finite(out.remaining), files_removed: finite(out.files_removed) }
+    },
+
+    async cancelJob(id: string): Promise<void> {
+      if (!/^[0-9a-f]{32}$/.test(id)) throw fail('QUEUE_FAILED', 'This transfer cannot be cancelled.')
+      const t = timed()
+      let res: Response
+      let data: unknown
+      try {
+        res = await fetch(`/api/jobs/${id}?client=${encodeURIComponent(CLIENT_ID)}`, {
+          method: 'DELETE',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          signal: t.signal,
+          headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID, ...csrfHeader() },
+        })
+        data = await readJson(res)
+      } catch {
+        throw fail('OFFLINE', 'The library service is offline.')
+      } finally {
+        t.done()
+      }
+      if (!res.ok) throw fail('QUEUE_FAILED', errorMessage(data, `Could not cancel the transfer (${res.status})`))
+      jobCursor = null
     },
   }
 }

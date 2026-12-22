@@ -1,4 +1,5 @@
 /** Browser client for Source Z live lookup, through the Library server's forwarded routes. */
+import { csrfHeader } from './csrf'
 import type { LiveApi, LiveBook, LiveError, LiveErrorCode, LiveNotice, LiveRow, LiveSearchResult, LiveStatus } from './live-types'
 
 const ZLIVE_ID = /^[0-9]{1,12}:[0-9a-f]{4,64}$/
@@ -39,7 +40,7 @@ async function request(path: string, init?: RequestInit, timeoutMs = 35000): Pro
   try {
     let res: Response
     try {
-      res = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, signal, headers: { Accept: 'application/json', ...((init?.headers as Record<string, string> | undefined) ?? {}) } })
+      res = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, signal, headers: { Accept: 'application/json', ...(init?.method && init.method !== 'GET' ? csrfHeader() : {}), ...((init?.headers as Record<string, string> | undefined) ?? {}) } })
     } catch {
       throw liveError(init?.signal?.aborted ? 'offline' : 'timeout')
     }
@@ -95,6 +96,12 @@ export function createLiveApi(): LiveApi {
         downloads_enabled: data.downloads_enabled === true,
         available: (['ready', 'off', 'signed_out', 'unavailable', 'busy'].includes(text(data.available)) ? text(data.available) : 'unavailable') as LiveStatus['available'],
         quota: (['available', 'exhausted', 'unknown'].includes(text(data.quota)) ? text(data.quota) : 'unknown') as LiveStatus['quota'],
+        allowance: (() => {
+          const a = data.allowance as Record<string, unknown> | undefined
+          const remaining = num(a?.remaining)
+          const limit = num(a?.limit)
+          return remaining == null || limit == null ? null : { remaining: Math.max(0, Math.floor(remaining)), limit: Math.max(0, Math.floor(limit)), pool_known: a?.pool_known === true }
+        })(),
         admin: false,
       }
     },
