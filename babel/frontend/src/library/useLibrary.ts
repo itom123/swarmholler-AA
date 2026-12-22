@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { T } from './copy'
-import type { Action, Adapter, Job, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, Source } from './types'
+import type { Action, Adapter, Job, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, Source, SpellSuggestion } from './types'
 
 export type Form = { q: string; title: string; author: string; collection: string; format: string }
 export type Params = Omit<SearchRequest, 'page' | 'signal'>
@@ -58,6 +58,7 @@ export function useLibrary(adapter: Adapter) {
   const [retention, setRetention] = useState(24)
   const [online, setOnline] = useState(true)
   const [ready, setReady] = useState(false)
+  const [suggestion, setSuggestion] = useState<{ key: string; s: SpellSuggestion } | null>(null)
   const seq = useRef(0)
   const ctrl = useRef<AbortController | null>(null)
 
@@ -102,6 +103,17 @@ export function useLibrary(adapter: Adapter) {
       ctrl.current = c
       const id = ++seq.current
       setView((v) => (paging ? { ...v, paging: true, pagingTo: page } : { ...v, phase: 'searching', paging: false, fail: null }))
+      // "Did you mean …?" is asked alongside a new search (not on a page flip) and shown only while
+      // that same search is on screen; it never delays the results.
+      if (!paging && adapter.suggest) {
+        setSuggestion(null)
+        const key = keyOf(p)
+        void adapter.suggest({ source: p.source, q: p.q, title: p.title, author: p.author, signal: c.signal }).then((s) => {
+          // Never offer the search that is already on screen (case and spacing aside).
+          const same = s && [s.q, s.title, s.author].map((x) => norm(x).toLowerCase()).join('\u0001') === [p.q, p.title, p.author].map((x) => x.toLowerCase()).join('\u0001')
+          if (s && !same && id === seq.current) setSuggestion({ key, s })
+        })
+      }
       return adapter.search({ ...p, page, signal: c.signal }).then(
         (res) => {
           if (id !== seq.current) return
@@ -240,7 +252,8 @@ export function useLibrary(adapter: Adapter) {
 
   return {
     ready, sources, src, remote, remoteOptions, source, form, setForm, view, acts, jobs, retention, online,
-    params, formKey, empty, lit, run, submit, goPage, reload, selectSource, clearAll, queue, poll, clearJobs, cancelJob,
+    params, formKey, empty, lit, run, submit, goPage, reload, selectSource,
+    suggestion: suggestion && suggestion.key === view.shownKey ? suggestion.s : null, clearAll, queue, poll, clearJobs, cancelJob,
   }
 }
 

@@ -138,6 +138,9 @@ export type LibraryError = Error & { code?: FailCode }
  * the prototype's simulated service (`demo-service.ts`) implements it with synthetic data.
  * A rejected `jobs()` means the local service is not answering: the connection mark turns to offline.
  */
+/** "Did you mean …?": a better spelling of a local search, from the library's own index vocabulary. */
+export type SpellSuggestion = { q: string; title: string; author: string; text: string }
+
 export type Adapter = {
   /** True only for the prototype: shows the Prototype controls and makes sample links inert. */
   demo?: boolean
@@ -150,4 +153,6 @@ export type Adapter = {
   clearJobs?(ids: string[]): Promise<ClearResult | void> | ClearResult | void
   /** Stops one queued or active job that belongs to this member. */
   cancelJob?(id: string): Promise<void>
+  /** A better spelling of this local search, or null (never throws). */
+  suggest?(req: { source: string; q: string; title: string; author: string; signal?: AbortSignal }): Promise<SpellSuggestion | null>
 }

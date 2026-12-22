@@ -6,10 +6,9 @@
 import { forwardRef, useMemo, useState, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
 import { T, fill, pad } from '@/library/copy'
-import type { Action, LibraryRecord, Source } from '@/library/types'
+import type { Action, LibraryRecord, Source, SpellSuggestion } from '@/library/types'
 import type { ActState, Library } from '@/library/useLibrary'
-import { AsciiGlitch } from './AsciiGlitch'
-import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon } from './icons'
+import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
 
 /* Tinted glass inside the plain panels (clear glass over a flat panel reads grey, says the kit). */
 export const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
@@ -20,7 +19,6 @@ const TONE: Record<Action['variant'], string> = { primary: INK, secondary: SOFT,
 type Props = {
   lib: Library
   demo: boolean
-  stillGlitch: boolean
   onTry: (q: string) => void
   onQueue: (rec: LibraryRecord, a: Action) => void
   onLocal: () => void
@@ -28,8 +26,10 @@ type Props = {
   uploadedSlot?: ReactNode
   /** Another group (uploads or Source Z) is shown above: give the library index a matching heading. */
   indexHeading?: boolean
-  /** Number of matched uploads; when above zero the local-index empty state is suppressed. */
+  /** Number of matched uploads. */
   uploadedCount?: number
+  /** Another group (uploads, Source Z) has results or is loading them: the no-match state stays compact. */
+  othersShown?: boolean
   /** Source Z live lane, rendered inside the Results panel above local index records. */
   liveSlot?: ReactNode
   /** One Refresh for everything in this panel (library index and live catalogue), in the panel header. */
@@ -37,9 +37,11 @@ type Props = {
   refreshing?: boolean
   /** Show Refresh even before the library index has answered (the live lane is open). */
   refreshVisible?: boolean
+  /** Runs the "Did you mean" search (fills the corrected fields and presses Search). */
+  onSuggest?: (s: SpellSuggestion) => void
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, liveSlot, indexHeading = false, onRefresh, refreshing = false, refreshVisible = false }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, othersShown = false, liveSlot, indexHeading = false, onRefresh, refreshing = false, refreshVisible = false, onSuggest }, ref) {
   const { view, src } = lib
   const from = (view.page - 1) * view.pageSize
   const width = from + view.items.length > 99 ? 3 : 2
@@ -78,23 +80,17 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
         )}
       </header>
 
+      {/* Google-style: results stay, and a better spelling is one tap away. With no local results the
+          no-match state offers the same suggestion as its main action instead. */}
+      {lib.suggestion && onSuggest && view.phase === 'results' && <DidYouMean s={lib.suggestion} onSuggest={onSuggest} />}
+
       {uploadedSlot}
       {liveSlot}
       {view.phase === 'initial' && <Initial src={src} onTry={onTry} />}
       {view.phase === 'searching' && <Searching remote={lib.remote} />}
       {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} onRetry={lib.submit} onLocal={onLocal} />}
-      {view.phase === 'none' && uploadedCount === 0 && (
-        <div className="none" data-box="B7b">
-          <AsciiGlitch labels={T.noneArt} still={stillGlitch} />
-          <p className="none__title">{T.noneTitle}</p>
-          <p className="none__text">{T.noneText}</p>
-          <div className="none__acts">
-            <GlassButton size="md" material="tinted" className={SOFT} icon={<CloseIcon />} iconPosition="start" onClick={lib.clearAll}>
-              {T.clearSearch}
-            </GlassButton>
-          </div>
-          {src.examples.length > 0 && <TryRow examples={src.examples} onTry={onTry} />}
-        </div>
+      {view.phase === 'none' && (
+        <NoMatches lib={lib} compact={othersShown || uploadedCount > 0} onTry={onTry} onLocal={onLocal} onSuggest={onSuggest} />
       )}
       {view.phase === 'results' && indexHeading && (
         <header className="grp-head grp-head--index">
@@ -174,6 +170,83 @@ function TryRow({ examples, onTry }: { examples: readonly string[]; onTry: (q: s
           {q}
         </GlassButton>
       ))}
+    </div>
+  )
+}
+
+/**
+ * B7b · nothing matched. Same family as the first-load state (tile, code, title, glass actions), not an
+ * error plate. The next steps are buttons built from the search itself: a prefix variant of the last
+ * word, All local when a single index was searched, and Clear search. When another group (uploads,
+ * Source Z) already shows results above, it shrinks to the library index heading plus those buttons.
+ */
+function DidYouMean({ s, onSuggest }: { s: SpellSuggestion; onSuggest: (s: SpellSuggestion) => void }) {
+  return (
+    <p className="didyou" role="status">
+      <SearchIcon className="didyou__icon" aria-hidden />
+      <span className="didyou__label">{T.didYouMean}</span>
+      <GlassButton size="sm" material="tinted" className={`${SOFT} didyou__btn`} onClick={() => onSuggest(s)} aria-label={fill(T.didYouMeanA11y, { text: s.text })}>
+        {s.text}
+      </GlassButton>
+    </p>
+  )
+}
+
+function NoMatches({ lib, compact, onTry, onLocal, onSuggest }: { lib: Library; compact: boolean; onTry: (q: string) => void; onLocal: () => void; onSuggest?: (s: SpellSuggestion) => void }) {
+  const { src, view } = lib
+  const suggestion = onSuggest ? lib.suggestion : null
+  const shown = view.shown
+  const q = (shown?.q || [shown?.title, shown?.author].filter(Boolean).join(' ') || '').trim()
+  const shownQ = q.length > 60 ? q.slice(0, 57) + '…' : q
+  const last = (shown?.q ?? '').trim().split(/\s+/).pop() ?? ''
+  const prefix = shown?.q && src.kind !== 'remote' && /^[\p{L}\p{N}]{3,}$/u.test(last) ? shown.q.trim() + '*' : null
+  const allLocal = src.code !== 'D0'
+  const actions = (
+    <div className="nomatch__acts">
+      {suggestion && onSuggest && (
+        <GlassButton size={compact ? 'sm' : 'md'} material="tinted" className={INK} icon={<SearchIcon />} iconPosition="start" onClick={() => onSuggest(suggestion)} aria-label={fill(T.didYouMeanA11y, { text: suggestion.text })}>
+          {compact ? `${T.didYouMean} “${suggestion.text}”?` : fill(T.noneSuggest, { text: suggestion.text })}
+        </GlassButton>
+      )}
+      {prefix && (
+        <GlassButton size={compact ? 'sm' : 'md'} material="tinted" className={SOFT} icon={<SearchIcon />} iconPosition="start" onClick={() => onTry(prefix)}>
+          {fill(T.nonePrefix, { q: prefix })}
+        </GlassButton>
+      )}
+      {allLocal && (
+        <GlassButton size={compact ? 'sm' : 'md'} material="tinted" className={SOFT} icon={<BooksIcon />} iconPosition="start" onClick={onLocal}>
+          {T.useLocal}
+        </GlassButton>
+      )}
+      {!compact && (
+        <GlassButton size="md" material="tinted" className={SOFT} icon={<CloseIcon />} iconPosition="start" onClick={lib.clearAll}>
+          {T.clearSearch}
+        </GlassButton>
+      )}
+    </div>
+  )
+  if (compact) {
+    return (
+      <div className="nomatch nomatch--compact" data-box="B7b" role="status">
+        <header className="grp-head grp-head--index">
+          <span className="grp-head__orb" aria-hidden><SearchEmptyIcon /></span>
+          <div>
+            <h3 className="grp-head__title">{T.indexHeading}</h3>
+            <p className="grp-head__meta">{shownQ ? fill(T.noneCompact, { q: shownQ, src: src.label }) : fill(T.noneCompactBare, { src: src.label })}</p>
+          </div>
+        </header>
+        {(suggestion || prefix || allLocal) && actions}
+      </div>
+    )
+  }
+  return (
+    <div className="nomatch" data-box="B7b" role="status">
+      <span className="nomatch__tile" aria-hidden><SearchEmptyIcon className="size-7" /></span>
+      <p className="nomatch__code">{src.label === src.code ? src.code : `${src.code} · ${src.label}`}</p>
+      <h3 className="nomatch__title">{shownQ ? fill(T.noneTitleQ, { q: shownQ }) : fill(T.noneTitle, { src: src.label })}</h3>
+      <p className="nomatch__text">{suggestion ? <>{T.didYouMean} <strong>{suggestion.text}</strong>?</> : T.noneText}</p>
+      {actions}
+      {src.examples.length > 0 && <TryRow examples={src.examples} onTry={onTry} />}
     </div>
   )
 }

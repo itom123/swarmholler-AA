@@ -84,6 +84,19 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 
 The live checkout on this PC is authoritative. Scheduled task `Swarmholler AA - local authority sync` runs `tools\auto_sync.py` at logon and every 5 minutes: after a 60-second quiet interval it checkpoints eligible working-tree edits, pushes the local tree to `origin/main` and `origin/review-implementation-20261221`, and never pulls, merges, rebuilds or deploys. Remote-only commits are preserved under `refs/heads/autosync-backup/*` before the local tree replaces them. State and log: `%LOCALAPPDATA%\SwarmhollerAutoSync\`. Details, safety gates and recovery: [AUTO_SYNC.md](AUTO_SYNC.md).
 
+## "Did you mean" spelling suggestions
+
+- **What:** `GET /api/suggest?catalog=&q=&title=&author=` returns `{"suggestion": {q,title,author,text,hits,original_hits} | null}` for a local search (`spelling.py`). The Babel page shows it above the results, or as the main action when nothing matched. Members only, through the Babel forwarder; no model, nothing leaves the PC.
+- **Dictionary:** `suggest.db` (about 450 MB, git-ignored) holds every title/author term of the installed catalogues with its document frequency, plus SymSpell delete keys. Rebuild it after a catalogue import or sync:
+
+  ```powershell
+  .venv\Scripts\python.exe spelling.py build
+  ```
+
+  This takes about 1 minute. While the service has the old file open, the build saves `suggest.next.db`; the service switches to it at its next restart ("Before restarting the service" above).
+- **Without a dictionary:** with `suggest.db` missing, `/api/suggest` answers `null` and search is unaffected.
+- **Tests:** `test_spelling` (rules on a synthetic dictionary).
+
 ## Z-Library live lookup
 
 Contract and design: [ZLIB_LIVE.md](ZLIB_LIVE.md). Enabled on 2026-12-21 (search and downloads) with the operator's approval.

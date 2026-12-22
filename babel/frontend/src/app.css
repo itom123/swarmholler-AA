@@ -1006,37 +1006,75 @@ body {
   opacity: 0.6;
 }
 
-.none {
-  padding: 8px 14px 26px;
+/* B7b · nothing matched: the first-load state's family (tile, code line, title, glass actions). */
+.nomatch {
+  display: grid;
+  justify-items: center;
+  padding: 26px 20px 30px;
   text-align: center;
 }
 
-@media (min-width: 768px) {
-  .none {
-    padding: 8px 20px 30px;
-  }
+.nomatch__tile {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  color: var(--ink-2);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
 }
 
-.none__title {
-  margin: 20px 0 0;
-  font: 600 18px/1.3 var(--font-sans);
+.nomatch__code {
+  margin: 14px 0 0;
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
 
-.none__q {
-  font-weight: 700;
+.nomatch__title {
+  max-width: 40ch;
+  margin: 6px 0 0;
+  font: 600 20px/1.25 var(--font-sans);
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
 }
 
-.none__text {
-  max-width: 62ch;
-  margin: 6px auto 0;
+.nomatch__text {
+  max-width: 56ch;
+  margin: 8px 0 0;
   font: 400 14px/1.6 var(--font-sans);
   color: var(--ink-2);
+  text-wrap: pretty;
 }
 
-.none__acts {
+.nomatch__acts {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  margin-top: 16px;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+/* Other groups already show results: a quiet line under the library index heading. */
+.nomatch--compact {
+  display: block;
+  justify-items: normal; /* Chrome applies justify-items in block layout too */
+  padding: 0 0 18px;
+  text-align: left;
+}
+
+.nomatch--compact .nomatch__acts {
+  justify-content: flex-start;
+  margin: 10px 0 0;
+  padding: 0 10px 0 46px;
+}
+
+@media (min-width: 768px) {
+  .nomatch--compact .nomatch__acts {
+    padding: 0 16px 0 52px;
+  }
 }
 
 /* the ASCII plate: a small terminal in the glass page (AG_> voice) */
@@ -1706,3 +1744,31 @@ body.annotate [data-box]::after {
 .src-soon__tag svg { width: 14px; height: 14px; }
 [data-theme='dark'] .src-soon { border-color: rgba(255, 255, 255, 0.2); }
 [data-theme='dark'] .src-soon__tag { color: #ffd38a; background: rgba(255, 159, 10, 0.2); }
+
+/* "Did you mean …?" — under the Results header, above every result group, at the groups' inset. */
+.didyou {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 10px;
+  padding: 0 20px;
+  font: 500 14px/1.4 var(--font-sans);
+  color: var(--ink-2);
+}
+
+@media (min-width: 768px) {
+  .didyou {
+    padding: 0 26px;
+  }
+}
+
+.didyou__icon {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+
+.didyou__btn {
+  font-weight: 650 !important;
+}
