@@ -1,0 +1,6 @@
+{"ts_utc": "2026-12-22T17:57:41+00:00", "account": "acct01", "exit": 0, "quota_known": true, "daily_amount": 9, "daily_allowed": 10, "daily_remaining": 1, "premium": false}
+{"ts_utc": "2026-12-22T17:57:41+00:00", "account": "acct02", "exit": 0, "quota_known": true, "daily_amount": 10, "daily_allowed": 10, "daily_remaining": 0, "premium": true}
+{"ts_utc": "2026-12-22T17:57:41+00:00", "account": "acct03", "exit": 0, "quota_known": true, "daily_amount": 1, "daily_allowed": 10, "daily_remaining": 9, "premium": true}
+{"ts_utc": "2026-12-22T18:00:06+00:00", "account": "acct01", "exit": 0, "quota_known": true, "daily_amount": 9, "daily_allowed": 10, "daily_remaining": 1, "premium": false}
+{"ts_utc": "2026-12-22T18:00:06+00:00", "account": "acct02", "exit": 0, "quota_known": true, "daily_amount": 10, "daily_allowed": 10, "daily_remaining": 0, "premium": true}
+{"ts_utc": "2026-12-22T18:00:06+00:00", "account": "acct03", "exit": 0, "quota_known": true, "daily_amount": 1, "daily_allowed": 10, "daily_remaining": 9, "premium": true}

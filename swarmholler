@@ -370,6 +370,8 @@ if __name__ == "__main__":
         if args.open:
             webbrowser.open(url)
         try:
+            import spelling
+            spelling.warm()
             server.serve_forever()
         except KeyboardInterrupt:
             pass

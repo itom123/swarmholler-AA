@@ -50,7 +50,9 @@ export function Shell({ adapter, preview, Dock }: { adapter: Adapter; preview: P
       <a className="skip" href="#main">
         {S.skip}
       </a>
-      <Header route={route} />
+      <div className="page-band">
+        <Header route={route} />
+      </div>
       {!loaded ? null : isLibrary ? (
         // The existing search / downloads / results page, visually intact (R4.8).
         <App adapter={adapter} preview={preview} Dock={Dock} />

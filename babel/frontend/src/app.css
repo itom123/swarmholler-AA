@@ -402,6 +402,9 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* 32 px is the downloads chip's height. Content-box, so the padding below does not eat into it:
+     the row is the same height with or without the chip and the status line never moves. */
+  box-sizing: content-box;
   min-height: 32px;
   margin-top: 10px;
   padding-bottom: 12px;
@@ -1772,3 +1775,4 @@ body.annotate [data-box]::after {
 .didyou__btn {
   font-weight: 650 !important;
 }
+

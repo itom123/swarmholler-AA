@@ -87,15 +87,15 @@ The live checkout on this PC is authoritative. Scheduled task `Swarmholler AA - 
 ## "Did you mean" spelling suggestions
 
 - **What:** `GET /api/suggest?catalog=&q=&title=&author=` returns `{"suggestion": {q,title,author,text,hits,original_hits} | null}` for a local search (`spelling.py`). The Babel page shows it above the results, or as the main action when nothing matched. Members only, through the Babel forwarder; no model, nothing leaves the PC.
-- **Dictionary:** `suggest.db` (about 450 MB, git-ignored) holds every title/author term of the installed catalogues with its document frequency, plus SymSpell delete keys. Rebuild it after a catalogue import or sync:
+- **Engine:** [symspellpy](https://github.com/mammothb/symspellpy) 6.10.2 with editdistpy 0.5.0 (MIT, pinned in `requirements.txt`, unmodified). It's the Python port of SymSpell listed in SymSpell's README. `spelling.py` adds only the dictionary export and the check of each suggestion against the catalogue indexes.
+- **Dictionary:** `suggest_dictionary.txt` (git-ignored, about 7.5 MB), symspellpy's standard `word count` format: every title/author word of the installed catalogues that occurs at least 20 times (about 560,000 words). The service loads it in the background at start: about 10 s and about 700 MB of RAM. Until it is loaded, `/api/suggest` answers `null`.
+- **Rebuild after a catalogue import or sync, then restart the service** ("Before restarting the service" above):
 
   ```powershell
   .venv\Scripts\python.exe spelling.py build
   ```
 
-  This takes about 1 minute. While the service has the old file open, the build saves `suggest.next.db`; the service switches to it at its next restart ("Before restarting the service" above).
-- **Without a dictionary:** with `suggest.db` missing, `/api/suggest` answers `null` and search is unaffected.
-- **Tests:** `test_spelling` (rules on a synthetic dictionary).
+- **Tests:** `test_spelling` (symspellpy with a synthetic dictionary).
 
 ## Z-Library live lookup
 

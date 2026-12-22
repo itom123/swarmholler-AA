@@ -878,8 +878,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(page)
 
         if path == "/api/suggest":
-            # "Did you mean …?" for a local search: a spelling from the index vocabulary, offered only
-            # when the corrected search finds clearly more records (spelling.py). Never raises to the page.
             import spelling
 
             catalog = param("catalog", "all") or "all"
@@ -890,7 +888,7 @@ class Handler(BaseHTTPRequestHandler):
                     param("q")[:256], param("title")[:256], param("author")[:256],
                     spelling.catalogue_counter(catalog),
                 )
-            except Exception as exc:  # a broken dictionary must not break search
+            except Exception as exc:
                 LOG.warning("suggest failed: %s", type(exc).__name__)
                 suggestion = None
             return self._json({"suggestion": suggestion})
