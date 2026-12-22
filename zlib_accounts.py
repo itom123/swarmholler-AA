@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   daily_used INTEGER,
   daily_limit INTEGER,
   daily_remaining INTEGER,
+  reported_used INTEGER,
   quota_known INTEGER NOT NULL DEFAULT 0,
   quota_checked_at REAL,
   blocked_until REAL NOT NULL DEFAULT 0,
@@ -147,6 +148,7 @@ class Account:
     daily_used: int | None
     daily_limit: int | None
     daily_remaining: int | None
+    reported_used: int | None
     quota_known: bool
     quota_checked_at: float | None
     blocked_until: float
@@ -246,6 +248,10 @@ class AccountPool:
     def _init(self) -> None:
         with self._db() as db:
             db.executescript(_SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(accounts)")}
+            if "reported_used" not in columns:
+                db.execute("ALTER TABLE accounts ADD COLUMN reported_used INTEGER")
+                db.execute("UPDATE accounts SET reported_used=daily_used WHERE daily_used IS NOT NULL")
 
     def get_setting(self, key: str, default: str | None = None) -> str | None:
         with self._db() as db:
@@ -310,6 +316,7 @@ class AccountPool:
             daily_used=row["daily_used"],
             daily_limit=row["daily_limit"],
             daily_remaining=row["daily_remaining"],
+            reported_used=row["reported_used"],
             quota_known=bool(row["quota_known"]),
             quota_checked_at=row["quota_checked_at"],
             blocked_until=float(row["blocked_until"] or 0),
@@ -618,6 +625,7 @@ class AccountPool:
             used = _safe_int(payload.get("daily_amount")) if known else None
             limit = _safe_int(payload.get("daily_allowed")) if known else None
             remaining = _safe_int(payload.get("daily_remaining")) if known else None
+            reported_used = used
             if known and remaining is None and used is not None and limit is not None:
                 remaining = max(0, limit - used)
             old = account
@@ -626,11 +634,19 @@ class AccountPool:
                 and datetime.fromtimestamp(old.quota_checked_at).astimezone().date()
                 != datetime.fromtimestamp(now).astimezone().date()
             )
-            counter_dropped = bool(old.daily_used is not None and used is not None and used < old.daily_used)
-            rolled = day_changed or (bool(old.block_reason) and counter_dropped) or bool(old.blocked_until and old.blocked_until <= now)
-            if known and counter_dropped and not rolled and old.daily_remaining is not None:
+            counter_dropped = bool(old.reported_used is not None and used is not None and used < old.reported_used)
+            cached_ahead = bool(old.daily_used is not None and used is not None and used < old.daily_used)
+            rolled = day_changed or counter_dropped or bool(old.blocked_until and old.blocked_until <= now)
+            if known and cached_ahead and not rolled and old.daily_remaining is not None:
                 used = old.daily_used
                 remaining = old.daily_remaining
+            if known and reported_used is not None:
+                if counter_dropped or old.reported_used is None or reported_used > old.reported_used:
+                    next_reported = reported_used
+                else:
+                    next_reported = old.reported_used
+            else:
+                next_reported = old.reported_used
             blocked_until = old.blocked_until
             block_reason = old.block_reason
             if blocked_until and blocked_until <= now:
@@ -642,9 +658,9 @@ class AccountPool:
                 block_reason = "quota_zero"
             with self._db() as db:
                 db.execute(
-                    "UPDATE accounts SET daily_used=?,daily_limit=?,daily_remaining=?,quota_known=?,quota_checked_at=?,"
+                    "UPDATE accounts SET daily_used=?,daily_limit=?,daily_remaining=?,reported_used=?,quota_known=?,quota_checked_at=?,"
                     "blocked_until=?,block_reason=?,last_error_code=NULL,last_error=NULL,last_ok_at=? WHERE alias=?",
-                    (used, limit, remaining, 1 if known else 0, now, blocked_until, block_reason, now, alias),
+                    (used, limit, remaining, next_reported, 1 if known else 0, now, blocked_until, block_reason, now, alias),
                 )
                 return self._get(db, alias)
         if code == 3:
