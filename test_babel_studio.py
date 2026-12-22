@@ -22,10 +22,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent
 
 
-def studio_module():
-    return next(module for name, module in sys.modules.items() if name.endswith("studio_api"))
-
-
 class StudioIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -167,8 +163,9 @@ class StudioIntegration(unittest.TestCase):
     def test_first_write_after_boot_is_backed_up(self):
         self.assertEqual(self.req("GET", "/api/v2/admin/database/schema", uid=1)[0], 200)
         booted = time.monotonic() - 60
+        studio = self.mod._BABEL_STUDIO_API
         clock = types.SimpleNamespace(monotonic=lambda: time.monotonic() - booted)
-        with patch.object(studio_module(), "time", clock), patch.dict(studio_module()._LAST_WRITE_BACKUPS, clear=True):
+        with patch.object(studio, "time", clock), patch.dict(studio._LAST_WRITE_BACKUPS, clear=True):
             status, data, _ = self.query(sql="UPDATE items SET visibility='private' WHERE id='item-a'", mode="write", confirm_write=True)
         self.assertEqual(status, 200)
         self.assertIsNotNone(data["backup"])
