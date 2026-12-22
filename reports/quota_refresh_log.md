@@ -29,3 +29,18 @@
   - `acct03`: `last_ok_at=2026-12-22T18:39:28Z` (20m36s before latest sample), updated from `2026-12-22T17:52:13Z`; `last_used_at=2026-12-22T18:07:24Z`, `daily_used=2`, `block_reason=NULL`, `blocked_until=1970-01-01T00:00:00Z`. `last_ok_at` is overwritten on success and therefore no longer preserves acct03's first success.
 - **zlive jobs** (`swarmholler-jobs.db`, `mode='zlive'`, 7 rows all `status='ready'`): six `last_downloaded_at` values are `2026-12-21T19:13:25Z`, `2026-12-22T15:33:13Z`, `2026-12-22T15:33:14Z`, `2026-12-22T15:33:17Z`, `2026-12-22T17:48:25Z`, and `2026-12-22T18:07:24Z`; one row created `2026-12-22T15:32:32Z` and a new row created `2026-12-22T18:07:24Z` both have `last_downloaded_at=NULL`. The earliest recorded zlive delivery is now 23h46m39s before the latest sample (24h elapses at `2026-12-22T19:13:25Z`). Jobs still carry no account alias, so they cannot be attributed to a pool account from the stored fields.
 - **Assessment:** No daily_amount decrease was observed in three samples spanning 1h02m23s. The acct03 increase is consumption, not a measured refresh; a reset masked by an intervening use remains possible. The current evidence still cannot distinguish (a) a fixed-time daily reset from (b) a rolling 24-hour per-account reset. Continue hourly probing.
+
+## 2026-12-22T20:00:03Z
+
+- **Latest probe sample** (`ts_utc=2026-12-22T20:00:03+00:00`, all `exit=0`, `quota_known=true`):
+  - `acct01`: `daily_amount=9`, `daily_allowed=10`, `daily_remaining=1`, `premium=false`
+  - `acct02`: `daily_amount=10`, `daily_allowed=10`, `daily_remaining=0`, `premium=true`
+  - `acct03`: `daily_amount=2`, `daily_allowed=10`, `daily_remaining=8`, `premium=true`
+- **Previous sample** (`ts_utc=2026-12-22T19:00:04+00:00`): `acct01=9`, `acct02=10`, `acct03=2`.
+- **Drop observed:** No account dropped; all three `daily_amount` values were unchanged. No drop bracket exists; the no-drop comparison bracket is `2026-12-22T19:00:04Z` to `2026-12-22T20:00:03Z` (59m59s).
+- **Account success times** (`data/zlib-accounts/account_pool.db`, `accounts.last_ok_at`):
+  - `acct01`: `2026-12-22T01:38:06Z` (18h21m57s before latest sample), unchanged; `daily_used=10`, `block_reason=quota_zero`, `blocked_until=2026-12-23T00:00:00Z`.
+  - `acct02`: `2026-12-22T15:57:08Z` (4h02m55s before latest sample), unchanged; `daily_used=10`, `block_reason=quota_zero`, `blocked_until=2026-12-23T00:00:00Z`.
+  - `acct03`: `last_ok_at=2026-12-22T19:50:56Z` (0h09m07s before latest sample), updated from `2026-12-22T18:39:28Z`; `last_used_at=2026-12-22T19:50:55Z`, `daily_used=2`, `block_reason=NULL`, `blocked_until=1970-01-01T00:00:00Z`.
+- **zlive jobs** (`swarmholler-jobs.db`, `mode='zlive'`, 7 rows): the earliest job changed from `ready` to `expired` at `2026-12-22T19:13:41Z`; its `last_downloaded_at=2026-12-21T19:13:25Z` now precedes the latest sample by 24h46m38s. The other six remain `ready`, with `last_downloaded_at` at `2026-12-22T15:33:13Z`, `15:33:14Z`, `15:33:17Z`, `17:48:25Z`, `18:07:24Z`, plus one `NULL`. No job carries an account alias, so the expired job cannot be assigned to acct01/acct02/acct03 from stored fields.
+- **Assessment:** Four samples spanning 2h02m22s show no decrease for any account. Although the earliest recorded zlive delivery is now past 24 hours old, it is unattributed and therefore does not establish which account (if any) should have refreshed; the blocked pool accounts also have different `last_ok_at` times. Neither a fixed-time reset nor a rolling 24-hour per-account reset is established. Continue hourly probing.
