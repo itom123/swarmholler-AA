@@ -47,6 +47,7 @@ MAIL_PREVIEW = DATA_DIR / "mail-preview"
 SCHEMA_PATH = ROOT / "schema.sql"
 DIST = Path(os.environ.get("BABEL_PAGE") or ROOT / "frontend" / "dist-live" / "index.html")
 ACTIVITY = RequestActivity()
+SERVICE_LOCK_WAIT_SECONDS = 20
 LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
 PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
 MAIL_FROM = os.environ.get("BABEL_MAIL_FROM", "The Library of Babel <noreply@a-v-a-n-t-g-a-r-d-e.com>")
@@ -1982,10 +1983,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def claim_service(name: str):
     folder = Path(os.environ.get("BABEL_DATA_DIR", str(HOME / "data"))).resolve()
-    try:
-        return instance_lock.acquire(folder / f"{name}.service.lock")
-    except instance_lock.InstanceRunning as exc:
-        raise SystemExit(f"Another Babel {name} is already running (PID {exc.pid or 'unknown'}).") from exc
+    deadline = time.monotonic() + SERVICE_LOCK_WAIT_SECONDS
+    while True:
+        try:
+            return instance_lock.acquire(folder / f"{name}.service.lock")
+        except instance_lock.InstanceRunning as exc:
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"Another Babel {name} is already running (PID {exc.pid or 'unknown'}).") from exc
+            time.sleep(0.25)
 
 
 class LibraryServer(ThreadingHTTPServer):

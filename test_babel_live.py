@@ -214,10 +214,17 @@ class BabelLiveIntegration(unittest.TestCase):
                 self.mod.LibraryServer(first.server_address, self.mod.Handler)
         lock = self.mod.claim_service("server")
         try:
-            with self.assertRaisesRegex(SystemExit, "already running"):
+            with patch.object(self.mod, "SERVICE_LOCK_WAIT_SECONDS", 0), self.assertRaisesRegex(SystemExit, "already running"):
                 self.mod.claim_service("server")
         finally:
             self.mod.instance_lock.release(lock)
+
+    def test_00_a_new_server_waits_for_the_old_one_to_end(self):
+        lock = self.mod.claim_service("server")
+        ending = threading.Timer(0.6, self.mod.instance_lock.release, (lock,))
+        ending.start()
+        self.addCleanup(ending.join)
+        self.mod.instance_lock.release(self.mod.claim_service("server"))
 
     def test_01_visitor_has_no_live_access(self):
         status, data = self.req("GET", "/api/live/status")

@@ -36,9 +36,12 @@ Wait until no `downloading`, `verifying`, `converting`, or `resolving` rows rema
 
 ```powershell
 Stop-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
+Start-Sleep 5
 Start-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
 Get-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)' | Select-Object State
 ```
+
+Keep the pause. A new process that starts before the old one has let go of its port exits, and Task Scheduler does not try again.
 
 A second server on the same queue database is refused by the instance lock before it can touch jobs. A second process on the same port also fails at bind before constructing `JobManager`.
 

@@ -433,7 +433,7 @@ class Site:
                 return "worker sends no heartbeat"
         return ""
 
-    def restart(self, service: Service, commit: str, patient: bool = False) -> float:
+    def restart(self, service: Service, commit: str) -> float:
         name, since = self.task(service), time.time()
 
         def new_run() -> dict[str, Any]:
@@ -445,7 +445,7 @@ class Site:
             return bool(record) and not record.get("ended")
 
         def gave_up() -> bool:
-            return not patient and bool(new_run().get("ended"))
+            return bool(new_run().get("ended"))
 
         self.tasks.stop(name)
         if not wait_until(lambda: replaced() or not self.running(service) and self.tasks.state(name) != "running", STOP_SECONDS):
@@ -583,7 +583,7 @@ def roll_back(site: Site, plan: Plan, services: list[Service], cause: Failure) -
             record = site.run_record(service)
             if site.running(service) and record.get("commit") != plan.target:
                 continue
-            started[service] = site.restart(service, plan.origin, patient=True)
+            started[service] = site.restart(service, plan.origin)
         site.confirm(started, plan.origin)
     except Failure as exc:
         return "%s. Rolling back to %s failed too: %s" % (cause, short(plan.origin), exc)
