@@ -17,7 +17,7 @@ Scheduled task `Swarmholler AA - local authority sync` runs `tools\auto_sync.py`
 Each run:
 
 1. **Guard.** Expected origin, branch and GitHub account, and no git operation in progress.
-2. **Commit.** Scans the edits, waits 60 seconds, scans again, and commits only if both scans match. Refuses secrets, databases, logs, keys, runtime folders, more than 300 files, files over 16 MiB and totals over 64 MiB.
+2. **Commit.** Scans the edits, waits 60 seconds, scans again, and commits only if both scans match. Refuses secrets, databases, logs, keys, runtime folders, more than 300 files, files over 16 MiB and totals over 64 MiB. **Books are refused everywhere:** book and archive formats, the root folders `vault`, `vaults` and `books`, and any binary content that is not an image or font, so a renamed book is caught too. Git ignores the usual book formats, so a stray one stays local without stopping the sync; anything else that is refused stops the sync until the file is moved. A book saved as plain text or HTML outside those folders cannot be recognised.
 3. **Take in `main`.** When a merged pull request is on `main` and its CI passed, merges it into the live checkout. Uncommitted edits are never overwritten: the merge waits. On a conflict the live files stay as they are and you get an alert.
 4. **Push** the live branch. Unknown commits on it are saved to `autosync-backup/*` first.
 5. **Promote.** Fast-forwards `main` to the newest live commit with a green `ci` check.
