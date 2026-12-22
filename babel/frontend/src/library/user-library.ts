@@ -56,7 +56,7 @@ export function uploadMeta(item: Item): ItemMeta {
   return meta as unknown as ItemMeta
 }
 
-export function searchUploads(items: Item[], ownerId: number | null | undefined, query: UploadQuery): UploadMatch[] {
+export function searchUploads(items: Item[], ownerId: number | null | undefined, query: UploadQuery, limit = 24): UploadMatch[] {
   if (ownerId == null) return []
   const qTokens = tokenize(query.q)
   const titleTokens = tokenize(query.title)
@@ -113,5 +113,5 @@ export function searchUploads(items: Item[], ownerId: number | null | undefined,
   }
 
   out.sort((a, b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt || a.meta.title.localeCompare(b.meta.title))
-  return out
+  return out.slice(0, Math.max(0, limit))
 }
