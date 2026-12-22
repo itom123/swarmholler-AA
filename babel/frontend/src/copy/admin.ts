@@ -24,7 +24,7 @@ export const AD = {
     aria: 'Admin sections',
   },
   database: {
-    lead: 'The new member and library database only. Read-only unless you turn on write mode.',
+    lead: 'The member and library database on the library host. Read-only unless you turn on write mode.',
   },
   common: {
     loading: 'Loading…',

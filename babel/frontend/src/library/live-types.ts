@@ -32,9 +32,29 @@ export type LiveStatus = {
   downloads_enabled: boolean
   available: 'ready' | 'off' | 'signed_out' | 'unavailable' | 'busy'
   quota: 'available' | 'exhausted' | 'unknown'
-  /** Live downloads this member can still start today (own cap, never more than the shared pool). */
-  allowance?: { remaining: number; limit: number; pool_known: boolean } | null
+  /** What this member can start now, split into personal cap and shared pooled supply. */
+  allowance?: LiveAllowance | null
   admin?: boolean
+}
+
+export type LiveAllowance = {
+  /** Actually usable now: min(personal remaining, pooled remaining when known). */
+  remaining: number
+  /** The member's per-client daily cap. */
+  limit: number
+  /** Personal cap remaining before applying the pooled constraint. */
+  own_remaining: number
+  used: number
+  /** Usable downloads across all ready accounts; null when unknown. */
+  pool_remaining: number | null
+  pool_limit: number | null
+  pool_known: boolean
+  /** True when the shared pool, not the personal cap, is the binding limit. */
+  pool_limited: boolean
+  /** Librarian accounts have no personal cap; limit/own_remaining use -1 as the sentinel. */
+  unlimited: boolean
+  /** Epoch seconds when the rolling window refreshes (24h after first active download), or null. */
+  reset_at: number | null
 }
 
 export type LiveSearchState = 'fresh' | 'cached' | 'stale'

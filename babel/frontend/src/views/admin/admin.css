@@ -65,6 +65,14 @@
   gap: 14px;
 }
 
+/* Overview, Worker and Settings can open with a grid wrapper, or a Notice (Worker offline / mail
+   off) instead of a Panel. Give the leading block the same top offset as .panel so it clears the
+   tabs by the same standard gap used by Waiting list, Members and Items. A grid that follows a
+   notice is not :first-child, so it keeps only the normal content gap. */
+.librarian-content > :is(.librarian-stat-grid, .librarian-worker-grid, .librarian-settings-grid, .notice):first-child {
+  margin-top: 20px;
+}
+
 .librarian-stat-grid > .panel {
   margin-top: 0;
 }
@@ -208,12 +216,19 @@
 
 .librarian-activity {
   display: grid;
-  grid-template-columns: minmax(9rem, 1.1fr) minmax(8rem, 1fr) minmax(7rem, 0.8fr) auto;
+  /* Fixed time track + shared proportions: every row computes the same four column edges.
+     (An `auto` time track made longer labels like "4 minutes ago" shift Target and Actor left.) */
+  grid-template-columns: minmax(10rem, 0.8fr) minmax(0, 2.2fr) minmax(5rem, 0.5fr) 8rem;
   gap: 10px;
   align-items: baseline;
   padding: 11px 0;
   border-top: 1px solid var(--line);
   font: 400 13px/1.4 var(--font-sans);
+}
+
+.librarian-activity > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .librarian-activity:first-child {
@@ -229,6 +244,7 @@
   color: var(--ink-3);
   font: 400 11px/1.3 var(--font-mono);
   text-align: right;
+  white-space: nowrap;
 }
 
 .librarian-waitlist-toolbar {
@@ -424,15 +440,22 @@
   white-space: nowrap;
 }
 
+/* Filters: one left-aligned row across the panel. They sit in the panel head's actions slot, which
+   otherwise pushes them right and wraps them beside an empty head. */
+.librarian-list-panel > .panel__head .panel__actions:has(.librarian-select-row) {
+  flex: 1 1 100%;
+  margin-left: 0;
+}
+
 .librarian-select-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 9px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 13rem));
+  gap: 10px 12px;
   width: 100%;
 }
 
 .librarian-select-small {
-  width: min(100%, 13rem) !important;
+  width: 100% !important;
 }
 
 .librarian-select-small > div {
@@ -448,14 +471,20 @@
 }
 
 .librarian-table-scroll {
-  max-width: 100%;
+  max-width: none;
+  /* Room for the glass buttons' deliberate canvas bleed (about 8px): without it the wrapper scrolled
+     both ways and Windows drew two scrollbars around a table that fits. The negative margin keeps
+     the table exactly where it was. */
+  padding: 10px;
+  margin: -10px;
   overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior-inline: contain;
 }
 
 .librarian-table {
   width: 100%;
-  min-width: 780px;
+  min-width: 700px;
   border-collapse: collapse;
   font: 400 13px/1.4 var(--font-sans);
 }
@@ -502,7 +531,8 @@
 
 .librarian-item-cell {
   display: flex;
-  min-width: 18rem;
+  /* Narrow enough that the table fits the panel from about 860px; the filename wraps instead. */
+  min-width: 13rem;
   align-items: center;
   gap: 10px;
 }
@@ -637,6 +667,322 @@
   margin-top: 3px;
 }
 
+/* Source Z account pool manager (LiveAdmin.tsx). */
+.live-default-limit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px auto;
+  gap: 10px;
+  align-items: center;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+
+.live-default-limit > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.live-default-limit strong {
+  font: 600 13px/1.35 var(--font-sans);
+  color: var(--ink);
+}
+
+.live-default-limit .librarian-muted {
+  margin: 0;
+  font-size: 12px;
+}
+
+.live-default-limit input {
+  width: 100%;
+  height: 38px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 0 9px;
+  font: 600 13px/1 var(--font-sans);
+  outline: none;
+  text-align: center;
+}
+
+.live-default-limit input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+@media (max-width: 700px) {
+  .live-default-limit {
+    grid-template-columns: 1fr 80px;
+  }
+
+  .live-default-limit > div,
+  .live-default-limit .glass-button {
+    grid-column: 1 / -1;
+  }
+}
+
+.live-accounts-alert {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, #d0263d 35%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, #d0263d 10%, transparent);
+  color: var(--ink);
+  font: 500 12.5px/1.45 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.live-accounts-add {
+  display: grid;
+  grid-template-columns: minmax(105px, .55fr) minmax(180px, 1.15fr) minmax(190px, 1.15fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.live-accounts-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink-2);
+  font: 600 11.5px/1.3 var(--font-sans);
+}
+
+.live-accounts-field em {
+  color: var(--ink-3);
+  font-style: normal;
+  font-weight: 400;
+}
+
+.live-accounts-field input,
+.live-accounts-bulk textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--panel);
+  color: var(--ink);
+  outline: none;
+  font: 400 13px/1.4 var(--font-sans);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.live-accounts-field input {
+  height: 40px;
+  padding: 0 11px;
+}
+
+.live-accounts-field input:focus,
+.live-accounts-bulk textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.live-accounts-pw {
+  position: relative;
+  display: block;
+}
+
+.live-accounts-pw input {
+  padding-right: 56px;
+}
+
+.live-accounts-eye {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  font: 600 11px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.live-accounts-eye:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.live-accounts-submit {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.live-accounts-bulk {
+  margin: 4px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+}
+
+.live-accounts-bulk summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font: 600 12.5px/1.4 var(--font-sans);
+}
+
+.live-accounts-bulk textarea {
+  display: block;
+  margin-top: 9px;
+  padding: 9px 11px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.live-accounts-bulk__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.live-accounts-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 8px;
+  flex-wrap: wrap;
+  font: 500 12.5px/1.4 var(--font-sans);
+}
+
+.live-accounts-table {
+  min-width: 980px;
+}
+
+.live-accounts-email {
+  overflow-wrap: anywhere;
+}
+
+.live-accounts-left {
+  display: inline-block;
+  min-width: 1.5em;
+  font: 700 19px/1.1 var(--font-sans);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-accounts-table td > .live-accounts-left + .librarian-table-secondary {
+  margin-top: 4px;
+  white-space: normal;
+}
+
+.live-accounts-activity {
+  display: block;
+  max-width: 210px;
+  overflow-wrap: anywhere;
+}
+
+.live-accounts-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.live-accounts-empty {
+  padding: 24px 0 10px;
+  text-align: center;
+}
+
+.live-accounts-footnote {
+  margin: 12px 0 0;
+}
+
+.live-reset-value {
+  font-size: 24px !important;
+  line-height: 1.25 !important;
+  letter-spacing: -0.025em;
+}
+
+.live-system-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 22px;
+}
+
+.live-system-grid > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.live-system-grid > div:last-child,
+.live-system-grid > div:nth-last-child(2):nth-child(odd) {
+  border-bottom: 0;
+}
+
+.live-system-grid span {
+  color: var(--ink-3);
+  font: 600 10px/1.3 var(--font-mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.live-system-grid strong {
+  color: var(--ink-2);
+  font: 500 13px/1.45 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .live-accounts-add {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .live-accounts-field--alias,
+  .live-accounts-field--email {
+    grid-column: span 1;
+  }
+
+  .live-accounts-field--password {
+    grid-column: 1 / -1;
+  }
+
+  .live-accounts-submit {
+    grid-column: 1 / -1;
+  }
+
+  .live-system-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .live-system-grid > div,
+  .live-system-grid > div:nth-last-child(2):nth-child(odd) {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .live-system-grid > div:last-child {
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .live-accounts-add {
+    grid-template-columns: 1fr;
+  }
+
+  .live-accounts-field--alias,
+  .live-accounts-field--email,
+  .live-accounts-field--password,
+  .live-accounts-submit {
+    grid-column: auto;
+  }
+}
+
 .librarian-mail-preview {
   min-width: 0;
   margin-top: 3px;
@@ -680,6 +1026,12 @@
 
   .librarian-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 768px) {
+  .librarian-content > :is(.librarian-stat-grid, .librarian-worker-grid, .librarian-settings-grid, .notice):first-child {
+    margin-top: 28px;
   }
 }
 
@@ -750,12 +1102,17 @@
   }
 
   .librarian-activity {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .librarian-activity span:nth-child(2),
   .librarian-activity span:nth-child(3) {
     grid-column: 1 / -1;
+  }
+
+  /* Secondary metadata on phones: lets a full 32-character live_job id sit on one line at 320px. */
+  .librarian-activity > span:nth-child(2) {
+    font-size: 12.5px;
   }
 
   .librarian-activity time {
@@ -784,9 +1141,12 @@
 /* Phones: the wide admin tables (items, jobs, outbox) become stacked cards instead of a 780 px table
    cut off mid-column. The first cell is the row's title; every other cell shows its column name
    from data-label. The table semantics stay in the DOM for assistive tech. */
-@media (max-width: 639px) {
+/* Up to 959px: below that the seven columns no longer fit the panel without scrolling. */
+@media (max-width: 959px) {
   .librarian-table-scroll {
     overflow: visible;
+    padding: 0;
+    margin: 0;
   }
 
   .librarian-table,

@@ -285,6 +285,31 @@ class ZlibLiveTests(unittest.TestCase):
             live._run_json("profile", ["profile", "--json"], 2)
         self.assertEqual(caught.exception.code, "bad_output")
 
+    def test_load_more_accepts_valid_rows_when_cli_returns_zero_total_pages(self):
+        # Stock v0.0.18 falls back pagination.current to the requested page but
+        # leaves total_pages at zero when EAPI omits pagination.  That is valid
+        # CLI JSON and must append page 2, not surface as bad_output.
+        book = {
+            "id": BOOK_ID, "hash": "04a13c", "name": "The Contract Book", "authors": ["A. Author"],
+            "extension": "epub", "size": "398 KB", "page": 2, "total_pages": 0,
+        }
+        raw_book = {key: value for key, value in book.items() if key not in ("page", "total_pages")}
+        rows, page, total_pages = zlib_live.normalize_search({"books": [raw_book], "page": 2, "total_pages": 0}, requested_page=2, page_size=20)
+        self.assertEqual((len(rows), page, total_pages), (1, 2, 2))
+        rows, page, total_pages = zlib_live.normalize_search({"books": [raw_book], "page": 2, "total_pages": 0}, requested_page=2, page_size=1)
+        self.assertEqual((len(rows), page, total_pages), (1, 2, 3))
+        rows, page, total_pages = zlib_live.normalize_search({"books": [], "page": 2, "total_pages": 0}, requested_page=2, page_size=20)
+        self.assertEqual((len(rows), page, total_pages), (0, 2, 2))
+        self.assertEqual(zlib_live.normalize_search({"books": [], "page": 2, "total_pages": 25})[2], 25)
+
+        live = self.live()
+        self.fake.set_scenario({"search": {"stdout": {"books": [raw_book], "page": 2, "total_pages": 0}}})
+        first = live.search("contract", page=1, client=CLIENT)
+        more = live.search("contract", page=2, client="another-client", refresh=True)
+        self.assertEqual((len(more["rows"]), more["page"], more["total_pages"]), (1, 2, 2))
+        self.assertEqual(more["state"], "fresh")
+        self.assertIsNotNone(first)
+
     def test_timeout_kills_fake_process(self):
         self.fake.set_scenario({"profile": {"sleep": 10, "stdout": {}}})
         live = self.live()
@@ -523,17 +548,61 @@ class ZlibLiveTests(unittest.TestCase):
     def test_member_allowance_counts_rolling_day_and_never_exceeds_pool(self):
         live = self.live()
         cap = int(zlib_live.Config.DEFAULTS["per_client_daily_downloads"])
+        self.assertEqual(cap, 10)
         now = time.time()
         live._client_downloads["member-a"].extend([now - 90000, now - 600, now - 30])
         own = live.member_allowance("member-a")
-        self.assertEqual(own, {"remaining": cap - 2, "limit": cap, "pool_known": False})
+        self.assertAlmostEqual(own.pop("reset_at"), now - 600 + 86400, places=2)
+        self.assertEqual(own, {
+            "remaining": cap - 2, "limit": cap, "own_remaining": cap - 2, "used": 2,
+            "pool_remaining": None, "pool_limit": None, "pool_known": False, "pool_limited": False,
+            "unlimited": False,
+        })
         self.assertEqual(live.member_allowance("member-b")["remaining"], cap)
         self.assertNotIn("member-b", live._client_downloads)  # reading never creates a window
         live._profile = zlib_live.Profile(True, 1, 10, 9, now)
-        self.assertEqual(live.member_allowance("member-b"), {"remaining": 1, "limit": cap, "pool_known": True})
+        self.assertEqual(live.member_allowance("member-b"), {
+            "remaining": 1, "limit": cap, "own_remaining": cap, "used": 0,
+            "pool_remaining": 1, "pool_limit": 10, "pool_known": True, "pool_limited": True,
+            "unlimited": False, "reset_at": None,
+        })
         status = live.status(admin=False, client="member-a")
-        self.assertEqual(set(status["allowance"]), {"remaining", "limit", "pool_known"})
+        self.assertEqual(set(status["allowance"]), {"remaining", "limit", "own_remaining", "used", "pool_remaining", "pool_limit", "pool_known", "pool_limited", "unlimited", "reset_at"})
         self.assertNotIn("daily_remaining", json.dumps(status))
+
+    def test_per_member_limit_override_controls_allowance_and_cap(self):
+        live = self.live()
+        self.assertEqual(live.member_allowance("member-c")["limit"], 10)
+        self.assertEqual(live.member_allowance("member-c")["own_remaining"], 10)
+        allowance = live.member_allowance("member-c", client_limit=2)
+        self.assertEqual((allowance["limit"], allowance["own_remaining"], allowance["remaining"]), (2, 2, 2))
+        now = time.time()
+        live._client_downloads["member-c"].extend([now - 60, now - 30])
+        self.assertEqual(live.member_allowance("member-c", client_limit=2)["remaining"], 0)
+        self.seed_book(live)
+        with self.assertRaises(zlib_live.LiveError) as caught:
+            live.check_download_admission(BOOK_ID, "member-c", confirm=True, reserve_slot=False, client_limit=2)
+        self.assertEqual(caught.exception.code, "client_cap")
+        self.assertEqual(live.member_allowance("member-c", client_limit=0)["limit"], 0)
+
+    def test_admin_unlimited_sentinel_bypasses_cap_and_reports_infinity(self):
+        live = self.live()
+        now = time.time()
+        live._client_downloads["admin-x"].extend([now - 100 - i for i in range(25)])
+        allowance = live.member_allowance("admin-x", client_limit=-1)
+        self.assertTrue(allowance["unlimited"])
+        self.assertEqual((allowance["limit"], allowance["own_remaining"], allowance["used"]), (-1, -1, 25))
+        self.assertEqual(allowance["remaining"], -1)
+        self.assertAlmostEqual(allowance["reset_at"], now - 124 + 86400, places=2)
+        usage = live.client_usage()["admin-x"]
+        self.assertEqual(usage["used"], 25)
+        self.assertAlmostEqual(usage["reset_at"], now - 124 + 86400, places=2)
+        live._profile = zlib_live.Profile(True, 7, 20, 13, now)
+        allowance = live.member_allowance("admin-x", client_limit=-1)
+        self.assertEqual((allowance["remaining"], allowance["pool_remaining"], allowance["pool_limited"]), (7, 7, True))
+        self.seed_book(live)
+        admission = live.check_download_admission(BOOK_ID, "admin-x", confirm=True, reserve_slot=False, client_limit=-1)
+        self.assertFalse(admission["reused"])
 
     def test_http_live_status_sets_admin_only_for_loopback_without_private_fields(self):
         live = self.live(search=False, downloads=False)

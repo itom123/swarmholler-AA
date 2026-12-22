@@ -343,6 +343,42 @@ class BabelLiveIntegration(unittest.TestCase):
         clients = [urllib.parse.parse_qs(urllib.parse.urlsplit(r["path"]).query)["client"][0] for r in FakeLegacy.requests[-2:]]
         self.assertNotEqual(clients[0], clients[1])
 
+    def test_19_admin_manages_member_live_limit_and_forwarding_enforces_it(self):
+        status, data = self.admin_post("/api/v2/admin/users/2/live-limit", {"daily_limit": 3})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["dailyLimit"], 3)
+
+        status, _ = self.req("GET", "/api/live/status", uid=2)
+        self.assertEqual(status, 200)
+        seen = FakeLegacy.requests[-1]
+        self.assertEqual(seen["headers"].get("x-swarmholler-live-limit"), "3")
+        self.req("GET", "/api/live/status", uid=1)
+        self.assertEqual(FakeLegacy.requests[-1]["headers"].get("x-swarmholler-live-limit"), "-1")
+
+        status, _ = self.member_unsafe("POST", "/api/jobs", body={"mode": "zlive", "id": "1:abcd", "confirm": True, "client": "spoof", "client_limit": 999})
+        self.assertEqual(status, 202)
+        sent = FakeLegacy.requests[-1]["body"]
+        self.assertEqual(sent["client"], self.mod.legacy_client_id({"id": 2}))
+        self.assertEqual(sent["client_limit"], 3)
+
+        status, state = self.req("GET", "/api/v2/client-state", uid=1)
+        self.assertEqual(status, 200)
+        member = next(u for u in state["state"]["users"] if u["id"] == 2)
+        self.assertEqual(member["liveLimitOverride"], 3)
+        self.assertEqual(member["liveLimit"], 3)
+        self.assertEqual(member["liveUsed"], 0)
+        self.assertEqual(member["liveRemaining"], 3)
+        self.assertFalse(member["liveUnlimited"])
+        admin_user = next(u for u in state["state"]["users"] if u["id"] == 1)
+        self.assertTrue(admin_user["liveUnlimited"])
+        self.assertIsNone(admin_user["liveLimit"])
+
+        status, data = self.admin_post("/api/v2/admin/users/2/live-limit", {"daily_limit": None})
+        self.assertEqual(status, 200)
+        self.assertIsNone(data["dailyLimit"])
+        self.req("GET", "/api/live/status", uid=2)
+        self.assertNotIn("x-swarmholler-live-limit", FakeLegacy.requests[-1]["headers"])
+
 
 if __name__ == "__main__":
     unittest.main()

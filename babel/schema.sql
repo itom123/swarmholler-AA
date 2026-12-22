@@ -32,6 +32,16 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS users_status_role ON users(status, role);
 CREATE INDEX IF NOT EXISTS users_created ON users(created_at DESC);
 
+-- Optional per-member override for daily Source Z live downloads. A missing
+-- row means "use the live service's default" (10/day); an explicit 0 blocks
+-- live downloads for that member without suspending the account.
+CREATE TABLE IF NOT EXISTS user_live_limits (
+  user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  daily_limit  INTEGER NOT NULL CHECK (daily_limit BETWEEN 0 AND 1000),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_by   INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+
 -- Resumable upload state. The temporary key is server-generated and never
 -- returned as a filesystem path. The row is deleted after completion or purge.
 CREATE TABLE IF NOT EXISTS upload_sessions (
@@ -486,7 +496,10 @@ CREATE TRIGGER IF NOT EXISTS items_fts_after_delete AFTER DELETE ON items BEGIN
   VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description);
 END;
 
-CREATE TRIGGER IF NOT EXISTS items_fts_after_update AFTER UPDATE ON items BEGIN
+-- Only when an indexed column changes. items_touch_updated_at runs a nested UPDATE of updated_at; if this
+-- trigger fired for it, FTS5 would be asked to 'delete' values it never indexed ("database disk image is
+-- malformed"). init_db() replaces older copies of this trigger on existing databases.
+CREATE TRIGGER IF NOT EXISTS items_fts_after_update AFTER UPDATE OF title, subtitle, authors, journal_name, abstract, keywords, subjects, description ON items BEGIN
   INSERT INTO items_fts(items_fts, rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)
   VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description);
   INSERT INTO items_fts(rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description)

@@ -1,4 +1,6 @@
 /** Member-facing copy for Source Z live lookup, from the final copy deck. */
+import type { LiveAllowance } from './live-types'
+
 export const LZ = {
   off: 'Live catalogue search is turned off by the library operator.',
   privacy: 'Live search sends your words to Source Z through the library’s account and keeps a copy of results on this computer. No local files are uploaded.',
@@ -63,8 +65,33 @@ export const LZ = {
   quotaUnknownWarn: 'Allowance could not be checked. This may use a live download.',
   quotaLine: 'Uses one of the library’s daily live downloads.',
   zipUnsupported: 'Collections (ZIP) can’t be downloaded yet, so no live download is used.',
-  allowanceLeft: (n: number, m: number) => (n === 0 ? 'No live downloads left today' : `${n} of ${m} live downloads left today`),
-  allowanceUse: (n: number) => (n === 1 ? 'This uses your last live download for today.' : `This uses one of your ${n} live downloads left today.`),
+  allowanceLeft: (a: LiveAllowance) => {
+    if (a.unlimited) {
+      if (a.pool_known && a.pool_remaining != null) {
+        const pool = a.pool_limit != null ? `${a.pool_remaining} of ${a.pool_limit}` : String(a.pool_remaining)
+        return `Your allowance: ∞ - Library pool: ${pool} left`
+      }
+      return 'Your allowance: ∞ live downloads'
+    }
+    if (a.remaining === 0) return 'No live downloads left today'
+    if (a.pool_known && a.pool_remaining != null) {
+      const pool = a.pool_limit != null ? `${a.pool_remaining} of ${a.pool_limit}` : String(a.pool_remaining)
+      if (a.pool_limited) return `Library pool: ${pool} live downloads left today`
+      return `Your allowance: ${a.remaining} of ${a.limit} left today - Library pool: ${pool} left`
+    }
+    return `Your allowance: ${a.remaining} of ${a.limit} live downloads left today`
+  },
+  allowanceUse: (a: LiveAllowance) => {
+    if (a.unlimited) {
+      return a.pool_known && a.pool_remaining != null
+        ? `This uses one of the ${a.pool_remaining} live downloads left in the library today.`
+        : 'This live download is unlimited for your admin account.'
+    }
+    if (a.remaining === 1) return 'This uses the last live download available today.'
+    return a.pool_limited
+      ? `This uses one of the ${a.remaining} live downloads left in the library today.`
+      : `This uses one of your ${a.remaining} live downloads left today.`
+  },
   confirmTitle: 'Download this book?',
   confirmBody: (title: string, format: string, size: string) => `Download “${title}” (${format}, ${size})?`,
   confirm: 'Download',

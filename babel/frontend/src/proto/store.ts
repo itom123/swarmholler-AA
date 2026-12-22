@@ -32,6 +32,14 @@ export type User = {
   showOnPublic: boolean
   createdAt: number
   lastLoginAt: number | null
+  /** Admin-only rolling-day Source Z allowance fields. */
+  liveLimitOverride?: number | null
+  liveLimit?: number
+  liveDefaultLimit?: number
+  liveUsed?: number
+  liveRemaining?: number
+  liveUnlimited?: boolean
+  liveResetAt?: number | null
 }
 
 export type WaitlistStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'registered' | 'expired'
@@ -627,6 +635,11 @@ export const actions = {
 
   async sendPasswordResetFor(id: number) {
     try { await api(`/api/v2/admin/users/${id}/send-reset`, { method: 'POST', body: {} }) } finally { await refreshState() }
+  },
+
+  async setUserLiveLimit(id: number, dailyLimit: number | null) {
+    await api(`/api/v2/admin/users/${id}/live-limit`, { method: 'PATCH', body: { daily_limit: dailyLimit } })
+    await refreshState()
   },
 
   async moderateItem(id: string, action: 'unpublish' | 'restore_public' | 'remove') {

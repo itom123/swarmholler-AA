@@ -1280,7 +1280,7 @@ class JobManager:
             if self.live is None:
                 raise ValueError("Live source is not configured")
             job_id = target.get("job_id")
-            admission = self.live.check_download_admission(params["id"], params.get("client", ""), confirm=params.get("confirm", False), reserve_slot=True)
+            admission = self.live.check_download_admission(params["id"], params.get("client", ""), confirm=params.get("confirm", False), reserve_slot=True, client_limit=params.get("client_limit"))
             if admission.get("reused"):
                 fetch = admission.get("fetch") or {}
                 existing_path = Path(fetch.get("path") or "")

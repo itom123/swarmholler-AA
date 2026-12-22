@@ -136,3 +136,8 @@
 @media (pointer: coarse) and (max-width: 767px) {
   .db-keyboard-hint { display: none; }
 }
+
+/* Structure tables: long defaults such as strftime(...) wrap inside their cell instead of pushing the
+   columns table into a sideways scroll on desktop. Row grids (Browse, SQL results) keep scrolling. */
+.db-table:not(.db-table--grid) td { overflow-wrap: anywhere; word-break: break-word; }
+.db-table:not(.db-table--grid) { min-width: 0; }

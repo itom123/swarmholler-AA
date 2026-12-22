@@ -163,6 +163,64 @@ def legacy_admin_call(method: str, path: str, payload: dict | None = None, timeo
         raise ApiError(502, "legacy_unavailable", "The live lookup service gave an unexpected answer.")
 
 
+_LIVE_USAGE_LOCK = threading.Lock()
+_LIVE_USAGE_CACHE = {"at": 0.0, "usage": {}, "default": 10}
+
+
+def live_usage_snapshot(max_age: float = 3.0) -> dict:
+    """Cached rolling-day counts from the legacy live service for admin views.
+
+    The legacy service owns the enforcement windows, so Babel reads its opaque
+    client ids and merges them into member rows.  A short cache keeps the 2.5 s
+    client-state poll cheap; failure keeps the last known snapshot.
+    """
+    now = time.monotonic()
+    with _LIVE_USAGE_LOCK:
+        if _LIVE_USAGE_CACHE["at"] and now - _LIVE_USAGE_CACHE["at"] < max_age:
+            return {"usage": dict(_LIVE_USAGE_CACHE["usage"]), "default": _LIVE_USAGE_CACHE["default"]}
+    try:
+        payload = legacy_admin_call("GET", "/api/admin/live", timeout=10.0)
+        if isinstance(payload, dict):
+            usage: dict[str, dict[str, int]] = {}
+            raw_usage = payload.get("client_usage")
+            if isinstance(raw_usage, dict):
+                for key, value in raw_usage.items():
+                    try:
+                        used = int(value.get("used") if isinstance(value, dict) else value)
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                    if str(key) and used > 0:
+                        entry: dict[str, int | float] = {"used": used}
+                        if isinstance(value, dict):
+                            try:
+                                reset_at = float(value.get("reset_at"))
+                                if reset_at > 0:
+                                    entry["reset_at"] = reset_at
+                            except (TypeError, ValueError):
+                                pass
+                        usage[str(key)] = entry
+            flags = payload.get("flags") if isinstance(payload.get("flags"), dict) else {}
+            try:
+                default = max(0, min(1000, int(flags.get("per_client_daily_downloads", 10))))
+            except (TypeError, ValueError):
+                default = 10
+            with _LIVE_USAGE_LOCK:
+                _LIVE_USAGE_CACHE.update({"at": now, "usage": usage, "default": default})
+            return {"usage": usage, "default": default}
+    except Exception:
+        pass
+    with _LIVE_USAGE_LOCK:
+        return {"usage": dict(_LIVE_USAGE_CACHE["usage"]), "default": _LIVE_USAGE_CACHE["default"]}
+
+
+def user_live_limit(conn: sqlite3.Connection, uid: int) -> int | None:
+    try:
+        row = conn.execute("SELECT daily_limit FROM user_live_limits WHERE user_id=?", (uid,)).fetchone()
+        return int(row["daily_limit"]) if row else None
+    except sqlite3.Error:
+        return None
+
+
 def token_raw(nbytes: int = 32) -> str:
     return secrets.token_urlsafe(nbytes)
 
@@ -256,8 +314,33 @@ def init_db() -> None:
             )
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.commit()
+        _migrate_items_fts_trigger(conn)
     finally:
         conn.close()
+
+
+def _migrate_items_fts_trigger(conn: sqlite3.Connection) -> None:
+    """Replace the old items_fts_after_update trigger (fired on every UPDATE) with the column-scoped one
+    from schema.sql, then rebuild the search index once. The old trigger also fired for the nested
+    updated_at UPDATE of items_touch_updated_at and made title edits fail with "malformed"."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='items_fts_after_update'").fetchone()
+    if not row or "UPDATE OF" in (row[0] or "").upper():
+        return
+    cols = "title, subtitle, authors, journal_name, abstract, keywords, subjects, description"
+    conn.executescript(
+        f"""
+        BEGIN IMMEDIATE;
+        DROP TRIGGER items_fts_after_update;
+        CREATE TRIGGER items_fts_after_update AFTER UPDATE OF {cols} ON items BEGIN
+          INSERT INTO items_fts(items_fts, rowid, {cols})
+          VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description);
+          INSERT INTO items_fts(rowid, {cols})
+          VALUES (new.rowid, new.title, new.subtitle, new.authors, new.journal_name, new.abstract, new.keywords, new.subjects, new.description);
+        END;
+        INSERT INTO items_fts(items_fts) VALUES('rebuild');
+        COMMIT;
+        """
+    )
 
 
 # Raw invitation tokens are deliberately kept only in process memory for the one-time admin copy-link fallback.
@@ -613,10 +696,45 @@ def client_state(conn: sqlite3.Connection, user, csrf: str) -> dict:
         "turnstileSiteKey": turnstile_site_key(),
     }
     if user:
+        live_limits = {}
+        live_usage = {"usage": {}, "default": 10}
+        if is_admin:
+            live_limits = {int(r["user_id"]): int(r["daily_limit"]) for r in conn.execute("SELECT user_id,daily_limit FROM user_live_limits")}
+            live_usage = live_usage_snapshot()
+            live_default = int(live_usage.get("default", 10))
         for r in conn.execute("SELECT * FROM users ORDER BY id"):
             u = row_user(r)
             if not is_admin and u["id"] != uid:
                 u["email"] = ""
+            if is_admin:
+                override = live_limits.get(u["id"])
+                usage_entry = live_usage.get("usage", {}).get(legacy_client_id({"id": u["id"]}), {}) or {}
+                used = int(usage_entry.get("used", 0) or 0)
+                try:
+                    live_reset_at = int(float(usage_entry.get("reset_at")) * 1000) if usage_entry.get("reset_at") else None
+                except (TypeError, ValueError):
+                    live_reset_at = None
+                if u["role"] == "admin":
+                    u.update({
+                        "liveLimitOverride": None,
+                        "liveLimit": None,
+                        "liveDefaultLimit": live_default,
+                        "liveUsed": used,
+                        "liveRemaining": None,
+                        "liveUnlimited": True,
+                        "liveResetAt": live_reset_at,
+                    })
+                else:
+                    effective = override if override is not None else live_default
+                    u.update({
+                        "liveLimitOverride": override,
+                        "liveLimit": effective,
+                        "liveDefaultLimit": live_default,
+                        "liveUsed": used,
+                        "liveRemaining": max(0, effective - used),
+                        "liveUnlimited": False,
+                        "liveResetAt": live_reset_at,
+                    })
             state["users"].append(u)
         if is_admin:
             state["waitlist"] = waitlist_list(conn)
@@ -648,6 +766,20 @@ def make_backup(conn: sqlite3.Connection, trigger: str = "manual") -> dict:
     finally:
         target.close()
     return {"name": name, "size": path.stat().st_size, "trigger": trigger, "at": int(path.stat().st_mtime * 1000)}
+
+
+_BABEL_STUDIO_API = None
+
+
+class _ModuleContext:
+    """This module's globals for studio_api, read at call time. Works however server.py was loaded
+    (as __main__ in production, or under another name in tests), unlike sys.modules[__name__]."""
+
+    def __getattr__(self, name):
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(name) from None
 
 
 class ApiError(Exception):
@@ -905,6 +1037,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             user = self.require_user(conn)
             member_id = user["id"]
+            member_live_limit = -1 if user["role"] == "admin" else user_live_limit(conn, member_id)
         finally:
             conn.close()
         length = int(self.headers.get("Content-Length") or 0)
@@ -937,7 +1070,10 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(parsed, dict):
                 if "client" in parsed or parsed.get("mode") in ("file", "open", "scimag", "zlive"):
                     parsed["client"] = member_client
+                    parsed.pop("client_limit", None)
                     if parsed.get("mode") == "zlive":
+                        if member_live_limit is not None:
+                            parsed["client_limit"] = member_live_limit
                         live_request_body = dict(parsed)
                     body = json.dumps(parsed, separators=(",", ":")).encode("utf-8")
         target = LEGACY_ORIGIN.rstrip("/") + target_path + (("?" + target_query) if target_query else "")
@@ -947,6 +1083,8 @@ class Handler(BaseHTTPRequestHandler):
                 headers[h] = self.headers.get(h)
         if is_live_read or is_jobs:
             headers["X-Swarmholler-Client"] = member_client
+        if is_live_read and member_live_limit is not None:
+            headers["X-Swarmholler-Live-Limit"] = str(member_live_limit)
         # Deliberately never copy X-Swarmholler-Admin from a member request.
         req = urllib.request.Request(target, data=body, headers=headers, method=method)
         try:
@@ -1409,6 +1547,16 @@ class Handler(BaseHTTPRequestHandler):
         # Source Z live lookup settings live in the admin console only. Calls go
         # host-locally to the current service with the local-admin header added
         # by this server, never by the browser or a forwarded member request.
+        def audit_account_change(change: str, alias: str, detail: dict | None = None) -> None:
+            # The existing audit_log CHECK only permits the live.* actions below.
+            # Account mutations are recorded under live.settings.update with an
+            # explicit change key; a logging failure must never turn a completed
+            # account action into an HTTP 500.
+            try:
+                audit(conn, u["id"], "live.settings.update", "source-z-account", alias[:64], {"change": change, **(detail or {})})
+                conn.commit()
+            except sqlite3.Error:
+                pass
         if path == "/admin/live" and method == "GET":
             self.send_json(200, legacy_admin_call("GET", "/api/admin/live")); return
         if path == "/admin/live" and method == "POST":
@@ -1432,6 +1580,49 @@ class Handler(BaseHTTPRequestHandler):
             audit(conn, u["id"], "live.cache.clear", "cache", "source-z-live", {})
             conn.commit()
             self.send_json(200, status_payload); return
+        # Source Z account pool management. Passwords are forwarded host-locally
+        # to the loopback service, stored there in plaintext by operator choice,
+        # and never returned in any response or written to the audit log.
+        if path == "/admin/live/accounts" and method == "GET":
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/live/accounts")); return
+        if path == "/admin/live/accounts" and method == "POST":
+            body = self.read_json()
+            payload = {key: body.get(key) for key in ("alias", "email", "password") if key in body}
+            snapshot = legacy_admin_call("POST", "/api/admin/live/accounts", payload, timeout=180.0)
+            added_alias = str(snapshot.get("accounts", [{}])[-1].get("alias") or payload.get("alias") or "auto") if isinstance(snapshot, dict) else str(payload.get("alias") or "auto")
+            audit_account_change("account.add", added_alias)
+            self.send_json(200, snapshot); return
+        if path in ("/admin/live/accounts/probe-all", "/admin/live/accounts/reset-all") and method == "POST":
+            self.read_json()
+            action = path.rsplit("/", 1)[-1]
+            snapshot = legacy_admin_call("POST", "/api/admin/live/accounts/" + action, {}, timeout=240.0)
+            audit_account_change("accounts." + action, "all")
+            self.send_json(200, snapshot); return
+        account_action = re.fullmatch(r"/admin/live/accounts/([a-z0-9][a-z0-9_-]{0,31})/(probe|reset|relogin)", path)
+        if account_action and method == "POST":
+            alias, action = account_action.group(1), account_action.group(2)
+            self.read_json()
+            snapshot = legacy_admin_call("POST", f"/api/admin/live/accounts/{alias}/{action}", {}, timeout=180.0)
+            audit_account_change("account." + action, alias)
+            self.send_json(200, snapshot); return
+        account_delete = re.fullmatch(r"/admin/live/accounts/([a-z0-9][a-z0-9_-]{0,31})", path)
+        if account_delete and method == "DELETE":
+            alias = account_delete.group(1)
+            snapshot = legacy_admin_call("DELETE", f"/api/admin/live/accounts/{alias}?purge=1", None, timeout=60.0)
+            audit_account_change("account.remove", alias)
+            self.send_json(200, snapshot); return
+        if path.startswith("/admin/database/") and path != "/admin/database/audit-statement":
+            u = self.require_admin(conn)
+            global _BABEL_STUDIO_API
+            if _BABEL_STUDIO_API is None:
+                import importlib.util
+                studio_spec = importlib.util.spec_from_file_location("babel_studio_api", Path(__file__).with_name("studio_api.py"))
+                if studio_spec is None or studio_spec.loader is None:
+                    raise ApiError(500, "internal_error", "The database studio is unavailable.")
+                _BABEL_STUDIO_API = importlib.util.module_from_spec(studio_spec)
+                studio_spec.loader.exec_module(_BABEL_STUDIO_API)
+            if _BABEL_STUDIO_API.handle(self, conn, method, path[len("/admin/database"):], query, u, _ModuleContext()):
+                return
         if method == "POST" and path == "/admin/database/audit-statement":
             body = self.read_json()
             audit(conn, u["id"], "database.write", "database", "user-library", {"digest": str(body.get("digest", ""))[:64], "rows": int(body.get("rows", 0) or 0)})
@@ -1499,6 +1690,35 @@ class Handler(BaseHTTPRequestHandler):
             wid = cur.lastrowid; audit(conn, u["id"], "waitlist.submit", "waitlist_request", wid); conn.commit()
             req = conn.execute("SELECT * FROM waitlist_requests WHERE id=?", (wid,)).fetchone()
             self._approve_direct(conn, u, req); return
+        m = re.fullmatch(r"/admin/users/(\d+)/live-limit", path)
+        if m and method in ("PATCH", "POST"):
+            uid = int(m.group(1))
+            target = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            if not target:
+                raise ApiError(404, "not_found", "Member not found.")
+            if target["role"] == "admin":
+                raise ApiError(400, "invalid_request", "Admin accounts already have unlimited live downloads.")
+            body = self.read_json()
+            raw_limit = body.get("daily_limit", body.get("dailyLimit"))
+            if raw_limit is None or raw_limit == "":
+                conn.execute("DELETE FROM user_live_limits WHERE user_id=?", (uid,))
+                limit = None
+            else:
+                try:
+                    limit = int(raw_limit)
+                except (TypeError, ValueError):
+                    raise ApiError(400, "invalid_request", "Daily limit must be a whole number from 0 to 1000.")
+                if isinstance(raw_limit, bool) or limit < 0 or limit > 1000:
+                    raise ApiError(400, "invalid_request", "Daily limit must be a whole number from 0 to 1000.")
+                conn.execute(
+                    "INSERT INTO user_live_limits(user_id,daily_limit,updated_at,updated_by) VALUES(?,?,?,?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET daily_limit=excluded.daily_limit,updated_at=excluded.updated_at,updated_by=excluded.updated_by",
+                    (uid, limit, now_iso(), u["id"]),
+                )
+            audit(conn, u["id"], "settings.update", "user", uid, {"live_daily_download_limit": limit})
+            conn.commit()
+            self.send_json(200, {"ok": True, "userId": uid, "dailyLimit": limit})
+            return
         m = re.fullmatch(r"/admin/users/(\d+)/(status|role|send-reset)", path)
         if m and method in ("PATCH", "POST"):
             uid, action = int(m.group(1)), m.group(2)

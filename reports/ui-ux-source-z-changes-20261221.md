@@ -295,3 +295,81 @@ Owner: the three result sets ("In your library", Source Z, the main index) were 
   - all three number from `01`;
   - no horizontal scroll and no page errors.
 - **Published** about 00:27 GMT (owner: "Publish it"): `dist-live/index.html` atomically replaced (`7d4dcf53…` → `8473c3b5…`), served identically by the local service and the public address. WebKit iPhone 16 render of `/`, `/login` and `/waitlist` (light and dark): no horizontal scroll, no page errors; anonymous `/api/v2/me` 401. Frontend only; no service restart needed. Rollback: restore the previous `dist-live/index.html` from git history.
+
+## 17. Admin Database error and Items layout (2026-12-22, published about 00:55 GMT)
+
+Owner screenshots: Admin → Database showed "The database could not be opened … The prototype could not initialise its local SQLite engine"; Admin → Items had a lopsided filter area, double scrollbars round a one-row table, and a square focus box on the pill-shaped Items tab. Owner: "fix these few obvious ui issues and ugly layout parts and bring them to live; function-wise the database error shall be fixed and checked".
+
+- **Database: cause.** Reproduced on a read-only snapshot copy of the live database (SQLite backup API into a temp folder, served by a throwaway loopback server; production not written; the copy was deleted afterwards). The error was `CHECK constraint failed: action IN (…)`. The studio, an in-browser mirror seeded from the admin's API data, used its own stale copy of the schema (`views/studio/schema.sql`, from the design). That copy lacks the five audit actions the server added (`live.fetch.*`, `live.settings.update`, `live.cache.clear`), so the first real Source Z audit row made the whole load fail.
+- **Database: fix.**
+  - The studio imports the server's own `babel/schema.sql` (stale copy deleted), so the two cannot drift.
+  - Seeding runs row by row: a row the mirror can't hold is skipped with a console warning instead of failing the whole view; the cause is logged.
+  - Copy made truthful: no "prototype". The page lead now reads "A read-only view of the member and library database, loaded when you open it. Write mode only changes this view's copy." The write-mode banner and confirmation no longer claim changes reach live data (they never did: the mirror is in the browser). Backups line: "Snapshots of the library database, kept on the library host."
+- **Database: checked** on the live-data copy, Chrome and WebKit:
+  - the studio opens with no errors and no skipped rows;
+  - `SELECT count(*)` matches the real snapshot (users 2, items 1, audit_log 71, waitlist 2);
+  - `DELETE FROM items` is refused in read-only mode.
+  - Not done: a server-side studio over the real file, as `api-contract-final.md` §8 specifies (writes, exports and authorizer on the host). That remains future work.
+- **Items and admin tables.**
+  - Filters are one left-aligned row across the panel.
+  - The table wrapper gets room for the glass buttons' deliberate ~8 px canvas bleed and no vertical scrolling, so no scrollbars appear round a table that fits. The item column minimum eased (18rem → 13rem; table minimum 780 → 700 px).
+  - Below 960 px the admin tables use the labelled card layout (was below 640 px).
+  - The studio's structure tables wrap long defaults instead of scrolling sideways.
+  - Measured on the live-data copy at 1440 / 1024 / 960 / 959 / 900 / 768 px and on an iPhone 16: no unintended scrollbars on any admin page. Remaining scroll areas are intentional: the phone tab row, the `CREATE` SQL box, and row grids on phones.
+- **Focus ring (kit conflict).** The unlayered rule `:where(button, a):focus-visible { border-radius: 8px; outline … }` in `app.css` overrode the Liquid Glass controls' `rounded-full` and added a second outline on keyboard focus. It now skips kit controls (`[data-glass-host]`, `[data-slot]`), which draw their own ring; checked that a focused tab keeps its pill shape with the single kit ring. The same fix went into the design pack (`final/prototype/src/app.css`; `final/index.html` rebuilt; `final/SHA256SUMS.txt` regenerated and verifying).
+- **Published** about 00:55 GMT. `dist-live/index.html` `8473c3b5…` → `c7917f16…`; local and public addresses identical; anonymous `/api/v2/me` 401; public pages render with no errors on an iPhone 16 profile. Front end only, no restart. `test_babel_live` 18/18.
+- **Concurrent work.** Another session was editing `views/admin/LiveAdmin.tsx` and `views/admin/admin.css` at 00:55, after this build. Those edits are **not** in this publish. This session's `admin.css` changes are intact in the source.
+
+## 18. Admin Overview — Recent activity column alignment fix (2026-12-22 ~01:29 GMT)
+
+- **Finding (owner screenshot):** the `Recent activity` rows on `/admin` did not share column edges. Each row was its own grid ending in an `auto` time track, so rows with `4 minutes ago` / `9 minutes ago` shifted Actor and Target left compared with `just now` rows. Target IDs also overflowed their track between about 768 and 900 px and collided with / wrapped under Actor.
+- **Fix (`babel/frontend/src/views/admin/admin.css`, `.librarian-activity` only; no TSX):** deterministic tracks `minmax(10rem, 0.8fr) minmax(0, 2.2fr) minmax(5rem, 0.5fr) 8rem`; every child gets `min-width: 0; overflow-wrap: anywhere`; time is a fixed, right-aligned `8rem` track with `white-space: nowrap`. Phone layout keeps its two-column stack; secondary Target text is `12.5px` on phones so a 32-char `live_job` ID stays on one line at 320 px.
+- **Measured against the served CSS in headless Chromium at 1764, 1440, 1280, 1100, 1024, 900, 768, 640, 390, 360 and 320 px:** all six rows compute identical column x-positions at each desktop/tablet width (e.g. 1440 px: `179.5 / 397 / 977.8 / 1117.5`); zero text-box overlaps and zero scrollWidth overflows; no document horizontal overflow.
+- **Published:** `npm run typecheck` and `npm run build:live` passed; `dist-live/index.html` rewritten at `01:28:44` local (`2,460,886` bytes). `http://127.0.0.1:8750/` serves the new rules. Hard-refresh the admin page.
+
+## 19. Admin Overview, Worker and Settings — leading-box gap normalised (2026-12-22 ~01:36 GMT)
+
+- **Finding (owner screenshots + follow-up "worker and setting page has exactly the same issue"):** Overview, Worker and Settings open with a grid wrapper instead of a `.panel`, and those grids reset their direct panels' `margin-top: 0`. Their first box therefore sat only `10px` below the tab row. Other admin tabs open with a `.panel`, whose own top margin supplies `28px` desktop / `20px` phone on top of the tabs wrapper's `10px` bottom margin (`38px` / `30px` total).
+- **Fix (`babel/frontend/src/views/admin/admin.css`, CSS only):** `.librarian-content > :is(.librarian-stat-grid, .librarian-worker-grid, .librarian-settings-grid, .notice):first-child { margin-top: 20px; }`, rising to `28px` at `min-width: 768px`, mirroring `.panel`. Covers Overview's stat grid, Worker's status grid, Settings' grid, and the leading notice in Worker-offline / mail-off states. A grid that follows a notice is not `:first-child`, so it keeps only the normal content gap; Source Z's nested grids are unaffected.
+- **Verified against served CSS in headless Chromium at 1440 / 1100 / 768 / 390 / 320 px:** Overview, Worker, Settings, Worker-offline and the Waiting-list panel reference all now show `38px` at the three wider viewports and `30px` at both phone viewports; offline Worker's following grid keeps computed `margin-top: 0px`; no horizontal overflow.
+- **Published:** `npm run typecheck` and `npm run build:live` passed; `dist-live/index.html` rewritten at `01:36:17` local (`2,466,456` bytes) and served by `http://127.0.0.1:8750/`. Hard-refresh `/admin`.
+
+## 20. Live database studio (2026-12-22, live about 02:38 GMT)
+
+Owner: make the Database page a direct view of the live database ("ideally make them perfect, live view … use multiagent sonnet workers"), then bring it live.
+
+- **How it was built.**
+  - One shared contract (scratch `studio-contract.md`, following `api-contract-final.md` §8), then two Sonnet workers in parallel on disjoint files.
+  - Backend: new `babel/studio_api.py`, a small lazy-load hook in `server.py`, and new `test_babel_studio.py`.
+  - Frontend: `views/studio/index.tsx` rewritten on new `library/studio-api.ts`, copy updated, `seed.ts` and the in-browser sql.js copy removed. The single-file page shrank 2.43 MB → 1.46 MB.
+  - Coordinated with the other Babel session by message (it confirmed no further edits).
+- **What the page does now** (endpoints under `/api/v2/admin/database`, active admin only, CSRF on POST):
+  - Structure from the real schema (row counts, columns, keys, indexes, CREATE SQL, file size, journal mode).
+  - Browse with server paging, sort, filters and masked secrets (reveal toggle kept in memory).
+  - SQL: read-only by default (read-only connection with `query_only` and an allow-list authorizer). Write mode needs the slide confirmation plus server `confirm_write`; a backup is taken before the first write per admin per 30 minutes; writes are audited as `database.write` with a digest, never the SQL.
+  - Always refused: ATTACH/DETACH, `load_extension`, schema changes, PRAGMA writes, VACUUM, REINDEX/ANALYZE, transaction control, multiple statements.
+  - 3 s read and 5 s write time limits. CSV/JSON export, masked and guarded against CSV formulas. Backups list, create and download (name-checked; path tricks get 404).
+- **Review fixes by the lead session.**
+  - (1) The worker had the authorizer *ignore* the search index's internal writes to dodge a "database disk image is malformed" error. That would have left search out of step. Replaced: in write mode the `items_fts*` tables are allowed in full (as when the server writes items); in read mode they are refused. FTS5's internal read-only `PRAGMA data_version` is allowed in read mode, so the search table can be queried.
+  - (2) The hook passed `sys.modules[__name__]`, which breaks when server.py is loaded under another name. It now passes a small object that reads the module's globals.
+- **Root cause found on the way: a schema bug affecting the whole app.**
+  - The "malformed" error reproduced in plain SQLite 3.50.4 with the app's own schema, no studio involved. For example, editing a title from "one two" to "one two-three" failed.
+  - `items_touch_updated_at` runs a nested `UPDATE items SET updated_at…`. SQLite fires it before `items_fts_after_update`, which then told FTS5 to delete words that were never indexed.
+  - Fix: the FTS trigger is now `AFTER UPDATE OF title, subtitle, authors, journal_name, abstract, keywords, subjects, description` (`schema.sql`). `init_db()` replaces the old trigger on existing databases once and rebuilds the index.
+  - The live index was intact beforehand (checked on a snapshot), so no data was damaged.
+- **Verified.**
+  - Suites: `test_babel_studio` 7/7 (including a regression test for title edits and the trigger migration), `test_babel_live` 19/19, `test_zlib_live` 25/25, `test_webapp` 30/30.
+  - Stress: 30 consecutive studio writes kept SQLite and FTS5 integrity checks clean.
+  - End to end on a read-only snapshot copy of the live database (throwaway loopback server; copies deleted afterwards), Chrome at 1440 px and WebKit iPhone 16:
+    - Structure, Browse and SQL (read, and the read-only refusal) all work;
+    - write unconfirmed → refused, confirmed → 1 change plus a before-write backup, second write → no new backup;
+    - ATTACH refused; search still consistent; audit digest only;
+    - CSV export with filename; backup create, list and download; traversal → 404.
+- **Go-live** (owner: "bring them live").
+  - Activity was quiet: no open uploads, no enrichment jobs.
+  - Consistent backup `data/backups/library-20261222-023727-premigration.sqlite3` taken first (integrity ok).
+  - Restarted "Babel Library Service" at 02:37:30; the migration applied, the trigger is now column-scoped, and integrity is ok.
+  - Then `dist-live/index.html` was atomically replaced (`b5920acf…` → `d8f491fe…`; `b5920acf…` was someone else's publish after §17, and this build includes that source). Local and public addresses are identical.
+  - Anonymous studio routes 401 (POST 403, CSRF); public pages render with no errors; live search index consistent (1 item, 1 indexed doc, title search hits).
+- **Not checked.** The signed-in studio on the live service itself; that needs the owner's admin sign-in (no session was created in production).
+- **Left over.** `sql.js` and `@types/sql.js` can be removed from `babel/frontend/package.json` later; they are no longer imported.
