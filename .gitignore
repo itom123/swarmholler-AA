@@ -33,6 +33,48 @@ reports/qbt-nox-framework-fit-2026-12-21.md
 # Z-Library live lookup: runtime flags (operator state) and the disposable metadata cache (*.db* above)
 zlib_live.json
 
+# Books never go to GitHub
+/vault/
+/vaults/
+/books/
+*.epub
+*.kepub
+*.pdf
+*.mobi
+*.azw
+*.azw1
+*.azw3
+*.azw4
+*.kfx
+*.kpf
+*.prc
+*.pdb
+*.lit
+*.lrf
+*.fb2
+*.fbz
+*.djvu
+*.djv
+*.chm
+*.cbz
+*.cbr
+*.cb7
+*.cbt
+*.doc
+*.docx
+*.odt
+*.rtf
+*.m4b
+*.aax
+*.zip
+*.rar
+*.7z
+*.tar
+*.tgz
+*.bz2
+*.xz
+*.zst
+
 # Local-only working material — not part of the publishable project
 connectors/
 incognito-*/

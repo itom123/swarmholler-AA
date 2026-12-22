@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 LIVE = "review-implementation-20261221"
+EPUB = b"PK\x03\x04\x14\0\0\0mimetypeapplication/epub+zip"
 
 
 def load_tool():
@@ -180,6 +181,30 @@ class AutoSyncTests(unittest.TestCase):
         self.assertIn("forbidden paths", self.tool.sync({})[1][0])
         self.assertEqual((self.head(), self.tip(LIVE)), (before, before))
 
+    def test_books_are_never_committed(self):
+        before = self.head()
+        (self.live / "novel.EPUB").write_bytes(EPUB)
+        self.assertIn("novel.EPUB (book or archive file)", self.tool.sync({})[1][0])
+        (self.live / "novel.EPUB").rename(self.live / "0a1b2c3d")
+        self.assertIn("binary content that is not an image or font in 0a1b2c3d", self.tool.sync({})[1][0])
+        self.assertEqual((self.head(), self.tip(LIVE)), (before, before))
+
+    def test_images_and_code_about_books_are_committed(self):
+        (self.live / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0")
+        (self.live / "src").mkdir()
+        (self.live / "src" / "vault").mkdir()
+        self.write(self.live, "src/vault/reader.py", "SIGNATURE = b'%PDF-'\n")
+        self.assertEqual(self.tool.sync({})[1], [])
+        self.assertIn("src/vault/reader.py", self.g(self.live, "ls-files"))
+
+    def test_deleting_a_tracked_book_is_allowed(self):
+        self.write(self.live, "old.lit", "ITOLITLS")
+        self.g(self.live, "add", "-A")
+        self.g(self.live, "commit", "-q", "-m", "book")
+        (self.live / "old.lit").unlink()
+        self.assertEqual(self.tool.sync({})[1], [])
+        self.assertNotIn("old.lit", self.g(self.live, "ls-files"))
+
     def test_unknown_remote_live_commit_is_backed_up(self):
         self.g(self.other, "checkout", "-q", "-B", "x", "origin/" + LIVE)
         self.write(self.other, "stray.py", "stray\n")
@@ -203,6 +228,49 @@ class AutoSyncTests(unittest.TestCase):
         self.g(self.live, "add", "-A")
         self.g(self.live, "commit", "-q", "-m", "bad")
         self.assertEqual(self.tool.check_range(base, "HEAD"), 1)
+
+    def test_check_range_reports_renamed_book(self):
+        base = self.head()
+        (self.live / "readme").write_bytes(b"AT&TFORM\0\0\0\0DJVU")
+        self.g(self.live, "add", "-A")
+        self.g(self.live, "commit", "-q", "-m", "book")
+        self.assertEqual(self.tool.check_range(base, "HEAD"), 1)
+
+
+class BookRuleTests(unittest.TestCase):
+    def setUp(self):
+        self.tool = load_tool()
+
+    def test_book_names_and_folders_are_refused(self):
+        for name in ("a.pdf", "docs/B.EPUB", "x.azw3", "x.fb2.zip", "x.djvu", "x.lit", "vault/chapter.txt", "Books/a.html"):
+            self.assertTrue(self.tool.forbidden_reason(name), name)
+        for name in ("src/vault/reader.py", "live-ui/src/library/a.tsx", "ebook_convert.py", "cover.png", "vault"):
+            self.assertIsNone(self.tool.forbidden_reason(name), name)
+
+    def test_book_content_is_refused_under_any_name(self):
+        for data in (
+            EPUB, b"%PDF-1.7\n", b"\xef\xbb\xbf\n%PDF-1.7\n", b"{\\rtf1 text}", b"<?xml version='1.0'?>\n<FictionBook>",
+            b"Title" + b"\0" * 55 + b"BOOKMOBI", b"AT&TFORM\0\0\0\0DJVU", b"ITOLITLS\1\0", b"PAR1\0\0",
+        ):
+            self.assertTrue(self.tool.content_reason(data), data[:20])
+        for data in (
+            b"", b"plain text\n", b"SIGNATURE = b'%PDF-'\n", b"\x89PNG\r\n\x1a\n\0", b"\xff\xd8\xff\xe0\0",
+            b"RIFF\0\0\0\0WEBPVP8 ", b"wOF2\0",
+        ):
+            self.assertIsNone(self.tool.content_reason(data), data[:20])
+
+
+class RepositoryContentTests(unittest.TestCase):
+    def test_no_tracked_file_is_a_book_or_private(self):
+        root = Path(__file__).resolve().parent
+        if not (root / ".git").exists():
+            self.skipTest("needs a git checkout")
+        tool = load_tool()
+        raw = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True, stdout=subprocess.PIPE).stdout
+        names = [n for n in raw.decode().split("\0") if n and (root / n).is_file()]
+        self.assertGreater(len(names), 100)
+        problems = {n: tool.forbidden_reason(n) or tool.content_reason((root / n).read_bytes()) for n in names}
+        self.assertEqual({n: reason for n, reason in problems.items() if reason}, {})
 
 
 if __name__ == "__main__":

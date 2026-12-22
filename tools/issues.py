@@ -235,6 +235,10 @@ def review_changes(start: str) -> tuple[list[str], list[str]]:
     git("add", "-A")
     names = [n for n in git("diff", "--cached", "--name-only", "-z", "--no-renames", start).split("\0") if n]
     problems = ["%s: %s" % (p, reason) for p in names if (reason := base.forbidden_reason(p))]
+    problems += [
+        "%s: %s" % (p, reason) for p in names
+        if (CLONE / p).is_file() and (reason := base.content_reason((CLONE / p).read_bytes()))
+    ]
     if len(names) > MAX_FILES:
         problems.append("%d changed files" % len(names))
     counts = [line.split("\t")[:2] for line in git("diff", "--cached", "--numstat", "--no-renames", start).splitlines()]

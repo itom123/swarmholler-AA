@@ -1,6 +1,5 @@
-import hashlib
 import re
-import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,8 +7,18 @@ from zipfile import ZipFile
 
 import ebook_convert
 
-ROOT = Path(__file__).resolve().parent
-REAL_LIT = ROOT / "test_fixtures" / "sample-legacy.lit"
+
+
+def write_sample_lit(folder):
+    paragraphs = "".join(f"<p>Line {n} of a made-up story about a lighthouse.</p>" for n in range(2500))
+    source = folder / "sample.html"
+    source.write_text(f"<html><body><h1>The Paper Lighthouse</h1>{paragraphs}</body></html>", encoding="utf-8")
+    target = folder / "sample.lit"
+    subprocess.run(
+        [ebook_convert.converter_path(), str(source), str(target)],
+        check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    return target
 
 
 class EbookConvertTests(unittest.TestCase):
@@ -33,26 +42,18 @@ class EbookConvertTests(unittest.TestCase):
             with self.assertRaises(ebook_convert.EbookConversionError):
                 ebook_convert.validate_epub(fake)
 
-    @unittest.skipUnless(
-        REAL_LIT.exists() and ebook_convert.converter_path(),
-        "needs the real LIT fixture and Calibre ebook-convert",
-    )
+    @unittest.skipUnless(ebook_convert.converter_path(), "needs Calibre ebook-convert")
     def test_real_lit_conversion_produces_readable_epub(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            raw = Path(tmp) / REAL_LIT.name
-            shutil.copy2(REAL_LIT, raw)
-            self.assertEqual(
-                hashlib.md5(raw.read_bytes()).hexdigest(),
-                "e115e532af1dfae0c662de383819dbfc",
-            )
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            raw = write_sample_lit(Path(tmp))
+            self.assertEqual(raw.read_bytes()[:8], b"ITOLITLS")
             target = ebook_convert.convert_to_epub(
                 raw,
-                title="A Girls Diary",
-                authors="Freud, Sigmund",
+                title="The Paper Lighthouse",
+                authors="Nobody, Anna",
                 timeout=120,
             )
             self.assertEqual(target, raw.with_suffix(".epub"))
-            self.assertGreater(target.stat().st_size, 50_000)
             self.assertEqual(ebook_convert.validate_epub(target), target)
             with ZipFile(target) as archive:
                 names = archive.namelist()
@@ -65,8 +66,10 @@ class EbookConvertTests(unittest.TestCase):
                 )
                 text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
                 self.assertGreater(len(text), 100_000)
-                self.assertIn("Diary", text)
-                self.assertIn("Freud", text)
+                self.assertIn("The Paper Lighthouse", text)
+                self.assertIn("Line 2499 of a made-up story", text)
+                package = next(name for name in names if name.lower().endswith(".opf"))
+                self.assertIn("Nobody", archive.read(package).decode("utf-8"))
             again = ebook_convert.convert_to_epub(raw, timeout=120)
             self.assertEqual(again, target)
 

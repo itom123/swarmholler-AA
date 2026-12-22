@@ -223,6 +223,14 @@ FORBIDDEN_SUFFIXES = (
     ".pem", ".key", ".pfx", ".p12", ".torrent", ".part",
 )
 FORBIDDEN_PREFIXES = ("recovery_", "incognito-")
+BOOK_STORES = {"vault", "vaults", "books"}
+BOOK_SUFFIXES = (
+    ".epub", ".kepub", ".pdf", ".mobi", ".azw", ".azw1", ".azw3", ".azw4", ".kfx", ".kpf", ".prc", ".pdb",
+    ".lit", ".lrf", ".fb2", ".fbz", ".djvu", ".djv", ".chm", ".cbz", ".cbr", ".cb7", ".cbt",
+    ".doc", ".docx", ".odt", ".rtf", ".m4b", ".aax",
+    ".zip", ".rar", ".7z", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".zst",
+)
+MEDIA_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"\x00\x00\x01\x00", b"wOFF", b"wOF2")
 
 
 def forbidden_reason(rel: str) -> str | None:
@@ -242,9 +250,24 @@ def forbidden_reason(rel: str) -> str | None:
         return "environment/secret file"
     if name.endswith(FORBIDDEN_SUFFIXES) or ".db-" in name:
         return "database/log/key file"
+    if parts[0] in BOOK_STORES and len(parts) > 1:
+        return "book folder"
+    if name.endswith(BOOK_SUFFIXES):
+        return "book or archive file"
     if parts[0] == "live-ui" and len(parts) > 1 and parts[1] in ("dist-proto", "releases"):
         return "prototype/rollback backup"
     return None
+
+
+def content_reason(blob: bytes) -> str | None:
+    head = blob[:4096].removeprefix(b"\xef\xbb\xbf").lstrip()
+    if head.startswith((b"%PDF-", b"{\\rtf")) or (head.startswith(b"<?xml") and b"<FictionBook" in head):
+        return "book content"
+    if b"\0" not in blob or blob.startswith(MEDIA_SIGNATURES):
+        return None
+    if blob[:4] == b"RIFF" and blob[8:12] == b"WEBP":
+        return None
+    return "binary content that is not an image or font"
 
 
 SECRET_PATTERNS = [
@@ -297,6 +320,9 @@ def scan_staged(names: list[str], extra_env: dict[str, str]) -> None:
         if any(ch in rel for ch in ("\r", "\n")):
             raise Review("suspicious path name")
         blob = run([GIT, "show", ":" + rel], extra_env=extra_env).stdout
+        reason = content_reason(blob)
+        if reason:
+            raise Review("%s in %s" % (reason, rel))
         for key, value in env_values:
             if value in blob:
                 raise Review("value of %s appears in staged %s" % (key, rel))
@@ -329,16 +355,16 @@ def validate_candidate(names: list[str], extra_env: dict[str, str]) -> None:
         raise Pause("no staged changes")
     if len(names) > MAX_CHANGED_FILES:
         raise Review("%d changed files exceeds per-run limit %d" % (len(names), MAX_CHANGED_FILES))
+    deleted_raw = run([GIT, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D"], extra_env=extra_env).stdout
+    deleted = {n for n in deleted_raw.decode("utf-8", "replace").split("\0") if n}
+    present = [rel for rel in names if rel not in deleted]
     bad = []
-    for rel in names:
+    for rel in present:
         reason = forbidden_reason(rel)
         if reason:
             bad.append("%s (%s)" % (rel, reason))
     if bad:
         raise Review("forbidden paths in changes: " + ", ".join(bad[:6]) + (" ..." if len(bad) > 6 else ""))
-    deleted_raw = run([GIT, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D"], extra_env=extra_env).stdout
-    deleted = {n for n in deleted_raw.decode("utf-8", "replace").split("\0") if n}
-    present = [rel for rel in names if rel not in deleted]
     total = 0
     for rel in present:
         size = int(run([GIT, "cat-file", "-s", ":" + rel], extra_env=extra_env).stdout.decode().strip())
@@ -539,6 +565,9 @@ def check_range(base: str, head: str) -> int:
     names = [n for n in git("diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", "%s...%s" % (base, head)).split("\0") if n]
     problems = ["%s: %s" % (rel, reason) for rel in names if (reason := forbidden_reason(rel))]
     for rel in names:
+        reason = content_reason(run([GIT, "show", "%s:%s" % (head, rel)]).stdout)
+        if reason:
+            problems.append("%s: %s" % (rel, reason))
         if rel in GENERATED_BUNDLES:
             continue
         diff = git("diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "%s...%s" % (base, head), "--", rel)
@@ -554,7 +583,7 @@ def check_range(base: str, head: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Two-way Swarmholler workspace sync gated by CI")
     parser.add_argument("--status", action="store_true", help="print the last state and exit")
-    parser.add_argument("--check-range", nargs=2, metavar=("BASE", "HEAD"), help="scan a commit range for forbidden files and secrets")
+    parser.add_argument("--check-range", nargs=2, metavar=("BASE", "HEAD"), help="scan a commit range for forbidden files, books and secrets")
     args = parser.parse_args(argv)
     if args.status:
         print(json.dumps(read_state(), indent=2, ensure_ascii=False))
