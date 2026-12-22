@@ -50,3 +50,15 @@
 - Working hypothesis: **rolling/per-use expiry**, not a fixed daily reset. Watch whether `acct01`'s `daily_amount` decreases gradually as individual uses age out, rather than all usage clearing at midnight.
 - Latest server profile at `2026-12-22T20:00:03Z` reports `acct01 daily_amount=9`, `daily_allowed=10`, `daily_remaining=1`; the local pool row still reports `daily_used=10`, `daily_remaining=0` as of the same run. Distinguish live server counters from stale local pool state in later entries.
 - Discriminating observations: a rolling reset should lower `daily_amount` and raise `daily_remaining` incrementally, at times tied to earlier uses (for `acct01`, `last_ok_at=2026-12-22T01:38:06Z`); a fixed-time reset would clear balances together at the clock boundary (`2026-12-23T00:00:00Z` is the local `blocked_until`, not yet an observed server boundary). This remains a hypothesis until a counter drop is measured.
+
+## 2026-12-22T21:00:04Z
+
+- **Latest probe sample** (`ts_utc=2026-12-22T21:00:04+00:00`, all `exit=0`, `quota_known=true`):
+  - `acct01`: `daily_amount=0`, `daily_allowed=10`, `daily_remaining=10`, `premium=false`
+  - `acct02`: `daily_amount=0`, `daily_allowed=10`, `daily_remaining=10`, `premium=true`
+  - `acct03`: `daily_amount=0`, `daily_allowed=10`, `daily_remaining=10`, `premium=true`
+- **Previous sample** (`ts_utc=2026-12-22T20:00:03+00:00`): `acct01=9`, `acct02=10`, `acct03=2`.
+- **Drop observed:** All three accounts dropped to `daily_amount=0` and `daily_remaining=10` in the same sample interval. Observed UTC transition bracket: `(2026-12-22T20:00:03Z, 2026-12-22T21:00:04Z]` (60m01s between samples). Each account moved 9→0, 10→0, and 2→0 respectively, with remaining moving 1→10, 0→10, and 8→10.
+- **Account state at probe time** (`data/zlib-accounts/account_pool.db`; local pool rows were not rewritten by this read-only probe): `acct01 last_used_at=2026-12-22T20:51:40Z`, `last_ok_at=2026-12-22T20:56:58Z`, local `daily_used=9`, `daily_remaining=1`, `block_reason=NULL`, `blocked_until=1970-01-01T00:00:00Z`; `acct02 last_used_at=2026-12-22T15:57:08Z`, `last_ok_at=2026-12-22T20:27:38Z`, local `daily_used=10`, `daily_remaining=0`, `block_reason=quota_zero`, `blocked_until=2026-12-23T00:00:00Z`; `acct03 last_used_at=2026-12-22T20:51:55Z`, `last_ok_at=2026-12-22T20:56:59Z`, local `daily_used=3`, `daily_remaining=7`, `block_reason=NULL`, `blocked_until=1970-01-01T00:00:00Z`.
+- **zlive jobs** (`swarmholler-jobs.db`, `mode='zlive'`, 8 rows: 1 `expired`, 7 `ready`): the previously expired earliest job still has `last_downloaded_at=2026-12-21T19:13:25Z`. Ready jobs have `last_downloaded_at` at `2026-12-22T15:33:13Z`, `15:33:14Z`, `15:33:17Z`, `17:48:25Z`, `18:07:24Z`, and `20:24:44Z`, plus two `NULL` rows created `15:32:32Z` and `20:40:04Z`. No row identifies an account alias.
+- **Assessment:** The simultaneous full reset across three accounts with different usage levels and local success times contradicts the rolling per-use hypothesis and supports a fixed clock-aligned daily reset. Writing conclusion and scheduling stop.
