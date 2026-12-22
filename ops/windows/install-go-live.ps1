@@ -49,6 +49,8 @@ if ($needsElevation.Count -and -not $elevated) { throw 'Run this from an elevate
 
 if ($Remove) {
     if (-not (Test-Path -LiteralPath $saved)) { throw "Nothing to restore: $saved does not exist" }
+    if (Invoke-Tool $tool @('--mode', 'off', '--wait-minutes', "$WaitMinutes")) { throw 'A go-live run is still in progress. Nothing was changed; try again later.' }
+    if (Invoke-Tool $tool @('--wait-idle', '--wait-minutes', "$WaitMinutes")) { throw 'The services are busy. Automatic go-live is off; nothing else was changed. Try again later.' }
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Restore-Tasks
     if (Invoke-Tool $tool @('--hand-back', '--wait-minutes', "$WaitMinutes")) { throw 'The tasks are restored, but the services did not all come back. Check them now.' }
@@ -60,6 +62,7 @@ if ($Remove) {
 if (Invoke-Tool $source @('--prepare')) { throw 'Not installed. Nothing was restarted and no task was changed.' }
 
 if (-not (Test-Path -LiteralPath $saved)) {
+    if (Invoke-Tool $tool @('--wait-idle', '--wait-minutes', "$WaitMinutes")) { throw 'Not installed: the services are busy. Nothing was restarted and no task was changed.' }
     $records = foreach ($service in $services) {
         $task = Get-ScheduledTask -TaskName $service.task
         $action = $task.Actions[0]

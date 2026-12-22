@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -466,6 +467,115 @@ class GoLiveTests(unittest.TestCase):
         self.assertIn("NEWER = 1", (self.home / "tools/go_live.py").read_text(encoding="utf-8"))
         self.assertEqual((self.site().pin, self.state["mode"]), (self.first, "on"))
         self.assertNotEqual(newer, self.first)
+
+    def call(self, *args):
+        return go_live.main(["--live", str(self.live), "--home", str(self.home), *args])
+
+    def test_a_server_that_does_not_answer_counts_as_busy(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        with patch.object(go_live.Site, "health", return_value={}):
+            self.assertIn("waiting for an answer from library", self.run_once())
+        self.assertEqual(self.tasks.log, [])
+
+    def test_waiting_builds_nothing(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True), "live-ui/src/main.tsx": "two\n"})
+        self.jobs("INSERT INTO jobs VALUES ('a', 'downloading')")
+        with patch.object(go_live.Site, "build") as build:
+            self.assertIn("waiting for 1 downloads", self.run_once())
+        build.assert_not_called()
+
+    def test_any_error_during_the_switch_rolls_back(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        with patch.object(go_live.Site, "confirm", side_effect=[OSError("odd"), None]):
+            self.assertIn("odd. Rolled back", self.run_once())
+        self.assertEqual((self.answer("library", "/text"), self.state["mode"]), ("one", "stopped"))
+        with patch.object(go_live.subprocess, "run", side_effect=subprocess.TimeoutExpired("schtasks.exe", 60)):
+            for command in (go_live.Tasks().stop, go_live.Tasks().start, go_live.Tasks().state, go_live.Tasks().command):
+                self.assertRaisesRegex(go_live.Failure, "did not answer", command, "any")
+
+    def test_a_rollback_tries_every_service(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True), "babel/server_text.py": WORDING % ("babel two", False)})
+        restart = go_live.Site.restart
+
+        def stuck(site, service, commit):
+            if service.name == "library" and commit == self.first:
+                raise go_live.Failure("library is stuck")
+            return restart(site, service, commit)
+
+        with patch.object(go_live.Site, "restart", stuck):
+            self.assertRegex(self.run_once(), "Rolling back to .* failed too: library is stuck")
+        self.assertEqual(self.answer("babel", "/text"), "babel one")
+
+    def test_a_page_of_a_disabled_service_waits_for_it(self):
+        self.switched_over()
+        library = go_live.SERVICES[0].task
+        self.tasks.stop(library)
+        self.tasks.disabled.add("library")
+        self.commit({"live-ui/src/main.tsx": "two\n"})
+        self.run_once()
+        self.assertEqual((self.run_once(), self.state["mode"]), ("Current", "on"))
+        self.tasks.disabled.clear()
+        self.tasks.start(library)
+        self.assertTrue(go_live.wait_until(lambda: self.site().health(go_live.SERVICES[0]).get("ok"), 6))
+        self.assertIn("deployed the library page", self.run_once())
+
+    def test_repeated_errors_raise_one_card(self):
+        self.switched_over()
+        go_live.launcher.write_json(self.home / "state.json", self.state)
+        with patch.object(go_live, "TROUBLE_RUNS", 2), patch.object(go_live, "scheduled_run", side_effect=RuntimeError("odd")):
+            self.assertEqual([self.call() for _ in range(3)], [1, 1, 1])
+        self.assertEqual(len(self.alerts), 1)
+        with patch.object(go_live, "scheduled_run", return_value=("Current", [])):
+            self.call()
+        self.assertNotIn("troubleRuns", go_live.launcher.read_json(self.home / "state.json"))
+
+    def test_the_owner_waits_for_a_run_in_progress_but_a_run_does_not(self):
+        self.switched_over()
+        lock = go_live.launcher.hold_lock(self.home / "go-live.lock")
+        with patch.object(go_live, "scheduled_run") as run:
+            self.assertEqual(self.call(), 0)
+        run.assert_not_called()
+        ending = threading.Timer(0.5, lock.close)
+        ending.start()
+        self.addCleanup(ending.join)
+        self.assertEqual(self.call("--mode", "off"), 0)
+        self.assertEqual(go_live.launcher.read_json(self.home / "state.json")["mode"], "off")
+
+    def test_the_installer_can_wait_for_work_to_end(self):
+        self.switched_over()
+        self.assertEqual(self.call("--wait-idle", "--wait-minutes", "0"), 0)
+        self.jobs("INSERT INTO jobs VALUES ('a', 'downloading')")
+        self.assertEqual(self.call("--wait-idle", "--wait-minutes", "0"), 1)
+
+    def test_going_back_keeps_the_page_and_leaves_services_that_never_moved_alone(self):
+        self.switched_over()
+        self.commit({"live-ui/src/main.tsx": "two\n"})
+        self.run_once()
+        worker = go_live.SERVICES[2].task
+        self.tasks.stop(worker)
+        self.tasks.processes["worker"] = subprocess.Popen([PYTHON, "-c", "import time; time.sleep(60)"])
+        self.tasks.log.clear()
+        go_live.hand_back(self.site(), 0)
+        self.assertEqual(self.tasks.log, ["stop library", "start library", "stop babel", "start babel", "stop mail", "start mail"])
+        self.assertEqual((self.live / "index.html").read_bytes(), library_page("two"))
+        self.assertEqual([p.read_bytes() for p in (self.home / "pages/library/live-folder").glob("*.html")], [library_page("one")])
+
+    def test_going_back_tries_every_service(self):
+        self.switched_over()
+        stop = self.tasks.stop
+
+        def stuck(name):
+            if name == go_live.SERVICES[1].task:
+                raise go_live.Failure("babel is stuck")
+            stop(name)
+
+        with patch.object(self.tasks, "stop", stuck), self.assertRaisesRegex(go_live.Failure, "babel is stuck"):
+            go_live.hand_back(self.site(), 0)
+        self.assertEqual([line for line in self.tasks.log if line.startswith("start")], ["start library", "start worker", "start mail"])
 
     def test_installing_after_going_back_starts_afresh(self):
         self.switched_over()

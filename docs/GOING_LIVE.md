@@ -38,14 +38,14 @@ A scheduled task runs the tool every 2 minutes.
 
 1. **Choose.** The newest commit on `main` with a green `ci` check and nothing in it that needs the owner.
 2. **Build.** Changed pages are built from that commit outside the live folder, on four cores at low priority, and checked. If a build fails, nothing else happens.
-3. **Wait.** Until nothing is in progress, checked twice: downloads, enrichment jobs, upload sessions, unsent mail, unfinished upload files and open requests on both servers. After 6 hours of waiting you get a card.
+3. **Wait.** Until nothing is in progress, checked twice: downloads, enrichment jobs, upload sessions, unsent mail, unfinished upload files and open requests on both servers. A server that does not answer counts as busy. Nothing is built while something is in progress. After 6 hours of waiting you get a card.
 4. **Restart.** Only services that load a changed file. The list comes from their imports and the files they name.
 5. **Check.** The Library and Babel must answer their health checks with the new commit and serve their page. The worker must send a heartbeat. All of them must keep running for another 20 seconds. A service that exits during its start fails at once; one that is only slow gets 150 seconds.
 6. **Deploy pages.** Backup, one-step replacement, then the served page must equal the build.
 
 The pages are built without the previous built page in the folder. Tailwind scans that file when it is there and adds styles nothing uses, so a page built in the live folder can be slightly larger than the same page built here.
 
-**When something fails**, the previous commit or page comes back, the tool stops, and one desktop card says why. It stays stopped until you run `--mode on`. Services that had not moved to the failed version are not restarted.
+**When something fails**, the previous commit or page comes back, the tool stops, and one desktop card says why. That includes errors of Windows itself, such as a Task Scheduler command that hangs. It stays stopped until you run `--mode on`. Services that had not moved to the failed version are not restarted.
 
 `Babel Reading Room Sync` is not a permanent service. It uses the new commit at its next run and has no health check here.
 
@@ -81,8 +81,9 @@ powershell -ExecutionPolicy Bypass -File ops\windows\install-go-live.ps1
 | Step | Effect | Way back |
 |---|---|---|
 | Check | Stops unless every service file in the live folder equals `main` | Nothing changed |
+| Wait | Stops if something is still in progress after 30 minutes | Nothing changed |
 | Create the release folder | Copies code and the pages being served | Delete the folder |
-| Move five tasks to the launcher | Definitions and permissions are saved in `saved-tasks.json` first | Restored automatically if a later step fails |
+| Move five tasks to the launcher | Definitions and permissions are saved in `saved-tasks.json` first | Restored automatically if a later step fails; only services that had moved are restarted |
 | Restart the four services once, when idle | They now run from the release folder | Same |
 | Add the task `Swarmholler AA - go live` | Starts in dry run | `-Remove` |
 
@@ -94,7 +95,7 @@ Read the dry run with `--status`, then switch it on:
 
 `--mode off` stops all automatic restarts and deploys from the next run. The services keep running from the release folder.
 
-To return to the live folder completely, run the installer with `-Remove`. It restores the saved tasks and restarts the services when idle. No data has to move back. From then on, services load whatever is in the live folder again.
+To return to the live folder completely, run the installer with `-Remove`. It waits for a run in progress and for idle services, restores the saved tasks and restarts the services. The pages being served are copied to the live folder, with a backup of the pages there. No data has to move back. From then on, services load whatever is in the live folder again.
 
 ## Results
 
@@ -106,11 +107,15 @@ To return to the live folder completely, run the installer with `-Remove`. It re
 | `HELD` | Waits for the owner's approval |
 | `REVIEW` | A task no longer uses the launcher, or a release copy was edited |
 | `STOPPED` | Something failed; `--mode on` starts it again |
+| `ERROR`, `PAUSED` | The run itself failed, for example without a network. The next run tries again; 15 in a row raise a card |
 
 `--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt downloads.
 
 ## Limits
 
+- The scheduled run needs the owner to be logged on, like the sync that fetches `main`. The services start without that.
+- A page of a disabled service is deployed once the service is enabled and running again.
+- Nothing here watches a service after it went live. The three permanent Babel tasks start again within 2 minutes; the Library task only starts at boot.
 - A job that starts between the last idle check and the restart can be interrupted.
 - The page check compares bytes. It does not open the page in a browser.
 - The tracked `index.html` and `babel/frontend/dist-live/index.html` are the pages of a fresh clone. Going live does not update them.

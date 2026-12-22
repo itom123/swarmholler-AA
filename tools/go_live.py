@@ -39,6 +39,8 @@ STEADY_SECONDS = 20
 IDLE_GAP_SECONDS = 10
 UPLOAD_FRESH_SECONDS = 30 * 60
 WAIT_ALERT_SECONDS = 6 * 3600
+TROUBLE_RUNS = 15
+TASK_SECONDS = 60
 BUILD_SECONDS = 15 * 60
 BUILD_CORES = 4
 POLL_SECONDS = 0.5
@@ -95,11 +97,17 @@ class Hold:
 
 
 class Tasks:
+    def _call(self, args: list[str], **options: Any) -> subprocess.CompletedProcess:
+        try:
+            return subprocess.run(
+                args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=TASK_SECONDS,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Failure("Task Scheduler did not answer (%s)" % type(exc).__name__) from exc
+
     def _run(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            ["schtasks.exe", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        return self._call(["schtasks.exe", *args], stderr=subprocess.STDOUT)
 
     def stop(self, name: str) -> None:
         self._run("/End", "/TN", name)
@@ -111,10 +119,9 @@ class Tasks:
 
     def state(self, name: str) -> str:
         script = "$t = Get-ScheduledTask -TaskName $env:SWARMHOLLER_TASK -ErrorAction SilentlyContinue; if ($t) { [int]$t.State }"
-        proc = subprocess.run(
+        proc = self._call(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-            env={**os.environ, "SWARMHOLLER_TASK": name}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            env={**os.environ, "SWARMHOLLER_TASK": name}, stderr=subprocess.DEVNULL,
         )
         return {"1": "disabled", "2": "queued", "3": "ready", "4": "running"}.get(proc.stdout.decode().strip(), "missing")
 
@@ -401,10 +408,15 @@ class Site:
             reasons.append("%d uploads" % fresh)
         for service in SERVICES:
             if service.name in HEALTH and self.installed and self.running(service):
-                active = self.health(service).get("active")
-                if active:
-                    reasons.append("%d open %s requests" % (active, service.name))
+                health = self.health(service)
+                if health.get("ok") is not True:
+                    reasons.append("an answer from %s" % service.name)
+                elif health.get("active"):
+                    reasons.append("%d open %s requests" % (health["active"], service.name))
         return reasons
+
+    def disabled(self, name: str) -> bool:
+        return any(s.name == name and self.tasks.state(self.task(s)) == "disabled" for s in SERVICES)
 
     def health(self, service: Service) -> dict[str, Any]:
         return fetch_json(self.url(service.name) + HEALTH[service.name])
@@ -448,10 +460,11 @@ class Site:
             return bool(new_run().get("ended"))
 
         self.tasks.stop(name)
-        if not wait_until(lambda: replaced() or not self.running(service) and self.tasks.state(name) != "running", STOP_SECONDS):
-            raise Failure("%s did not stop" % service.name)
+        ended = wait_until(lambda: replaced() or not self.running(service) and self.tasks.state(name) != "running", STOP_SECONDS)
         if not replaced():
             self.tasks.start(name)
+        if not ended:
+            raise Failure("%s did not stop in time" % service.name)
         if not wait_until(lambda: gave_up() or not self.unhealthy(service, commit, since), START_SECONDS) or gave_up():
             raise Failure(self.unhealthy(service, commit, since) or "%s started too slowly" % service.name)
         return since
@@ -568,44 +581,54 @@ def make_plan(site: Site, state: dict[str, Any]) -> Plan:
     affected = {s.name: files for s in SERVICES if (files := site.changed(s, origin, target))}
     state["green"] = list(dict.fromkeys(green + known))[:LOOK_BACK]
     deployed = state.get("pages") or {}
-    pages = [page for page in PAGES if deployed.get(page.name) != site.page_key(target, page)]
+    pages = [page for page in PAGES if deployed.get(page.name) != site.page_key(target, page) and not site.disabled(page.name)]
     database = any(hold.database for hold in site.holds(origin, target)) if origin != target else False
     return Plan(origin, target, green[0] if green else origin, affected, pages, held, database)
 
 
-def roll_back(site: Site, plan: Plan, services: list[Service], cause: Failure) -> str:
+def roll_back(site: Site, plan: Plan, services: list[Service], cause: Exception) -> str:
     if plan.database:
         return "%s. This version changes the database, so it was not rolled back; the services stay on %s" % (cause, short(plan.target))
     site.set_pin(plan.origin)
     started: dict[Service, float] = {}
-    try:
-        for service in services:
-            record = site.run_record(service)
-            if site.running(service) and record.get("commit") != plan.target:
-                continue
+    problems = []
+    for service in services:
+        if site.running(service) and site.run_record(service).get("commit") != plan.target:
+            continue
+        try:
             started[service] = site.restart(service, plan.origin)
+        except Exception as exc:
+            problems.append(str(exc))
+    try:
         site.confirm(started, plan.origin)
-    except Failure as exc:
-        return "%s. Rolling back to %s failed too: %s" % (cause, short(plan.origin), exc)
+    except Exception as exc:
+        problems.append(str(exc))
+    if problems:
+        return "%s. Rolling back to %s failed too: %s" % (cause, short(plan.origin), "; ".join(problems))
     return "%s. Rolled back to %s" % (cause, short(plan.origin))
 
 
 def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool = False) -> str:
+    services = [s for s in SERVICES if s.name in plan.affected and not s.periodic and not site.disabled(s.name)]
+
+    def hold_while(look: Callable[[], list[str]]) -> None:
+        reasons = [] if even_if_busy or not services else look()
+        if reasons:
+            raise base.Pause("%s is ready; waiting for %s" % (short(plan.target), ", ".join(reasons)))
+
+    hold_while(site.busy)
     site.export(plan.target)
     built = {page: site.build(page, plan.target) for page in plan.pages}
     done = []
     if plan.origin != plan.target:
-        services = [s for s in SERVICES if s.name in plan.affected and not s.periodic and site.tasks.state(site.task(s)) != "disabled"]
-        reasons = [] if even_if_busy or not services else busy_twice(site)
-        if reasons:
-            raise base.Pause("%s is ready; waiting for %s" % (short(plan.target), ", ".join(reasons)))
+        hold_while(lambda: busy_twice(site))
         site.set_pin(plan.target)
         started: dict[Service, float] = {}
         try:
             for service in services:
                 started[service] = site.restart(service, plan.target)
             site.confirm(started, plan.target)
-        except Failure as exc:
+        except Exception as exc:
             raise Failure(roll_back(site, plan, services, exc)) from exc
         state["verified"] = plan.target
         done.append("Took %s live" % short(plan.target))
@@ -737,8 +760,7 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
     return lines
 
 
-def switch_over(site: Site, state: dict[str, Any], wait_minutes: float) -> list[str]:
-    services = [s for s in SERVICES if not s.periodic]
+def wait_idle(site: Site, wait_minutes: float) -> list[str]:
     reasons: list[str] = []
 
     def idle() -> bool:
@@ -746,7 +768,13 @@ def switch_over(site: Site, state: dict[str, Any], wait_minutes: float) -> list[
         return not reasons
 
     if not wait_until(idle, wait_minutes * 60, pause=15):
-        raise Failure("the services stayed busy: " + ", ".join(reasons))
+        raise Failure("still waiting for " + ", ".join(reasons))
+    return ["Nothing is in progress"]
+
+
+def switch_over(site: Site, state: dict[str, Any], wait_minutes: float) -> list[str]:
+    services = [s for s in SERVICES if not s.periodic]
+    wait_idle(site, wait_minutes)
     started = {service: site.restart(service, site.pin) for service in services}
     site.confirm(started, site.pin)
     state["verified"] = site.pin
@@ -754,21 +782,29 @@ def switch_over(site: Site, state: dict[str, Any], wait_minutes: float) -> list[
 
 
 def hand_back(site: Site, wait_minutes: float, even_if_busy: bool = False) -> list[str]:
-    if not even_if_busy and not wait_until(lambda: not busy_twice(site), wait_minutes * 60, pause=15):
-        raise Failure("the services stayed busy")
+    if not even_if_busy:
+        wait_idle(site, wait_minutes)
+    problems = []
     for service in SERVICES:
-        if service.periodic:
-            continue
         name = site.task(service)
-        site.tasks.stop(name)
-        if not wait_until(lambda: not site.running(service), STOP_SECONDS):
-            raise Failure("%s did not stop" % service.name)
-        wait_until(lambda: site.tasks.state(name) != "running", 10)
-        site.tasks.start(name)
+        if service.periodic or not site.running(service) and site.tasks.state(name) == "running":
+            continue
+        try:
+            site.tasks.stop(name)
+            wait_until(lambda: not site.running(service) and site.tasks.state(name) != "running", STOP_SECONDS)
+            site.tasks.start(name)
+        except Failure as exc:
+            problems.append(str(exc))
     answered = wait_until(lambda: all(fetch(site.url(n) + "/")[0] == 200 for n in ("library", "babel")), START_SECONDS)
-    if not answered:
-        raise Failure("the services were restarted from the live folder but do not answer")
-    return ["The services run from the live folder again"]
+    if problems or not answered:
+        raise Failure("the services were restarted from the live folder: " + ("; ".join(problems) or "a page does not answer"))
+    lines = ["The services run from the live folder again"]
+    for page in PAGES:
+        shown, target = site.home / "pages" / page.name / "index.html", site.live / page.served_copy
+        if shown.is_file() and deploy_ui.sha256_file(shown) != deploy_ui.sha256_file(target):
+            deploy_ui.deploy(shown, target, shown.parent / "live-folder", site.home / "pages" / "deployments.md", gate=page.gate)
+            lines.append("Copied the %s page being served to the live folder" % page.name)
+    return lines
 
 
 def tell(state: dict[str, Any], key: str, text: str) -> None:
@@ -776,6 +812,24 @@ def tell(state: dict[str, Any], key: str, text: str) -> None:
     if key not in told:
         base.alert("swarmholler-live-" + key, "Swarmholler go-live\n" + text)
         state["told"] = (told + [key])[-50:]
+
+
+def count_trouble(state: dict[str, Any], result: str) -> None:
+    if not result.startswith(("ERROR", "PAUSED")):
+        state.pop("troubleRuns", None)
+        return
+    state["troubleRuns"] = int(state.get("troubleRuns") or 0) + 1
+    if state["troubleRuns"] == TROUBLE_RUNS:
+        tell(state, "trouble-" + base.utc_now()[:10], "Nothing has gone live for %d runs in a row.\n%s" % (TROUBLE_RUNS, result))
+
+
+def take_lock(home: Path, seconds: float):
+    deadline = time.monotonic() + seconds
+    lock = launcher.hold_lock(home / "go-live.lock")
+    while lock is None and time.monotonic() < deadline:
+        time.sleep(POLL_SECONDS)
+        lock = launcher.hold_lock(home / "go-live.lock")
+    return lock
 
 
 def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False) -> tuple[str, list[str]]:
@@ -858,6 +912,7 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--approve", action="store_true", help="let the changes that are held for the owner go live")
     action.add_argument("--tasks", action="store_true", help="installer: list the scheduled tasks as JSON")
     action.add_argument("--prepare", action="store_true", help="installer: create or update the release folder; restarts nothing")
+    action.add_argument("--wait-idle", action="store_true", help="installer: wait until nothing is in progress")
     action.add_argument("--switch-over", action="store_true", help="installer: restart the services from the release folder")
     action.add_argument("--hand-back", action="store_true", help="installer: restart the services from the live folder")
     parser.add_argument("--build", action="store_true", help="with --dry-run: also build the pages in a temporary folder")
@@ -888,10 +943,11 @@ def main(argv: list[str] | None = None) -> int:
     if not site.installed and not args.prepare:
         print("Not installed. Run ops\\windows\\install-go-live.ps1 first.")
         return 1
-    lock = launcher.hold_lock(home / "go-live.lock")
+    asked = bool(args.prepare or args.wait_idle or args.switch_over or args.hand_back or args.mode or args.approve)
+    lock = take_lock(home, args.wait_minutes * 60 if asked else 0)
     if lock is None:
         print("already running")
-        return 0 if not (args.prepare or args.switch_over or args.hand_back or args.mode or args.approve) else 1
+        return int(asked)
     code, lines = 0, []
     try:
         state = launcher.read_json(state_path)
@@ -905,6 +961,8 @@ def main(argv: list[str] | None = None) -> int:
             result = "Approved: " + (", ".join(hold.path for hold in held) or "nothing is held")
         elif args.prepare:
             result = "\n".join(prepare(site, state))
+        elif args.wait_idle:
+            result = "\n".join(wait_idle(site, args.wait_minutes))
         elif args.switch_over:
             result = "\n".join(switch_over(site, state, args.wait_minutes))
         elif args.hand_back:
@@ -919,6 +977,8 @@ def main(argv: list[str] | None = None) -> int:
         result, code = "ERROR: %s: %s" % (type(exc).__name__, str(exc)[:600]), 1
     finally:
         lock.close()
+    if not asked:
+        count_trouble(state, result)
     if [result, lines] != [state.get("result"), state.get("report")]:
         log(site, " | ".join([result, *lines]))
     state.update(checkedUTC=base.utc_now(), result=result, report=lines)
