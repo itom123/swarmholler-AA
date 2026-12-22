@@ -105,6 +105,8 @@
 .sz-confirm > div { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 .sz-confirm__warn { color: #8a5a00; }
 [data-theme='dark'] .sz-confirm__warn { color: #ffd60a; }
+.sz-confirm__note { color: #0a5bb5; }
+[data-theme='dark'] .sz-confirm__note { color: #a0d7ff; }
 
 @media (max-width: 640px) {
 

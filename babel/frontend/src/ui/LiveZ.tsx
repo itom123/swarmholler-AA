@@ -58,7 +58,6 @@ function statusMessage(lookup: LiveLookup): string | null {
       case 'rate_limited': return LZ.rateLimited
       case 'circuit_open': return LZ.circuit
       case 'timeout': return LZ.timeout
-      case 'busy': return LZ.busy
       case 'disabled': return LZ.off
       case 'not_installed': case 'bad_output': case 'unavailable': return LZ.unavailable
       default: break
@@ -66,21 +65,35 @@ function statusMessage(lookup: LiveLookup): string | null {
   }
   if (lookup.status?.available === 'signed_out') return LZ.signedOut
   if (lookup.status?.available === 'unavailable') return LZ.unavailable
-  if (lookup.status?.available === 'busy') return LZ.busy
+  // A running download ('busy' from older hosts) is not an error: new downloads queue behind it.
+  return null
+}
+
+/** Why no live download can start right now, for every row alike (shown once, in the lane). */
+function laneGate(lookup: LiveLookup): string | null {
+  const status = lookup.status
+  if (!status) return null
+  if (status.downloads_enabled !== true) return LZ.downloadsOff
+  if (status.available === 'signed_out') return LZ.signedOutAction
+  if (status.quota === 'exhausted') return LZ.quotaOut
+  if (status.allowance?.remaining === 0) return LZ.quotaExceeded
+  // 'busy' (a download already running, older hosts) is deliberately allowed: the request queues.
+  if (status.available !== 'ready' && status.available !== 'busy') return statusMessage(lookup) ?? LZ.unavailable
+  return null
+}
+
+/** A reason that applies to this row only (shown on the card). */
+function rowGate(row: LiveRow): string | null {
+  if (row.local.state === 'verified') return null
+  // ZIP collections fail the library host's file check after the download has already used an
+  // allowance, so they are not offered until ZIP handling exists (report §11, §12.5).
+  if (/^zip$/i.test((row.extension ?? '').replace(/^\./, ''))) return LZ.zipUnsupported
   return null
 }
 
 function gateReason(lookup: LiveLookup, row: LiveRow): string | null {
   if (row.local.state === 'verified') return null
-  // ZIP collections fail the library host's file check after the download has already used an
-  // allowance, so they are not offered until ZIP handling exists (report §11, §12.5).
-  if (/^zip$/i.test((row.extension ?? '').replace(/^\./, ''))) return LZ.zipUnsupported
-  if (lookup.status?.downloads_enabled !== true) return LZ.downloadsOff
-  if (lookup.status?.available === 'signed_out') return LZ.signedOutAction
-  if (lookup.status?.quota === 'exhausted') return LZ.quotaOut
-  if (lookup.status?.allowance?.remaining === 0) return LZ.quotaExceeded
-  if (lookup.status?.available !== 'ready') return statusMessage(lookup) ?? LZ.unavailable
-  return null
+  return rowGate(row) ?? laneGate(lookup)
 }
 
 function queueErrorText(code: string): string {
@@ -88,7 +101,7 @@ function queueErrorText(code: string): string {
     case 'quota_exhausted': return LZ.quotaExhaustedShort
     case 'client_cap': return LZ.quotaExceeded
     case 'signed_out': return LZ.signedOut
-    case 'busy': return LZ.existingJob
+    case 'busy': return LZ.busy
     case 'disabled': return LZ.downloadsOff
     case 'invalid_id': case 'unknown_book': return LZ.unavailable
     default: return LZ.unavailable
@@ -121,6 +134,7 @@ export function LiveZ({ lookup, onQueued, onOpenDownloads }: Props) {
 function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDownloads?: () => void }) {
   const result = lookup.result
   const message = statusMessage(lookup)
+  const gate = laneGate(lookup)
   const stale = result?.state === 'stale'
   const count = result?.rows.length ?? 0
   const age = ageLabel(result?.cached_at)
@@ -150,6 +164,7 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
       </header>
       {stale && <p className="sz-note sz-note--warn"><AlertIcon className="size-4 shrink-0" />{result?.cached_at ? LZ.staleNote(age) : LZ.staleUnknown}</p>}
       {message && <div className="sz-state" role="status"><AlertIcon className="size-5 shrink-0" /><p>{message}</p><GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.refresh}>{LZ.tryAgain}</GlassButton></div>}
+      {!message && gate && result && count > 0 && <p className="sz-note sz-note--warn" role="status"><AlertIcon className="size-4 shrink-0" />{gate}</p>}
       {lookup.queued && (
         <p className="sz-banner sz-banner--ok" role="status"><CheckIcon className="size-4 shrink-0" />{lookup.queued.already ? LZ.alreadyLocal : LZ.jobQueued}{onOpenDownloads && <button type="button" className="sz-link" onClick={onOpenDownloads}>{LZ.openDownloads}</button>}</p>
       )}
@@ -177,6 +192,7 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
 function LiveRowCard({ row, n, width, lookup }: { row: LiveRow; n: number; width: number; lookup: LiveLookup }) {
   const verified = row.local.state === 'verified'
   const reason = gateReason(lookup, row)
+  const ownReason = rowGate(row)
   const busy = lookup.openingLocal
   const primaryLabel = verified ? (row.local.job_id ? LZ.openSaved : LZ.openLocal) : LZ.download
   const primaryAction = () => { if (verified) void lookup.openLocal(row); else lookup.askFetch(row) }
@@ -221,7 +237,7 @@ function LiveRowCard({ row, n, width, lookup }: { row: LiveRow; n: number; width
           </GlassButton>
         </div>
         <button type="button" className="sz-details-link" onClick={() => void lookup.openRow(row)}>{LZ.details} →</button>
-        {!verified && reason && <p className="sz-row-reason">{reason}</p>}
+        {!verified && ownReason && <p className="sz-row-reason">{ownReason}</p>}
       </div>
     </li>
   )
@@ -236,7 +252,8 @@ function ConfirmDownload({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) 
         <p>{LZ.confirmBody(row.title, format, formatSize(row))}</p>
                     <p>{lookup.status?.allowance ? LZ.allowanceUse(lookup.status.allowance) : LZ.quotaLine}</p>
         {lookup.status?.quota === 'unknown' && <p className="sz-confirm__warn">{LZ.quotaUnknownWarn}</p>}
-        <div><GlassButton size="md" material="tinted" className={ZLIB_BTN} icon={<DownloadIcon />} iconPosition="start" onClick={() => void lookup.confirmFetch()} disabled={lookup.queueing}>{lookup.queueing ? LZ.queueing : LZ.confirm}</GlassButton><GlassButton size="md" material="tinted" className={CANCEL_BTN} onClick={lookup.cancelFetch} disabled={lookup.queueing}>{LZ.cancel}</GlassButton></div>
+        {(lookup.slotRetrying || lookup.status?.download_active) && <p className="sz-confirm__note" role="status">{lookup.slotRetrying ? LZ.slotRetrying : LZ.queueBehind(lookup.status?.download_waiting ?? 0)}</p>}
+        <div><GlassButton size="md" material="tinted" className={ZLIB_BTN} icon={<DownloadIcon />} iconPosition="start" onClick={() => void lookup.confirmFetch()} disabled={lookup.queueing}>{lookup.queueing ? (lookup.slotRetrying ? LZ.slotRetrying : LZ.queueing) : LZ.confirm}</GlassButton><GlassButton size="md" material="tinted" className={CANCEL_BTN} onClick={lookup.cancelFetch} disabled={lookup.queueing}>{LZ.cancel}</GlassButton></div>
       </div>
     </div>
   )

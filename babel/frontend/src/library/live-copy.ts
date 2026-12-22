@@ -39,7 +39,13 @@ export const LZ = {
   signedOut: 'Live source sign-in is needed. Ask the library operator to reconnect it.',
   signedOutAction: 'Live source sign-in is needed. Ask the library operator to reconnect it.',
   network: 'The live catalogue can’t be reached right now. Your local search still works.',
-  busy: 'The live catalogue is busy. Try again in a moment.',
+  busy: 'Another live download is finishing. Yours will start in a moment.',
+  /** Shown in the confirmation while another member's download is running; never blocks the button. */
+  queueBehind: (waiting: number) => waiting > 0
+    ? `Other live downloads are running. Yours joins the queue (${waiting} waiting) and starts automatically.`
+    : 'Another live download is running. Yours starts automatically right after it.',
+  /** While the dialog retries an older library host that still answers "busy". */
+  slotRetrying: 'Waiting for the other live download to finish…',
   circuit: 'The live catalogue is taking a short break. Try again in a moment.',
   rateLimited: 'Please wait a moment before searching live again.',
   timeout: 'The live search took too long. Your local search still works.',

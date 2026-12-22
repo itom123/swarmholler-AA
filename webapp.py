@@ -607,8 +607,12 @@ class Handler(BaseHTTPRequestHandler):
                 if args.get("mode") == "zlive":
                     client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
                     try:
+                        # A download already running is not a refusal: the job
+                        # joins the serial live lane.  Queued live jobs count
+                        # against the member's cap so queueing cannot exceed it.
+                        pending = self.app.jobs.live_pending(client) if hasattr(self.app.jobs, "live_pending") else 0
                         admission = self.app.live.check_download_admission(
-                            args.get("id"), client, confirm=bool(args.get("confirm")), reserve_slot=False, client_limit=args.get("client_limit")
+                            args.get("id"), client, confirm=bool(args.get("confirm")), reserve_slot=False, client_limit=args.get("client_limit"), pending=pending
                         )
                     except zlib_live.LiveError as exc:
                         status = 412 if exc.code == "confirm_required" else 409 if exc.code == "busy" else 429 if exc.code in ("quota_exhausted", "client_cap") else 403 if exc.code == "disabled" else 400 if exc.code in ("invalid_id", "unknown_book") else 503
@@ -758,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
                 client_limit = None
             payload = self.app.live.status(admin=False, client=live_client, client_limit=client_limit)
             payload["admin"] = self._is_live_admin_client()
+            if hasattr(self.app.jobs, "live_pending"):
+                payload["download_waiting"] = self.app.jobs.live_pending()
             return self._json(payload)
         if path == "/api/live/search":
             try:
