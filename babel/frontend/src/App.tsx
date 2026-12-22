@@ -97,6 +97,12 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     return run
   }, [adapter.demo, lib, live, scrollTo])
 
+  /* One Refresh for the whole Results panel: the library index page on screen and the Source Z page on screen. */
+  const onRefreshAll = useCallback(() => {
+    void lib.reload()
+    if (!adapter.demo && live.started) live.refresh()
+  }, [adapter.demo, lib, live])
+
   const onSource = useCallback((code: string) => lib.selectSource(code) && pressSearch(), [lib, pressSearch])
 
   /* A Try term resets the form, fills the query and searches (copy deck B6). */
@@ -280,6 +286,9 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           uploadedCount={uploadMatches.length}
           indexHeading={uploadMatches.length > 0 || (!adapter.demo && live.started)}
           liveSlot={!adapter.demo ? <LiveZ lookup={live} onQueued={onLiveQueued} onOpenDownloads={() => scrollTo(downloads.current)} /> : undefined}
+          onRefresh={onRefreshAll}
+          refreshing={lib.view.paging || live.refreshing || live.paging}
+          refreshVisible={!adapter.demo && live.started}
         />
         <footer className="foot col" data-box="B11">
           <p>{T.footLeft}</p>
@@ -306,7 +315,7 @@ function Status({ lib }: { lib: Library }) {
   } else if (view.paging) {
     tone = 'busy'
     glyph = '…'
-    text = fill(T.status.paging, { p: view.page + 1 })
+    text = fill(T.status.paging, { p: view.pagingTo ?? view.page + 1 })
   } else if (view.phase === 'error') {
     tone = view.fail === 'remote' ? 'warn' : 'crit'
     glyph = view.fail === 'offline' ? '○' : view.fail === 'remote' ? '!' : '×'

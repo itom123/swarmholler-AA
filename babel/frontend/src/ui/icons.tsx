@@ -84,6 +84,12 @@ export const ChevronIcon = (p: P) => (
     <path d="m7 10 5 5 5-5" />
   </svg>
 )
+export const RefreshIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M19 8.5A7.5 7.5 0 1 0 20 14" />
+    <path d="M19 4.5v4h-4" />
+  </svg>
+)
 export const ArrowLeftIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M19 12H5M10.5 6.5 5 12l5.5 5.5" />

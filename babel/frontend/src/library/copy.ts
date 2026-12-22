@@ -128,7 +128,12 @@ export const T = {
   prev: 'Previous',
   next: 'Next',
   page: 'Page {p}', // NEW
+  pageOf: 'Page {p} of {n}',
   pagesA11y: 'Result pages', // NEW
+  indexPagesA11y: 'Library index pages',
+  refreshAll: 'Refresh',
+  refreshingAll: 'Refreshing…',
+  refreshAllA11y: 'Refresh all results: library index and live catalogue',
 
   /* B8 · record */
   unknownAuthor: 'Unknown author',

@@ -20,6 +20,8 @@ export type View = {
   phase: Phase
   /** A page change is loading: results stay on screen and the button stays lit. */
   paging: boolean
+  /** The page being loaded while `paging` (the same page on a Refresh). */
+  pagingTo?: number
   shown: Params | null
   shownKey: string | null
   items: LibraryRecord[]
@@ -99,7 +101,7 @@ export function useLibrary(adapter: Adapter) {
       const c = new AbortController()
       ctrl.current = c
       const id = ++seq.current
-      setView((v) => (paging ? { ...v, paging: true } : { ...v, phase: 'searching', paging: false, fail: null }))
+      setView((v) => (paging ? { ...v, paging: true, pagingTo: page } : { ...v, phase: 'searching', paging: false, fail: null }))
       return adapter.search({ ...p, page, signal: c.signal }).then(
         (res) => {
           if (id !== seq.current) return
@@ -133,6 +135,14 @@ export function useLibrary(adapter: Adapter) {
     },
     [run, view],
   )
+
+  /** Re-runs what is on screen: the same search and page, keeping the cards up while it loads. */
+  const reload = useCallback(() => {
+    if (view.paging || view.phase === 'searching') return Promise.resolve()
+    if (view.shown && view.phase === 'results') return run(view.shown, view.remote ? 1 : view.page, true).catch(() => {})
+    if (view.shown) return run(view.shown, 1).catch(() => {})
+    return run(params, 1).catch(() => {})
+  }, [run, view, params])
 
   /** Switching source resets the results. Returns true when the form holds words and the new source is local: the caller re-runs. */
   const selectSource = useCallback(
@@ -228,7 +238,7 @@ export function useLibrary(adapter: Adapter) {
 
   return {
     ready, sources, src, remote, remoteOptions, source, form, setForm, view, acts, jobs, retention, online,
-    params, formKey, empty, lit, run, submit, goPage, selectSource, clearAll, queue, poll, clearJobs, cancelJob,
+    params, formKey, empty, lit, run, submit, goPage, reload, selectSource, clearAll, queue, poll, clearJobs, cancelJob,
   }
 }
 

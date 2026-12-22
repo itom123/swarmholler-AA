@@ -9,7 +9,7 @@ import { T, fill, pad } from '@/library/copy'
 import type { Action, LibraryRecord, Source } from '@/library/types'
 import type { ActState, Library } from '@/library/useLibrary'
 import { AsciiGlitch } from './AsciiGlitch'
-import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon } from './icons'
+import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon } from './icons'
 
 /* Tinted glass inside the plain panels (clear glass over a flat panel reads grey, says the kit). */
 export const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
@@ -32,9 +32,14 @@ type Props = {
   uploadedCount?: number
   /** Source Z live lane, rendered inside the Results panel above local index records. */
   liveSlot?: ReactNode
+  /** One Refresh for everything in this panel (library index and live catalogue), in the panel header. */
+  onRefresh?: () => void
+  refreshing?: boolean
+  /** Show Refresh even before the library index has answered (the live lane is open). */
+  refreshVisible?: boolean
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, liveSlot, indexHeading = false }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, liveSlot, indexHeading = false, onRefresh, refreshing = false, refreshVisible = false }, ref) {
   const { view, src } = lib
   const from = (view.page - 1) * view.pageSize
   const width = from + view.items.length > 99 ? 3 : 2
@@ -47,7 +52,14 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
   else if (view.phase === 'none') count = '[ 0 ]'
   else if (view.phase === 'results') count = `[ ${pad(from + 1, width)}–${pad(from + view.items.length, width)}${view.remote ? ' · ' + T.remoteRecord.toUpperCase() : ''} ]`
 
-  const pager = paged ? <Pager page={view.page} hasMore={view.hasMore} busy={view.paging} onPage={lib.goPage} /> : null
+  // The record range belongs to the library index. When other groups (uploads, Source Z) sit between the
+  // panel header and the index, the range moves to the index's own heading, next to the records it counts.
+  const range = view.phase === 'results' ? count : null
+  const headCount = indexHeading ? null : count
+  const pager = paged ? (
+    <Pager label={fill(T.page, { p: view.page })} ariaLabel={T.indexPagesA11y} canPrev={view.page > 1} canNext={view.hasMore} busy={view.paging} onPrev={() => lib.goPage(-1)} onNext={() => lib.goPage(1)} />
+  ) : null
+  const showRefresh = !!onRefresh && (refreshVisible || view.phase === 'results' || view.phase === 'none' || view.phase === 'error')
 
   return (
     <section ref={ref} id="lib-results" className="panel col" data-box="B7" aria-labelledby="lib-res-title" tabIndex={-1} data-phase={view.phase}>
@@ -56,8 +68,14 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
           <span className="idx">03</span>
           {T.results}
         </h2>
-        <span className="count">{count}</span>
-        {pager && <span className="ml-auto hidden md:block">{pager}</span>}
+        {headCount && <span className="count">{headCount}</span>}
+        {showRefresh && (
+          <span className="panel__head-act">
+            <GlassButton size="md" material="tinted" className={SOFT} icon={<RefreshIcon />} iconPosition="start" onClick={onRefresh} disabled={refreshing || view.phase === 'searching'} aria-label={T.refreshAllA11y}>
+              {refreshing ? T.refreshingAll : T.refreshAll}
+            </GlassButton>
+          </span>
+        )}
       </header>
 
       {uploadedSlot}
@@ -84,7 +102,7 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
             <BooksIcon />
           </span>
           <div>
-            <h3 className="grp-head__title">{T.indexHeading}</h3>
+            <h3 className="grp-head__title">{T.indexHeading}{range && <span className="count grp-head__count">{range}</span>}</h3>
             <p className="grp-head__meta">{fill(view.items.length === 1 ? T.indexMetaOne : T.indexMeta, { n: view.items.length, src: src.label })}</p>
           </div>
         </header>
@@ -227,15 +245,17 @@ function Fail({ kind, onRetry, onLocal }: { kind: 'search' | 'offline' | 'remote
   )
 }
 
-/** Previous · Page N · Next, as one body of glass. */
-function Pager({ page, hasMore, busy, onPage }: { page: number; hasMore: boolean; busy: boolean; onPage: (dir: number) => void }) {
+/** Previous · Page N · Next, as one body of glass. Each result group (library index, Source Z) has its own. */
+export function Pager({ label, ariaLabel, canPrev, canNext, busy, onPrev, onNext, className = SOFT }: {
+  label: string; ariaLabel: string; canPrev: boolean; canNext: boolean; busy: boolean; onPrev: () => void; onNext: () => void; className?: string
+}) {
   return (
-    <GlassButtonGroup aria-label={T.pagesA11y} size="md" material="tinted" className={SOFT}>
-      <GlassButtonGroupItem disabled={page <= 1 || busy} onClick={() => onPage(-1)} aria-label={T.prev}>
+    <GlassButtonGroup aria-label={ariaLabel} size="md" material="tinted" className={className}>
+      <GlassButtonGroupItem disabled={!canPrev || busy} onClick={onPrev} aria-label={T.prev}>
         <ArrowLeftIcon />
       </GlassButtonGroupItem>
-      <GlassButtonGroupText>{fill(T.page, { p: page })}</GlassButtonGroupText>
-      <GlassButtonGroupItem disabled={!hasMore || busy} onClick={() => onPage(1)} aria-label={T.next}>
+      <GlassButtonGroupText>{label}</GlassButtonGroupText>
+      <GlassButtonGroupItem disabled={!canNext || busy} onClick={onNext} aria-label={T.next}>
         <ArrowRightIcon />
       </GlassButtonGroupItem>
     </GlassButtonGroup>
