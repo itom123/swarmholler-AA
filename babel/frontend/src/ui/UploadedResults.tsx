@@ -6,7 +6,6 @@ import { KIND_LABEL } from '@/proto/store'
 import { CheckIcon, DownloadIcon } from './icons'
 import { Hit } from './Results'
 
-const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
 const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
 
 type Props = {
@@ -39,7 +38,7 @@ export function UploadedResults({ matches, words, demo = false }: Props) {
           const authors = meta.authors.length ? meta.authors.join(' · ') : 'Unknown author'
           const open = () => navigate(`/item/${item.id}`)
           return (
-            <li className="rec rec--mylib" key={item.id} data-source="UPLOAD">
+            <li className={`rec rec--mylib${demo ? ' rec--no-side' : ''}`} key={item.id} data-source="UPLOAD">
               <span className="rec__n rec__n--mylib" aria-hidden>
                 {pad(index + 1, width)}
               </span>
@@ -64,19 +63,15 @@ export function UploadedResults({ matches, words, demo = false }: Props) {
                   </li>
                 </ul>
               </div>
-              <div className="rec__side">
-                <div className="acts">
-                  <GlassButton size="md" material="tinted" className={INK} onClick={open}>
-                    Open
-                  </GlassButton>
-                  {!demo && (
+              {!demo && (
+                <div className="rec__side">
+                  <div className="acts">
                     <GlassButton asChild size="md" material="tinted" className={SOFT} icon={<DownloadIcon />} iconPosition="start">
                       <a href={`/api/v2/items/${item.id}/download`}>Download</a>
                     </GlassButton>
-                  )}
+                  </div>
                 </div>
-                <p className="mylib-row__hint">No Source Z download needed</p>
-              </div>
+              )}
             </li>
           )
         })}

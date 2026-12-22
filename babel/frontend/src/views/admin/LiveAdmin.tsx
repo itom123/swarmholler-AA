@@ -318,8 +318,8 @@ export function LiveAdminPage() {
         <div className="live-accounts-toolbar">
           <div><strong>{enabled} enabled</strong><span className="librarian-muted"> · {available} ready · {blocked} blocked · {exhausted} empty{pool?.signed_out ? ` · ${pool.signed_out} signed out` : ''}</span></div>
           <div className="librarian-table-actions">
-            <GlassButton size="sm" disabled={accountsBusy || !enabled} onClick={() => void accountAction('probe-all')}>Probe all</GlassButton>
-            <GlassButton size="sm" disabled={accountsBusy || !enabled} onClick={() => void accountAction('reset-all')}>Reset all</GlassButton>
+            <button type="button" className="live-account-action" disabled={accountsBusy || !enabled} onClick={() => void accountAction('probe-all')}>Probe all</button>
+            <button type="button" className="live-account-action" disabled={accountsBusy || !enabled} onClick={() => void accountAction('reset-all')}>Reset all</button>
           </div>
         </div>
 
@@ -351,10 +351,10 @@ export function LiveAdminPage() {
                       <td><span className="librarian-table-secondary live-accounts-activity" title={String(account.last_error || '')}>{activity}</span></td>
                       <td>
                         <div className="librarian-table-actions live-accounts-actions">
-                          <GlassButton size="sm" disabled={accountsBusy} onClick={() => void accountAction('probe', alias)}>Probe</GlassButton>
-                          <GlassButton size="sm" disabled={accountsBusy} onClick={() => void accountAction('reset', alias)}>Reset</GlassButton>
-                          {hasStoredPassword(account) && <GlassButton size="sm" disabled={accountsBusy} onClick={() => void accountAction('relogin', alias)}>Re-login</GlassButton>}
-                          <GlassButton size="sm" disabled={accountsBusy} onClick={() => setRemoveAlias(alias)}>Remove</GlassButton>
+                          <button type="button" className="live-account-action" disabled={accountsBusy} onClick={() => void accountAction('probe', alias)}>Probe</button>
+                          <button type="button" className="live-account-action" disabled={accountsBusy} onClick={() => void accountAction('reset', alias)}>Reset</button>
+                          {hasStoredPassword(account) && <button type="button" className="live-account-action" disabled={accountsBusy} onClick={() => void accountAction('relogin', alias)}>Re-login</button>}
+                          <button type="button" className="live-account-action live-account-action--remove" disabled={accountsBusy} onClick={() => setRemoveAlias(alias)}>Remove</button>
                         </div>
                       </td>
                     </tr>

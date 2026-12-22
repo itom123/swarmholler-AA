@@ -843,7 +843,7 @@
 }
 
 .live-accounts-table {
-  min-width: 980px;
+  min-width: 1060px;
 }
 
 .live-accounts-email {
@@ -870,8 +870,54 @@
 }
 
 .live-accounts-actions {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+}
+
+.live-account-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font: 600 12px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .15s ease;
+}
+
+.live-account-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line-strong));
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.live-account-action:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.live-account-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.live-account-action:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.live-account-action--remove:hover:not(:disabled) {
+  border-color: color-mix(in srgb, #d0263d 38%, var(--line-strong));
+  background: color-mix(in srgb, #d0263d 10%, var(--panel));
+  color: #b51d31;
+}
+
+[data-theme='dark'] .live-account-action--remove:hover:not(:disabled) {
+  color: #ff9ca8;
 }
 
 .live-accounts-empty {
@@ -1206,6 +1252,11 @@
   }
 
   .librarian-table-actions {
+    justify-content: flex-start;
+  }
+
+  .live-accounts-actions {
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
 }
