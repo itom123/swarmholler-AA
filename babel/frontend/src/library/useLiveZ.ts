@@ -30,7 +30,7 @@ export function useLiveZ(api: LiveApi, query: string) {
   const [result, setResult] = useState<LiveSearchResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [paging, setPaging] = useState(false)
   const [error, setError] = useState<LiveViewError | null>(null)
   const [selected, setSelected] = useState<LiveRow | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -72,24 +72,23 @@ export function useLiveZ(api: LiveApi, query: string) {
     return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus) }
   }, [started, loadStatus])
 
-  const runSearch = useCallback(async (page: number, refresh: boolean) => {
+  /** One page of live results replaces the cards on screen (pages, not an endless list). */
+  const runSearch = useCallback(async (page: number, refresh: boolean, flip = false) => {
     if (!queryRef.current) return
     request.current?.abort()
     const controller = new AbortController(); request.current = controller
-    const more = page > 1
     setError(null)
-    if (more) setLoadingMore(true); else if (rows.length > 0) setRefreshing(true); else setLoading(true)
+    if (flip) setPaging(true); else if (rows.length > 0) setRefreshing(true); else setLoading(true)
     try {
       const next = await api.search({ q: queryRef.current, page, refresh, signal: controller.signal })
       if (!mounted.current) return
       setResult(next)
-      setRows((previous) => more ? [...previous, ...next.rows] : next.rows)
+      setRows(next.rows)
     } catch (err) {
       if (controller.signal.aborted) return
       if (mounted.current) setError(codeOf(err))
     } finally {
-      if (!mounted.current) return
-      setLoading(false); setRefreshing(false); setLoadingMore(false)
+      if (mounted.current && request.current === controller) { setLoading(false); setRefreshing(false); setPaging(false) }
     }
   }, [api, rows.length])
 
@@ -115,8 +114,13 @@ export function useLiveZ(api: LiveApi, query: string) {
     }
   }, [status, runSearch])
 
-  const refresh = useCallback(() => { if (!started) setStarted(true); setQueueError(null); void runSearch(1, true); void loadStatus() }, [runSearch, loadStatus, started])
-  const loadMore = useCallback(() => { if (!result || loadingMore || result.page >= result.total_pages) return; void runSearch(result.page + 1, false) }, [loadingMore, result, runSearch])
+  const refresh = useCallback(() => { if (!started) setStarted(true); setQueueError(null); void runSearch(result?.page ?? 1, true); void loadStatus() }, [runSearch, loadStatus, started, result?.page])
+  const goPage = useCallback((dir: number) => {
+    if (!result || paging || loading) return
+    const next = result.page + dir
+    if (next < 1 || next > result.total_pages) return
+    void runSearch(next, false, true)
+  }, [paging, loading, result, runSearch])
 
   const openRow = useCallback(async (row: LiveRow) => {
     setSelected(row); setDetailUnavailable(false); setQueueError(null)
@@ -168,10 +172,10 @@ export function useLiveZ(api: LiveApi, query: string) {
   const dismissPrivacy = useCallback(() => { saveNotice(); setShowPrivacy(false) }, [])
 
   return useMemo(() => ({
-    query: normalisedQuery, status, started, rows, result, loading, refreshing, loadingMore, error,
+    query: normalisedQuery, status, started, rows, result, loading, refreshing, paging, error,
     selected, detailLoading, detailUnavailable, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy,
-    begin, refresh, loadMore, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy,
-  }), [normalisedQuery, status, started, rows, result, loading, refreshing, loadingMore, error, selected, detailLoading, detailUnavailable, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy, begin, refresh, loadMore, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy])
+    begin, refresh, goPage, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy,
+  }), [normalisedQuery, status, started, rows, result, loading, refreshing, paging, error, selected, detailLoading, detailUnavailable, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy, begin, refresh, goPage, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy])
 }
 
 export type LiveLookup = ReturnType<typeof useLiveZ>

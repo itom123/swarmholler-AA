@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react'
-import type { SVGProps } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { LZ } from '@/library/live-copy'
 import type { LiveRow } from '@/library/live-types'
 import type { LiveLookup } from '@/library/useLiveZ'
 import { AlertIcon, CheckIcon, CloseIcon, DashIcon, DownloadIcon, GlobeIcon, InfoIcon } from './icons'
+import { Pager } from './Results'
 
 const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
 const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
@@ -12,9 +12,11 @@ const ZLIB_BTN = 'bg-[#0a84ff] text-white sz-btn-glow'
 /** Cancel in the confirmation: tinted glass coloured by an ordinary background, the kit's documented way (no !important). */
 const CANCEL_BTN = 'bg-white text-[#0b3f8f] ring-[1.5px] ring-inset ring-[#0a6ed2]/55 hover:bg-[#eef7ff] dark:bg-[#244a78] dark:text-white dark:ring-[#a0d7ff]/70 dark:hover:bg-[#2f5d94]'
 
-const RefreshIcon = (props: SVGProps<SVGSVGElement>) => (
-  <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 8.5A7.5 7.5 0 1 0 20 14" /><path d="M19 4.5v4h-4" /></svg>
-)
+/** Source Z page arrows: the same glass group as the library index pager, in the lane's blue. */
+/** Rows per live page; matches SEARCH_PAGE_SIZE in zlib_live.py. */
+const LIVE_PAGE_SIZE = 20
+const pad = (n: number, w: number) => String(n).padStart(w, '0')
+const ZLIB_PAGER = 'bg-[#0a84ff]/[0.10] text-[#0a3d86] dark:bg-[#0a84ff]/20 dark:text-[#eaf5ff]'
 
 type Props = {
   lookup: LiveLookup
@@ -138,15 +140,35 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
   const stale = result?.state === 'stale'
   const count = result?.rows.length ?? 0
   const age = ageLabel(result?.cached_at)
+  const paged = !!result && result.total_pages > 1
+  // Numbers continue across pages, like the library index (page 2 starts at 21).
+  const offset = result ? (result.page - 1) * LIVE_PAGE_SIZE : 0
+  const width = offset + count > 99 ? 3 : 2
+  const lane = useRef<HTMLElement>(null)
+  const shownPage = useRef(result?.page ?? 1)
+  useEffect(() => {
+    // After a page flip from the arrows at the end of the lane, bring the new page's first card into view.
+    const page = result?.page ?? 1
+    if (page !== shownPage.current && !lookup.paging) {
+      shownPage.current = page
+      const top = lane.current?.getBoundingClientRect().top ?? 0
+      // Instant: a smooth scroll is cancelled by the layout shift of the new cards arriving.
+      if (top < 0) lane.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [result?.page, lookup.paging])
+  const freshness = result ? (result.state === 'stale' ? 'may be stale' : result.state === 'cached' ? LZ.cachedAge(age) : LZ.justNow) : ''
   return (
-    <section className="sz-zlib" aria-labelledby="sz-live-title" aria-live="polite" data-state={lookup.loading && !result ? 'loading' : count ? 'results' : 'empty'}>
+    <section ref={lane} className="sz-zlib" aria-labelledby="sz-live-title" aria-live="polite" data-state={lookup.loading && !result ? 'loading' : count ? 'results' : 'empty'}>
       <header className="sz-zlib__head">
         <div className="sz-zlib__heading">
           <span className="sz-zlib__orb" aria-hidden><GlobeIcon /></span>
           <div>
-            <h3 id="sz-live-title" className="sz-zlib__title">{LZ.title}</h3>
+            <h3 id="sz-live-title" className="sz-zlib__title">
+              {LZ.title}
+              {result && count > 0 && <span className="count sz-zlib__count">{`[ ${pad(offset + 1, width)}–${pad(offset + count, width)} ]`}</span>}
+            </h3>
             <p className="sz-zlib__meta">
-              {result ? `${count} ${count === 1 ? 'result' : 'results'} · page ${result.page} of ${result.total_pages} · ${result.state === 'stale' ? 'may be stale' : result.state === 'cached' ? LZ.cachedAge(age) : LZ.justNow}` : lookup.loading ? LZ.searching : ''}
+              {result ? [paged ? LZ.pageOf(result.page, result.total_pages) : `${count} ${count === 1 ? 'result' : 'results'}`, freshness].join(' · ') : lookup.loading ? LZ.searching : ''}
             </p>
             {lookup.status?.allowance && lookup.status.downloads_enabled && (
               <p className="sz-zlib__allowance" data-empty={lookup.status.allowance.remaining === 0 || undefined}>
@@ -155,12 +177,11 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
             )}
           </div>
         </div>
-        <div className="sz-zlib__actions">
-          {lookup.queued && onOpenDownloads && <GlassButton size="md" material="tinted" className={SOFT} onClick={onOpenDownloads}>{LZ.openDownloads}</GlassButton>}
-          <GlassButton size="md" material="tinted" className={SOFT} icon={<RefreshIcon />} onClick={lookup.refresh} disabled={lookup.loading || lookup.refreshing} aria-label="Refresh live catalogue results">
-            {lookup.refreshing ? LZ.refreshing : LZ.refresh}
-          </GlassButton>
-        </div>
+        {lookup.queued && onOpenDownloads && (
+          <div className="sz-zlib__actions">
+            <GlassButton size="md" material="tinted" className={SOFT} onClick={onOpenDownloads}>{LZ.openDownloads}</GlassButton>
+          </div>
+        )}
       </header>
       {stale && <p className="sz-note sz-note--warn"><AlertIcon className="size-4 shrink-0" />{result?.cached_at ? LZ.staleNote(age) : LZ.staleUnknown}</p>}
       {message && <div className="sz-state" role="status"><AlertIcon className="size-5 shrink-0" /><p>{message}</p><GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.refresh}>{LZ.tryAgain}</GlassButton></div>}
@@ -174,14 +195,14 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
         <div className="sz-state sz-state--empty" role="status"><CheckIcon className="size-5 shrink-0" /><div><p>{LZ.empty}</p><p>{LZ.emptyHint}</p></div></div>
       )}
       {result && count > 0 && (
-        <ol className="recs recs--zlib">
-          {lookup.rows.map((row, i) => <LiveRowCard key={row.id} row={row} n={i + 1} width={lookup.rows.length > 99 ? 3 : 2} lookup={lookup} />)}
+        <ol className="recs recs--zlib" data-paging={lookup.paging ? 'true' : 'false'} aria-busy={lookup.paging}>
+          {lookup.rows.map((row, i) => <LiveRowCard key={row.id} row={row} n={offset + i + 1} width={width} lookup={lookup} />)}
         </ol>
       )}
       {lookup.error && result && result.rows.length > 0 && <p className="sz-note sz-note--warn"><AlertIcon className="size-4 shrink-0" />{LZ.partialFail}</p>}
-      {result && result.page < result.total_pages && (
+      {paged && result && (
         <footer className="sz-zlib__foot">
-          <GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.loadMore} disabled={lookup.loadingMore}>{lookup.loadingMore ? LZ.loadingMore : LZ.loadMore}</GlassButton>
+          <Pager label={LZ.pageOf(result.page, result.total_pages)} ariaLabel={LZ.pagesA11y} className={ZLIB_PAGER} canPrev={result.page > 1} canNext={result.page < result.total_pages} busy={lookup.paging || lookup.loading} onPrev={() => lookup.goPage(-1)} onNext={() => lookup.goPage(1)} />
         </footer>
       )}
       <p className="sz-caveat">{LZ.fetchCaveat}</p>

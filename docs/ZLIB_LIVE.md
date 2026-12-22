@@ -67,7 +67,7 @@ Creates or reuses a job. A download already running is not an error: the job is 
 ## 5. UI (`live-ui`)
 
 - Local search page unchanged. Below results (and inside the local empty state) a "Search Z-Library live" action, shown only when `search_enabled`.
-- Live panel (separate plain panel titled "Z-Library live"): header with count, page, freshness and Refresh; rows text-only (title, authors, year · publisher, language, format, size, local chip, badge); Load more; every state from the pack §4.
+- Live panel (separate plain panel titled "Z-Library live"): header with count, page, freshness and Refresh (in the Babel page since 2026-12-22: the lane shows its page range and `Page n of N`, flips pages with its own arrows after its cards instead of "Load more", and Refresh is one button in the Results header for both groups; see `reports/ui-ux-source-z-changes-20261221.md` §24); rows text-only (title, authors, year · publisher, language, format, size, local chip, badge); Load more; every state from the pack §4.
 - Detail drawer: list fields, provenance explanation, primary action by state (`Open local copy` / `Get from Z-Library` / disabled reason).
 - Confirmation dialog: title, format, size, "Uses one of today's live downloads from the library's account", unknown-quota warning.
 - Downloads panel: `zlive` job rows labelled "Z-Library live" with the normal progress/ready handling.

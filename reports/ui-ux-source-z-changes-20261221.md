@@ -403,3 +403,38 @@ Owner: "check our local github to cloud auto syncing setup".
 - **Fix (`babel/frontend/src/views/studio/studio.css`, `.db-sidebar--browse` only; no TSX):** `display: grid; gap: 18px; align-content: start; padding-top: 0;`. `18px` is the studio's existing section rhythm (`.db-workspace`, `.db-main`, `.db-sql-view`, `.db-backups`). The existing phone rule `@media (max-width: 760px) { .db-sidebar--browse { gap: 12px } }` still wins on phones, preserving the compact mobile gap.
 - **Measured against served CSS in headless Chromium:** select→switch gap is now `18px` at 1440 / 1100 / 900 / 768 px (was `0px` at all four); phones keep `12px` at 640 / 390 / 320 px; no horizontal overflow; switch root is blockified as a grid item (`display:flex`) with its label/control still centre-aligned.
 - **Published:** `npm run typecheck` and `npm run build:live` passed; `dist-live/index.html` rewritten at `09:57:19` local (`1,462,009` bytes) and `http://127.0.0.1:8750/` serves the new rule. Hard-refresh `/admin/database`.
+
+## 23. Live download "busy" lock removed (2026-12-22, page live about 15:31 GMT, service about 15:32 GMT)
+
+A remote member saw "The live catalogue is busy" on every Source Z card after their own 8-second download.
+The page had read the status once, mid-download, and never again. Full record:
+[live-busy-incident-20261222.md](live-busy-incident-20261222.md).
+
+## 24. Results paging and one Refresh (2026-12-22, published about 15:57 GMT)
+
+- **Owner's report:**
+  - "Load more" belonged to Source Z, but the top arrows paged the library index.
+  - `Results [ 41–80 ]` described the library index, which sits far below that header.
+  - Refresh should cover everything, and it sat too far right.
+  - "zlib should have its own arrow to flip pages".
+- **Results header** (`ui/Results.tsx`):
+  - The header now holds only `03 Results` and one **Refresh** at its right end, at the header's own inset (27 px from the panel edge, the same as the title's left inset). The old lane button sat at the edge.
+  - The top pager is gone. The library index keeps its arrows at the end of its records.
+  - When Source Z or member uploads are shown, the record range moves onto the `Library index` heading (`Library index [ 41–80 ]`). With the index alone, the range stays in the header, directly above the records.
+- **One Refresh:**
+  - `App.onRefreshAll` reloads the library index page on screen (`useLibrary.reload()`: same search and page, cards kept while loading).
+  - It also reloads the Source Z page on screen (`refresh=1`) and the live status.
+  - The status line now says the page actually being loaded (`View.pagingTo`), not "next page".
+- **Source Z paging** (`ui/LiveZ.tsx`, `library/useLiveZ.ts`):
+  - "Load more" is replaced by the lane's own blue `← Page 2 of 3 →` pager after its cards.
+  - A page replaces the cards instead of appending.
+  - The heading shows the page's range (`Source Z live catalogue [ 21–40 ]`) and `Page 2 of 3 · just now`. Card numbers continue across pages (page 2 starts at 21; 20 rows a page, `SEARCH_PAGE_SIZE`).
+  - Flipping from the bottom arrows jumps the lane's top to just under the frozen bar. The jump is instant, because the new cards' layout shift cancelled a smooth scroll.
+  - The lane no longer has its own Refresh. Its error banner keeps **Try again**.
+- **Shared pager:** `Pager` in `Results.tsx` is now generic (label, own aria-label, tint), used by both groups.
+- **Verified:**
+  - `npm run typecheck` passes.
+  - Scratch build against a mock library API (3 live pages, 100 local records): independent paging (Source Z page 2 = 21–40 while the index goes to 41–80); one Refresh reloaded live page 2 with `refresh=1` and the index on 41–80.
+  - Bottom-arrow flip lands the lane at 150 px.
+  - Phone width: Refresh stays on the title row. No console errors.
+- **Published:** `npm run build:live`. SHA-256 `6691719e…` → `cae8447d…`; `http://127.0.0.1:8750/` serves the new hash.
