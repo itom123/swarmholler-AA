@@ -3,7 +3,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { LZ } from '@/library/live-copy'
 import type { LiveRow } from '@/library/live-types'
 import type { LiveLookup } from '@/library/useLiveZ'
-import { AlertIcon, CheckIcon, CloseIcon, DashIcon, DownloadIcon, GlobeIcon, InfoIcon } from './icons'
+import { AlertIcon, CheckIcon, CloseIcon, DashIcon, DownloadIcon, GlobeIcon, InfoIcon, SearchEmptyIcon } from './icons'
 import { Pager } from './Results'
 
 const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
@@ -192,7 +192,7 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
       {lookup.queueError && <p className="sz-banner sz-banner--error" role="alert"><AlertIcon className="size-4 shrink-0" />{queueErrorText(lookup.queueError.code)}</p>}
       {lookup.loading && !result && <div className="sz-skeleton" aria-label="Live catalogue results loading">{[0, 1, 2].map((n) => <div className="sz-skeleton__row" key={n}><span /><span /><span /></div>)}</div>}
       {!lookup.loading && !message && result && count === 0 && (
-        <div className="sz-state sz-state--empty" role="status"><CheckIcon className="size-5 shrink-0" /><div><p>{LZ.empty}</p><p>{LZ.emptyHint}</p></div></div>
+        <div className="sz-state sz-state--empty" role="status"><SearchEmptyIcon className="size-5 shrink-0" /><div><p>{LZ.empty}</p><p>{LZ.emptyHint}</p></div></div>
       )}
       {result && count > 0 && (
         <ol className="recs recs--zlib" data-paging={lookup.paging ? 'true' : 'false'} aria-busy={lookup.paging}>

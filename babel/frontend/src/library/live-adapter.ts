@@ -539,6 +539,21 @@ export function createLiveAdapter(): Adapter {
       return { sources, remote_options: REMOTE_OPTIONS, retention_hours: retentionHours }
     },
 
+    async suggest(req) {
+      if (req.source === 'D6') return null
+      const params = new URLSearchParams({ catalog: CODE_TO_CATALOG[req.source] ?? 'all', q: req.q, title: req.title, author: req.author })
+      try {
+        const res = await fetch('/api/suggest?' + params.toString(), { cache: 'no-store', credentials: 'same-origin', signal: req.signal, headers: { Accept: 'application/json' } })
+        if (!res.ok) return null
+        const data = (await res.json()) as { suggestion?: Record<string, unknown> | null }
+        const s = data?.suggestion
+        if (!s || typeof s.text !== 'string' || !s.text.trim()) return null
+        return { q: String(s.q ?? ''), title: String(s.title ?? ''), author: String(s.author ?? ''), text: s.text.trim() }
+      } catch {
+        return null
+      }
+    },
+
     async search(req: SearchRequest): Promise<SearchResult> {
       const started = performance.now()
       const remote = req.source === 'D6'

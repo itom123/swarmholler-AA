@@ -116,9 +116,15 @@ export const T = {
   searchingLocal: 'Looking through local indexes…',
   searchingRemote: 'Contacting the remote lookup service…',
   tryLabel: 'Try',
-  noneTitle: 'Nothing matched that search.',
-  noneText: 'Try fewer words, a different spelling, an author-only search, or a prefix such as sample*.',
-  noneArt: ['NO MATCH', '0 RESULTS'], // NEW: the ASCII glitch (decorative)
+  didYouMean: 'Did you mean',
+  didYouMeanA11y: 'Search for {text} instead',
+  noneSuggest: 'Search “{text}”',
+  noneTitle: 'No matches in {src}',
+  noneTitleQ: 'No matches for “{q}”',
+  noneText: 'Every word has to match. Try fewer words, another spelling, or a prefix.',
+  nonePrefix: 'Try {q}',
+  noneCompact: 'No matches for “{q}” · {src}',
+  noneCompactBare: 'No matches · {src}',
   clearSearch: 'Clear search', // NEW
   failTitle: 'The library search did not answer.',
   failText: 'Check your connection, then try again.',

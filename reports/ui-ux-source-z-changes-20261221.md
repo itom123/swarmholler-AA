@@ -531,3 +531,68 @@ _Times in §24–§26 were first written as estimates. They were corrected on 22
   - `npm run build:live`. SHA-256 `163d594a…` → `9caa6881…` at 16:14:31; `:8750` serves it.
   - Worker task restarted with no jobs running: 0.3.0 at 16:14:48, then 0.3.1 at 16:16:37 with the schema fix. Heartbeat confirmed.
   - Existing suggestions were not regenerated.
+
+## 28. No-results state redesigned (2026-12-22, published 16:58:08 GMT)
+
+- **Owner's decision:** "completely redesign book (result of search) not found error page, currently it is an ASCII glitch effect that DOES NOT fit our UIUX and general liquid glass interface".
+  - This overrides the handover pack's rule that the ASCII glitch plate is the no-results art (`08-design-system.md`, `03-experience-map.md` row "Public search no results").
+  - The pack is checksummed (`SHA256SUMS.txt`), so it was not edited; this entry records the departure.
+- **New state** (`NoMatches` in `ui/Results.tsx`; `.nomatch*` in `app.css` replaces `.none*`):
+  - It is a sibling of the first-load state, not an error plate: a soft 64 px tile with a new magnifier-with-dash icon (`SearchEmptyIcon`), the source code line, "No matches for “…”", one sentence of guidance, glass buttons and the Try chips.
+  - **The next steps are buttons worked out from the search:**
+    - "Try {query}*": a prefix search, when the last word has at least 3 letters or digits.
+    - "Search All local": when a single index was searched.
+    - "Clear search".
+  - **Compact version** when uploads or Source Z already show results (or are loading): the "Library index" heading with "No matches for “…” · All local" and the same small buttons, left-aligned with the other group headings.
+  - The Source Z lane's "No books matched" note now uses the same icon; it used a check mark, which read as success.
+- **Bug fixed on the way** (`App.tsx` `pressSearch`):
+  - Right after a search the Search button stays in "Searched" and ignores clicks until the form change resets it a render later. A Try chip or suggestion tapped straight away therefore did nothing.
+  - It now retries for up to 1 s on a 25 ms timer. `requestAnimationFrame` was not used because it pauses in background tabs.
+- **Removed from the member search:** the `AsciiGlitch` import and the `noneArt` copy, plus the `stillGlitch` prop.
+  - `ui/AsciiGlitch.tsx` and `copy/access.ts` `noMatchArt` remain, but nothing renders them now (`views/access` only imports the component).
+- **Verified in the mock browser:**
+  - Full state (local and Source Z both empty).
+  - "Try zzzquark*" tapped while the button still said "Searched": it ran and was not offered again.
+  - Compact state under 20 Source Z cards, left-aligned (heading at the panel inset).
+  - D1 search offers "Search All local", which switches source and searches again; the code line shows "D1" (no "D1 · D1").
+  - Dark mode checked; no console errors.
+  - `npm run typecheck` passes.
+- **Published:** `npm run build:live`. SHA-256 `9caa6881…` → `f5471557…` at 16:58:08; `:8750` serves it.
+
+## 29. "Did you mean …?" for local searches (2026-12-22; page 17:13 GMT, service 17:14:30 GMT)
+
+- **Owner's request:**
+  - "when user has a wrong murky input (like they want to type Jane Austen but typed Jan Auste) we need to give do you mean: ____? feature, use industry standard".
+  - Then: "many times there is indeed results but not exactly the most clear or accurate … similar to google … it will give you your results; but also give you do you mean ____?".
+  - And: "search on github if anyone already has a great high star repo".
+- **Prior art checked on GitHub:**
+  - SymSpell (wolfgarbe/SymSpell, MIT, 3,505★) is the standard symmetric-delete algorithm and is what `spelling.py` implements.
+  - Its Python port symspellpy (877★) was not used: it keeps the dictionary in memory, and the catalogue vocabulary (2.1M terms) would need several GB of RAM in the service.
+  - RapidFuzz (4,261★) is not installed and the pure-Python distance is fast enough.
+  - pyspellchecker, Hunspell and LanguageTool (natural-language dictionaries), and JamSpell and NeuSpell (trained models), don't know catalogue names and titles.
+- **Backend (`spelling.py`, `webapp.py` `/api/suggest`):**
+  - **Dictionary.** `suggest.db` is built from each catalogue's FTS5 vocabulary (`fts5vocab`, title+author): alphabetic terms of 3–24 letters in at least 2 records, with frequency. SymSpell delete keys (7-character prefix, one delete) are kept only for terms occurring at least 5 times. Build: about 25 s; 447 MB.
+  - **Candidates.** A word is a likely typo when a neighbour is 20× more common; otherwise neighbours are plausible swaps.
+    - Edit cost is weighted the way people mistype: a doubled letter costs 0.5, a final letter 0.75, a first letter 1.5.
+    - Plural/singular pairs are never offered; all-caps acronyms, prefix searches (`*`) and common short words are left alone.
+  - **Collation, checked against the real indexes (FTS counts up to 10,000):**
+    1. The best combination of typo fixes.
+    2. Real-word swaps on top, which must multiply the results 5× (a search with typos, or one that finds almost nothing).
+    3. For a search with no typos, a swap must fit the rest of the search 10× better by association (results per occurrence of the word); that's how "virginia wolf" finds "virginia woolf".
+    - A suggestion is offered only when it finds clearly more records than the search as typed.
+- **Page:**
+  - With results, the line "Did you mean [Jane Austen]" sits under the Results header (`DidYouMean`), with the results kept below it.
+  - With no local results, the no-match state reads "Did you mean **…**?" and its primary (ink) button is "Search “…”", ahead of the prefix and Clear search buttons; the compact version shows "Did you mean “…”?".
+  - Tapping fills the corrected words back into the fields they came from (q/title/author) and presses Search, so Source Z runs too.
+  - The suggestion is fetched alongside each new search, never delays results, and is never the search already on screen.
+- **Verified:**
+  - On the real catalogues (read-only), out of 57 searches, these were corrected: Jan Auste → Jane Austen, Tolkein → Tolkien, harry poter → harry potter, Edward Siad → Edward Said, machine lerning → machine learning, elliptic curvs → elliptic curves, the great gatsbi → the great gatsby, orwel 1984 → orwell 1984, crime and punishmnet → crime and punishment, shakespear → shakespeare, nietzche → nietzsche, virginia wolf → virginia woolf, agatha christy → agatha christie, jane austin → jane austen, representations of the intellectaul → representations of the intellectual.
+  - No suggestion on the 34 correct searches tried (e.g. Paul Auster, war and peace, Umberto Eco, karl marks, tom wolfe, susan sontag).
+  - Median 20 ms; slowest about 200 ms.
+  - `test_spelling` 7/7 and `test_webapp` 30/30 pass, and `npm run typecheck` passes.
+  - Mock browser: the line above results, tap → corrected search, the line gone afterwards, the no-match primary button; no console errors.
+- **Not covered:** spellings two or more edits away from a real word in the catalogue ("steven hawking" → "stephen hawking", "karl marks" → "karl marx", "dostoyevski").
+- **Published and restarted:**
+  - `npm run build:live`. SHA-256 `f5471557…` → `69432119…`; `:8750` serves it.
+  - Service restarted with 0 active jobs at 17:14:30. Live: `/api/suggest?q=Jan+Auste` → "Jane Austen" (1 → 5,924 records); `q=Jane+Austen` → null; anonymous via Babel → 401.
+  - The `suggest.next.db` swap-in added afterwards loads at the next restart.

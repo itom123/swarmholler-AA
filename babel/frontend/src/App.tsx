@@ -8,7 +8,7 @@ import { toast as sharedToast } from '@/app/toast'
 import { T, fill } from '@/library/copy'
 import { createLiveApi } from '@/library/live-api'
 import type { PreviewPlan } from '@/library/preview'
-import type { Action, Adapter, LibraryError, LibraryRecord } from '@/library/types'
+import type { Action, Adapter, LibraryError, LibraryRecord, SpellSuggestion } from '@/library/types'
 import { searchUploads } from '@/library/user-library'
 import { useLiveZ } from '@/library/useLiveZ'
 import { isActive, useLibrary, type Library } from '@/library/useLibrary'
@@ -71,8 +71,19 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
   const pressSearch = useCallback(() => setPress((n) => n + 1), [])
   useEffect(() => {
     if (!press) return
-    const button = bar.current?.querySelector<HTMLButtonElement>('.bar__go button')
-    if (button && !button.disabled) button.click()
+    // Right after a search the button still shows "Searched" and ignores clicks; the form change
+    // returns it to idle one render later. Wait (a few frames at most) instead of dropping the press,
+    // which used to make a Try chip or no-match suggestion do nothing when tapped straight away.
+    // A short timer, not requestAnimationFrame, which does not run while the page is in the background.
+    let timer = 0
+    let tries = 0
+    const attempt = () => {
+      const button = bar.current?.querySelector<HTMLButtonElement>('.bar__go button')
+      if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true') { button.click(); return }
+      if (++tries < 40) timer = window.setTimeout(attempt, 25)
+    }
+    attempt()
+    return () => window.clearTimeout(timer)
   }, [press])
 
   const scrollTo = useCallback((el: HTMLElement | null) => {
@@ -102,6 +113,17 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     void lib.reload()
     if (!adapter.demo && live.started) live.refresh()
   }, [adapter.demo, lib, live])
+
+  /* "Did you mean": put the corrected words back in the fields they came from and search again
+     (the Search button runs local and Source Z together, as for any search). */
+  const onSuggest = useCallback(
+    (s: SpellSuggestion) => {
+      lib.setForm((f) => ({ ...f, q: s.q, title: s.title, author: s.author }))
+      if (s.title || s.author) setFieldsOpen(true)
+      pressSearch()
+    },
+    [lib, pressSearch],
+  )
 
   const onSource = useCallback((code: string) => lib.selectSource(code) && pressSearch(), [lib, pressSearch])
 
@@ -278,15 +300,16 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           ref={results}
           lib={lib}
           demo={!!adapter.demo}
-          stillGlitch={!!preview?.still}
           onTry={onTry}
           onQueue={onQueue}
           onLocal={() => onSource('D0')}
           uploadedSlot={uploadMatches.length ? <UploadedResults matches={uploadMatches} words={uploadWords} demo={!!adapter.demo} /> : undefined}
           uploadedCount={uploadMatches.length}
+          othersShown={uploadMatches.length > 0 || (!adapter.demo && live.started && (live.rows.length > 0 || live.loading))}
           indexHeading={uploadMatches.length > 0 || (!adapter.demo && live.started)}
           liveSlot={!adapter.demo ? <LiveZ lookup={live} onQueued={onLiveQueued} onOpenDownloads={() => scrollTo(downloads.current)} /> : undefined}
           onRefresh={onRefreshAll}
+          onSuggest={onSuggest}
           refreshing={lib.view.paging || live.refreshing || live.paging}
           refreshVisible={!adapter.demo && live.started}
         />

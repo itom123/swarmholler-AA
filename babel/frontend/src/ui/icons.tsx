@@ -26,6 +26,13 @@ export const SearchIcon = (p: P) => (
     <path d="m15.5 15.5 4.5 4.5" />
   </svg>
 )
+/** Magnifier with an empty dash: a search that found nothing. */
+export const SearchEmptyIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="m15.5 15.5 4.5 4.5M8 10.5h5" />
+  </svg>
+)
 export const DownloadIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M12 4v11" />

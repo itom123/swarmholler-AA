@@ -877,6 +877,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_error(400, "Try narrower search terms")
             return self._json(page)
 
+        if path == "/api/suggest":
+            # "Did you mean …?" for a local search: a spelling from the index vocabulary, offered only
+            # when the corrected search finds clearly more records (spelling.py). Never raises to the page.
+            import spelling
+
+            catalog = param("catalog", "all") or "all"
+            if catalog != "all" and catalog not in fed.installed():
+                return self._json({"suggestion": None})
+            try:
+                suggestion = spelling.suggest(
+                    param("q")[:256], param("title")[:256], param("author")[:256],
+                    spelling.catalogue_counter(catalog),
+                )
+            except Exception as exc:  # a broken dictionary must not break search
+                LOG.warning("suggest failed: %s", type(exc).__name__)
+                suggestion = None
+            return self._json({"suggestion": suggestion})
+
         if path == "/favicon.ico":
             return self._send_bytes(b"", "image/x-icon", status=204)
         return self.send_error(404)
