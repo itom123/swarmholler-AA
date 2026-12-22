@@ -160,11 +160,35 @@ def parse_people(value: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def _looks_like_person_folder(folder: str) -> bool:
+    text = clean_display_text(folder)
+    if not text or text.startswith(("-", "_")) or text[:1].isdigit():
+        return False
+    if any(ch in text for ch in ("_", "(", ")", "[", "]", "–", "—")) or " - " in text:
+        return False
+    low = text.casefold()
+    if any(word in low for word in _SKIP_AUTHOR_FOLDER_WORDS):
+        return False
+    if "," in text or ";" in text:
+        return len(text.split()) <= 5
+    words = [w for w in text.split() if w]
+    if not (1 <= len(words) <= 4):
+        return False
+    generic = {"studies", "research", "lab", "press", "series", "reader", "handbook", "guide", "volume", "vol", "journal", "review", "library", "room", "recordings", "archive", "collection", "projects", "papers", "theory", "philosophy", "the", "of", "and", "to", "a", "in", "for", "on", "at", "with", "from"}
+    if any(word.casefold() in generic for word in words):
+        return False
+    return all(word[:1].isupper() for word in words if word[:1].isalpha())
+
+
 def authors_from_collection(collection: str, relative_path: str) -> list[str]:
     parts = PurePosixPath(str(relative_path or "")).parts
     folder = ""
     if len(parts) >= 4 and parts[0] == "Academic Library" and parts[1] == "The Reading Room":
-        folder = clean_display_text(parts[2])
+        for candidate in reversed(parts[2:-1]):
+            cleaned = clean_display_text(candidate)
+            if _looks_like_person_folder(cleaned):
+                folder = cleaned
+                break
     elif len(parts) >= 3 and parts[0] == "Academic Library" and parts[1] == "Books and articles":
         folder = ""
     if not folder:
@@ -214,6 +238,11 @@ def extract_title_authors(relative_path: str, collection: str, original_filename
                 authors = parsed
                 title = right
                 author_from_filename = True
+        elif right and authors:
+            token = _ascii_lower(left.split()[-1] if left.split() else "")
+            surnames = {token for name in authors for token in re.findall(r"[A-Za-zÀ-ɏ]+", name.lower()) if len(token) > 2}
+            if token and (token in surnames or token in {"wittgenstein", "heidegger", "kant", "hegel", "lyotard", "adorno", "bataille", "foucault", "derrida", "deleuze", "benjamin", "blanchot", "nietzsche", "spinoza"}):
+                title = right
     if not authors:
         match = _AUTHOR_PAREN.search(title)
         if match:
