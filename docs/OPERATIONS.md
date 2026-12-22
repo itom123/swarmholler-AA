@@ -18,6 +18,8 @@ This is the operator runbook for the Windows workstation service and the remote 
 
 ## Before restarting the service
 
+**With the go-live tool installed**, a restart by hand starts the pinned release, not the live folder, and new code goes live through [GOING_LIVE.md](GOING_LIVE.md). The steps below are for a restart by hand.
+
 Python changes load only when the process restarts. A restart fails jobs that were already running; queued jobs that never started are requeued.
 
 Check the live queue read-only before a restart (do not rely on one browser's `GET /api/jobs`):
@@ -82,7 +84,7 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 
 ## Sync, CI and issue automation
 
-Edits in this checkout are committed and published automatically, `main` follows when CI passes, and merged pull requests come back into this checkout. Python changes still need the restart above. Details: [AUTO_SYNC.md](AUTO_SYNC.md).
+Edits in this checkout are committed and published automatically, `main` follows when CI passes, and merged pull requests come back into this checkout. Restarts and page deploys follow through the go-live tool once it is switched on. Details: [AUTO_SYNC.md](AUTO_SYNC.md) and [GOING_LIVE.md](GOING_LIVE.md).
 
 ## "Did you mean" spelling suggestions
 

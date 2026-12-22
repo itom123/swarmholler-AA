@@ -23,10 +23,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
 
+from data_home import data_root
 import zlib_accounts
 
 LOG = logging.getLogger(__name__)
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 
 BOOK_ID_PATTERN = r"^[0-9]{1,12}:[0-9a-f]{4,64}$"
 BOOK_ID_RE = re.compile(BOOK_ID_PATTERN)

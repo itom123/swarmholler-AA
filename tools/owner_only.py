@@ -13,6 +13,7 @@ from pathlib import Path
 OWNER_ONLY = (
     ".github/*", ".claude/*", ".gitignore", ".gitattributes", "AGENTS.md", "CLAUDE.md",
     "ops/*", "tools/auto_sync.py", "tools/issues.py", "tools/owner_only.py", "tools/run_tests.py", "tools/deploy_*.py",
+    "tools/go_live.py", "tools/launch_service.py", "data_home.py", "test_go_live.py",
     "test_auto_sync.py", "test_issues.py", "test_owner_only.py", "sg_worker.py", "sg_tunnel.py", "requirements.txt",
     "babel/requirements.txt", "babel/worker-system-prompt.md", "upstreams.lock.json",
     "*package.json", "*package-lock.json", "*vite.config.ts", "*.cmd", "*.command", "*.ps1",

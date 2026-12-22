@@ -61,7 +61,9 @@ def deliver(row) -> tuple[bool, str | None, str | None]:
 def main():
     from logsetup import setup as setup_logs
     setup_logs("mail")
-    server.load_env_file(); server.init_db()
+    server.load_env_file()
+    lock = server.claim_service("mail")
+    server.init_db()
     conn = server.db()
     print(f"mail connector {WORKER} ready; transport={os.environ.get('BABEL_MAIL_TRANSPORT') or server.setting(conn, 'mail_transport', 'console')}", flush=True)
     while True:

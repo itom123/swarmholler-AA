@@ -42,6 +42,8 @@ REPLACE_DELAY_S = 0.05
 
 REQUIRED_MARKERS = ("/api/jobs", "swarmholler.client")
 FORBIDDEN_MARKERS = ("Sample record", "Contributor A", "checksum-00", "Prototype controls")
+BABEL_REQUIRED_MARKERS = ("<title>The Library of Babel</title>", "babel_csrf", "X-CSRF-Token")
+BABEL_FORBIDDEN_MARKERS = (*FORBIDDEN_MARKERS, "/src/main.tsx")
 LIVE_HTML_TAG = re.compile(r'<html\b[^>]*\bdata-build="live"')
 
 RELEASE_GLOB = "index.*.html"
@@ -81,6 +83,12 @@ def gate_failures(data: bytes) -> list[str]:
         if marker in text:
             problems.append(f"contains prototype marker: {marker}")
     return problems
+
+
+def babel_gate_failures(data: bytes) -> list[str]:
+    text = data.decode("utf-8", errors="replace")
+    problems = [f"missing required marker: {marker}" for marker in BABEL_REQUIRED_MARKERS if marker not in text]
+    return problems + [f"contains prototype marker: {marker}" for marker in BABEL_FORBIDDEN_MARKERS if marker in text]
 
 
 def _utc_now() -> datetime:
@@ -156,12 +164,12 @@ def append_log(log_path: Path, action: str, before: str | None, after: str, back
         stream.write(f"| {stamp} | {action} | `{before or '(none)'}` | `{after}` | {backup} |\n")
 
 
-def deploy(dist: Path = DIST, target: Path = TARGET, releases: Path = RELEASES, log: Path = LOG, keep: int = KEEP_RELEASES) -> dict:
+def deploy(dist: Path = DIST, target: Path = TARGET, releases: Path = RELEASES, log: Path = LOG, keep: int = KEEP_RELEASES, gate=gate_failures) -> dict:
     dist, target, releases, log = Path(dist), Path(target), Path(releases), Path(log)
     if not dist.is_file():
         raise GateError(f"build output not found: {dist}")
     data = dist.read_bytes()
-    problems = gate_failures(data)
+    problems = gate(data)
     if problems:
         raise GateError("refusing to deploy " + str(dist) + ":\n  - " + "\n  - ".join(problems))
     new_sha = sha256_bytes(data)

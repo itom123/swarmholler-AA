@@ -1,5 +1,7 @@
 # UI — build, deploy, rollback and checks
 
+> **With the go-live tool installed**, the service serves `swarmholler-release/pages/library/index.html` and page deploys are automatic. `tools\deploy_ui.py` then changes only the tracked page of a fresh clone. See [GOING_LIVE.md](GOING_LIVE.md).
+
 The page the service serves is `<repo>/index.html`. The server re-checks the file on every `GET /`
 (`webapp.py`: `Application.page_asset()` caches by `(st_mtime_ns, st_size)` and `Handler._send_page`
 serves it with ETag/gzip), so an atomic replace changes the key and takes effect at once; no restart is

@@ -18,9 +18,10 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
+from data_home import data_root
 import fsutil
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 DB = ROOT / "archive_map.db"
 LOCK = ROOT / "manifests" / "mirror.lock"
 INVENTORY = ROOT / "aa-index" / "torrents.json"

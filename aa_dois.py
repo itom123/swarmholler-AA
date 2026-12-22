@@ -11,9 +11,10 @@ import zlib
 from contextlib import closing
 from pathlib import Path
 
+from data_home import data_root
 import fsutil
 
-ROOT = Path(__file__).resolve().parent / "aa-index"
+ROOT = data_root() / "aa-index"
 SOURCE = (
     ROOT
     / "native/aa_derived_mirror_metadata_20260208/mariadb/allthethings.scihub_dois.00000.dat.gz"

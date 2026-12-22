@@ -83,6 +83,8 @@ tools/recover_supervisor.ps1
 /file
 **/node_modules/
 
+*.service.lock
+
 # Local build staging; only dist-live is a publishable/live artifact
 babel/frontend/dist-staging/
 

@@ -10,10 +10,11 @@ from contextlib import closing
 from pathlib import Path
 
 import bencode_stream
+from data_home import data_root
 import fsutil
 from release_policy import SNAPSHOT_DATE, is_parked
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 DB = ROOT / "aacid_map.db"
 INVENTORY = ROOT / "aa-index" / "torrents.json"
 CACHE = ROOT / "manifests"

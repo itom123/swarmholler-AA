@@ -6,6 +6,7 @@ import ipaddress
 import json
 import logging
 import mimetypes
+import os
 import re
 import shutil
 import socket
@@ -19,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+from data_home import data_root
 import federation as fed
 import sg_tunnel
 from download_jobs import (
@@ -27,10 +29,12 @@ from download_jobs import (
     JobManager,
     JobLimitExceeded,
 )
+from request_activity import RequestActivity
 import zlib_live
 import zlib_accounts
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
+ACTIVITY = RequestActivity()
 MAX_JSON_BODY = 16384
 LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa")
 DEFAULT_ALL_STATUS_OFFSET = 2000
@@ -354,7 +358,7 @@ class Application:
         ).start()
 
     def page_asset(self):
-        path = ROOT / "index.html"
+        path = Path(os.environ.get("SWARMHOLLER_PAGE") or ROOT / "index.html")
         stat = path.stat()
         key = (stat.st_mtime_ns, stat.st_size)
         with self._page_lock:
@@ -532,6 +536,7 @@ class Handler(BaseHTTPRequestHandler):
             cache_control="no-cache",
         )
 
+    @ACTIVITY.counted
     def do_POST(self):
         if not self._host_ok():
             return
@@ -656,6 +661,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json_error(502, "Scry lookup unavailable")
         return self._json(data)
 
+    @ACTIVITY.counted
     def do_DELETE(self):
         if not self._host_ok():
             return
@@ -711,6 +717,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"job": job})
         return self._json_error(404, "Not found")
 
+    @ACTIVITY.counted
     def do_HEAD(self):
         if not self._host_ok():
             return
@@ -722,6 +729,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_page(head_only=True)
         self.send_error(404)
 
+    @ACTIVITY.counted
     def do_GET(self):
         if not self._host_ok():
             return
@@ -739,7 +747,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self.app.info())
 
         if path == "/api/health":
-            return self._json({"ok": True, "tunnel": sg_tunnel.health()})
+            return self._json({
+                "ok": True,
+                "tunnel": sg_tunnel.health(),
+                "release": os.environ.get("SWARMHOLLER_RELEASE", ""),
+                "active": ACTIVITY.others(),
+            })
 
         if path == "/api/live/status":
             live_client = (self.headers.get("X-Swarmholler-Client") or param("client") or "").strip()[:128]

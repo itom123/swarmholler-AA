@@ -13,10 +13,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+from data_home import data_root
 import fsutil
 from catalog_query import match_expression
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 DB = ROOT / "zlib3.db"
 BASE = "https://huggingface.co/datasets/P1ayer-1/annas-zlib3-index/resolve"
 CREATE = """

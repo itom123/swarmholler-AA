@@ -17,11 +17,12 @@ if sys.platform == "win32":
         if not _stream.isatty() and (_stream.encoding or "").lower().replace("-", "") != "utf8":
             _stream.reconfigure(encoding="utf-8")
 
+from data_home import data_root
 import federation as fed
 import sg_tunnel
 from catalog_query import match_expression
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 
 
 def configure_logging():

@@ -6,7 +6,11 @@ import traceback
 
 
 root = Path(__file__).resolve().parent
-log_path = root / "logs" / "headless-wrapper.log"
+sys.path.insert(0, str(root))
+
+from data_home import data_root  # noqa: E402
+
+log_path = data_root() / "logs" / "headless-wrapper.log"
 try:
     log_path.parent.mkdir(exist_ok=True)
     with log_path.open("a", encoding="utf-8") as fh:
@@ -15,7 +19,6 @@ try:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    sys.path.insert(0, str(root))
     runpy.run_path(str(root / "swarmholler"), run_name="__main__")
 except SystemExit:
     raise

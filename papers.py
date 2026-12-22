@@ -9,10 +9,11 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from data_home import data_root
 import fsutil
 from catalog_query import match_expression
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 DB = ROOT / "papers.db"
 DEFAULT_MIRROR = ROOT.parent / "IACR-eprint-mirror"
 

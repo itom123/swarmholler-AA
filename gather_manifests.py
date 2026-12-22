@@ -24,9 +24,10 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, build_opener
 
 import archive_map
+from data_home import data_root
 import fsutil
 
-CACHE = Path(__file__).resolve().parent / "manifests"
+CACHE = data_root() / "manifests"
 DEFAULT_GROUPS = "libgen_rs_non_fic,libgen_rs_fic,libgen_li_magazines,libgen_li_standarts,libgen_li_comics,upload"
 MAX_BYTES = 128 * 1024**2
 MAX_RETRY_SECONDS = 3600

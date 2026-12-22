@@ -118,6 +118,8 @@ Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format
 
 ## Rebuild frontend
 
+With the [go-live tool](../docs/GOING_LIVE.md) installed, page deploys are automatic and the served page is in the release folder. Until then:
+
 **In the live folder this is a deploy:** `npm run build:live` replaces the page members are using. Agents build in a separate worktree; see the [root README](../README.md).
 
 ```powershell
@@ -130,6 +132,8 @@ npm run build:live
 `npm run build:live` writes `babel/frontend/dist-live/index.html`. The server reads it from disk on each HTML request; no restart is needed for a frontend rebuild.
 
 ## Restart services
+
+With the [go-live tool](../docs/GOING_LIVE.md) installed, services restart by themselves after a merge, and a restart by hand starts the pinned release. By hand:
 
 Only when the owner asks for it, and after checking that nothing is in progress ([OPERATIONS.md](../docs/OPERATIONS.md)).
 

@@ -17,9 +17,10 @@ import tempfile
 import time
 from pathlib import Path
 
+from data_home import data_root
 import fsutil
 
-ROOT = Path(__file__).resolve().parent / "aa-index"
+ROOT = data_root() / "aa-index"
 INPUT = ROOT / "scimag.tsv.xz"
 INDEX = ROOT / "scimag-20170407"
 URL = "https://ndownloader.figshare.com/files/8935489"

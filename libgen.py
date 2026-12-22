@@ -11,10 +11,11 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from data_home import data_root
 import fsutil
 from catalog_query import match_expression
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 DB = ROOT / "libgen.db"
 SOURCE = ROOT / "aa-index/native/aa_derived_mirror_metadata_20260208/mariadb"
 TABLES = {"fiction": "fiction", "nonfiction": "updated"}

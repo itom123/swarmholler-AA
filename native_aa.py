@@ -24,6 +24,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from data_home import data_root
 import fsutil
 from catalog_query import match_expression
 
@@ -33,7 +34,7 @@ except ImportError:
     loads = json.loads
 
 
-DB = Path(__file__).resolve().with_name("native_aa.db")
+DB = data_root() / "native_aa.db"
 SCHEMA = """
 CREATE TABLE shards(sha256 TEXT PRIMARY KEY, name TEXT, records INTEGER);
 CREATE TABLE items(rid BLOB UNIQUE NOT NULL, title TEXT, author TEXT, year TEXT,

@@ -13,7 +13,9 @@ from pathlib import Path
 from symspellpy import SymSpell, Verbosity
 from symspellpy.editdistance import DistanceAlgorithm, EditDistance
 
-ROOT = Path(__file__).resolve().parent
+from data_home import data_root
+
+ROOT = data_root()
 DICTIONARY = Path(os.environ.get("SWARMHOLLER_SUGGEST_DICTIONARY", str(ROOT / "suggest_dictionary.txt")))
 MAX_EDIT_DISTANCE = 2
 PREFIX_LENGTH = 7

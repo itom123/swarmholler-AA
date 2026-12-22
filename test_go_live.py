@@ -1,0 +1,536 @@
+import contextlib
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent
+TOOLS = ROOT / "tools"
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+import deploy_ui  # noqa: E402
+import go_live  # noqa: E402
+import launch_service  # noqa: E402
+
+PYTHON = getattr(sys, "_base_executable", sys.executable)
+
+WEB_SERVICE = '''
+import json, os, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import wording
+DATA = Path(os.environ["SWARMHOLLER_DATA_ROOT"])
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        if self.path == "/":
+            body = Path(os.environ["%(page)s"]).read_bytes()
+        elif self.path == "/text":
+            body = wording.TEXT.encode()
+        elif self.path == "%(health)s":
+            busy = DATA / "%(name)s-active"
+            active = int(busy.read_text()) if busy.exists() else 0
+            body = json.dumps({"ok": wording.HEALTHY, "release": os.environ["SWARMHOLLER_RELEASE"], "active": active}).encode()
+        else:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+HTTPServer(("127.0.0.1", int((DATA / "%(name)s-port").read_text())), Handler).serve_forever()
+'''
+
+WORKER = '''
+import os, sqlite3, time
+from pathlib import Path
+import server_text
+while True:
+    conn = sqlite3.connect(Path(os.environ["SWARMHOLLER_DATA_ROOT"]) / "babel/data/user-library.sqlite3")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".999Z"
+    conn.execute("INSERT OR REPLACE INTO worker_heartbeats VALUES ('w', ?, 'idle')", (stamp,))
+    conn.commit()
+    conn.close()
+    time.sleep(0.1)
+'''
+
+WORDING = "TEXT = %r\nHEALTHY = %r\n"
+TABLES = "def tables(conn):\n    conn.execute('CREATE TABLE IF NOT EXISTS %s (id INTEGER)')\n"
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def library_page(text):
+    return ('<!doctype html><html data-build="live"><body>%s /api/jobs swarmholler.client</body></html>' % text).encode()
+
+
+def babel_page(text):
+    return ("<!doctype html><html><title>The Library of Babel</title><body>%s babel_csrf X-CSRF-Token</body></html>" % text).encode()
+
+
+class FakeTasks:
+    def __init__(self, home):
+        self.home = home
+        self.processes = {}
+        self.disabled = set()
+        self.direct = set()
+        self.log = []
+
+    def service(self, name):
+        return next(s.name for s in go_live.SERVICES if s.task == name)
+
+    def start(self, name):
+        service = self.service(name)
+        self.log.append("start " + service)
+        self.processes[service] = subprocess.Popen(
+            [PYTHON, "-I", "-B", str(self.home / "tools" / "launch_service.py"), service],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    def stop(self, name):
+        service = self.service(name)
+        self.log.append("stop " + service)
+        process = self.processes.get(service)
+        if process:
+            process.kill()
+            process.wait()
+
+    def state(self, name):
+        service = self.service(name)
+        if service in self.disabled:
+            return "disabled"
+        process = self.processes.get(service)
+        return "running" if process and process.poll() is None else "ready"
+
+    def command(self, name):
+        return "server.py" if self.service(name) in self.direct else "launch_service.py --port 1"
+
+    def close(self):
+        for process in self.processes.values():
+            process.kill()
+            process.wait()
+
+
+@unittest.skipUnless(sys.platform == "win32", "the services run on the Windows workstation")
+class GoLiveTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))).resolve()
+        self.live, self.home, self.origin = self.root / "live", self.root / "release", self.root / "origin.git"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(
+            GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+        )
+        self.g("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.root)
+        self.g("clone", "-q", str(self.origin), str(self.live), cwd=self.root)
+        self.g("switch", "-q", "-c", "main")
+        self.ci, self.alerts = {}, []
+        for target, name, value in (
+            (go_live.base, "BASE_ENV", self.env),
+            (go_live.base, "ROOT", self.live),
+            (go_live, "STEADY_SECONDS", 0.3),
+            (go_live, "IDLE_GAP_SECONDS", 0),
+            (go_live, "POLL_SECONDS", 0.05),
+            (go_live, "START_SECONDS", 6),
+            (go_live, "STOP_SECONDS", 6),
+        ):
+            self.enterContext(patch.object(target, name, value))
+        self.enterContext(patch.object(go_live.base, "ci_state", side_effect=lambda sha: self.ci.get(sha, "pending")))
+        self.enterContext(patch.object(go_live.base, "alert", side_effect=lambda key, text: self.alerts.append(text)))
+        self.enterContext(patch.object(go_live.Site, "build", self.fake_build))
+        self.built = {}
+        self.first = self.commit({
+            ".gitattributes": "* text=auto eol=lf\n",
+            "swarmholler_headless.py": WEB_SERVICE % {"page": "SWARMHOLLER_PAGE", "health": "/api/health", "name": "library"},
+            "wording.py": WORDING % ("one", True),
+            "sg_worker.py": "REMOTE = 1\n",
+            "babel/server.py": (WEB_SERVICE % {"page": "BABEL_PAGE", "health": "/api/v2/health", "name": "babel"}).replace("wording", "server_text"),
+            "babel/server_text.py": WORDING % ("babel one", True),
+            "babel/worker.py": WORKER,
+            "babel/mail_connector.py": "import time, server_text\nwhile True:\n    time.sleep(1)\n",
+            "babel/reading_room_sync.py": "import server_text\n",
+            "live-ui/src/main.tsx": "one\n", "live-ui/package.json": "{}\n",
+            "babel/frontend/src/main.tsx": "one\n", "babel/frontend/package.json": "{}\n",
+            "requirements.txt": "a==1\n", "babel/requirements.txt": "b==1\n",
+            "index.html": library_page("one").decode(),
+            "babel/frontend/dist-live/index.html": babel_page("one").decode(),
+            **{name: (ROOT / name).read_text(encoding="utf-8") for name in go_live.TOOL_FILES},
+        })
+        self.ports = {"library": free_port(), "babel": free_port()}
+        for name, port in self.ports.items():
+            (self.live / (name + "-port")).write_text(str(port))
+        (self.live / "babel/data/vault/uploads/item").mkdir(parents=True)
+        (self.live / "babel/.env").write_text("BABEL_BIND_PORT=%d\n" % self.ports["babel"])
+        (self.live / "babel/secrets.env").write_text("")
+        (self.live / "swarmholler.db").write_bytes(b"")
+        self.jobs("CREATE TABLE jobs (id TEXT, status TEXT)")
+        self.accounts(
+            "CREATE TABLE enrichment_jobs (status TEXT)", "CREATE TABLE upload_sessions (state TEXT)",
+            "CREATE TABLE email_outbox (status TEXT)",
+            "CREATE TABLE worker_heartbeats (worker_id TEXT PRIMARY KEY, last_seen TEXT, state TEXT)",
+        )
+        self.tasks = FakeTasks(self.home)
+        self.addCleanup(self.tasks.close)
+        self.state = {}
+
+    def g(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.live, env=self.env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
+
+    def database(self, name, statements):
+        with contextlib.closing(sqlite3.connect(self.live / name)) as conn:
+            for statement in statements:
+                conn.execute(statement)
+            conn.commit()
+
+    def jobs(self, *statements):
+        self.database("swarmholler-jobs.db", statements)
+
+    def accounts(self, *statements):
+        self.database("babel/data/user-library.sqlite3", statements)
+
+    def commit(self, files, ci="success"):
+        for name, text in files.items():
+            path = self.live / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode())
+        self.g("add", "--", *files)
+        self.g("commit", "-q", "-m", "change")
+        self.g("push", "-q", "origin", "main")
+        sha = self.g("rev-parse", "HEAD")
+        self.ci[sha] = ci
+        return sha
+
+    def fake_build(self, page, commit):
+        text = self.g("show", "%s:%s/src/main.tsx" % (commit, page.app))
+        if text == "broken":
+            raise go_live.Failure("the build broke")
+        path = self.root / ("built-%s.html" % page.name)
+        path.write_bytes({"library": library_page, "babel": babel_page}[page.name](text))
+        return path
+
+    def site(self):
+        return go_live.Site(self.live, self.home, self.tasks)
+
+    def switched_over(self):
+        site = self.site()
+        self.state["pages"] = {page.name: site.page_key(self.first, page) for page in go_live.PAGES}
+        go_live.prepare(site, self.state)
+        site.config.update({name + "_url": "http://127.0.0.1:%d" % port for name, port in self.ports.items()})
+        launch_service.write_json(self.home / "config.json", site.config)
+        go_live.switch_over(self.site(), self.state, 0)
+        self.state["mode"] = "on"
+        self.tasks.log.clear()
+
+    def run_once(self, **options):
+        return go_live.scheduled_run(self.site(), self.state, **options)[0]
+
+    def answer(self, name, path):
+        return go_live.fetch("http://127.0.0.1:%d%s" % (self.ports[name], path))[1].decode()
+
+    def test_a_green_change_restarts_only_the_service_that_loads_it(self):
+        self.switched_over()
+        pin = self.commit({"wording.py": WORDING % ("two", True)})
+        self.assertIn("restarted library", self.run_once())
+        self.assertEqual(self.tasks.log, ["stop library", "start library"])
+        self.assertEqual((self.answer("library", "/text"), self.state["verified"]), ("two", pin))
+        self.assertEqual(self.run_once(), "Current")
+        self.assertEqual(self.alerts, [])
+
+    def test_shared_babel_code_restarts_the_three_babel_services(self):
+        self.switched_over()
+        self.commit({"babel/server_text.py": WORDING % ("babel two", True)})
+        self.assertIn("restarted babel, worker, mail", self.run_once())
+        self.assertEqual(self.answer("babel", "/text"), "babel two")
+
+    def test_untested_and_failed_commits_do_not_go_live(self):
+        self.switched_over()
+        for ci in ("pending", "failure"):
+            self.commit({"wording.py": WORDING % (ci, True)}, ci=ci)
+            self.assertEqual(self.run_once(), "Current")
+        self.assertEqual((self.answer("library", "/text"), self.tasks.log), ("one", []))
+
+    def test_a_restart_never_loads_edits_from_the_live_folder(self):
+        self.switched_over()
+        (self.live / "wording.py").write_text(WORDING % ("unfinished edit", True))
+        task = go_live.SERVICES[0].task
+        self.tasks.stop(task)
+        self.tasks.start(task)
+        self.assertTrue(go_live.wait_until(lambda: self.answer("library", "/text") == "one", 6))
+        self.assertEqual(self.run_once(), "Current")
+
+    def test_every_kind_of_work_in_progress_delays_the_restart(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        upload = self.live / "babel/data/vault/uploads/item/.incoming-1"
+        active = self.live / "library-active"
+        cases = (
+            ("downloads", lambda: self.jobs("INSERT INTO jobs VALUES ('a', 'downloading')"), lambda: self.jobs("UPDATE jobs SET status='ready'")),
+            ("enrichment jobs", lambda: self.accounts("INSERT INTO enrichment_jobs VALUES ('queued')"), lambda: self.accounts("DELETE FROM enrichment_jobs")),
+            ("upload sessions", lambda: self.accounts("INSERT INTO upload_sessions VALUES ('uploading')"), lambda: self.accounts("DELETE FROM upload_sessions")),
+            ("unsent mails", lambda: self.accounts("INSERT INTO email_outbox VALUES ('queued')"), lambda: self.accounts("UPDATE email_outbox SET status='sent'")),
+            ("uploads", lambda: upload.write_bytes(b"part"), lambda: os.utime(upload, (1, 1))),
+            ("open library requests", lambda: active.write_text("1"), lambda: active.unlink()),
+        )
+        for label, begin, end in cases:
+            with self.subTest(label):
+                begin()
+                self.assertIn("waiting for 1 " + label, self.run_once())
+                end()
+        self.assertEqual(self.tasks.log, [])
+        self.assertIn("Took", self.run_once())
+
+    def test_an_unreadable_queue_counts_as_busy(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        self.jobs("ALTER TABLE jobs RENAME TO gone")
+        self.assertIn("downloads could not be read", self.run_once())
+
+    def test_a_long_wait_raises_one_card_and_the_owner_can_skip_it(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        self.accounts("INSERT INTO email_outbox VALUES ('queued')")
+        with patch.object(go_live, "WAIT_ALERT_SECONDS", -1):
+            self.run_once()
+            self.run_once()
+        self.assertEqual(len(self.alerts), 1)
+        self.assertIn("Took", self.run_once(even_if_busy=True))
+
+    def test_an_unhealthy_version_is_rolled_back_and_stops_the_tool(self):
+        self.switched_over()
+        bad = self.commit({"wording.py": WORDING % ("two", False)})
+        self.assertIn("Rolled back to " + self.first[:7], self.run_once())
+        self.assertEqual((self.answer("library", "/text"), self.site().pin), ("one", self.first))
+        self.assertEqual((self.state["mode"], self.state["verified"], len(self.alerts)), ("stopped", self.first, 1))
+        self.tasks.log.clear()
+        self.assertIn("STOPPED", self.run_once())
+        self.assertEqual((self.tasks.log, len(self.alerts)), ([], 1))
+        self.assertNotEqual(bad, self.first)
+
+    def test_a_crashing_service_takes_its_whole_version_back(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True), "babel/mail_connector.py": "raise RuntimeError('broken')\n"})
+        with patch.object(go_live, "START_SECONDS", 2):
+            self.assertIn("Rolled back", self.run_once())
+        self.assertEqual(self.answer("library", "/text"), "one")
+        site = self.site()
+        self.assertTrue(all(site.running(s) and site.run_record(s)["commit"] == self.first for s in go_live.SERVICES if not s.periodic))
+
+    def test_an_interrupted_run_is_finished_by_the_next_one(self):
+        self.switched_over()
+        target = self.commit({"wording.py": WORDING % ("two", True)})
+        with patch.object(go_live.Site, "restart", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_once()
+        self.assertEqual((self.site().pin, self.state["verified"]), (target, self.first))
+        self.assertIn("Took", self.run_once())
+        self.assertEqual((self.answer("library", "/text"), self.state["verified"]), ("two", target))
+
+    def test_owner_changes_are_held_until_approved(self):
+        self.switched_over()
+        for name, text in (("sg_worker.py", "REMOTE = 2\n"), ("requirements.txt", "a==2\n"), ("live-ui/package.json", '{"a": 1}\n')):
+            with self.subTest(name):
+                extra = {"wording.py": "import pathlib\nWORKER = 'sg_worker.py'\n" + WORDING % (name, True)}
+                held = self.commit({name: text, **extra})
+                before = len(self.alerts)
+                self.assertIn("HELD: " + held[:7], self.run_once())
+                self.run_once()
+                self.assertEqual(len(self.alerts), before + 1)
+                self.assertIn(name, self.alerts[-1])
+                plan = go_live.make_plan(self.site(), self.state)
+                self.state["approved"] = self.state.get("approved", []) + [hold.key for hold in plan.held]
+                self.assertIn("Took " + held[:7], self.run_once())
+
+    def test_a_tested_change_before_a_held_one_still_goes_live(self):
+        self.switched_over()
+        fine = self.commit({"wording.py": WORDING % ("two", True)})
+        self.commit({"requirements.txt": "a==2\n"})
+        self.assertIn("Took " + fine[:7], self.run_once())
+        self.assertIn("HELD", self.run_once())
+
+    def test_an_approved_database_change_is_never_rolled_back(self):
+        self.switched_over()
+        held = self.commit({"wording.py": TABLES % "new" + WORDING % ("two", False)})
+        self.assertIn("HELD", self.run_once())
+        self.state["approved"] = [hold.key for hold in go_live.make_plan(self.site(), self.state).held]
+        self.assertIn("was not rolled back", self.run_once())
+        self.assertEqual((self.site().pin, self.state["mode"]), (held, "stopped"))
+
+    def test_table_code_is_noticed_but_other_edits_near_it_are_not(self):
+        source = TABLES % "a" + "def other():\n    return 1\n"
+        self.assertEqual(go_live.database_code(source), go_live.database_code(source.replace("return 1", "return 2")))
+        self.assertNotEqual(go_live.database_code(source), go_live.database_code(source.replace("EXISTS a", "EXISTS b")))
+        columns = "def f(db):\n    for n in ('a',):\n        db.execute(f'ALTER TABLE t ADD COLUMN {n}')\n"
+        self.assertNotEqual(go_live.database_code(columns), go_live.database_code(columns.replace("('a',)", "('a', 'b')")))
+
+    def test_a_page_change_is_deployed_without_a_restart(self):
+        self.switched_over()
+        self.commit({"live-ui/src/main.tsx": "two\n"})
+        self.assertIn("deployed the library page", self.run_once())
+        self.assertEqual((self.answer("library", "/"), self.tasks.log), (library_page("two").decode(), []))
+        self.assertEqual(len(list((self.home / "pages/library/releases").glob("*.html"))), 1)
+        self.assertEqual((self.live / "index.html").read_bytes(), library_page("one"))
+        self.assertEqual(self.run_once(), "Current")
+
+    def test_a_page_that_is_not_served_as_built_is_put_back(self):
+        self.switched_over()
+        self.commit({"babel/frontend/src/main.tsx": "two\n"})
+        with patch.object(go_live.Site, "served", return_value="something else"):
+            self.assertIn("the previous page is back", self.run_once())
+        self.assertEqual(self.answer("babel", "/"), babel_page("one").decode())
+        self.assertEqual((self.state["mode"], len(self.alerts)), ("stopped", 1))
+
+    def test_a_broken_build_changes_nothing(self):
+        self.switched_over()
+        self.commit({"live-ui/src/main.tsx": "broken\n", "wording.py": WORDING % ("two", True)})
+        self.assertIn("the build broke", self.run_once())
+        self.assertEqual((self.answer("library", "/text"), self.tasks.log, self.site().pin), ("one", [], self.first))
+
+    def test_a_disabled_service_is_left_alone(self):
+        self.switched_over()
+        self.tasks.stop(go_live.SERVICES[0].task)
+        self.tasks.disabled.add("library")
+        self.tasks.log.clear()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        self.assertIn("Took", self.run_once())
+        self.assertEqual(self.tasks.log, [])
+
+    def test_tampering_is_reported_and_nothing_goes_live(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        copy = self.home / "releases" / self.first / "wording.py"
+        original = copy.read_bytes()
+        copy.write_bytes(original + b"EDITED = 1\n")
+        for _ in range(4):
+            self.assertIn("the release copy was edited: wording.py", self.run_once())
+        self.assertEqual(len(self.alerts), 1)
+        copy.write_bytes(original)
+        self.tasks.direct.add("babel")
+        self.assertIn("no longer starts through the release folder", self.run_once())
+        self.assertEqual(self.tasks.log, [])
+
+    def test_dry_run_and_off_change_nothing(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True), "live-ui/src/main.tsx": "two\n"})
+        before = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file() and p.suffix != ".lock"}
+        self.state["mode"] = "dry-run"
+        result, lines = go_live.scheduled_run(self.site(), self.state)
+        self.assertEqual(result, "DRY RUN")
+        self.assertIn("  library: restart (wording.py)", lines)
+        self.assertIn("  library page: build and deploy", lines)
+        self.state["mode"] = "off"
+        self.assertEqual(self.run_once(), "OFF")
+        after = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file() and p.suffix != ".lock"}
+        self.assertEqual((before, self.tasks.log), (after, []))
+
+    def test_dry_run_works_before_the_switch(self):
+        lines = go_live.preview(self.site(), {}, False)
+        self.assertIn("Nothing blocks the switch.", lines)
+        self.assertFalse(self.home.exists())
+
+    def test_the_switch_waits_for_live_edits_to_reach_main(self):
+        (self.live / "babel/server_text.py").write_text(WORDING % ("unreviewed", True))
+        with self.assertRaisesRegex(go_live.Failure, "babel/server_text.py"):
+            go_live.prepare(self.site(), {})
+        self.assertFalse(self.home.exists())
+
+    def test_installing_again_updates_the_tool_but_not_the_running_version(self):
+        self.switched_over()
+        newer = self.commit({"tools/go_live.py": (ROOT / "tools/go_live.py").read_text(encoding="utf-8") + "\nNEWER = 1\n", "wording.py": WORDING % ("two", True)})
+        go_live.prepare(self.site(), self.state)
+        self.assertIn("NEWER = 1", (self.home / "tools/go_live.py").read_text(encoding="utf-8"))
+        self.assertEqual((self.site().pin, self.state["mode"]), (self.first, "on"))
+        self.assertNotEqual(newer, self.first)
+
+    def test_old_releases_are_pruned_but_never_a_running_one(self):
+        self.switched_over()
+        for number in range(6):
+            self.commit({"wording.py": WORDING % (number, True)})
+            self.run_once()
+        kept = {p.name for p in (self.home / "releases").iterdir()}
+        self.assertIn(self.first, kept)
+        self.assertEqual(len(kept), go_live.KEEP_RELEASES + 2)
+
+    def test_the_launcher_refuses_to_start_without_the_real_data(self):
+        self.switched_over()
+        self.tasks.stop(go_live.SERVICES[0].task)
+        (self.live / "swarmholler-jobs.db").rename(self.live / "moved.db")
+        with self.assertRaisesRegex(launch_service.Refused, "data is missing: swarmholler-jobs.db"):
+            launch_service.launch(self.home, "library", [])
+        self.assertFalse((self.live / "swarmholler-jobs.db").exists())
+        self.assertEqual(self.site().stray_data(self.first), [])
+
+    def test_two_copies_of_a_service_cannot_run_together(self):
+        self.switched_over()
+        with patch.object(launch_service, "LOCK_WAIT_SECONDS", 0), self.assertRaisesRegex(launch_service.Refused, "already running"):
+            launch_service.launch(self.home, "mail", [])
+
+    def test_data_inside_a_release_copy_is_noticed(self):
+        self.switched_over()
+        (self.home / "releases" / self.first / "babel/data").mkdir()
+        self.assertEqual(self.site().stray_data(self.first), ["babel/data"])
+
+
+class RepositoryTests(unittest.TestCase):
+    def loaded(self, name):
+        paths = [p for folder in (ROOT, ROOT / "babel") for p in folder.iterdir() if p.is_file()]
+        site = go_live.Site(ROOT, ROOT / "unused")
+        site._trees["here"] = {p.relative_to(ROOT).as_posix(): p.relative_to(ROOT).as_posix() for p in paths}
+        site.text = lambda blob: (ROOT / blob).read_text(encoding="utf-8")
+        return set(site.loaded("here", next(s for s in go_live.SERVICES if s.name == name)))
+
+    def test_loaded_files_cover_what_each_service_imports(self):
+        for name, folder, module in (("library", "", "webapp"), ("babel", "babel", "server"), ("worker", "babel", "worker"), ("mail", "babel", "mail_connector"), ("reading-room", "babel", "reading_room_sync")):
+            code = (
+                "import sys, pathlib; root = pathlib.Path(sys.argv[1]); sys.path.insert(0, str(root / sys.argv[2])); __import__(sys.argv[3])\n"
+                "for m in list(sys.modules.values()):\n"
+                "    p = getattr(m, '__file__', None)\n"
+                "    p = p and pathlib.Path(p)\n"
+                "    if p and p.parent in (root, root / 'babel'): print(p.relative_to(root).as_posix())"
+            )
+            with tempfile.TemporaryDirectory() as data:
+                env = {**os.environ, "SWARMHOLLER_DATA_ROOT": data, "BABEL_DATA_DIR": data}
+                out = subprocess.run([sys.executable, "-B", "-c", code, str(ROOT), folder, module], env=env, stdout=subprocess.PIPE, check=True).stdout.decode()
+            imported = set(out.split())
+            self.assertGreater(len(imported), 1)
+            self.assertEqual(imported - self.loaded(name), set(), name)
+
+    def test_files_that_services_read_or_load_late_are_covered(self):
+        self.assertLessEqual({"swarmholler", "spelling.py", "papers.py", "sg_worker.py", "zlib3.py", "data_home.py"}, self.loaded("library"))
+        self.assertLessEqual({"babel/studio_api.py", "babel/schema.sql", "data_home.py", "instance_lock.py"}, self.loaded("babel"))
+        self.assertLessEqual({"babel/enrichment.schema.json", "babel/worker-system-prompt.md"}, self.loaded("worker"))
+        self.assertNotIn("index.html", self.loaded("library"))
+        self.assertNotIn("babel/worker.py", self.loaded("babel"))
+
+    def test_a_release_copy_without_data_refuses_to_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copy(ROOT / "data_home.py", folder)
+            (Path(folder) / "RELEASE.json").write_text("{}")
+            env = {k: v for k, v in os.environ.items() if k != "SWARMHOLLER_DATA_ROOT"}
+            code = "import data_home; print(data_home.data_root())"
+            refused = subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertIn(b"release copy without data", refused.stderr)
+            allowed = subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env={**env, "SWARMHOLLER_DATA_ROOT": str(ROOT)}, stdout=subprocess.PIPE)
+            self.assertEqual(Path(allowed.stdout.decode().strip()), ROOT)
+
+    def test_the_babel_page_gate(self):
+        self.assertEqual(deploy_ui.babel_gate_failures(babel_page("fine")), [])
+        self.assertEqual(deploy_ui.babel_gate_failures((ROOT / "babel/frontend/dist-live/index.html").read_bytes()), [])
+        self.assertTrue(deploy_ui.babel_gate_failures((ROOT / "babel/frontend/index.html").read_bytes()))
+        self.assertTrue(deploy_ui.babel_gate_failures(library_page("wrong page")))
+
+
+if __name__ == "__main__":
+    unittest.main()

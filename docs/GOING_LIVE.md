@@ -1,0 +1,114 @@
+# Going live
+
+`tools/go_live.py` takes tested commits on `main` into the running services and pages. It is **off until the owner installs it and switches it on**. Until then, services restart and pages deploy by hand, as described in [OPERATIONS.md](OPERATIONS.md) and [UI.md](UI.md).
+
+```powershell
+.venv\Scripts\python.exe tools\go_live.py --status
+.venv\Scripts\python.exe tools\go_live.py --dry-run
+```
+
+Both only read. `--dry-run --build` also builds the pages in a temporary folder and compares them with the pages being served.
+
+## Where things run from
+
+Services do not run from the live folder. They run from a release folder beside it, `swarmholler-release`:
+
+| Path | Contents |
+|---|---|
+| `releases/<commit>/` | Code of one `main` commit that passed CI |
+| `pin.json` | The commit every service starts from |
+| `pages/` | The pages being served, their backups and `deployments.md` |
+| `tools/` | The installed copy of the tool and `launch_service.py` |
+| `state.json`, `go-live.log`, `launch.log` | Mode, last result and history |
+
+Each scheduled task starts `launch_service.py`, which starts the pinned copy. A crash, a reboot or a watchdog start therefore loads the same tested code, whatever is being edited in the live folder.
+
+**Data stays in the live folder** and is never copied: databases, `babel/data`, `babel/.env`, `babel/secrets.env`, downloads, manifests, logs and `.venv`. The launcher passes the folder in `SWARMHOLLER_DATA_ROOT`, which `data_home.py` reads. Without the variable, code uses its own folder, so command-line tools and clones work as before.
+
+A second set of databases cannot appear unnoticed:
+
+- The launcher refuses to start a service when the real databases or settings are missing. It never creates them.
+- A release copy without `SWARMHOLLER_DATA_ROOT` stops with an error.
+- Each service holds a lock, so two copies cannot run together.
+- Data that appears inside a release copy counts as a failed start.
+
+## What a run does
+
+A scheduled task runs the tool every 2 minutes.
+
+1. **Choose.** The newest commit on `main` with a green `ci` check and nothing in it that needs the owner.
+2. **Build.** Changed pages are built from that commit outside the live folder, on four cores at low priority, and checked. If a build fails, nothing else happens.
+3. **Wait.** Until nothing is in progress, checked twice: downloads, enrichment jobs, upload sessions, unsent mail, unfinished upload files and open requests on both servers. After 6 hours of waiting you get a card.
+4. **Restart.** Only services that load a changed file. The list comes from their imports and the files they name.
+5. **Check.** The Library and Babel must answer their health checks with the new commit and serve their page. The worker must send a heartbeat. All of them must keep running for another 20 seconds.
+6. **Deploy pages.** Backup, one-step replacement, then the served page must equal the build.
+
+**When something fails**, the previous commit or page comes back, the tool stops, and one desktop card says why. It stays stopped until you run `--mode on`.
+
+`Babel Reading Room Sync` is not a permanent service. It uses the new commit at its next run and has no health check here.
+
+## What waits for the owner
+
+These are held, with one desktop card, and so is every later commit:
+
+- `sg_worker.py`
+- `babel/schema.sql`, and any change to a function that creates or changes tables
+- `requirements.txt` and `babel/requirements.txt`
+- `package.json`, `package-lock.json` and `vite.config.ts` of both pages
+
+This is separate from the [owner approval](AUTO_SYNC.md#owner-approval) of a pull request. That one lets a change merge; this one says the manual part is done. It also covers commits that came from the live folder, which no pull request check has held.
+
+Do the manual part first: deploy the worker, install the packages or back up the database. Then:
+
+```powershell
+.venv\Scripts\python.exe tools\go_live.py --approve
+```
+
+**A version with an approved database change is not rolled back**, because old code may not understand the new tables. If it fails, the tool stops and leaves it to you.
+
+The tool, the launcher and the installer never update themselves. Run the installer again to take in a new version; it does not restart anything.
+
+## Install, switch and go back
+
+The installer needs an elevated PowerShell, because the service tasks belong to an administrator.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ops\windows\install-go-live.ps1
+```
+
+| Step | Effect | Way back |
+|---|---|---|
+| Check | Stops unless every service file in the live folder equals `main` | Nothing changed |
+| Create the release folder | Copies code and the pages being served | Delete the folder |
+| Move five tasks to the launcher | Definitions and permissions are saved in `saved-tasks.json` first | Restored automatically if a later step fails |
+| Restart the four services once, when idle | They now run from the release folder | Same |
+| Add the task `Swarmholler AA - go live` | Starts in dry run | `-Remove` |
+
+Read the dry run with `--status`, then switch it on:
+
+```powershell
+.venv\Scripts\python.exe tools\go_live.py --mode on
+```
+
+`--mode off` stops all automatic restarts and deploys from the next run. The services keep running from the release folder.
+
+To return to the live folder completely, run the installer with `-Remove`. It restores the saved tasks and restarts the services when idle. No data has to move back. From then on, services load whatever is in the live folder again.
+
+## Results
+
+| Result | Meaning |
+|---|---|
+| `Current` | The newest tested version is live |
+| `Took … live` | Went live, with the services restarted and pages deployed |
+| `WAITING` | Ready, but something is in progress |
+| `HELD` | Waits for the owner's approval |
+| `REVIEW` | A task no longer uses the launcher, or a release copy was edited |
+| `STOPPED` | Something failed; `--mode on` starts it again |
+
+`--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt downloads.
+
+## Limits
+
+- A job that starts between the last idle check and the restart can be interrupted.
+- The page check compares bytes. It does not open the page in a browser.
+- The tracked `index.html` and `babel/frontend/dist-live/index.html` are the pages of a fresh clone. Going live does not update them.
