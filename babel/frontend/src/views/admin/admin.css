@@ -430,18 +430,6 @@
   white-space: nowrap;
 }
 
-.librarian-list-panel > .panel__head .panel__actions:has(.librarian-select-row) {
-  flex: 1 1 100%;
-  margin-left: 0;
-}
-
-.librarian-select-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 13rem));
-  gap: 10px 12px;
-  width: 100%;
-}
-
 .librarian-select-small {
   width: 100% !important;
 }

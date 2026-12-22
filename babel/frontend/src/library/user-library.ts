@@ -14,6 +14,18 @@ export const normalizeUploadText = (value: unknown): string =>
 const compactForm = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, '')
 const wordsOf = (value: string) => normalizeUploadText(value).match(WORD) ?? []
 
+export type Haystack = { words: string[]; compact: string }
+
+export function haystack(value: string): Haystack {
+  const text = normalizeUploadText(value)
+  return { words: wordsOf(text), compact: compactForm(text) }
+}
+
+export function textTest(query: string): (hay: Haystack) => boolean {
+  const tokens = tokenize(query)
+  return (hay) => tokens.every((token) => matches(hay.words, hay.compact, token))
+}
+
 function tokenize(value: string | undefined): Token[] {
   const tokens: Token[] = []
   for (const raw of normalizeUploadText(value).split(' ')) {
@@ -56,7 +68,7 @@ export function uploadMeta(item: Item): ItemMeta {
   return meta as unknown as ItemMeta
 }
 
-export function searchUploads(items: Item[], ownerId: number | null | undefined, query: UploadQuery, limit = 24): UploadMatch[] {
+export function searchUploads(items: Item[], ownerId: number | null | undefined, query: UploadQuery, limit = Number.POSITIVE_INFINITY): UploadMatch[] {
   if (ownerId == null) return []
   const qTokens = tokenize(query.q)
   const titleTokens = tokenize(query.title)
