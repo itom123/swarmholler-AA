@@ -40,10 +40,12 @@ A scheduled task runs the tool every 2 minutes.
 2. **Build.** Changed pages are built from that commit outside the live folder, on four cores at low priority, and checked. If a build fails, nothing else happens.
 3. **Wait.** Until nothing is in progress, checked twice: downloads, enrichment jobs, upload sessions, unsent mail, unfinished upload files and open requests on both servers. After 6 hours of waiting you get a card.
 4. **Restart.** Only services that load a changed file. The list comes from their imports and the files they name.
-5. **Check.** The Library and Babel must answer their health checks with the new commit and serve their page. The worker must send a heartbeat. All of them must keep running for another 20 seconds.
+5. **Check.** The Library and Babel must answer their health checks with the new commit and serve their page. The worker must send a heartbeat. All of them must keep running for another 20 seconds. A service that exits during its start fails at once; one that is only slow gets 150 seconds.
 6. **Deploy pages.** Backup, one-step replacement, then the served page must equal the build.
 
-**When something fails**, the previous commit or page comes back, the tool stops, and one desktop card says why. It stays stopped until you run `--mode on`.
+The pages are built without the previous built page in the folder. Tailwind scans that file when it is there and adds styles nothing uses, so a page built in the live folder can be slightly larger than the same page built here.
+
+**When something fails**, the previous commit or page comes back, the tool stops, and one desktop card says why. It stays stopped until you run `--mode on`. Services that had not moved to the failed version are not restarted.
 
 `Babel Reading Room Sync` is not a permanent service. It uses the new commit at its next run and has no health check here.
 
@@ -66,7 +68,7 @@ Do the manual part first: deploy the worker, install the packages or back up the
 
 **A version with an approved database change is not rolled back**, because old code may not understand the new tables. If it fails, the tool stops and leaves it to you.
 
-The tool, the launcher and the installer never update themselves. Run the installer again to take in a new version; it does not restart anything.
+The tool, the launcher and the installer never update themselves. Run the installer again to take in a new version; it does not restart anything. If an installation was interrupted, run it with `-Remove` first, then install again.
 
 ## Install, switch and go back
 

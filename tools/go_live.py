@@ -82,6 +82,7 @@ PAGES = (
     Page("babel", "babel/frontend", "babel/frontend/dist-live/index.html", deploy_ui.babel_gate_failures),
 )
 BUILD_SETUP = ("package.json", "package-lock.json", "vite.config.ts")
+SAVED_TASKS = "saved-tasks.json"
 PAGE_FILES = (*BUILD_SETUP, "index.html", "tsconfig.json")
 
 
@@ -432,19 +433,26 @@ class Site:
                 return "worker sends no heartbeat"
         return ""
 
-    def restart(self, service: Service, commit: str) -> float:
+    def restart(self, service: Service, commit: str, patient: bool = False) -> float:
         name, since = self.task(service), time.time()
 
-        def replaced() -> bool:
+        def new_run() -> dict[str, Any]:
             record = self.run_record(service)
-            return record.get("commit") == commit and float(record.get("started") or 0) >= since - 1 and not record.get("ended")
+            return record if record.get("commit") == commit and float(record.get("started") or 0) >= since - 1 else {}
+
+        def replaced() -> bool:
+            record = new_run()
+            return bool(record) and not record.get("ended")
+
+        def gave_up() -> bool:
+            return not patient and bool(new_run().get("ended"))
 
         self.tasks.stop(name)
         if not wait_until(lambda: replaced() or not self.running(service) and self.tasks.state(name) != "running", STOP_SECONDS):
             raise Failure("%s did not stop" % service.name)
         if not replaced():
             self.tasks.start(name)
-        if not wait_until(lambda: not self.unhealthy(service, commit, since), START_SECONDS):
+        if not wait_until(lambda: gave_up() or not self.unhealthy(service, commit, since), START_SECONDS) or gave_up():
             raise Failure(self.unhealthy(service, commit, since) or "%s started too slowly" % service.name)
         return since
 
@@ -573,9 +581,9 @@ def roll_back(site: Site, plan: Plan, services: list[Service], cause: Failure) -
     try:
         for service in services:
             record = site.run_record(service)
-            if site.running(service) and record.get("commit") == plan.origin:
+            if site.running(service) and record.get("commit") != plan.target:
                 continue
-            started[service] = site.restart(service, plan.origin)
+            started[service] = site.restart(service, plan.origin, patient=True)
         site.confirm(started, plan.origin)
     except Failure as exc:
         return "%s. Rolling back to %s failed too: %s" % (cause, short(plan.origin), exc)
@@ -694,7 +702,7 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
     target = next(site.newer_green("", []), "")
     if not target:
         raise Failure("no commit on main has passed CI yet")
-    first = not site.pin
+    first = not site.pin or not (site.home / SAVED_TASKS).is_file()
     if first:
         blockers = switch_blockers(site, target)
         if blockers:
@@ -718,12 +726,14 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
     lines = ["Installed the tool from main %s in %s" % (short(target), site.home)]
     if first:
         site.set_pin(target)
+        state.pop("pages", None)
+        state.pop("verified", None)
+        state["mode"] = "dry-run"
         for page in PAGES:
             copy = site.home / "pages" / page.name / "index.html"
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(site.live / page.served_copy, copy)
         lines.append("Pinned the services to main %s and copied the pages being served" % short(target))
-    state.setdefault("mode", "dry-run")
     return lines
 
 

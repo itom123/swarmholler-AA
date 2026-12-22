@@ -227,8 +227,9 @@ class GoLiveTests(unittest.TestCase):
 
     def switched_over(self):
         site = self.site()
-        self.state["pages"] = {page.name: site.page_key(self.first, page) for page in go_live.PAGES}
         go_live.prepare(site, self.state)
+        self.state["pages"] = {page.name: site.page_key(self.first, page) for page in go_live.PAGES}
+        (self.home / go_live.SAVED_TASKS).write_text("[]")
         site.config.update({name + "_url": "http://127.0.0.1:%d" % port for name, port in self.ports.items()})
         launch_service.write_json(self.home / "config.json", site.config)
         go_live.switch_over(self.site(), self.state, 0)
@@ -323,11 +324,23 @@ class GoLiveTests(unittest.TestCase):
     def test_a_crashing_service_takes_its_whole_version_back(self):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True), "babel/mail_connector.py": "raise RuntimeError('broken')\n"})
-        with patch.object(go_live, "START_SECONDS", 2):
-            self.assertIn("Rolled back", self.run_once())
+        began = time.monotonic()
+        with patch.object(go_live, "START_SECONDS", 90):
+            self.assertIn("mail stopped again (exit 1). Rolled back", self.run_once())
+        self.assertLess(time.monotonic() - began, 60)
         self.assertEqual(self.answer("library", "/text"), "one")
         site = self.site()
         self.assertTrue(all(site.running(s) and site.run_record(s)["commit"] == self.first for s in go_live.SERVICES if not s.periodic))
+
+    def test_a_rollback_leaves_services_that_never_moved_alone(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        self.run_once()
+        worker = self.site().run_record(go_live.SERVICES[2])
+        self.assertEqual(worker["commit"], self.first)
+        self.commit({"babel/server.py": "raise RuntimeError('broken')\n", "babel/worker.py": WORKER + "\n"})
+        self.assertIn("babel stopped again (exit 1). Rolled back", self.run_once())
+        self.assertEqual(self.site().run_record(go_live.SERVICES[2]), worker)
 
     def test_an_interrupted_run_is_finished_by_the_next_one(self):
         self.switched_over()
@@ -453,6 +466,21 @@ class GoLiveTests(unittest.TestCase):
         self.assertIn("NEWER = 1", (self.home / "tools/go_live.py").read_text(encoding="utf-8"))
         self.assertEqual((self.site().pin, self.state["mode"]), (self.first, "on"))
         self.assertNotEqual(newer, self.first)
+
+    def test_installing_after_going_back_starts_afresh(self):
+        self.switched_over()
+        self.state["mode"] = "off"
+        (self.home / go_live.SAVED_TASKS).unlink()
+        newer = self.commit({"wording.py": WORDING % ("two", True), "index.html": library_page("two").decode()})
+        edited = self.live / "wording.py"
+        edited.write_text("edited = 1\n")
+        with self.assertRaisesRegex(go_live.Failure, "live files differ"):
+            go_live.prepare(self.site(), self.state)
+        self.assertEqual(self.site().pin, self.first)
+        self.g("checkout", "--", "wording.py")
+        go_live.prepare(self.site(), self.state)
+        self.assertEqual((self.site().pin, self.state), (newer, {"mode": "dry-run"}))
+        self.assertEqual((self.home / "pages/library/index.html").read_bytes(), library_page("two"))
 
     def test_old_releases_are_pruned_but_never_a_running_one(self):
         self.switched_over()
