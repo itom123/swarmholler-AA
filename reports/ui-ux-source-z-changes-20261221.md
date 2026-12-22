@@ -208,7 +208,7 @@ Added by a later session after the iPhone detail revision went live (see §13). 
   - shorter sign-in placeholder.
 - The Source Z files (`LiveZ.tsx`, `live-z.css`, `LiveAdmin.tsx`) were not changed by this revision.
 - Published by an atomic replace of `babel/frontend/dist-live/index.html` (SHA-256 `52ed3dbb…` → `aa4ec30e…`). The local service and the public address both serve the identical file. Anonymous `/api/v2/me` still returns 401. A WebKit iPhone 16 render of `/`, `/login` and `/waitlist` (light and dark) has no horizontal scroll and no page errors.
-- Rollback: restore `dist-live/index.html` from commit `77e3279`; no restart needed.
+- Rollback: restore `dist-live/index.html` from commit `f9a2101`; no restart needed.
 - Full record: the design pack's `final/checks/verification-record.md` ("Detail revision") and the Obsidian note "Handover - 6 Library of Babel next version".
 
 ## 14. Downloads clear-confirmation spacing fix (2026-12-22 ~00:02 GMT)
@@ -383,7 +383,7 @@ Owner: "check our local github to cloud auto syncing setup".
   - Trigger: this session deleted and staged the removal of the stale studio `schema.sql` (§17).
   - Underlying bug: the script could not handle any deleted file.
   - Fixed in `tools/auto_sync.py` (deleted paths are skipped in the size and secret scans, still counted and path-checked) and verified as described in `docs/AUTO_SYNC.md` → Incident log.
-  - The next scheduled runs (02:43 scan, 02:48 commit) pushed `90788a7` to `main` and `review-implementation-20261221`; the local tree is clean.
+  - The next scheduled runs (02:43 scan, 02:48 commit) pushed `074b612` to `main` and `review-implementation-20261221`; the local tree is clean.
 - **Working as designed:**
   - identity guard (branch, origin URL, `gh` user);
   - temporary-index scan;
@@ -410,7 +410,7 @@ A remote member saw "The live catalogue is busy" on every Source Z card after th
 The page had read the status once, mid-download, and never again. Full record:
 [live-busy-incident-20261222.md](live-busy-incident-20261222.md).
 
-## 24. Results paging and one Refresh (2026-12-22, published between 15:38 and 15:53 GMT; in auto-sync commit `1fd49af`)
+## 24. Results paging and one Refresh (2026-12-22, published between 15:38 and 15:53 GMT; in auto-sync commit `97dad2e`)
 
 - **Owner's report:**
   - "Load more" belonged to Source Z, but the top arrows paged the library index.
@@ -490,7 +490,7 @@ The page had read the status once, mid-download, and never again. Full record:
   - Not tested: a physical drag from Finder or Explorer on a member's device. Synthetic events cover the same handlers.
 - **Published:** `npm run build:live`. SHA-256 `4fe254b0…` → `163d594a…`; `http://127.0.0.1:8750/` serves the new hash.
 
-_Times in §24–§26 were first written as estimates. They were corrected on 22 Dec from the auto-sync commit history: `cae8447d` is first in `1fd49af` (15:53), and §25–§26 went live before a 16:04 clock check._
+_Times in §24–§26 were first written as estimates. They were corrected on 22 Dec from the auto-sync commit history: `cae8447d` is first in `97dad2e` (15:53), and §25–§26 went live before a 16:04 clock check._
 
 ## 27. Enrichment worker: no more "offline", Chicago-style metadata, roomier Details step (2026-12-22; page 16:14:31 GMT, worker 0.3.1 16:16:37 GMT)
 

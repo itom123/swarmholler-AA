@@ -46,6 +46,31 @@ No visitor features. Anonymous visitors can only see the invitation/sign-in entr
 - New uploads are private by default; owner can switch to public (all approved members) at any time. Delete is soft delete with 7-day grace; public access ends immediately.
 - File downloads require an approved session. Visitors receive `401`. Other members cannot see private items.
 
+## The Reading Room collection
+
+The operator's `I:\The Reading Room` snapshot is indexed into `items` and `item_files` by `reading_room.py`. The import is metadata-only: it reads `00_Manifests/asset_manifest.csv` and file names, does not open book bodies, calls no model, and uses no LLM tokens. `reading_room.analyze_asset()` derives working titles and authors from the collection folder and filename, then stores a Chicago-styled naming recommendation in `enrichment_suggestions` (`source='local'`, `prompt_version='reading-room-filename-v1'`) and in `items.extra.naming`. The recommendation includes a suggested filename such as `Ludwig Wittgenstein - On Certainty.pdf`.
+
+All imported assets are owned by the librarian, `visibility='public'`, and `metadata_state='ready'`. Approved signed-in members see them through `client-state`, the shared search surface, item pages, and `/api/v2/items/<id>/download`. Existing files stay in `I:\The Reading Room`; their `item_files.storage_key` begins with `reading-room/` and the download route resolves that prefix against `BABEL_READING_ROOM_ROOT` with traversal checks. Images, recordings, office documents and PDFs/EPUBs are indexed with kinds `image`, `media`, `document`, `book` and `journal`.
+
+The first import is idempotent and can be repeated:
+
+```powershell
+.venv\Scripts\python.exe babel\reading_room.py
+```
+
+### Google Drive monitor
+
+`babel/reading_room_sync.py` monitors `The Reading Room` Google Drive folder (`0B-rOYbaelc9xOWFzV1BjRjJiM00`, resource key `0-JQeqjd3aIj4mN40z4GXPkw`) for future activity. It scans folder metadata recursively with the connector's OAuth token, stores the current remote inventory in `reading_room_remote_files`, and renders `00_Manifests/google_drive_index.json`. The baseline pass records existing remote files without downloading them and links matching local snapshot assets by path, source member, filename/size or checksum. Later passes enqueue new files and changed remote versions. The worker downloads each pending file with checksum checks, exports Google Docs/Sheets/Slides/Drawings to PDF/XLSX/PPTX/PNG, stores future files under `I:\The Reading Room\Incoming\<Drive folder path>\<safe filename>`, and inserts a public ready item with the same local naming recommendation. Junk names (`.DS_Store`, `._*`, `.icloud`, partial downloads) are ignored. Removal is recorded in the remote index without deleting the local library copy.
+
+The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and logs to `babel\logs\reading-room-sync.log`. Manual runs:
+
+```powershell
+.venv\Scripts\python.exe babel\reading_room_sync.py --baseline --no-download
+.venv\Scripts\python.exe babel\reading_room_sync.py --no-download
+.venv\Scripts\python.exe babel\reading_room_sync.py
+.venv\Scripts\python.exe babel\reading_room_sync.py --quiet --limit-downloads 5
+```
+
 ## Enrichment worker and DeepSeek v4.1
 
 `worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `pdfminer.six`, `ebooklib`, `beautifulsoup4`, XML for FB2), and stores an editable suggestion.
@@ -77,6 +102,8 @@ Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format
 |---|---|
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
+| `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
+| `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |
 | `mail_connector.py` | Outbox → Cloudflare Email Worker connector |
 | `admin_cli.py` | Host-only admin bootstrap / list users / purge expired |
 | `logsetup.py` | Rotating, redacted log files for the three services |

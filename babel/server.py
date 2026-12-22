@@ -33,6 +33,7 @@ DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(ROOT / "data"))).resolve()
 DB_PATH = DATA_DIR / "user-library.sqlite3"
 VAULT = DATA_DIR / "vault"
 UPLOADS = VAULT / "uploads"
+READING_ROOM_ROOT = Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Reading Room")).resolve()
 BACKUPS = DATA_DIR / "backups"
 MAIL_PREVIEW = DATA_DIR / "mail-preview"
 SCHEMA_PATH = ROOT / "schema.sql"
@@ -52,6 +53,7 @@ GiB = 1024 * MiB
 RESERVED_USERNAMES = {"admin", "administrator", "api", "me", "login", "logout", "register", "waitlist", "library", "root", "support", "u", "item", "items", "static", "assets", "favicon.ico"}
 ALLOWED_EXT = {"book": {"pdf", "epub", "mobi", "azw3", "fb2", "djvu", "txt"}, "journal": {"pdf", "epub"}}
 MIME_BY_EXT = {"pdf": "application/pdf", "epub": "application/epub+zip", "mobi": "application/x-mobipocket-ebook", "azw3": "application/vnd.amazon.ebook", "fb2": "application/x-fictionbook+xml", "djvu": "image/vnd.djvu", "txt": "text/plain; charset=utf-8"}
+ALL_ITEM_KINDS = ("book", "journal", "document", "media", "image")
 MAX_JSON = 2 * MiB
 META_FIELDS = {
     "title": ("title", "str"), "subtitle": ("subtitle", "str"), "authors": ("authors", "list"), "language": ("language", "str"),
@@ -226,11 +228,12 @@ def db() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    global DATA_DIR, DB_PATH, VAULT, UPLOADS, BACKUPS, MAIL_PREVIEW, PUBLIC_ORIGIN, MAIL_FROM, MAIL_REPLY_TO, ADMIN_EMAIL
+    global DATA_DIR, DB_PATH, VAULT, UPLOADS, READING_ROOM_ROOT, BACKUPS, MAIL_PREVIEW, PUBLIC_ORIGIN, MAIL_FROM, MAIL_REPLY_TO, ADMIN_EMAIL
     DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(ROOT / "data"))).resolve()
     DB_PATH = DATA_DIR / "user-library.sqlite3"
     VAULT = DATA_DIR / "vault"
     UPLOADS = VAULT / "uploads"
+    READING_ROOM_ROOT = Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Reading Room")).resolve()
     BACKUPS = DATA_DIR / "backups"
     MAIL_PREVIEW = DATA_DIR / "mail-preview"
     PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "https://library.a-v-a-n-t-g-a-r-d-e.com").rstrip("/")
@@ -287,9 +290,126 @@ def init_db() -> None:
             )
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.commit()
+        _migrate_reading_room_schema(conn)
         _migrate_items_fts_trigger(conn)
     finally:
         conn.close()
+
+
+def _migrate_reading_room_schema(conn: sqlite3.Connection) -> None:
+    items_sql = (conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='items'").fetchone() or [""])[0] or ""
+    files_sql = (conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='item_files'").fetchone() or [""])[0] or ""
+    need_items = "'document'" not in items_sql
+    need_files = "CHECK (extension" in files_sql or "CHECK(extension" in files_sql
+    if not need_items and not need_files:
+        return
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("PRAGMA legacy_alter_table=ON")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if need_items:
+            for trigger in ("items_fts_after_insert", "items_fts_after_delete", "items_fts_after_update", "items_touch_updated_at"):
+                conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            conn.execute("ALTER TABLE items RENAME TO items_old_reading_room")
+            conn.execute(
+                """
+                CREATE TABLE items (
+                  id                TEXT PRIMARY KEY,
+                  owner_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+                  kind              TEXT NOT NULL CHECK (kind IN ('book', 'journal', 'document', 'media', 'image')),
+                  title             TEXT,
+                  subtitle          TEXT,
+                  authors           TEXT NOT NULL DEFAULT '[]'
+                                    CHECK (json_valid(authors) AND json_type(authors) = 'array'),
+                  language          TEXT,
+                  year              INTEGER CHECK (year IS NULL OR (year BETWEEN 1000 AND 2100)),
+                  publisher         TEXT,
+                  isbn              TEXT,
+                  journal_name      TEXT,
+                  issn              TEXT,
+                  volume            TEXT,
+                  issue             TEXT,
+                  pages             TEXT,
+                  doi               TEXT,
+                  abstract          TEXT,
+                  keywords          TEXT NOT NULL DEFAULT '[]'
+                                    CHECK (json_valid(keywords) AND json_type(keywords) = 'array'),
+                  subjects          TEXT NOT NULL DEFAULT '[]'
+                                    CHECK (json_valid(subjects) AND json_type(subjects) = 'array'),
+                  description       TEXT,
+                  extra             TEXT NOT NULL DEFAULT '{}'
+                                    CHECK (json_valid(extra) AND json_type(extra) = 'object'),
+                  visibility        TEXT NOT NULL DEFAULT 'private'
+                                    CHECK (visibility IN ('private', 'public')),
+                  metadata_state    TEXT NOT NULL DEFAULT 'draft'
+                                    CHECK (metadata_state IN ('draft', 'queued', 'enriching', 'review', 'ready', 'failed')),
+                  published_at      TEXT,
+                  created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                  updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                  deleted_at        TEXT,
+                  deleted_by        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                  moderated_at      TEXT,
+                  moderation_note   TEXT,
+                  purge_after       TEXT
+                )
+                """
+            )
+            cols = ("rowid,id,owner_id,kind,title,subtitle,authors,language,year,publisher,isbn,journal_name,issn,volume,issue,pages,doi,abstract,keywords,subjects,description,extra,visibility,metadata_state,published_at,created_at,updated_at,deleted_at,deleted_by,moderated_at,moderation_note,purge_after")
+            conn.execute(f"INSERT INTO items({cols}) SELECT {cols} FROM items_old_reading_room")
+            conn.execute("DROP TABLE items_old_reading_room")
+            for statement in (
+                "CREATE INDEX IF NOT EXISTS items_owner_created ON items(owner_id, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS items_public_published ON items(visibility, published_at DESC) WHERE deleted_at IS NULL",
+                "CREATE INDEX IF NOT EXISTS items_metadata_state ON items(metadata_state, updated_at DESC) WHERE deleted_at IS NULL",
+                "CREATE INDEX IF NOT EXISTS items_purge_after ON items(purge_after) WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL",
+                "CREATE INDEX IF NOT EXISTS items_moderated ON items(moderated_at DESC) WHERE moderated_at IS NOT NULL",
+                "CREATE TRIGGER IF NOT EXISTS items_fts_after_insert AFTER INSERT ON items BEGIN INSERT INTO items_fts(rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description) VALUES (new.rowid, new.title, new.subtitle, new.authors, new.journal_name, new.abstract, new.keywords, new.subjects, new.description); END",
+                "CREATE TRIGGER IF NOT EXISTS items_fts_after_delete AFTER DELETE ON items BEGIN INSERT INTO items_fts(items_fts, rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description) VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description); END",
+                "CREATE TRIGGER IF NOT EXISTS items_fts_after_update AFTER UPDATE OF title, subtitle, authors, journal_name, abstract, keywords, subjects, description ON items BEGIN INSERT INTO items_fts(items_fts, rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description) VALUES ('delete', old.rowid, old.title, old.subtitle, old.authors, old.journal_name, old.abstract, old.keywords, old.subjects, old.description); INSERT INTO items_fts(rowid, title, subtitle, authors, journal_name, abstract, keywords, subjects, description) VALUES (new.rowid, new.title, new.subtitle, new.authors, new.journal_name, new.abstract, new.keywords, new.subjects, new.description); END",
+                "CREATE TRIGGER IF NOT EXISTS items_touch_updated_at AFTER UPDATE ON items WHEN NEW.updated_at = OLD.updated_at BEGIN UPDATE items SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id; END",
+            ):
+                conn.execute(statement)
+        if need_files:
+            conn.execute("ALTER TABLE item_files RENAME TO item_files_old_reading_room")
+            conn.execute(
+                """
+                CREATE TABLE item_files (
+                  id                 TEXT PRIMARY KEY,
+                  item_id            TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
+                  storage_key        TEXT NOT NULL UNIQUE,
+                  original_filename  TEXT NOT NULL,
+                  extension          TEXT NOT NULL,
+                  mime_type          TEXT NOT NULL,
+                  size_bytes         INTEGER NOT NULL CHECK (size_bytes > 0),
+                  sha256             TEXT NOT NULL CHECK (length(sha256) = 64),
+                  page_count         INTEGER CHECK (page_count IS NULL OR page_count >= 0),
+                  cover_key          TEXT,
+                  cover_mime_type    TEXT,
+                  cover_size_bytes   INTEGER CHECK (cover_size_bytes IS NULL OR cover_size_bytes > 0),
+                  cover_sha256       TEXT CHECK (cover_sha256 IS NULL OR length(cover_sha256) = 64),
+                  cover_width        INTEGER CHECK (cover_width IS NULL OR cover_width > 0),
+                  cover_height       INTEGER CHECK (cover_height IS NULL OR cover_height > 0),
+                  cover_created_at   TEXT,
+                  created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                )
+                """
+            )
+            cols = "id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,page_count,cover_key,cover_mime_type,cover_size_bytes,cover_sha256,cover_width,cover_height,cover_created_at,created_at"
+            conn.execute(f"INSERT INTO item_files({cols}) SELECT {cols} FROM item_files_old_reading_room")
+            conn.execute("DROP TABLE item_files_old_reading_room")
+            conn.execute("CREATE INDEX IF NOT EXISTS item_files_sha256 ON item_files(sha256)")
+            conn.execute("CREATE INDEX IF NOT EXISTS item_files_item ON item_files(item_id)")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA legacy_alter_table=OFF")
+        conn.execute("PRAGMA foreign_keys=ON")
+    if need_items:
+        conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+        conn.commit()
 
 
 def _migrate_items_fts_trigger(conn: sqlite3.Connection) -> None:
@@ -574,6 +694,12 @@ def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) ->
         st = jobrow["status"]
         state = st if st in ("queued", "succeeded", "needs_review", "failed") else ("extracting" if jobrow["phase"] == "extract" else "enriching") if st == "running" else "queued"
         job = {"id": jobrow["id"], "state": state, "progress": int(jobrow["progress"] or 0), "attempts": int(jobrow["attempts"] or 0), "maxAttempts": int(jobrow["max_attempts"] or 3), "errorCode": jobrow["last_error_code"], "startedAt": ms(jobrow["started_at"]), "finishedAt": ms(jobrow["finished_at"])}
+    elif row["metadata_state"] == "ready":
+        job = {"id": 0, "state": "succeeded", "progress": 100, "attempts": 0, "maxAttempts": 0, "errorCode": None, "startedAt": None, "finishedAt": ms(row["updated_at"])}
+    elif row["metadata_state"] == "review":
+        job = {"id": 0, "state": "needs_review", "progress": 100, "attempts": 0, "maxAttempts": 0, "errorCode": None, "startedAt": None, "finishedAt": ms(row["updated_at"])}
+    elif row["metadata_state"] == "failed":
+        job = {"id": 0, "state": "failed", "progress": 100, "attempts": 0, "maxAttempts": 0, "errorCode": None, "startedAt": None, "finishedAt": ms(row["updated_at"])}
     else:
         job = {"id": 0, "state": "queued", "progress": 0, "attempts": 0, "maxAttempts": 3, "errorCode": None, "startedAt": None, "finishedAt": None}
     srow = conn.execute("SELECT * FROM enrichment_suggestions WHERE item_id=?", (row["id"],)).fetchone()
@@ -598,7 +724,13 @@ def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) ->
                 confidence[camel] = val
         suggestion = {"fields": fields, "confidence": confidence, "source": srow["source"], "generatedAt": ms(srow["generated_at"]) or 0, "acceptedAt": ms(srow["accepted_at"])}
     hue = int((frow["sha256"] if frow else "aa")[:2], 16) * 1.4
-    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta, "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "moderatedAt": ms(row["moderated_at"])}
+    try:
+        extra = json.loads(row["extra"] or "{}")
+    except Exception:
+        extra = {}
+    if not isinstance(extra, dict):
+        extra = {}
+    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta, "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "moderatedAt": ms(row["moderated_at"])}
 
 
 def invitation_obj(row) -> dict | None:
@@ -732,6 +864,30 @@ def make_backup(conn: sqlite3.Connection, trigger: str = "manual") -> dict:
     finally:
         target.close()
     return {"name": name, "size": path.stat().st_size, "trigger": trigger, "at": int(path.stat().st_mtime * 1000)}
+
+
+def _long_path(path: str | os.PathLike[str]) -> str:
+    raw = os.fspath(path)
+    if os.name == "nt" and len(raw) >= 240 and not raw.startswith("\\\\?\\"):
+        return "\\\\?\\" + raw
+    return raw
+
+
+def resolve_storage_path(storage_key: str) -> Path:
+    key = str(storage_key or "")
+    if key.startswith("reading-room/"):
+        root = os.path.abspath(str(READING_ROOM_ROOT))
+        relative = key[len("reading-room/"):]
+    else:
+        root = os.path.abspath(str(VAULT))
+        relative = key
+    parts = Path(relative).parts
+    if not relative or os.path.isabs(relative) or ".." in parts:
+        raise ApiError(404, "not_found", "Nothing here.")
+    full = os.path.abspath(os.path.join(root, relative.replace("/", os.sep)))
+    if os.path.commonpath([os.path.normcase(root), os.path.normcase(full)]) != os.path.normcase(root):
+        raise ApiError(404, "not_found", "Nothing here.")
+    return Path(full)
 
 
 _BABEL_STUDIO_API = None
@@ -1413,7 +1569,7 @@ class Handler(BaseHTTPRequestHandler):
                     s = "" if val is None else str(val).strip()
                     maxlen = 100000 if camel in ("abstract", "description") else 1000
                     sets.append(f"{col}=?"); vals.append(s[:maxlen] if s else None)
-            if "kind" in body and body["kind"] in ("book", "journal") and row["metadata_state"] in ("draft", "queued", "failed"):
+            if "kind" in body and body["kind"] in ALL_ITEM_KINDS and row["metadata_state"] in ("draft", "queued", "failed"):
                 sets.append("kind=?"); vals.append(body["kind"])
             if "visibility" in body and body["visibility"] in ("private", "public"):
                 vis = body["visibility"]
@@ -1760,14 +1916,11 @@ class Handler(BaseHTTPRequestHandler):
         f = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
         if not f:
             raise ApiError(404, "not_found", "Nothing here.")
-        path = (VAULT / f["storage_key"]).resolve()
-        try:
-            path.relative_to(VAULT.resolve())
-        except ValueError:
+        path = resolve_storage_path(f["storage_key"])
+        disk_path = _long_path(path)
+        if not os.path.isfile(disk_path):
             raise ApiError(404, "not_found", "Nothing here.")
-        if not path.is_file():
-            raise ApiError(404, "not_found", "Nothing here.")
-        size = path.stat().st_size
+        size = os.stat(disk_path).st_size
         start, end, status = 0, size - 1, 200
         rng = self.headers.get("Range")
         if rng:
@@ -1795,7 +1948,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == "HEAD":
             return
-        with path.open("rb") as inp:
+        with open(disk_path, "rb") as inp:
             inp.seek(start); remaining = length
             while remaining > 0:
                 chunk = inp.read(min(1024 * 1024, remaining))

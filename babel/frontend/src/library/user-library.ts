@@ -1,4 +1,4 @@
-import type { Item, ItemMeta, MetaField } from '@/proto/store'
+import { KIND_LABEL, type Item, type ItemMeta, type MetaField } from '@/proto/store'
 
 export type UploadQuery = { q: string; title?: string; author?: string }
 export type UploadMatch = { item: Item; meta: ItemMeta; score: number }
@@ -66,16 +66,19 @@ export function searchUploads(items: Item[], ownerId: number | null | undefined,
   const out: UploadMatch[] = []
 
   for (const item of items) {
-    if (item.ownerId !== ownerId || item.deletedAt !== null) continue
+    if (item.deletedAt !== null) continue
+    if (item.ownerId !== ownerId && item.visibility !== 'public') continue
     const meta = uploadMeta(item)
+    const extra = item.extra ?? {}
+    const extraText = [extra.collection, extra.relative_path, extra.original_filename, extra.asset_role].map((value) => String(value ?? '')).join(' ')
     const titleHay = normalizeUploadText([meta.title, meta.subtitle].join(' '))
     const authorHay = normalizeUploadText(meta.authors.join(' '))
-    const subjectHay = normalizeUploadText([...meta.subjects, ...meta.keywords].join(' '))
+    const subjectHay = normalizeUploadText([...meta.subjects, ...meta.keywords, extraText].join(' '))
     const allHay = normalizeUploadText([
       meta.title, meta.subtitle, ...meta.authors, ...meta.subjects, ...meta.keywords,
       meta.publisher, meta.isbn, meta.issn, meta.doi, meta.journalName, meta.volume, meta.issue, meta.pages,
       meta.language, meta.year ?? '', meta.description, meta.abstract,
-      item.file?.name, item.file?.ext, item.kind === 'journal' ? 'journal article' : 'book',
+      item.file?.name, item.file?.ext, KIND_LABEL[item.kind] ?? item.kind, extraText,
     ].join(' '))
 
     const titleWords = wordsOf(titleHay)

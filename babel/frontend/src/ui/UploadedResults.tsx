@@ -2,6 +2,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { navigate } from '@/app/router'
 import type { UploadMatch } from '@/library/user-library'
 import { pad } from '@/library/copy'
+import { KIND_LABEL } from '@/proto/store'
 import { CheckIcon, DownloadIcon } from './icons'
 import { Hit } from './Results'
 
@@ -25,10 +26,10 @@ export function UploadedResults({ matches, words, demo = false }: Props) {
         </span>
         <div>
           <h3 id="mylib-title" className="mylib__title">
-            In your library
+              In the library
           </h3>
           <p className="mylib__meta">
-            {matches.length} uploaded {matches.length === 1 ? 'book matches' : 'books match'} · already on the library host · shown before Source Z
+            {matches.length} local {matches.length === 1 ? 'match' : 'matches'} · already on the library host · shown before Source Z
           </p>
         </div>
       </header>
@@ -56,10 +57,10 @@ export function UploadedResults({ matches, words, demo = false }: Props) {
                   {meta.language && <li className="chip">{meta.language}</li>}
                   {item.file.ext && <li className="chip chip--format">{item.file.ext.toUpperCase()}</li>}
                   {item.file.pages != null && <li className="chip">{item.file.pages} pp</li>}
-                  {item.kind === 'journal' && <li className="chip">Journal article</li>}
+                  <li className="chip">{KIND_LABEL[item.kind] ?? item.kind}</li>
                   <li className="chip chip--file">
                     <CheckIcon className="size-3.5" />
-                    In your library · local
+                    In the library · local
                   </li>
                 </ul>
               </div>

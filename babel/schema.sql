@@ -177,7 +177,7 @@ CREATE INDEX IF NOT EXISTS email_change_token_expiry
 CREATE TABLE IF NOT EXISTS items (
   id                TEXT PRIMARY KEY,
   owner_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-  kind              TEXT NOT NULL CHECK (kind IN ('book', 'journal')),
+  kind              TEXT NOT NULL CHECK (kind IN ('book', 'journal', 'document', 'media', 'image')),
   title             TEXT,
   subtitle          TEXT,
   authors           TEXT NOT NULL DEFAULT '[]'
@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS item_files (
   item_id            TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
   storage_key        TEXT NOT NULL UNIQUE,
   original_filename  TEXT NOT NULL,
-  extension          TEXT NOT NULL CHECK (extension IN ('pdf', 'epub', 'mobi', 'azw3', 'fb2', 'djvu', 'txt')),
+  extension          TEXT NOT NULL,
   mime_type          TEXT NOT NULL,
   size_bytes         INTEGER NOT NULL CHECK (size_bytes > 0),
   sha256             TEXT NOT NULL CHECK (length(sha256) = 64),
@@ -247,6 +247,56 @@ CREATE TABLE IF NOT EXISTS item_files (
 
 CREATE INDEX IF NOT EXISTS item_files_sha256 ON item_files(sha256);
 CREATE INDEX IF NOT EXISTS item_files_item ON item_files(item_id);
+
+CREATE TABLE IF NOT EXISTS reading_room_assets (
+  asset_id         TEXT PRIMARY KEY,
+  item_id          TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
+  source           TEXT NOT NULL CHECK (source IN ('local_manifest', 'google_drive')),
+  drive_file_id    TEXT UNIQUE,
+  relative_path    TEXT NOT NULL UNIQUE,
+  original_filename TEXT NOT NULL,
+  collection       TEXT,
+  asset_role       TEXT,
+  extension        TEXT NOT NULL,
+  bytes            INTEGER NOT NULL CHECK (bytes > 0),
+  sha256           TEXT NOT NULL CHECK (length(sha256) = 64),
+  md5              TEXT,
+  source_container TEXT,
+  source_member    TEXT,
+  remote_modified_time TEXT,
+  remote_version   TEXT,
+  imported_at      TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS reading_room_assets_drive ON reading_room_assets(drive_file_id);
+CREATE INDEX IF NOT EXISTS reading_room_assets_sha ON reading_room_assets(sha256);
+CREATE INDEX IF NOT EXISTS reading_room_assets_collection ON reading_room_assets(collection);
+
+CREATE TABLE IF NOT EXISTS reading_room_remote_files (
+  drive_file_id    TEXT PRIMARY KEY,
+  relative_path    TEXT NOT NULL,
+  parent_id        TEXT,
+  name             TEXT NOT NULL,
+  mime_type        TEXT NOT NULL,
+  size_bytes       INTEGER,
+  md5              TEXT,
+  sha256           TEXT,
+  version          TEXT,
+  modified_time    TEXT,
+  created_time     TEXT,
+  web_view_link    TEXT,
+  local_asset_id   TEXT REFERENCES reading_room_assets(asset_id) ON DELETE SET NULL,
+  state            TEXT NOT NULL CHECK (state IN ('baseline', 'pending_download', 'downloading', 'download_failed', 'indexed', 'removed')),
+  first_seen_at    TEXT NOT NULL,
+  last_seen_at     TEXT NOT NULL,
+  last_synced_at   TEXT,
+  last_error       TEXT
+);
+
+CREATE INDEX IF NOT EXISTS reading_room_remote_state ON reading_room_remote_files(state, last_seen_at);
+CREATE INDEX IF NOT EXISTS reading_room_remote_path ON reading_room_remote_files(relative_path);
+CREATE INDEX IF NOT EXISTS reading_room_remote_asset ON reading_room_remote_files(local_asset_id);
 
 CREATE TABLE IF NOT EXISTS enrichment_jobs (
   id                INTEGER PRIMARY KEY,

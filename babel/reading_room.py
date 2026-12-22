@@ -1,0 +1,541 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import re
+import sys
+import unicodedata
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import chicago_style
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_READING_ROOM_ROOT = Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Reading Room"))
+MANIFEST_RELATIVE = Path("00_Manifests") / "asset_manifest.csv"
+PARSER_VERSION = "reading-room-filename-v1"
+
+BOOK_EXTENSIONS = {"pdf", "epub", "mobi", "azw3", "fb2", "djvu", "txt"}
+IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "tif", "tiff", "gif", "webp", "heic", "svg"}
+MEDIA_EXTENSIONS = {"mp4", "mov", "m4a", "mp3", "wav", "avi", "mkv", "webm", "flac", "ogg"}
+DOCUMENT_EXTENSIONS = {"doc", "docx", "ppt", "pptx", "xls", "xlsx", "key", "dotx", "odt", "rtf", "pages", "numbers", "webloc", "skp"}
+
+MIME_BY_EXT = {
+    "pdf": "application/pdf",
+    "epub": "application/epub+zip",
+    "mobi": "application/x-mobipocket-ebook",
+    "azw3": "application/vnd.amazon.ebook",
+    "fb2": "application/x-fictionbook+xml",
+    "djvu": "image/vnd.djvu",
+    "txt": "text/plain; charset=utf-8",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "key": "application/vnd.apple.keynote",
+    "odt": "application/vnd.oasis.opendocument.text",
+    "rtf": "application/rtf",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "tif": "image/tiff",
+    "tiff": "image/tiff",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "heic": "image/heic",
+    "svg": "image/svg+xml",
+    "mp4": "video/mp4",
+    "mov": "video/quicktime",
+    "m4a": "audio/mp4",
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "avi": "video/x-msvideo",
+    "mkv": "video/x-matroska",
+    "webm": "video/webm",
+    "flac": "audio/flac",
+    "ogg": "audio/ogg",
+    "webloc": "application/x-plist",
+    "skp": "application/vnd.sketchup.skp",
+}
+
+_SKIP_AUTHOR_FOLDER_WORDS = (
+    "handbook", "admin", "phd", "mfa", "hiccups", "entanglement", "data loam",
+    "decolonialism", "deepfakes", "painting", "fascism", "fictioning", "reading room",
+    "recordings", "misc", "archive", "synthetic encounters", "autumn term", "books and articles",
+)
+_TITLE_WORDS = {
+    "the", "a", "an", "on", "of", "in", "how", "what", "why", "when", "where", "who",
+    "entanglement", "hiccups", "lecture", "lectures", "synthetic", "reading", "phd", "mfa",
+    "notes", "index", "introduction", "towards", "toward", "between", "after", "before",
+    "against", "beyond", "inside", "outside", "art", "media", "data", "from", "for", "to",
+}
+_ROLE_SUFFIX = re.compile(r"\((?:eds?\.?|editors?|trans\.?|translators?|comp\.?)\)\s*$", re.I)
+_YEAR = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2}|2100)(?!\d)")
+_AUTHOR_PAREN = re.compile(r"\s*\(([^()]{2,80})\)\s*$")
+_NUMBER_PREFIX = re.compile(r"^\s*(?:\d{1,3}|[IVXLC]{1,6})[.)]\s+", re.I)
+_BAD_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def mime_for_ext(extension: str) -> str:
+    ext = str(extension or "").lower().lstrip(".")
+    return MIME_BY_EXT.get(ext, "application/octet-stream")
+
+
+def kind_for_extension(extension: str) -> str:
+    ext = str(extension or "").lower().lstrip(".")
+    if ext in BOOK_EXTENSIONS:
+        return "book"
+    if ext in IMAGE_EXTENSIONS:
+        return "image"
+    if ext in MEDIA_EXTENSIONS:
+        return "media"
+    return "document"
+
+
+def clean_display_text(value: Any) -> str:
+    text = unicodedata.normalize("NFC", str(value or "")).replace("\u00a0", " ").replace("\ufffd", "")
+    text = text.replace("_s ", "'s ").replace("_s.", "'s.").replace("_t ", "'t ")
+    text = text.replace("_", " ")
+    text = re.sub(r"\s+", " ", text)
+    return text.strip(" ._-")
+
+
+def strip_extension(name: str) -> str:
+    return re.sub(r"\.[A-Za-z0-9]{1,8}$", "", str(name or ""))
+
+
+def split_title_subtitle(title: str) -> tuple[str, str | None]:
+    value = clean_display_text(title)
+    if ": " in value:
+        head, tail = value.split(": ", 1)
+        if head.strip() and tail.strip():
+            return head.strip(), tail.strip()
+    return value, None
+
+
+def parse_people(value: str) -> list[str]:
+    text = clean_display_text(value)
+    text = _ROLE_SUFFIX.sub("", text).strip(" ,;")
+    if not text:
+        return []
+    names: list[str] = []
+    for part in re.split(r"\s*;\s*", text):
+        part = part.strip(" ,")
+        if not part:
+            continue
+        chunks = [chunk.strip() for chunk in re.split(r",\s*", part) if chunk.strip()]
+        if len(chunks) == 1:
+            styled = chicago_style.style_author(chunks[0])
+            if styled:
+                names.append(styled)
+        elif len(chunks) == 2:
+            styled = chicago_style.style_author(part)
+            if styled:
+                names.append(styled)
+        elif len(chunks) == 3 and chunks[2].lower().strip(".") in ("jr", "sr", "ii", "iii", "ed", "eds"):
+            styled = chicago_style.style_author(part)
+            if styled:
+                names.append(styled)
+        elif len(chunks) >= 3 and all(len(chunk.split()) == 1 for chunk in chunks):
+            for chunk in chunks:
+                styled = chicago_style.style_author(chunk)
+                if styled:
+                    names.append(styled)
+        elif all(len(chunk.split()) >= 2 for chunk in chunks):
+            for chunk in chunks:
+                styled = chicago_style.style_author(chunk)
+                if styled:
+                    names.append(styled)
+        else:
+            styled = chicago_style.style_author(part)
+            if styled:
+                names.append(styled)
+    return list(dict.fromkeys(names))
+
+
+def authors_from_collection(collection: str, relative_path: str) -> list[str]:
+    folder = clean_display_text(collection)
+    if not folder:
+        parts = PurePosixPath(relative_path).parts
+        if len(parts) > 3 and parts[0] == "Academic Library" and parts[1] == "The Reading Room":
+            folder = clean_display_text(parts[2])
+    if not folder or folder.startswith(("-", "_")):
+        return []
+    low = folder.casefold()
+    if folder[:1].isdigit() or any(word in low for word in _SKIP_AUTHOR_FOLDER_WORDS):
+        return []
+    if low in ("anon", "anonymous"):
+        return ["Anonymous"]
+    if "," in folder or ";" in folder:
+        return parse_people(folder)
+    if 1 <= len(folder.split()) <= 4 and folder[:1].isupper():
+        return parse_people(folder)
+    return []
+
+
+def looks_like_author_prefix(value: str) -> bool:
+    text = value.strip()
+    if not text or len(text) > 120 or re.search(r"\d", text):
+        return False
+    if "," in text or ";" in text:
+        return True
+    words = [w for w in text.split() if w]
+    if not (2 <= len(words) <= 3):
+        return False
+    first = words[0].strip(".,").casefold()
+    if first in _TITLE_WORDS:
+        return False
+    return all(w[:1].isupper() for w in words if w[:1].isalpha())
+
+
+def extract_title_authors(relative_path: str, collection: str, original_filename: str) -> dict[str, Any]:
+    base = clean_display_text(strip_extension(Path(relative_path).name or original_filename))
+    folder_authors = authors_from_collection(collection, relative_path)
+    authors: list[str] = list(folder_authors)
+    title = base
+    author_from_filename = False
+    separator = next((sep for sep in (" - ", " – ", " — ") if sep in base), None)
+    if separator:
+        left, right = base.split(separator, 1)
+        left, right = left.strip(), right.strip()
+        if right and looks_like_author_prefix(left):
+            parsed = parse_people(left)
+            if parsed:
+                authors = parsed
+                title = right
+                author_from_filename = True
+    if not authors:
+        match = _AUTHOR_PAREN.search(title)
+        if match:
+            candidate = match.group(1).strip()
+            low = candidate.casefold()
+            if not re.search(r"\b(ed|eds|vol|vols|edition|updated|final|copy|draft|scan|pdf|epub|part|vol\.?)\b", low) and not _YEAR.search(candidate):
+                parsed = parse_people(candidate)
+                if parsed:
+                    authors = parsed
+                    title = title[:match.start()].strip(" -_")
+                    author_from_filename = True
+    title = _NUMBER_PREFIX.sub("", title).strip(" ._-")
+    return {
+        "title": title or base or "Untitled",
+        "authors": authors,
+        "author_from_filename": author_from_filename,
+        "authors_from_collection": bool(folder_authors) and not author_from_filename,
+    }
+
+
+def safe_filename(value: str, max_length: int = 180) -> str:
+    text = unicodedata.normalize("NFC", str(value or ""))
+    text = _BAD_FILENAME_CHARS.sub("_", text)
+    text = re.sub(r"\s+", " ", text).strip(" .")
+    return text[:max_length].rstrip(" .") or "Untitled"
+
+
+def title_from_relative_path(relative_path: str) -> str:
+    return clean_display_text(strip_extension(Path(relative_path).name))
+
+
+def analyze_asset(relative_path: str, collection: str, original_filename: str, extension: str) -> dict[str, Any]:
+    ext = str(extension or Path(relative_path).suffix.lstrip(".")).lower()
+    kind = kind_for_extension(ext)
+    parsed = extract_title_authors(relative_path, collection, original_filename)
+    raw_title = parsed["title"]
+    raw_subtitle = None
+    if ": " in raw_title:
+        raw_title, raw_subtitle = split_title_subtitle(raw_title)
+    authors = parsed["authors"]
+    year_match = _YEAR.search(Path(relative_path).stem)
+    year = int(year_match.group(1)) if year_match else None
+    if year is not None and not (1000 <= year <= 2100):
+        year = None
+    keywords = [ext.upper()] if ext else []
+    subjects = [collection] if collection and collection not in ("The Reading Room", "Books and articles") else []
+    working = {
+        "title": raw_title,
+        "subtitle": raw_subtitle,
+        "authors": authors,
+        "language": None,
+        "year": year,
+        "publisher": None,
+        "isbn": None,
+        "journal_name": None,
+        "issn": None,
+        "volume": None,
+        "issue": None,
+        "pages": None,
+        "doi": None,
+        "abstract": None,
+        "description": None,
+        "keywords": keywords,
+        "subjects": subjects,
+    }
+    suggested = chicago_style.apply({
+        "schema_version": "1.0",
+        "detected_kind": kind,
+        "title": raw_title,
+        "subtitle": raw_subtitle,
+        "authors": authors,
+        "language": None,
+        "year": year,
+        "publisher": None,
+        "isbn": None,
+        "journal_name": None,
+        "issn": None,
+        "volume": None,
+        "issue": None,
+        "pages": None,
+        "doi": None,
+        "abstract": None,
+        "description": None,
+        "keywords": keywords,
+        "subjects": subjects,
+    })
+    title_conf = 0.88 if (parsed["author_from_filename"] or parsed["authors_from_collection"]) else 0.72
+    authors_conf = 0.9 if parsed["author_from_filename"] else (0.82 if parsed["authors_from_collection"] else 0.2)
+    confidence = {
+        "kind": 0.95,
+        "title": title_conf,
+        "authors": authors_conf,
+        "language": 0.2,
+        "year": 0.72 if year else 0.15,
+        "identifiers": 0.05,
+        "subjects": 0.55 if subjects else 0.15,
+    }
+    warnings = ["filename_derived_metadata", "no_full_text_read"]
+    if parsed["authors_from_collection"]:
+        warnings.append("authors_inferred_from_collection")
+    if not authors:
+        warnings.append("authors_not_found")
+    suggested["confidence"] = confidence
+    suggested["warnings"] = warnings
+    author_part = suggested["authors"][0] if suggested["authors"] else ""
+    title_part = suggested["title"] or raw_title
+    suggested_name = f"{author_part} - {title_part}" if author_part else title_part
+    ext_suffix = f".{ext}" if ext else ""
+    recommended_filename = safe_filename(suggested_name + ext_suffix, 180)
+    namer_extra = {
+        "parser": PARSER_VERSION,
+        "suggested_filename": recommended_filename,
+        "recommended": {
+            "title": suggested["title"],
+            "subtitle": suggested["subtitle"],
+            "authors": suggested["authors"],
+        },
+        "confidence": confidence,
+        "warnings": warnings,
+    }
+    return {"kind": kind, "working": working, "suggestion": suggested, "naming": namer_extra, "extension": ext, "mime": mime_for_ext(ext)}
+
+
+def reading_room_row_relative(row: dict[str, Any]) -> str:
+    relative = str(row.get("relative_path") or "").replace("\\", "/").lstrip("/")
+    if relative:
+        return relative
+    return str(row.get("original_filename") or "unknown")
+
+
+def read_manifest(root: Path) -> list[dict[str, str]]:
+    manifest = Path(root) / MANIFEST_RELATIVE
+    with manifest.open("r", encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def deterministic_uuid(prefix: str, value: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{prefix}:{value.casefold()}"))
+
+
+def now_iso() -> str:
+    current = datetime.now(timezone.utc)
+    return current.strftime("%Y-%m-%dT%H:%M:%S.") + f"{current.microsecond // 1000:03d}Z"
+
+
+def build_item_record(row: dict[str, str], asset_id: str, item_id: str, file_id: str) -> dict[str, Any]:
+    rel = reading_room_row_relative(row)
+    collection = str(row.get("collection") or "").strip()
+    original_filename = str(row.get("original_filename") or Path(rel).name)
+    extension = str(row.get("extension") or Path(rel).suffix.lstrip(".")).lower()
+    analysis = analyze_asset(rel, collection, original_filename, extension)
+    working = analysis["working"]
+    naming = analysis["naming"]
+    extra = {
+        "source": "reading-room",
+        "collection_id": "reading-room",
+        "asset_id": asset_id,
+        "drive_file_id": None,
+        "relative_path": rel,
+        "original_filename": original_filename,
+        "asset_role": str(row.get("role") or ""),
+        "source_container": str(row.get("source_container") or ""),
+        "source_member": str(row.get("source_member") or ""),
+        "notes": str(row.get("notes") or ""),
+        "media_duration_s": row.get("media_duration_s") or None,
+        "media_created_utc": row.get("media_created_utc") or None,
+        "mtime_utc": row.get("mtime_utc") or None,
+        "naming": naming,
+    }
+    return {
+        "item_id": item_id,
+        "file_id": file_id,
+        "asset_id": asset_id,
+        "relative_path": rel,
+        "collection": collection,
+        "original_filename": original_filename,
+        "extension": extension,
+        "mime": analysis["mime"],
+        "kind": analysis["kind"],
+        "bytes": int(row.get("bytes") or 0),
+        "sha256": str(row.get("sha256") or "").lower(),
+        "working": working,
+        "suggestion": analysis["suggestion"],
+        "extra": extra,
+        "asset_role": str(row.get("role") or ""),
+        "source_container": str(row.get("source_container") or ""),
+        "source_member": str(row.get("source_member") or ""),
+    }
+
+
+def insert_item(conn, record: dict[str, Any], owner_id: int, stamp: str, storage_key: str, source: str = "local_manifest", drive_file_id: str | None = None) -> None:
+    working = record["working"]
+    extra = dict(record["extra"])
+    extra["drive_file_id"] = drive_file_id
+    conn.execute(
+        """
+        INSERT INTO items(id,owner_id,kind,title,subtitle,authors,language,year,publisher,isbn,journal_name,issn,volume,issue,pages,doi,abstract,keywords,subjects,description,extra,visibility,metadata_state,published_at,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'public','ready',?,?,?)
+        """,
+        (
+            record["item_id"], owner_id, record["kind"], working.get("title"), working.get("subtitle"),
+            json.dumps(working.get("authors") or [], ensure_ascii=False), working.get("language"), working.get("year"),
+            working.get("publisher"), working.get("isbn"), working.get("journal_name"), working.get("issn"),
+            working.get("volume"), working.get("issue"), working.get("pages"), working.get("doi"), working.get("abstract"),
+            json.dumps(working.get("keywords") or [], ensure_ascii=False), json.dumps(working.get("subjects") or [], ensure_ascii=False),
+            working.get("description"), json.dumps(extra, ensure_ascii=False), stamp, stamp, stamp,
+        ),
+    )
+    conn.execute(
+        "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        (record["file_id"], record["item_id"], storage_key, record["original_filename"], record["extension"], record["mime"], record["bytes"], record["sha256"], stamp),
+    )
+    suggestion = record["suggestion"]
+    conn.execute(
+        "INSERT INTO enrichment_suggestions(item_id,job_id,payload,confidence,source,model,prompt_version,generated_at,accepted_at) VALUES(?,NULL,?,?,'local',NULL,?,?,NULL)",
+        (record["item_id"], json.dumps(suggestion, ensure_ascii=False), json.dumps(suggestion.get("confidence") or {}), PARSER_VERSION, stamp),
+    )
+    conn.execute(
+        "INSERT INTO reading_room_assets(asset_id,item_id,source,drive_file_id,relative_path,original_filename,collection,asset_role,extension,bytes,sha256,md5,source_container,source_member,remote_modified_time,remote_version,imported_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            record["asset_id"], record["item_id"], source, drive_file_id, record["relative_path"], record["original_filename"],
+            record["collection"], record["asset_role"], record["extension"], record["bytes"], record["sha256"], None,
+            record["source_container"], record["source_member"], None, None, stamp, stamp,
+        ),
+    )
+
+
+def import_manifest(conn, root: Path | str = DEFAULT_READING_ROOM_ROOT, owner_id: int | None = None, limit: int | None = None, dry_run: bool = False, refresh: bool = False) -> dict[str, Any]:
+    root_path = Path(root)
+    manifest = root_path / MANIFEST_RELATIVE
+    if not manifest.is_file():
+        raise FileNotFoundError(f"Reading Room manifest not found: {manifest}")
+    if owner_id is None:
+        row = conn.execute("SELECT id FROM users WHERE role='admin' AND status='active' ORDER BY id LIMIT 1").fetchone()
+        if not row:
+            raise RuntimeError("No active admin account exists for imported Reading Room items.")
+        owner_id = int(row["id"])
+    rows = read_manifest(root_path)
+    if limit is not None:
+        rows = rows[: max(0, int(limit))]
+    stats = {"seen": 0, "imported": 0, "skipped_existing": 0, "missing_file": 0, "invalid": 0, "by_kind": {}, "by_extension": {}, "bytes": 0}
+    stamp = now_iso()
+    for index, row in enumerate(rows):
+        stats["seen"] += 1
+        rel = reading_room_row_relative(row)
+        asset_id = str(row.get("asset_id") or f"RR{index + 1:06d}")
+        sha = str(row.get("sha256") or "").lower()
+        size = int(row.get("bytes") or 0)
+        if not rel or len(sha) != 64 or size <= 0:
+            stats["invalid"] += 1
+            continue
+        existing = conn.execute("SELECT asset_id,item_id FROM reading_room_assets WHERE asset_id=? OR relative_path=?", (asset_id, rel)).fetchone()
+        if existing and not refresh:
+            stats["skipped_existing"] += 1
+            continue
+        item_id = str(existing["item_id"]) if existing else deterministic_uuid("reading-room-item", asset_id)
+        file_id = deterministic_uuid("reading-room-file", asset_id)
+        record = build_item_record(row, asset_id, item_id, file_id)
+        if record["bytes"] <= 0 or len(record["sha256"]) != 64:
+            stats["invalid"] += 1
+            continue
+        disk_path = os.path.join(str(root_path), rel.replace("/", os.sep))
+        if os.name == "nt" and len(disk_path) >= 240 and not disk_path.startswith("\\\\?\\"):
+            disk_path = "\\\\?\\" + disk_path
+        if not dry_run and not os.path.isfile(disk_path):
+            stats["missing_file"] += 1
+            continue
+        stats["by_kind"][record["kind"]] = stats["by_kind"].get(record["kind"], 0) + 1
+        stats["by_extension"][record["extension"]] = stats["by_extension"].get(record["extension"], 0) + 1
+        stats["bytes"] += record["bytes"]
+        if dry_run:
+            stats["imported"] += 1
+            continue
+        storage_key = f"reading-room/{rel}"
+        if existing:
+            conn.execute(
+                "UPDATE items SET kind=?,title=?,subtitle=?,authors=?,language=?,year=?,publisher=?,isbn=?,journal_name=?,issn=?,volume=?,issue=?,pages=?,doi=?,abstract=?,keywords=?,subjects=?,description=?,extra=?,updated_at=? WHERE id=?",
+                (
+                    record["kind"], record["working"].get("title"), record["working"].get("subtitle"),
+                    json.dumps(record["working"].get("authors") or [], ensure_ascii=False), record["working"].get("language"), record["working"].get("year"),
+                    record["working"].get("publisher"), record["working"].get("isbn"), record["working"].get("journal_name"), record["working"].get("issn"),
+                    record["working"].get("volume"), record["working"].get("issue"), record["working"].get("pages"), record["working"].get("doi"),
+                    record["working"].get("abstract"), json.dumps(record["working"].get("keywords") or [], ensure_ascii=False),
+                    json.dumps(record["working"].get("subjects") or [], ensure_ascii=False), record["working"].get("description"),
+                    json.dumps(record["extra"], ensure_ascii=False), stamp, item_id,
+                ),
+            )
+            conn.execute("UPDATE item_files SET storage_key=?,original_filename=?,extension=?,mime_type=?,size_bytes=?,sha256=? WHERE item_id=?", (storage_key, record["original_filename"], record["extension"], record["mime"], record["bytes"], record["sha256"], item_id))
+            conn.execute("UPDATE enrichment_suggestions SET payload=?,confidence=?,generated_at=?,accepted_at=NULL WHERE item_id=?", (json.dumps(record["suggestion"], ensure_ascii=False), json.dumps(record["suggestion"].get("confidence") or {}), stamp, item_id))
+        else:
+            insert_item(conn, record, owner_id, stamp, storage_key, source="local_manifest")
+        stats["imported"] += 1
+    if not dry_run and stats["imported"]:
+        conn.execute(
+            "INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?)",
+            (owner_id, "database.write", "reading_room", "manifest", json.dumps({"imported": stats["imported"], "seen": stats["seen"], "parser": PARSER_VERSION}, ensure_ascii=False), stamp),
+        )
+    return stats
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Import the Reading Room manifest into The Library of Babel without reading book contents.")
+    parser.add_argument("--root", default=str(DEFAULT_READING_ROOM_ROOT))
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--report", default=str(ROOT / "data" / "reading-room-import-report.json"))
+    args = parser.parse_args()
+    import server
+    server.load_env_file()
+    server.init_db()
+    conn = server.db()
+    try:
+        stats = import_manifest(conn, args.root, limit=args.limit, dry_run=args.dry_run, refresh=args.refresh)
+        if not args.dry_run:
+            conn.commit()
+        if args.report and not args.dry_run:
+            report = Path(args.report)
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(json.dumps({"at": server.now_iso(), "root": str(Path(args.root)), "stats": stats}, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(json.dumps(stats, ensure_ascii=False, indent=2))
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

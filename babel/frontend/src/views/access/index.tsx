@@ -4,7 +4,7 @@ import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { AsciiGlitch } from '@/ui/AsciiGlitch'
 import { A, navigate, safeNext, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
-import { actions, getState, searchPublic, useStore, type Item } from '@/proto/store'
+import { actions, getState, KIND_LABEL, searchPublic, useStore, type Item } from '@/proto/store'
 import { AC } from '@/copy/access'
 import { fill } from '@/library/copy'
 import { Monogram, Notice, Narrow, PageHead, Panel, TextArea, TextField } from '@/ui/kit'
@@ -111,7 +111,7 @@ function PublicResult({ item }: { item: Item }) {
       </span>
       <div className="ac-result__body">
         <div className="ac-result__topline">
-          <span className="chip ac-result__kind">{item.kind === 'book' ? AC.home.book : AC.home.journal}</span>
+          <span className="chip ac-result__kind">{KIND_LABEL[item.kind] ?? item.kind}</span>
           <span className="ac-result__format">{format}</span>
         </div>
         <A className="ac-result__title" to={`/item/${item.id}`}>{item.meta.title}</A>

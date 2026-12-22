@@ -41,7 +41,7 @@ New governance files: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), [upst
 
 Release branch `review-implementation-20261221` was 8 commits ahead of `main` (`205003e`, README-only). This release commit adds the uncommitted Z-Library live lane and The Library of Babel implementation, the two live HTML artifacts, tests, documentation and upstream governance.
 
-- 135 files changed (47,908 insertions, 62 deletions) on top of `7868ae5`; about 5.77 MB of file content.
+- 135 files changed (47,908 insertions, 62 deletions) on top of `962ff1e`; about 5.77 MB of file content.
 - By top-level area: `babel/` 103 files, `live-ui/` 13, `docs/` 7, plus root Python modules, tests, tooling and manifests.
 - `index.html` is the updated live build of the Swarmholler page. `babel/frontend/dist-live/index.html` is now tracked (its ignore entry was removed); `live-ui/dist-live/` stays ignored because the tracked root `index.html` is the same artifact.
 

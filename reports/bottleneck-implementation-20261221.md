@@ -37,5 +37,5 @@ The source file is seekable zstd JSONL with records of the form:
 - Service task `Swarmholler Library (loopback 8743)` restarted on new code; `/api/health` ok remote; `/api/jobs` without client 400 and with client 200; `/status` warmed 0.025–0.032 s; live `/api/info` has no host/IP details.
 - `byteoffset_map.db` 9.27 GiB including offset index; `aacid_map.db` 2.88 GiB; `archive_map.db` 0.54 GiB. Data files are gitignored.
 - Tests: **172 run, 171 passed, 1 skipped** (optional libtorrent on local Python; remote has libtorrent and loopback range test ran through bundle Python), 0 failed across 32 test files.
-- Final commits: `d2a8cfc`, `fe84ea8` on `review-implementation-20261221`; tag `reviewed-20261221` moved to final commit and pushed with branch.
+- Final commits: `6a78e83`, `0b4600d` on `review-implementation-20261221`; tag `reviewed-20261221` moved to final commit and pushed with branch.
 - External r_collection recovery supervisor/work files created outside this implementation remain untracked workspace artifacts; the active supervisor and worker were stopped. The repository product files are committed.

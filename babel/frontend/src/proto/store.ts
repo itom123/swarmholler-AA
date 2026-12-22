@@ -47,7 +47,7 @@ export type WaitlistRequest = {
   invitation: Invitation | null
 }
 
-export type Kind = 'book' | 'journal'
+export type Kind = 'book' | 'journal' | 'document' | 'media' | 'image'
 export type Visibility = 'private' | 'public'
 
 export type ItemMeta = {
@@ -112,6 +112,7 @@ export type Item = {
   coverHue: number
   job: Job
   suggestion: Suggestion | null
+  extra?: Record<string, unknown>
   createdAt: number
   updatedAt: number
   publishedAt: number | null
@@ -185,6 +186,9 @@ const DAY = 24 * HOUR
 export const FORMATS: Record<Kind, string[]> = {
   book: ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'djvu', 'txt'],
   journal: ['pdf', 'epub'],
+  document: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'txt', 'odt', 'rtf'],
+  media: ['mp4', 'mov', 'm4a', 'mp3', 'wav', 'webm'],
+  image: ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'gif', 'webp'],
 }
 
 const MIME: Record<string, string> = {
@@ -195,6 +199,29 @@ const MIME: Record<string, string> = {
   fb2: 'application/x-fictionbook+xml',
   djvu: 'image/vnd.djvu',
   txt: 'text/plain',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+}
+
+export const KIND_LABEL: Record<Kind, string> = {
+  book: 'Book',
+  journal: 'Journal article',
+  document: 'Document',
+  media: 'Media',
+  image: 'Image',
 }
 
 export const EMPTY_META: ItemMeta = {

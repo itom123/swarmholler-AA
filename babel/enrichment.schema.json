@@ -8,7 +8,7 @@
   "required": ["schema_version", "detected_kind", "title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn", "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects", "confidence", "warnings"],
   "properties": {
     "schema_version": { "const": "1.0" },
-    "detected_kind": { "enum": ["book", "journal"] },
+    "detected_kind": { "enum": ["book", "journal", "document", "media", "image"] },
     "title": { "type": ["string", "null"], "maxLength": 1000 },
     "subtitle": { "type": ["string", "null"], "maxLength": 1000 },
     "authors": { "type": "array", "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },

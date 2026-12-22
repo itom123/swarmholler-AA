@@ -1,0 +1,276 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import http.client
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT / "babel") not in sys.path:
+    sys.path.insert(0, str(ROOT / "babel"))
+
+import reading_room
+import reading_room_sync as sync
+import server
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class FakeDriveClient:
+    def __init__(self, payloads: dict[str, bytes], metadata: dict[str, dict]):
+        self.payloads = payloads
+        self.metadata = metadata
+
+    def get_file(self, file_id: str):
+        return dict(self.metadata[file_id])
+
+    def download_to(self, file_id: str, metadata: dict, destination: Path):
+        data = self.payloads[file_id]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temp = destination.with_name(f".{destination.name}.fake.part")
+        temp.write_bytes(data)
+        return {
+            "temp": temp,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "md5": hashlib.md5(data).hexdigest(),
+            "bytes": len(data),
+            "export_mime": None,
+            "export_ext": None,
+        }
+
+
+class ReadingRoomImport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="babel-reading-room-test-")
+        cls.data_dir = Path(cls.tmp) / "data"
+        cls.room = Path(cls.tmp) / "room"
+        (cls.room / "00_Manifests").mkdir(parents=True)
+        cls.old_env = {key: os.environ.get(key) for key in ("BABEL_DATA_DIR", "BABEL_READING_ROOM_ROOT")}
+        cls.old_globals = (server.DATA_DIR, server.DB_PATH, server.VAULT, server.UPLOADS, server.READING_ROOM_ROOT)
+        os.environ["BABEL_DATA_DIR"] = str(cls.data_dir)
+        os.environ["BABEL_READING_ROOM_ROOT"] = str(cls.room)
+        server.init_db()
+        cls.conn = sqlite3.connect(str(cls.data_dir / "user-library.sqlite3"))
+        cls.conn.row_factory = sqlite3.Row
+        cls.conn.execute("PRAGMA foreign_keys=ON")
+        cls.conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'librarian_synth','librarian@example.invalid','Librarian','fake-hash','admin','active')")
+        cls.conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(2,'member_synth','member@example.invalid','Member','fake-member-hash','member','active')")
+        cls.conn.commit()
+        cls.tokens = {uid: server.make_session(cls.conn, uid) for uid in (1, 2)}
+        cls.conn.commit()
+        cls.rows = []
+        specs = [
+            ("DL00003", "Academic Library/The Reading Room/Wittgenstein, Ludwig/Wittgenstein, Ludwig - On Certainty.pdf", "Wittgenstein, Ludwig", "collection_file", "The Reading Room /Wittgenstein, Ludwig/Wittgenstein, Ludwig - On Certainty.pdf", b"%PDF-1.4 wittgenstein\n"),
+            ("DL00004", "Academic Library/The Reading Room/Adorno, Theodor/Adorno, Benjamin, Bloch, Brecht, Lukacs - Aesthetics and Politics.pdf", "Adorno, Theodor", "collection_file", "The Reading Room /Adorno, Theodor/Adorno, Benjamin, Bloch, Brecht, Lukacs - Aesthetics and Politics.pdf", b"%PDF-1.4 aesthetics\n"),
+            ("DL00005", "Academic Library/The Reading Room/___MFA - Synthetic Encounters 2023-24/Outline.docx", "___MFA - Synthetic Encounters 2023-24", "collection_file", "", b"PK\x03\x04docx-bytes"),
+            ("DL00006", "Media/The Reading Room - Recordings/Entanglement Research Lab/Entanglement - 2021-05-27.mp4", "Entanglement Research Lab", "loose_media", "", b"fake-mp4-bytes"),
+        ]
+        for index, (asset_id, rel, collection, role, member, data) in enumerate(specs, start=3):
+            path = cls.room / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            ext = path.suffix.lstrip(".").lower()
+            cls.rows.append({
+                "asset_id": asset_id,
+                "relative_path": rel,
+                "top_level": rel.split("/")[0],
+                "collection": collection,
+                "role": role,
+                "extension": ext,
+                "bytes": str(len(data)),
+                "sha256": sha(data),
+                "suggested_index_action": "index_primary",
+                "duplicate_group": "",
+                "duplicate_of": "",
+                "original_filename": path.name,
+                "source_container": "snapshot.zip",
+                "source_member": member,
+                "mtime_utc": "2026-12-22T00:00:00Z",
+                "media_duration_s": "12.5" if ext == "mp4" else "",
+                "media_created_utc": "",
+                "notes": "",
+            })
+        manifest = cls.room / "00_Manifests" / "asset_manifest.csv"
+        with manifest.open("w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(cls.rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(cls.rows)
+        cls.stats = reading_room.import_manifest(cls.conn, cls.room, owner_id=1)
+        cls.conn.commit()
+        cls.second_stats = reading_room.import_manifest(cls.conn, cls.room, owner_id=1)
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.conn.close()
+        for key, value in cls.old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        server.DATA_DIR, server.DB_PATH, server.VAULT, server.UPLOADS, server.READING_ROOM_ROOT = cls.old_globals
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def req(self, method: str, path: str, uid: int | None = None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        headers = {"Accept": "application/json", "Connection": "close"}
+        if uid is not None:
+            headers["Cookie"] = f"babel_session={self.tokens[uid]}"
+        connection.request(method, path, headers=headers)
+        response = connection.getresponse()
+        body = response.read()
+        connection.close()
+        return response.status, body
+
+    def test_01_naming_is_local_and_chicago_styled(self):
+        pdf = reading_room.analyze_asset(
+            "Academic Library/The Reading Room/Adorno, Theodor/Adorno, Benjamin, Bloch, Brecht, Lukacs - Aesthetics and Politics.pdf",
+            "Adorno, Theodor",
+            "Adorno, Benjamin, Bloch, Brecht, Lukacs - Aesthetics and Politics.pdf",
+            "pdf",
+        )
+        self.assertEqual(pdf["kind"], "book")
+        self.assertEqual(pdf["working"]["title"], "Aesthetics and Politics")
+        self.assertEqual(pdf["working"]["authors"], ["Adorno", "Benjamin", "Bloch", "Brecht", "Lukacs"])
+        self.assertEqual(pdf["suggestion"]["title"], "Aesthetics and Politics")
+        self.assertEqual(pdf["naming"]["suggested_filename"], "Adorno - Aesthetics and Politics.pdf")
+        self.assertIn("no_full_text_read", pdf["suggestion"]["warnings"])
+        media = reading_room.analyze_asset("Media/Recordings/Entanglement - 2021-05-27.mp4", "Entanglement Research Lab", "Entanglement - 2021-05-27.mp4", "mp4")
+        self.assertEqual(media["kind"], "media")
+        self.assertEqual(media["working"]["title"], "Entanglement - 2021-05-27")
+        self.assertEqual(media["working"]["authors"], [])
+        doc = reading_room.analyze_asset("Academic Library/The Reading Room/Admin/Handbook.DOCX", "Admin", "Handbook.DOCX", "docx")
+        self.assertEqual(doc["kind"], "document")
+
+    def test_02_import_is_idempotent_public_and_indexed(self):
+        self.assertEqual(self.stats["imported"], 4)
+        self.assertEqual(self.stats["skipped_existing"], 0)
+        self.assertEqual(self.second_stats["imported"], 0)
+        self.assertEqual(self.second_stats["skipped_existing"], 4)
+        items = self.conn.execute("SELECT * FROM items ORDER BY id").fetchall()
+        self.assertEqual(len(items), 4)
+        self.assertTrue(all(row["visibility"] == "public" for row in items))
+        self.assertTrue(all(row["metadata_state"] == "ready" for row in items))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM reading_room_assets").fetchone()[0], 4)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM enrichment_suggestions WHERE source='local'").fetchone()[0], 4)
+        kinds = {row["kind"] for row in items}
+        self.assertEqual(kinds, {"book", "document", "media"})
+        first = server.item_from_row(self.conn, items[0])
+        self.assertEqual(first["job"]["state"], "succeeded")
+        self.assertEqual(first["visibility"], "public")
+        self.assertEqual(first["extra"]["collection_id"], "reading-room")
+        self.assertIn("naming", first["extra"])
+        hit = self.conn.execute("SELECT rowid FROM items_fts WHERE items_fts MATCH 'Certainty'").fetchone()
+        self.assertIsNotNone(hit)
+        member = self.conn.execute("SELECT * FROM users WHERE id=2").fetchone()
+        state = server.client_state(self.conn, member, "")
+        self.assertEqual(len(state["items"]), 4)
+
+    def test_03_public_member_can_read_and_download(self):
+        item = self.conn.execute("SELECT i.id FROM items i JOIN item_files f ON f.item_id=i.id WHERE f.extension='pdf' ORDER BY i.id LIMIT 1").fetchone()
+        status, body = self.req("GET", f"/api/v2/items/{item['id']}", uid=2)
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(payload["item"]["visibility"], "public")
+        status, body = self.req("GET", f"/api/v2/items/{item['id']}/download", uid=None)
+        self.assertEqual(status, 401)
+        status, body = self.req("GET", f"/api/v2/items/{item['id']}/download", uid=2)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"%PDF-1.4"))
+
+    def test_04_external_reading_room_storage_path_is_bounded(self):
+        path = server.resolve_storage_path("reading-room/Academic Library/The Reading Room/Wittgenstein, Ludwig/Wittgenstein, Ludwig - On Certainty.pdf")
+        self.assertTrue(str(path).startswith(str(self.room.resolve())))
+        self.assertTrue(path.is_file())
+        with self.assertRaises(server.ApiError):
+            server.resolve_storage_path("reading-room/../outside.txt")
+        with self.assertRaises(server.ApiError):
+            server.resolve_storage_path("uploads/../../outside.txt")
+
+    def test_05_monitor_baseline_new_changed_removed_and_download(self):
+        def remote_for(row, index):
+            path = self.room / row["relative_path"]
+            data = path.read_bytes()
+            return {
+                "drive_file_id": f"drv-{index}",
+                "relative_path": (row["source_member"].removeprefix("The Reading Room /") if row["source_member"] else Path(row["relative_path"]).name),
+                "name": Path(row["relative_path"]).name,
+                "mime_type": "application/pdf" if row["extension"] == "pdf" else ("video/mp4" if row["extension"] == "mp4" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                "size_bytes": len(data),
+                "md5": hashlib.md5(data).hexdigest(),
+                "sha256": None,
+                "version": "1",
+                "modified_time": "2026-12-20T10:00:00.000Z",
+            }
+        remote = [remote_for(row, index) for index, row in enumerate(self.rows, start=1)]
+        baseline = sync.upsert_remote_files(self.conn, remote, baseline=True)
+        self.assertEqual(baseline["new_baseline"], 4)
+        matched = sync.match_local_assets(self.conn, remote)
+        self.assertEqual(matched, 4)
+        self.conn.commit()
+        states = [row["state"] for row in self.conn.execute("SELECT state FROM reading_room_remote_files")]
+        self.assertEqual(states, ["indexed"] * 4)
+
+        new_bytes = b"%PDF-1.4 new upload\n"
+        changed_bytes = b"%PDF-1.4 wittgenstein revised\n"
+        changed = dict(remote[0], version="2", size_bytes=len(changed_bytes), md5=hashlib.md5(changed_bytes).hexdigest())
+        new_remote = {
+            "drive_file_id": "drv-new",
+            "relative_path": "Wittgenstein, Ludwig/Wittgenstein, Ludwig - New Notes.pdf",
+            "name": "Wittgenstein, Ludwig - New Notes.pdf",
+            "mime_type": "application/pdf",
+            "size_bytes": len(new_bytes),
+            "md5": hashlib.md5(new_bytes).hexdigest(),
+            "sha256": None,
+            "version": "1",
+            "modified_time": "2026-12-22T12:00:00.000Z",
+        }
+        after = sync.upsert_remote_files(self.conn, [changed, remote[1], remote[2], new_remote], baseline=False)
+        self.assertEqual(after["new_pending"], 1)
+        self.assertEqual(after["changed_pending"], 1)
+        self.assertEqual(after["removed"], 1)
+        self.assertEqual(self.conn.execute("SELECT state FROM reading_room_remote_files WHERE drive_file_id='drv-4'").fetchone()[0], "removed")
+        self.conn.commit()
+
+        fake = FakeDriveClient({"drv-new": new_bytes, "drv-1": changed_bytes}, {"drv-new": new_remote, "drv-1": changed})
+        downloads = sync.process_pending_downloads(self.conn, fake, self.room, owner_id=1, limit=10)
+        self.assertEqual(downloads["downloaded"], 1)
+        self.assertEqual(downloads["updated"], 1)
+        self.assertEqual(downloads["failed"], 0)
+        self.conn.commit()
+        new_row = self.conn.execute("SELECT * FROM reading_room_remote_files WHERE drive_file_id='drv-new'").fetchone()
+        self.assertEqual(new_row["state"], "indexed")
+        asset = self.conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id='drv-new'").fetchone()
+        self.assertIsNotNone(asset)
+        item = self.conn.execute("SELECT * FROM items WHERE id=?", (asset["item_id"],)).fetchone()
+        self.assertEqual(item["visibility"], "public")
+        self.assertEqual(item["metadata_state"], "ready")
+        self.assertIn("Wittgenstein", json.loads(item["authors"])[0])
+        local_path = self.room / asset["relative_path"]
+        self.assertTrue(str(asset["relative_path"]).startswith("Incoming/"))
+        self.assertEqual(local_path.read_bytes(), new_bytes)
+        original = self.room / self.rows[0]["relative_path"]
+        self.assertEqual(original.read_bytes(), changed_bytes)
+        updated_asset = self.conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id='drv-1'").fetchone()
+        self.assertEqual(updated_asset["sha256"], hashlib.sha256(changed_bytes).hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()
