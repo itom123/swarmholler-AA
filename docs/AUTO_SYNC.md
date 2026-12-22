@@ -10,7 +10,7 @@ live checkout ──commit, push──▶ review-implementation-20261221 ──C
 you ─▶ issue-reporter ─▶ GitHub issue (agent-fix) ─▶ fixing agent ─▶ PR ─▶ CI ──┘ auto-merge
 ```
 
-`main` only moves to commits whose `ci` check passed. A ruleset enforces that on GitHub and blocks force pushes and deletion.
+`main` only moves to commits whose `ci` and `owner-approval` checks passed. A ruleset enforces that on GitHub and blocks force pushes and deletion.
 
 ## Sync
 
@@ -44,6 +44,15 @@ The sync does not restart services. Python changes take effect after the restart
 
 `.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, and the live adapter tests. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
 
+## Owner approval
+
+`.github/workflows/owner-approval.yml` adds the second required check, `owner-approval`. For a pull request it runs `tools/owner_only.py`, which looks for two things: paths on the `OWNER_ONLY` list, and changed database definitions in `.sql` files or in SQL strings in Python (tests excluded). If it finds neither, the check passes in seconds. Otherwise it comments on the pull request and waits for the owner.
+
+- **Approve:** open the run from the comment, choose Review deployments, then Approve. Nothing is deployed. If auto-merge is on, the pull request then merges by itself. A new commit needs a new approval.
+- **It runs from `main`**, not from the pull request, so a pull request cannot weaken its own check. It reads the change as data and never runs it.
+- **The live folder is not held.** The check always passes on the live branch, because edits there are already in use.
+- **Limit:** agents on this PC use the owner's GitHub login, so GitHub cannot tell them apart. The check stops habit and accident, not an agent that ignores the rule.
+
 ## Issues that fix themselves
 
 **File one:** tell the `issue-reporter` agent, run `tools\issues.py new`, or open an "Agent task" on GitHub. The tool refuses text that contains credentials, email addresses or IP addresses, because the repository is public.
@@ -61,7 +70,7 @@ Limits:
 
 - The agent works in its own clone. It can read and edit there, but cannot run commands or read other files. Its code runs first on GitHub's runners.
 - Up to 3 rounds per issue; CI failures and merge conflicts go back to the agent. Up to 5 USD per round.
-- A change to the automation, dependencies, deployment, the remote worker or the served pages is never merged automatically. `OWNER_ONLY` in `tools/issues.py` is the list.
+- A change that needs owner approval is never merged automatically. Approve it as above, then merge it.
 
 **Retry a stopped issue:** remove `needs-owner` and delete its number from `rounds` in `swarmholler-agent-work\agent\state.json`.
 

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import ipaddress
 import json
 import os
@@ -16,6 +15,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_sync as base
+import owner_only
 
 REPO = base.REPO_SLUG
 OWNER = base.GITHUB_LOGIN
@@ -41,14 +41,6 @@ MAX_ROUNDS = 3
 MAX_FILES = 40
 MAX_LINES = 2000
 
-OWNER_ONLY = (
-    ".github/*", ".claude/*", ".gitignore", ".gitattributes", "AGENTS.md", "CLAUDE.md",
-    "ops/*", "tools/auto_sync.py", "tools/issues.py", "tools/run_tests.py", "tools/deploy_*.py",
-    "test_auto_sync.py", "test_issues.py", "sg_worker.py", "sg_tunnel.py", "requirements.txt",
-    "babel/requirements.txt", "babel/schema.sql", "babel/worker-system-prompt.md", "upstreams.lock.json",
-    "*package.json", "*package-lock.json", "*vite.config.ts", "*.cmd", "*.command", "*.ps1",
-    "index.html", "babel/frontend/dist-live/*",
-)
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 
@@ -98,10 +90,6 @@ def private_data(text: str) -> list[str]:
             found.append("IP address")
             break
     return found
-
-
-def owner_only(paths: list[str]) -> list[str]:
-    return [p for p in paths if any(fnmatch.fnmatchcase(p, pattern) for pattern in OWNER_ONLY)]
 
 
 def ensure_labels() -> None:
@@ -282,7 +270,7 @@ def fix_issue(issue: dict[str, Any], rounds: int, extra: str = "") -> tuple[str,
             "issue", number, "The change was not published: " + ", ".join(problems[:6] or ["private data in the summary"]))
     git("commit", "-q", "-m", "%s (#%d)\n\nCo-Authored-By: Claude <noreply@anthropic.com>" % (issue["title"][:100], number))
     git("push", "-q", "--force-with-lease", "--no-follow-tags", "origin", "%s:refs/heads/%s" % (branch, branch))
-    protected = owner_only(names)
+    protected = owner_only.reasons("origin/main", "HEAD", CLONE)
     existing = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--head", branch, "--json", "number"))
     if existing:
         pull = str(existing[0]["number"])
@@ -314,14 +302,14 @@ def repair(pull: dict[str, Any], rounds: int) -> tuple[str, dict[str, str] | Non
     log = failure_log(pull)
     prepare(branch, "origin/" + branch)
     summary, cost = run_agent(issue_prompt(issue, "\nYour earlier fix is already in this clone. CI failed on it. Fix the cause.\n<ci-log>\n%s\n</ci-log>" % log))
-    names, problems = review_changes("origin/main")
+    _, problems = review_changes("origin/main")
     if not git("diff", "--cached", "--name-only"):
         return "PR #%d: no further change" % pull["number"], hold("pr", pull["number"], "CI fails and the agent found nothing to change.\n\n" + summary)
     if problems or private_data(summary):
         return "PR #%d: blocked by the safety check" % pull["number"], hold("pr", pull["number"], "The repair was not published: " + ", ".join(problems[:6] or ["private data in the summary"]))
     git("commit", "-q", "-m", "Repair CI (#%d)\n\nCo-Authored-By: Claude <noreply@anthropic.com>" % number)
     git("push", "-q", "--no-follow-tags", "origin", "%s:refs/heads/%s" % (branch, branch))
-    protected = owner_only(names)
+    protected = owner_only.reasons("origin/main", "HEAD", CLONE)
     line = "PR #%d: repair round %d, $%.2f" % (pull["number"], rounds, cost)
     if protected:
         gh("pr", "merge", str(pull["number"]), "-R", REPO, "--disable-auto")
