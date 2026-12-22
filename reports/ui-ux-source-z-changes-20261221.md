@@ -279,3 +279,19 @@ Owner: "ship all". This includes the other session's "In your library" lane.
   - §12.3 durable recent downloads (privacy/retention decision).
   - `docs/ZLIB_LIVE.md` and `babel/README.md` updates for the new UI.
   - §12.10 keep or retire the old Swarmholler page.
+
+## 16. Result sets aligned to the library index (2026-12-22, about 00:20 GMT) — published about 00:27 GMT
+
+Owner: the three result sets ("In your library", Source Z, the main index) were not aligned vertically; Source Z cards showed only a "Z" instead of a number; keep the main index's standard and use colour only to tell them apart.
+
+- **Cause.** The main index list sits straight in the Results panel with the `.recs` inset (10 px, 16 px from 768 px). The uploads and Source Z lanes each wrapped their cards in an extra tinted box with its own margin and padding (about 32–36 px on phones), gave their cards different phone padding, and used a badge in the number slot (`Z`, or a boxed number). On desktop a later `.mylib` rule also overrode the inset.
+- **Change** (`live-z.css`, `LiveZ.tsx`, `Results.tsx`, `App.tsx`, `copy.ts`):
+  - The lane boxes are gone, so both groups take exactly the `.recs` inset; the desktop rule now comes last.
+  - Cards use the standard `.rec` grid and padding, keeping only their blue / green tint.
+  - Numbers use the index style (`01`, `02`…) with digits tinted blue (Source Z) or green (uploads); Source Z cards are numbered again.
+  - Group headings share one compact form (26 px icon, 15 px title, meta line). A matching neutral **Library index** heading ("N records on this page · source") appears above the local records whenever uploads or Source Z are shown.
+- **Measured** on a throwaway loopback copy of the server with an upload, two Source Z rows and three index rows (WebKit; iPhone 16, iPhone SE, 1440 px; light and dark):
+  - first-card left/right edges, number column and title column are identical across all three sets at every size;
+  - all three number from `01`;
+  - no horizontal scroll and no page errors.
+- **Published** about 00:27 GMT (owner: "Publish it"): `dist-live/index.html` atomically replaced (`7d4dcf53…` → `8473c3b5…`), served identically by the local service and the public address. WebKit iPhone 16 render of `/`, `/login` and `/waitlist` (light and dark): no horizontal scroll, no page errors; anonymous `/api/v2/me` 401. Frontend only; no service restart needed. Rollback: restore the previous `dist-live/index.html` from git history.

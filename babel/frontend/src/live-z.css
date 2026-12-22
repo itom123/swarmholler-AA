@@ -4,22 +4,22 @@
    header and list rhythm. Only the Source Z cards carry the blue tint. */
 
 .sz-live { display: grid; gap: 12px; }
-.sz-privacy { display: flex; align-items: center; gap: 10px; margin: 0 16px 4px; padding: 12px 16px; border-radius: 16px; font-size: 13px; line-height: 1.45; color: #0b3f8f; background: linear-gradient(135deg, rgba(10,132,255,.14), rgba(120,200,255,.09)); border: 1px solid rgba(10,132,255,.26); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 4px 18px rgba(10,132,255,.10); }
+.sz-privacy { display: flex; align-items: center; gap: 10px; margin: 0 10px 4px; padding: 12px 16px; border-radius: 16px; font-size: 13px; line-height: 1.45; color: #0b3f8f; background: linear-gradient(135deg, rgba(10,132,255,.14), rgba(120,200,255,.09)); border: 1px solid rgba(10,132,255,.26); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 4px 18px rgba(10,132,255,.10); }
 [data-theme='dark'] .sz-privacy { color: #cfe8ff; border-color: rgba(100,190,255,.30); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 4px 22px rgba(20,120,255,.18); }
 .sz-privacy p { flex: 1; margin: 0; }
 
-/* Blue glass capsule inside the existing Results panel. */
-.sz-zlib { position: relative; margin: 4px 16px 16px; padding: 16px 16px 14px; border-radius: var(--radius-card, 18px); overflow: hidden; color: var(--ink, #1d1d1f); border: 1px solid rgba(10,132,255,.32); background: linear-gradient(145deg, rgba(240,249,255,.66), rgba(191,226,255,.38) 48%, rgba(255,255,255,.30)); box-shadow: inset 0 1px 0 rgba(255,255,255,.82), inset 0 0 0 1px rgba(120,200,255,.16), 0 10px 36px rgba(10,108,255,.16), 0 0 30px rgba(64,170,255,.15); }
-.sz-zlib::before { content: ''; position: absolute; inset: -40% -25% auto; height: 140px; background: radial-gradient(ellipse at 35% 50%, rgba(10,132,255,.22), transparent 68%); pointer-events: none; }
-[data-theme='dark'] .sz-zlib { color: #eef7ff; border-color: rgba(80,180,255,.36); background: linear-gradient(145deg, rgba(12,46,92,.58), rgba(10,32,66,.44) 50%, rgba(14,40,78,.34)); box-shadow: inset 0 1px 0 rgba(255,255,255,.12), inset 0 0 0 1px rgba(100,190,255,.10), 0 12px 40px rgba(0,70,180,.24), 0 0 34px rgba(30,140,255,.20); }
-.sz-zlib > * { position: relative; }
-@media (min-width: 768px) { .sz-zlib { margin: 6px 20px 18px; padding: 18px 20px 16px; } }
+/* Source Z group inside the Results panel. No box of its own: it takes the main list's inset (.recs:
+   10px, 16px from 768px), so its cards line up with the library index cards. Only the cards are tinted. */
+.sz-zlib { position: relative; margin: 6px 0 4px; padding: 0 10px; color: inherit; }
+
 
 .sz-zlib__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.sz-zlib__heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.sz-zlib__orb { flex: none; width: 38px; height: 38px; border-radius: 999px; display: grid; place-items: center; color: #fff; background: linear-gradient(145deg, #5cc2ff, #0a84ff 55%, #0866e0); border: 1px solid rgba(255,255,255,.55); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 6px 18px rgba(10,132,255,.42), 0 0 18px rgba(70,180,255,.45); }
-.sz-zlib__orb svg { width: 19px; height: 19px; }
-.sz-zlib__title { margin: 0; font: 650 17px/1.2 var(--font-sans, inherit); letter-spacing: -.01em; color: #0a3d86; }
+.sz-zlib__heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sz-zlib__orb, .mylib__orb { flex: none; width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; color: #fff; border: 1px solid rgba(255,255,255,.5); }
+.sz-zlib__orb { background: linear-gradient(145deg, #5cc2ff, #0a84ff 55%, #0866e0); }
+.sz-zlib__orb svg, .mylib__orb svg { width: 14px; height: 14px; }
+.sz-zlib__title, .mylib__title { margin: 0; font: 600 15px/1.25 var(--font-sans, inherit); letter-spacing: -.01em; }
+.sz-zlib__title { color: #0a3d86; }
 [data-theme='dark'] .sz-zlib__title { color: #eaf5ff; }
 .sz-zlib__meta { margin: 3px 0 0; font: 500 12px/1.4 var(--font-sans, inherit); color: #245b9e; opacity: .86; }
 [data-theme='dark'] .sz-zlib__meta { color: #a9d5ff; }
@@ -48,12 +48,14 @@
 @media (prefers-reduced-motion: reduce) { .sz-skeleton__row { animation: none; } }
 
 /* Native .rec/.recs anatomy, blue glass skin. */
-.recs--zlib { padding: 0; margin-top: 14px; gap: 10px; }
+.recs--zlib, .recs--mylib { padding: 0; margin-top: 12px; gap: 10px; }
 .rec.rec--zlib { border: 1px solid rgba(10,132,255,.26); background: linear-gradient(145deg, rgba(255,255,255,.62), rgba(222,241,255,.42)); box-shadow: inset 0 1px 0 rgba(255,255,255,.75), 0 4px 16px rgba(10,108,255,.10); }
 [data-theme='dark'] .rec.rec--zlib { border-color: rgba(90,180,255,.25); background: linear-gradient(145deg, rgba(20,50,92,.50), rgba(14,36,70,.36)); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 4px 18px rgba(0,80,200,.18); }
 .rec.rec--zlib .rec__title { color: #0b2f63; }
 [data-theme='dark'] .rec.rec--zlib .rec__title { color: #f1f8ff; }
-.rec__n--zlib { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-top: 1px; border-radius: 8px; color: #fff; font: 700 11px/1 var(--font-mono, monospace); background: linear-gradient(145deg, #54bdff, #0a84ff); border: 1px solid rgba(255,255,255,.5); box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 3px 10px rgba(10,132,255,.35); }
+/* Same number style as the library index (.rec__n); only the digits take the group colour. */
+.rec__n--zlib { color: #0a6cd6; font-weight: 600; }
+[data-theme='dark'] .rec__n--zlib { color: #7cc4ff; }
 .sz-row__title { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .sz-row__title:hover { color: #0866e0; text-decoration: underline; text-underline-offset: 3px; }
 [data-theme='dark'] .sz-row__title:hover { color: #7cc8ff; }
@@ -105,36 +107,45 @@
 [data-theme='dark'] .sz-confirm__warn { color: #ffd60a; }
 
 @media (max-width: 640px) {
-  .sz-zlib { margin: 2px 10px 12px; padding: 14px 12px 12px; }
+
   .sz-privacy { margin: 0 10px 4px; padding: 11px 12px; align-items: flex-start; flex-wrap: wrap; }
-  .rec.rec--zlib { padding: 14px 12px; }
+
   .sz-backdrop { align-items: flex-end; }
   .sz-backdrop .sz-drawer { width: 100vw; height: min(88vh, 100%); border-radius: 24px 24px 0 0; padding: 22px 18px 32px; }
 }
 
 /* "In your library" lane — member uploads first, above Source Z. Green local glass skin. */
-.mylib { position: relative; margin: 4px 16px 16px; padding: 16px 16px 10px; border-radius: var(--radius-card, 18px); overflow: hidden; color: var(--ink, #1d1d1f); border: 1px solid rgba(30,158,74,.30); background: linear-gradient(145deg, rgba(244,255,247,.72), rgba(206,244,219,.44) 48%, rgba(255,255,255,.30)); box-shadow: inset 0 1px 0 rgba(255,255,255,.82), inset 0 0 0 1px rgba(120,220,160,.16), 0 10px 36px rgba(24,130,64,.12); }
-[data-theme='dark'] .mylib { border-color: rgba(90,210,140,.28); background: linear-gradient(145deg, rgba(16,62,40,.52), rgba(12,46,32,.36)); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 10px 34px rgba(0,80,40,.18); color: #eafaf0; }
-.mylib__head { display: flex; align-items: center; gap: 12px; }
-.mylib__orb { flex: none; width: 38px; height: 38px; border-radius: 999px; display: grid; place-items: center; color: #fff; background: linear-gradient(145deg, #4fd887, #1e9e4a 55%, #157a38); border: 1px solid rgba(255,255,255,.55); box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 6px 18px rgba(24,130,64,.38); }
-.mylib__orb svg { width: 19px; height: 19px; }
-.mylib__title { margin: 0; font: 650 17px/1.2 var(--font-sans, inherit); letter-spacing: -.01em; color: #145c2c; }
+.mylib { position: relative; margin: 6px 0 4px; padding: 0 10px; color: inherit; }
+
+.sz-zlib__head, .mylib__head, .grp-head { min-height: 32px; }
+.mylib__head { display: flex; align-items: center; gap: 10px; }
+.mylib__orb { background: linear-gradient(145deg, #4fd887, #1e9e4a 55%, #157a38); }
+
+.mylib__title { color: #145c2c; }
 [data-theme='dark'] .mylib__title { color: #d9fbe4; }
 .mylib__meta { margin: 3px 0 0; font: 500 12px/1.4 var(--font-sans, inherit); color: #256b3f; opacity: .9; }
 [data-theme='dark'] .mylib__meta { color: #b9ecc9; }
-.recs--mylib { padding: 0; margin-top: 14px; gap: 10px; }
+
 .rec.rec--mylib { border: 1px solid rgba(30,158,74,.24); background: linear-gradient(145deg, rgba(255,255,255,.66), rgba(230,249,238,.46)); box-shadow: inset 0 1px 0 rgba(255,255,255,.75), 0 4px 16px rgba(24,130,64,.08); }
 [data-theme='dark'] .rec.rec--mylib { border-color: rgba(90,210,140,.24); background: linear-gradient(145deg, rgba(16,58,38,.55), rgba(12,44,30,.40)); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 4px 18px rgba(0,70,34,.16); }
 .rec.rec--mylib .rec__title { color: #124a27; }
 [data-theme='dark'] .rec.rec--mylib .rec__title { color: #effff4; }
-.rec__n--mylib { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-top: 1px; border-radius: 8px; color: #fff; font: 700 11px/1 var(--font-mono, monospace); background: linear-gradient(145deg, #54d68b, #1e9e4a); border: 1px solid rgba(255,255,255,.5); box-shadow: inset 0 1px 0 rgba(255,255,255,.42), 0 3px 10px rgba(24,130,64,.30); }
+.rec__n--mylib { color: #17803d; font-weight: 600; }
+[data-theme='dark'] .rec__n--mylib { color: #7fe0a2; }
 .mylib-row__title { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .mylib-row__title:hover { color: #157a38; text-decoration: underline; text-underline-offset: 3px; }
 [data-theme='dark'] .mylib-row__title:hover { color: #8be7a4; }
 .mylib-row__title:focus-visible { outline: 2px solid #1e9e4a; outline-offset: 3px; border-radius: 5px; }
 .mylib-row__hint { margin: 8px 0 0; font: 500 11.5px/1.45 var(--font-sans, inherit); color: #256b3f; opacity: .85; }
 [data-theme='dark'] .mylib-row__hint { color: #b9ecc9; }
-@media (max-width: 640px) {
-  .mylib { margin: 2px 10px 12px; padding: 14px 12px 6px; }
-  .rec.rec--mylib { padding: 14px 12px; }
-}
+
+/* Library index heading: shown only when another group sits above it, in the same form as the
+   group headings so the three sets read as one system. */
+.grp-head--index { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; padding: 0 10px; }
+.grp-head__orb { flex: none; width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; color: var(--ink-2, #48484a); background: var(--chip, rgba(0,0,0,.06)); border: 1px solid var(--card-line, rgba(0,0,0,.08)); }
+.grp-head__orb svg { width: 14px; height: 14px; }
+.grp-head__title { margin: 0; font: 600 15px/1.25 var(--font-sans, inherit); letter-spacing: -.01em; color: var(--ink, #1d1d1f); }
+.grp-head__meta { margin: 3px 0 0; font: 500 12px/1.4 var(--font-sans, inherit); color: var(--ink-3, #6e6e73); }
+
+/* Last in the file so it wins over the base group rules above: same inset as .recs from 768px. */
+@media (min-width: 768px) { .sz-zlib, .mylib, .grp-head--index { padding-left: 16px; padding-right: 16px; } .sz-privacy { margin-left: 16px; margin-right: 16px; } }

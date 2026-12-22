@@ -105,6 +105,9 @@ export const T = {
 
   /* B7 · results */
   results: 'Results',
+  indexHeading: 'Library index', // shown above the local records when uploads or Source Z results are listed too
+  indexMeta: '{n} records on this page · {src}',
+  indexMetaOne: '1 record on this page · {src}',
   initialTitle: 'Search “{label}”',
   searchingTitle: 'Searching…',
   searchingLocal: 'Looking through local indexes…',
