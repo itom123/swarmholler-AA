@@ -9,20 +9,35 @@ The Babel / Swarmholler live adapter (`zlib_live.py`) consumes the same pool.
 Once the pool contains at least one enabled account, every live download walks
 the pool in least-recently-used order and switches account inside the same job
 when the CLI reports a server-side limit. No UI or API change is required.
+There is no account-count cap: one, two, ten or twenty-five accounts use the
+same code path; auto-aliases run `acct01` through `acct999`.
+
+Two front ends sit on this pool:
+
+- **Librarian admin console (built into Babel):** **Admin → Source Z → Account
+  pool & downloads left**. Add one or many e-mail/password pairs, see usable
+  downloads left for every account, probe/reset/re-login/remove slots, and the
+  existing automatic switch runs inside each download job.
+- **Standalone Account Desk:** a small loopback-only browser app for working
+  without the full Library UI (`AccountDesk.cmd` / `zlib_accounts_ui.py`).
 
 ## Files and state
 
 | Path | Purpose |
 |---|---|
 | `zlib_accounts.py` | Pool library + `add/import/list/probe/reset/remove/pick/download` CLI |
+| `zlib_accounts_ui.py` + `AccountDesk.cmd` | Standalone local browser desk (127.0.0.1) |
 | `test_zlib_accounts.py` | Offline contract tests with a fake `zlib` executable |
+| `test_zlib_accounts_ui.py` | Offline HTTP tests for the desk and legacy admin routes |
 | `data/zlib-accounts/account_pool.db` | SQLite pool state (aliases, numeric quota, blocks, errors) |
 | `data/zlib-accounts/accounts/<alias>/session.json` | CLI session for that account (secret; never copied into the DB) |
 | `data/zlib-accounts/accounts/<alias>/config.json` | Optional per-account CLI settings written by the CLI |
 | `zlib_live.db` | Existing metadata/fetch cache, unchanged |
 
-The pool DB never stores passwords, cookies, e-mail addresses or profile names.
-Login writes credentials only through the CLI into that account's directory.
+By operator choice, the local pool DB stores the e-mail/password pair in
+plaintext in `account_credentials` so the desk can re-login later. Passwords are
+never returned by any API or written to the audit log. Cookies, remix keys and
+the live CLI session stay only in each account's `session.json`.
 
 ## State machine
 
@@ -69,7 +84,10 @@ therefore estimated as the next local `reset_hour:reset_minute` (default
 rollover is accepted immediately. Override the estimate when the real reset
 window is known.
 
-## Setup: ten accounts
+## Setup: any number of accounts (ten-account example)
+
+The pool has no fixed count. Use one, two, ten or twenty-five aliases; the
+admin console and standalone desk both accept single adds and bulk paste.
 
 Run from the project root. The interactive form hides the password and never
 puts it in shell history:
@@ -113,8 +131,13 @@ Get-Content .\acct01-password.txt | & $py zlib_accounts.py add acct01 --email "a
 & $py zlib_accounts.py import acct01 --session-file "$env:USERPROFILE\.config\zlib\session.json"
 ```
 
-`--domain <host>` overrides the login domain. If `ZLIB_DOMAIN` is set in the
-environment it is inherited by the child CLI.
+`--domain <url>` overrides the login domain. With no explicit domain the pool
+resolves one shared login domain in this order: `SWARMHOLLER_ZLIB_DOMAIN` /
+`ZLIB_DOMAIN` environment, saved `pool_settings.domain`, the `domain` field of
+an existing pool session, then the operator's default `~/.config/zlib/session.json`.
+The resolved value is passed as `--domain https://z-lib.gd` to every `login`
+(add and re-login) and saved after a successful login, so new isolated accounts
+do not fail with "domain is not configured".
 
 ## Verify and operate
 
@@ -156,6 +179,31 @@ acct02       available  5/10 used, 5 remaining
 10 enabled, 10 available, 0 blocked, 0 exhausted; 95/100 remaining
 ```
 
+## Standalone Account Desk (local browser UI)
+
+Double-click `AccountDesk.cmd` (or run the Python command below). It binds
+`127.0.0.1:8765` (or the next free port up to 20 higher), opens the browser, and
+serves a compact account manager:
+
+```powershell
+& .\.venv\Scripts\python.exe zlib_accounts_ui.py
+# optional flags: --port 8765 --root data\zlib-accounts --binary <path> --no-browser
+```
+
+Features:
+
+- add one account with alias (optional, auto `acctNN`), e-mail, hidden password
+  field with show toggle; login runs immediately and populates quota;
+- bulk paste `email,password` one per line for as many accounts as wanted;
+- table of every slot with e-mail, status, used/limit, **downloads left**,
+  block boundary, last error and per-row Probe / Reset / Re-login / Remove;
+- Probe all, Reset all, plaintext local credential backup for re-login;
+- Add / Probe / Reset / Re-login / Remove never return the password.
+
+Local HTTP routes (loopback only): `GET /api/accounts`, `POST /api/accounts`,
+`POST /api/accounts/<alias>/{probe,reset,relogin}`, `DELETE
+/api/accounts/<alias>?purge=1`, `POST /api/probe-all`, `POST /api/reset-all`.
+
 ## Babel / Swarmholler integration
 
 `zlib_live.Config` gained `accounts_root` (default
@@ -174,10 +222,51 @@ unchanged.
 | `status(admin=True)` / `admin_check()` | Adds an `accounts` object: totals plus per-slot public state; `admin_check` force-probes every slot |
 | Member `status(admin=False)` | Unchanged five keys; exact quota/account details remain admin-only |
 
+### Librarian admin console
+
+The same account pool is built into **Admin → Source Z** in `LiveAdmin.tsx`
+(no separate app needed):
+
+- **Account pool & downloads left** panel: add one e-mail/password (alias
+  optional) or paste many `email,password` lines; no account-count limit.
+- per-account table: alias, e-mail, status chip, **downloads left** (usable),
+  reported used/limit, block boundary/last error, and Probe / Reset / Re-login /
+  Remove actions; global Probe all and Reset all.
+- top **Total downloads left** stat aggregates usable quota across the pool.
+- the same download path rotates automatically on server-limit wording or
+  signed-out exit; the admin table updates on the next refresh/probe.
+
+Babel forwards only after its admin-role check, host-locally with the
+loopback-admin header; passwords never appear in responses or audit rows.
+
+| Babel admin route (`/api/v2` prefix) | Legacy loopback route | Purpose |
+|---|---|---|
+| `GET /admin/live/accounts` | `GET /api/admin/live/accounts` | Pool snapshot with e-mail + `has_password` (never password) |
+| `POST /admin/live/accounts` | `POST /api/admin/live/accounts` | Add `{alias?,email,password}` and sign in |
+| `POST /admin/live/accounts/probe-all` | same legacy path | Probe every slot |
+| `POST /admin/live/accounts/reset-all` | same legacy path | Clear all blocks/errors |
+| `POST /admin/live/accounts/<alias>/probe` | same legacy path | Re-read quota |
+| `POST /admin/live/accounts/<alias>/reset` | same legacy path | Clear block/error and re-probe |
+| `POST /admin/live/accounts/<alias>/relogin` | same legacy path | Login again from saved local credentials |
+| `DELETE /admin/live/accounts/<alias>?purge=1` | same legacy path | Remove row, saved credentials and session folder |
+
 No change to `zlib_live.json` flags is needed: `search_enabled` and
 `downloads_enabled` still gate the feature. One pool-wide download slot and the
-per-client daily cap still apply; rotation changes which account spends quota,
-not those limits.
+per-member rolling-day cap still apply; rotation changes which account spends
+quota, not those limits. The default cap is **10 per member per day** (Source Z
+admin can change it). Each member can have a personal override in Admin →
+Members; the row shows only `Downloads used / limit used` (e.g. `Downloads 0 /
+10 used`), with remaining and refresh time in the tooltip/dialog, and the
+member menu can set 0–1000 or reset to default. Admin-role users are unlimited:
+their row shows `∞` instead of the limit, and the member search shows an `∞`
+allowance. The legacy service enforces the override via
+`X-Swarmholler-Live-Limit` on status and `client_limit` on zlive jobs; Babel
+always overwrites any browser-supplied value.
+
+The per-user allowance is a rolling 24-hour window: it refreshes 24 hours
+after that user's first still-active download (`reset_at` in allowance /
+`client_usage`), not at a fixed midnight boundary. `client_usage.reset_at` is
+exposed to the admin console as the member's `liveResetAt`.
 
 Example admin response fragment:
 
@@ -232,6 +321,7 @@ CLI and the in-process adapter.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m unittest test_zlib_accounts -v
+& .\.venv\Scripts\python.exe -m unittest test_zlib_accounts_ui -v
 & .\.venv\Scripts\python.exe -m unittest test_zlib_live -v
 ```
 

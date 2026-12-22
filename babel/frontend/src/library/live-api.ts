@@ -100,7 +100,25 @@ export function createLiveApi(): LiveApi {
           const a = data.allowance as Record<string, unknown> | undefined
           const remaining = num(a?.remaining)
           const limit = num(a?.limit)
-          return remaining == null || limit == null ? null : { remaining: Math.max(0, Math.floor(remaining)), limit: Math.max(0, Math.floor(limit)), pool_known: a?.pool_known === true }
+          if (remaining == null || limit == null) return null
+          const own = num(a?.own_remaining)
+          const used = num(a?.used)
+          const poolRemaining = num(a?.pool_remaining)
+          const poolLimit = num(a?.pool_limit)
+          const unlimited = a?.unlimited === true || limit < 0
+          const resetAt = num(a?.reset_at)
+          return {
+            remaining: unlimited && remaining < 0 ? -1 : Math.max(0, Math.floor(remaining)),
+            limit: unlimited ? -1 : Math.max(0, Math.floor(limit)),
+            own_remaining: unlimited ? -1 : Math.max(0, Math.floor(own ?? remaining)),
+            used: Math.max(0, Math.floor(used ?? 0)),
+            pool_remaining: poolRemaining == null ? null : Math.max(0, Math.floor(poolRemaining)),
+            pool_limit: poolLimit == null ? null : Math.max(0, Math.floor(poolLimit)),
+            pool_known: a?.pool_known === true,
+            pool_limited: a?.pool_limited === true,
+            unlimited,
+            reset_at: resetAt,
+          }
         })(),
         admin: false,
       }

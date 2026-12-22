@@ -335,15 +335,20 @@ def validate_candidate(names: list[str], extra_env: dict[str, str]) -> None:
             bad.append("%s (%s)" % (rel, reason))
     if bad:
         raise Pause("Review: forbidden paths in changes: " + ", ".join(bad[:6]) + (" ..." if len(bad) > 6 else ""))
+    # Deleted paths are real changes (counted and path-checked above) but have no staged content:
+    # `git cat-file :path` fails for them, which used to stop every run after the first deletion.
+    deleted_raw = run([GIT, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D"], extra_env=extra_env).stdout
+    deleted = {n for n in deleted_raw.decode("utf-8", "replace").split("\0") if n}
+    present = [rel for rel in names if rel not in deleted]
     total = 0
-    for rel in names:
+    for rel in present:
         size = int(run([GIT, "cat-file", "-s", ":" + rel], extra_env=extra_env).stdout.decode().strip())
         if size > MAX_FILE_BYTES:
             raise Pause("Review: %s is %d bytes (limit %d)" % (rel, size, MAX_FILE_BYTES))
         total += size
     if total > MAX_TOTAL_BYTES:
         raise Pause("Review: staged total %d bytes exceeds limit %d" % (total, MAX_TOTAL_BYTES))
-    scan_staged(names, extra_env)
+    scan_staged(present, extra_env)
 
 
 def checkpoint_if_stable(state: dict[str, Any]) -> str | None:

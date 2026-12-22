@@ -33,6 +33,7 @@ type DialogState =
   | { kind: 'grant-admin'; user: User }
   | { kind: 'remove-admin'; user: User }
   | { kind: 'reset'; user: User }
+  | { kind: 'live-limit'; user: User }
   | { kind: 'item'; item: Item; action: 'unpublish' | 'restore_public' | 'remove' }
   | { kind: 'retry'; item: Item }
   | { kind: 'save-settings' }
@@ -358,6 +359,7 @@ function MembersPage({ users, items }: { users: User[]; items: Item[] }) {
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [busy, setBusy] = useState(false)
+  const [limitDraft, setLimitDraft] = useState('10')
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return users
@@ -406,16 +408,41 @@ function MembersPage({ users, items }: { users: User[]; items: Item[] }) {
     setDialog(null)
     toast.success(AD.members.resetToast)
   }
+  const openLiveLimit = (user: User) => {
+    setLimitDraft(String(user.liveLimitOverride ?? user.liveLimit ?? user.liveDefaultLimit ?? 10))
+    setDialog({ kind: 'live-limit', user })
+  }
+  const saveLiveLimit = async (useDefault: boolean) => {
+    if (!dialog || dialog.kind !== 'live-limit') return
+    let value: number | null = null
+    if (!useDefault) {
+      const parsed = Number(limitDraft)
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000) {
+        toast.error('Enter a whole number from 0 to 1000.')
+        return
+      }
+      value = parsed
+    }
+    setBusy(true)
+    try {
+      await actions.setUserLiveLimit(dialog.user.id, value)
+      toast.success(useDefault ? 'Live download limit reset to the default.' : `Live download limit set to ${value} per day.`)
+      setDialog(null)
+    } catch (err) {
+      toast.error((err as Error).message || 'Could not save the live download limit.')
+    } finally { setBusy(false) }
+  }
 
   return (
     <>
       <Panel className="librarian-list-panel" actions={<TextField label={AD.members.searchLabel} name="member-search" value={query} onChange={setQuery} type="search" placeholder={AD.members.searchPlaceholder} className="librarian-search-field" />}>
-        {filtered.length === 0 ? <Empty title={AD.members.noMembers} /> : <div className="librarian-members-list">{filtered.map((user) => <MemberRow key={user.id} user={user} uploadCount={uploads(user.id)} onStatus={() => setDialog({ kind: 'member-status', user, next: user.status === 'active' ? 'suspended' : 'active' })} onGrant={() => setDialog({ kind: 'grant-admin', user })} onRemoveAdmin={() => setDialog({ kind: 'remove-admin', user })} onReset={() => setDialog({ kind: 'reset', user })} />)}</div>}
+        {filtered.length === 0 ? <Empty title={AD.members.noMembers} /> : <div className="librarian-members-list">{filtered.map((user) => <MemberRow key={user.id} user={user} uploadCount={uploads(user.id)} onStatus={() => setDialog({ kind: 'member-status', user, next: user.status === 'active' ? 'suspended' : 'active' })} onGrant={() => setDialog({ kind: 'grant-admin', user })} onRemoveAdmin={() => setDialog({ kind: 'remove-admin', user })} onReset={() => setDialog({ kind: 'reset', user })} onLiveLimit={() => openLiveLimit(user)} />)}</div>}
       </Panel>
       {dialog?.kind === 'member-status' && <DialogShell open onOpenChange={(open) => !open && setDialog(null)} title={dialog.next === 'suspended' ? AD.members.suspendTitle(dialog.user.displayName) : AD.members.reactivateTitle(dialog.user.displayName)} description={dialog.next === 'suspended' ? AD.members.suspendDescription : AD.members.reactivateDescription} footer={<><GlassDialogClose>{AD.common.cancel}</GlassDialogClose><GlassButton material="tinted" className={dialog.next === 'suspended' ? 'bg-[#d0263d] text-white' : 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'} onClick={confirmStatus}>{dialog.next === 'suspended' ? AD.actions.suspend : AD.actions.reactivate}</GlassButton></>} />}
       {dialog?.kind === 'grant-admin' && <DialogShell open onOpenChange={(open) => !open && setDialog(null)} title={AD.members.grantTitle(dialog.user.displayName)} description={AD.members.grantDescription} footer={<GlassDialogClose>{AD.common.cancel}</GlassDialogClose>}><GlassSlideToConfirmFallback user={dialog.user} busy={busy} onConfirm={() => void grantAdmin()} /></DialogShell>}
       {dialog?.kind === 'remove-admin' && <DialogShell open onOpenChange={(open) => !open && setDialog(null)} title={AD.members.removeTitle(dialog.user.displayName)} description={AD.members.removeDescription} footer={<><GlassDialogClose>{AD.common.cancel}</GlassDialogClose><GlassButton material="tinted" className="bg-[#d0263d] text-white" onClick={removeAdmin}>{AD.actions.removeAdmin}</GlassButton></>} />}
       {dialog?.kind === 'reset' && <DialogShell open onOpenChange={(open) => !open && setDialog(null)} title={AD.members.resetTitle(dialog.user.displayName)} description={AD.members.resetDescription} footer={<><GlassDialogClose>{AD.common.cancel}</GlassDialogClose><GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" onClick={sendReset}>{AD.actions.sendPasswordReset}</GlassButton></>} />}
+      {dialog?.kind === 'live-limit' && <DialogShell open onOpenChange={(open) => !open && setDialog(null)} title={`Live download allowance for ${dialog.user.displayName}`} description={`Rolling 24-hour downloads. Used so far: ${dialog.user.liveUsed ?? 0}. Default is ${dialog.user.liveDefaultLimit ?? 10} per day; 0 blocks live downloads without suspending the account.${dialog.user.liveResetAt ? ` Refreshes ${new Date(dialog.user.liveResetAt).toLocaleString()} (24 hours after the first active download).` : ' The 24-hour window starts at the first active download.'}`} footer={<><GlassDialogClose>{AD.common.cancel}</GlassDialogClose><GlassButton material="tinted" disabled={busy || dialog.user.liveLimitOverride == null} onClick={() => void saveLiveLimit(true)}>Use default</GlassButton><GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" disabled={busy} onClick={() => void saveLiveLimit(false)}>{busy ? 'Saving...' : 'Save limit'}</GlassButton></>}><TextField label="Daily live downloads" name="member-live-limit" value={limitDraft} onChange={setLimitDraft} type="number" inputMode="numeric" hint={`Current effective limit: ${dialog.user.liveLimit ?? dialog.user.liveDefaultLimit ?? 10} per day.`} /></DialogShell>}
     </>
   )
 }
@@ -424,8 +451,11 @@ function GlassSlideToConfirmFallback({ user, busy, onConfirm }: { user: User; bu
   return <div className="librarian-slide-confirm"><GlassActionButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" disabled={busy} onAction={onConfirm} pendingLabel={AD.members.grantPending} successLabel={AD.members.grantSuccess}>{AD.members.grantSlide}</GlassActionButton><p className="librarian-muted">{user.email}</p></div>
 }
 
-function MemberRow({ user, uploadCount, onStatus, onGrant, onRemoveAdmin, onReset }: { user: User; uploadCount: number; onStatus: () => void; onGrant: () => void; onRemoveAdmin: () => void; onReset: () => void }) {
-  return <article className="librarian-member-row"><Avatar name={user.displayName} size={42} /><div className="librarian-member-primary"><strong>{user.displayName}</strong><span>@{user.username}</span><span>{user.email}</span></div><div className="librarian-member-role"><Chip tone={user.role === 'admin' ? 'accent' : 'neutral'}>{user.role === 'admin' ? AD.states.admin : AD.states.member}</Chip><Chip tone={user.status === 'active' ? 'good' : 'crit'}>{stateLabel(user.status)}</Chip></div><div className="librarian-member-meta"><span><b>{AD.members.joined}</b> {formatMonth(user.createdAt)}</span><span><b>{AD.members.uploads}</b> {uploadCount}</span></div><GlassDropdownMenu><GlassDropdownMenuTrigger asChild><GlassButton size="sm" aria-label={AD.common.more}>{AD.common.more}</GlassButton></GlassDropdownMenuTrigger><GlassDropdownMenuContent align="end"><GlassDropdownMenuItem onSelect={onStatus}>{user.status === 'active' ? AD.actions.suspend : AD.actions.reactivate}</GlassDropdownMenuItem>{user.role === 'member' ? <GlassDropdownMenuItem onSelect={onGrant}>{AD.actions.grantAdmin}</GlassDropdownMenuItem> : <GlassDropdownMenuItem onSelect={onRemoveAdmin}>{AD.actions.removeAdmin}</GlassDropdownMenuItem>}<GlassDropdownMenuSeparator /><GlassDropdownMenuItem onSelect={onReset}>{AD.actions.sendPasswordReset}</GlassDropdownMenuItem></GlassDropdownMenuContent></GlassDropdownMenu></article>
+function MemberRow({ user, uploadCount, onStatus, onGrant, onRemoveAdmin, onReset, onLiveLimit }: { user: User; uploadCount: number; onStatus: () => void; onGrant: () => void; onRemoveAdmin: () => void; onReset: () => void; onLiveLimit: () => void }) {
+  const limitText = user.liveUnlimited ? '∞' : String(user.liveLimit ?? user.liveDefaultLimit ?? 10)
+  const resetNote = user.liveResetAt ? ` Resets ${new Date(user.liveResetAt).toLocaleString()} (24h after first active download).` : ''
+  const allowanceTitle = `Downloads ${user.liveUsed ?? 0} / ${limitText} used.${user.liveUnlimited ? ' Admins have unlimited live downloads.' : ` ${user.liveRemaining ?? Math.max(0, (user.liveLimit ?? user.liveDefaultLimit ?? 10) - (user.liveUsed ?? 0))} left.`}${resetNote}`
+  return <article className="librarian-member-row"><Avatar name={user.displayName} size={42} /><div className="librarian-member-primary"><strong>{user.displayName}</strong><span>@{user.username}</span><span>{user.email}</span></div><div className="librarian-member-role"><Chip tone={user.role === 'admin' ? 'accent' : 'neutral'}>{user.role === 'admin' ? AD.states.admin : AD.states.member}</Chip><Chip tone={user.status === 'active' ? 'good' : 'crit'}>{stateLabel(user.status)}</Chip></div><div className="librarian-member-meta"><span><b>{AD.members.joined}</b> {formatMonth(user.createdAt)}</span><span><b>{AD.members.uploads}</b> {uploadCount}</span><span title={allowanceTitle}><b>Downloads</b> {user.liveUsed ?? 0} / {limitText} used</span></div><GlassDropdownMenu><GlassDropdownMenuTrigger asChild><GlassButton size="sm" aria-label={AD.common.more}>{AD.common.more}</GlassButton></GlassDropdownMenuTrigger><GlassDropdownMenuContent align="end"><GlassDropdownMenuItem onSelect={onStatus}>{user.status === 'active' ? AD.actions.suspend : AD.actions.reactivate}</GlassDropdownMenuItem>{user.role === 'member' ? <GlassDropdownMenuItem onSelect={onGrant}>{AD.actions.grantAdmin}</GlassDropdownMenuItem> : <GlassDropdownMenuItem onSelect={onRemoveAdmin}>{AD.actions.removeAdmin}</GlassDropdownMenuItem>}<GlassDropdownMenuSeparator />{user.role === 'member' && <GlassDropdownMenuItem onSelect={onLiveLimit}>Set live download limit</GlassDropdownMenuItem>}<GlassDropdownMenuItem onSelect={onReset}>{AD.actions.sendPasswordReset}</GlassDropdownMenuItem></GlassDropdownMenuContent></GlassDropdownMenu></article>
 }
 
 function ItemsPage({ items, users, settings }: { items: Item[]; users: User[]; settings: Settings }) {

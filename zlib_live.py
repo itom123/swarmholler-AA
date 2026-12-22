@@ -40,6 +40,7 @@ BOOK_ID_PATTERN = r"^[0-9]{1,12}:[0-9a-f]{4,64}$"
 BOOK_ID_RE = re.compile(BOOK_ID_PATTERN)
 MAX_QUERY_LENGTH = 512
 MAX_SEARCH_OUTPUT = 8 * 1024 * 1024
+SEARCH_PAGE_SIZE = 20
 MAX_STDERR = 128 * 1024
 MAX_DOWNLOAD_SIZE = 2 * 1024 * 1024 * 1024
 ALLOWED_EXTENSIONS = {"epub", "pdf", "mobi", "azw3", "azw", "fb2", "fb2.zip", "djvu", "txt"}
@@ -282,13 +283,24 @@ def normalize_book(raw: Mapping[str, Any], *, now: float | None = None) -> LiveB
     )
 
 
-def normalize_search(payload: Any) -> tuple[list[LiveBook], int, int]:
+def normalize_search(payload: Any, *, requested_page: int | None = None, page_size: int = SEARCH_PAGE_SIZE) -> tuple[list[LiveBook], int, int]:
     if not isinstance(payload, Mapping) or not isinstance(payload.get("books"), list):
         raise LiveError("bad_output", member_message("protocol_mismatch"))
-    page = _number(payload.get("page", 1), integer=True)
-    total_pages = _number(payload.get("total_pages", 1), integer=True)
-    if page is None or page < 1 or total_pages is None or total_pages < 1:
+    page = _number(payload.get("page", requested_page if requested_page is not None else 1), integer=True)
+    if page is None or page < 1:
         raise LiveError("bad_output", member_message("protocol_mismatch"))
+    total_pages = _number(payload.get("total_pages"), integer=True)
+    raw_count = len(payload["books"])
+    if total_pages is None or total_pages < 1:
+        # The CLI itself falls back to the requested page when EAPI omits
+        # pagination.current, but leaves pagination.total_pages at zero.  That
+        # produced a valid JSON response which this adapter rejected as
+        # bad_output on "Load more".  When upstream omits the total, a full
+        # page proves at least one more page may exist; a short/empty page is
+        # the end.  Normal responses keep the server's total unchanged.
+        total_pages = page + 1 if raw_count >= max(1, int(page_size)) else max(1, page)
+    elif total_pages < page:
+        total_pages = page
     books: list[LiveBook] = []
     by_id: dict[str, LiveBook] = {}
     for item in payload["books"]:
@@ -323,7 +335,7 @@ class Config:
         "search_enabled": False,
         "downloads_enabled": False,
         "auto_fallback": False,
-        "per_client_daily_downloads": 5,
+        "per_client_daily_downloads": 10,
     }
 
     def __init__(
@@ -745,6 +757,83 @@ class ZlibLive:
     def _pool_summary(self) -> dict[str, Any]:
         return self.accounts.summary() if self.accounts else {}
 
+    def _admin_account_pool(self) -> zlib_accounts.AccountPool:
+        """Pool for admin account management, even before the first row exists.
+
+        Unlike _maybe_load_accounts this does not switch the live adapter into
+        pool mode for an empty database; single-account mode stays intact until
+        an account is actually added.
+        """
+        self._maybe_load_accounts()
+        if self.accounts is not None:
+            return self.accounts
+        return zlib_accounts.AccountPool(self.config.accounts_root, binary=self.config.binary_path())
+
+    def _accounts_changed(self, pool: zlib_accounts.AccountPool) -> None:
+        if pool.count() > 0:
+            self.accounts = pool
+        elif self.accounts is pool:
+            self.accounts = None
+        self._profile = None
+        self._profile_last_checked_at = 0.0
+
+    def admin_accounts(self) -> dict[str, Any]:
+        return self._admin_account_pool().admin_snapshot()
+
+    def add_account(self, alias: str | None, email: str, password: str) -> dict[str, Any]:
+        pool = self._admin_account_pool()
+        alias = (alias or "").strip().lower() or pool.next_alias()
+        if not str(email or "").strip() or "@" not in str(email):
+            raise ValueError("Enter a valid e-mail address.")
+        if not str(password or ""):
+            raise ValueError("Enter the account password.")
+        pool.add(alias, email=str(email).strip(), password=str(password))
+        self._accounts_changed(pool)
+        return pool.admin_snapshot()
+
+    def probe_account(self, alias: str) -> dict[str, Any]:
+        pool = self._admin_account_pool()
+        pool.refresh(alias, timeout=20)
+        self._accounts_changed(pool)
+        return pool.admin_snapshot()
+
+    def reset_account(self, alias: str) -> dict[str, Any]:
+        pool = self._admin_account_pool()
+        pool.reset([alias])
+        try:
+            pool.refresh(alias, timeout=20)
+        except zlib_accounts.AccountPoolError:
+            pass
+        self._accounts_changed(pool)
+        return pool.admin_snapshot()
+
+    def relogin_account(self, alias: str) -> dict[str, Any]:
+        pool = self._admin_account_pool()
+        creds = pool.get_credentials(alias)
+        if not creds or not creds.get("email") or not creds.get("password"):
+            raise ValueError("No saved e-mail/password for this account (session was imported without a password).")
+        pool.relogin(alias, creds["email"], creds["password"])
+        self._accounts_changed(pool)
+        return pool.admin_snapshot()
+
+    def remove_account(self, alias: str, *, purge: bool = True) -> dict[str, Any]:
+        pool = self._admin_account_pool()
+        pool.remove(alias, purge=purge)
+        self._accounts_changed(pool)
+        return pool.admin_snapshot()
+
+    def probe_all_accounts(self) -> dict[str, Any]:
+        pool = self._admin_account_pool()
+        pool.refresh_many(force=True, include_blocked=True, timeout=20)
+        self._accounts_changed(pool)
+        return pool.admin_snapshot()
+
+    def reset_all_accounts(self) -> dict[str, Any]:
+        pool = self._admin_account_pool()
+        pool.reset(None)
+        self._accounts_changed(pool)
+        return pool.admin_snapshot()
+
     @property
     def download_active(self) -> bool:
         with self._download_lock:
@@ -976,7 +1065,7 @@ class ZlibLive:
                 raise holder["error"]
             return holder["result"]
         try:
-            args = ["search", query, "--json", "--count", "20", "--page", str(page)]
+            args = ["search", query, "--json", "--count", str(SEARCH_PAGE_SIZE), "--page", str(page)]
             for ext in filters["ext"]:
                 args.extend(["--ext", ext])
             for language in filters["language"]:
@@ -1006,7 +1095,7 @@ class ZlibLive:
                         raise
             else:
                 _, payload, _, duration = self._run_json("search", args, self.config.search_timeout, retry_search=True)
-            books, actual_page, total_pages = normalize_search(payload)
+            books, actual_page, total_pages = normalize_search(payload, requested_page=page, page_size=SEARCH_PAGE_SIZE)
             fetched = time.time()
             self.cache.put_search(key, query, filters, actual_page, total_pages, books, fetched_at=fetched, duration_ms=duration, version=self._version)
             result = {"state": "fresh", "cached_at": datetime.fromtimestamp(fetched, timezone.utc).isoformat(), "page": actual_page, "total_pages": total_pages, "rows": [self._row(book, "fresh", cached_at=fetched) for book in books], "notice": None}
@@ -1071,30 +1160,90 @@ class ZlibLive:
             return "unknown"
         return "exhausted" if (self._profile.daily_remaining or 0) <= 0 else "available"
 
-    def member_allowance(self, client: str) -> dict[str, Any]:
-        """Live downloads this member can still start today: their own rolling 24-hour cap, never
-        more than the library's shared pool has left. Counts only; no account detail."""
-        cap = int(self.config.flags.get("per_client_daily_downloads", 5))
+    def _client_cap(self, client_limit: int | str | None = None) -> int | None:
+        """Effective personal cap for this request; ``None`` means unlimited."""
+        raw = self.config.flags.get("per_client_daily_downloads", 10) if client_limit is None else client_limit
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            try:
+                value = int(self.config.flags.get("per_client_daily_downloads", 10))
+            except (TypeError, ValueError):
+                value = 10
+        if value < 0:
+            return None
+        return max(0, min(1000, value))
+
+    def client_usage(self) -> dict[str, dict[str, int | float]]:
+        """Rolling 24-hour counts and reset moments per opaque member client id.
+
+        A member's allowance window is rolling: it refreshes 24 hours after the
+        first still-active download start, not at a fixed midnight boundary.
+        """
+        now = time.time()
+        with self._download_lock:
+            snapshot = {key: list(calls) for key, calls in self._client_downloads.items()}
+        usage: dict[str, dict[str, int | float]] = {}
+        for key, calls in snapshot.items():
+            active = [stamp for stamp in calls if now - stamp < 86400]
+            if active:
+                usage[key] = {"used": len(active), "reset_at": min(active) + 86400}
+        return usage
+
+    def member_allowance(self, client: str, client_limit: int | str | None = None) -> dict[str, Any]:
+        """Member allowance split into personal cap and shared pooled supply.
+
+        ``remaining`` is what the member can actually start now.  The response
+        also carries the usable pool total and limit so the search UI can show
+        both instead of implying the personal cap is the library's whole supply.
+        Counts only; no account detail.
+        """
+        cap = self._client_cap(client_limit)
+        unlimited = cap is None
         now = time.time()
         with self._download_lock:
             calls = self._client_downloads.get(client or "anonymous")
             used = sum(1 for t in (calls or ()) if now - t < 86400)
-        left = max(0, cap - used)
+            active = [t for t in (calls or ()) if now - t < 86400]
+        own_left = None if unlimited else max(0, cap - used)
+        reset_at = (min(active) + 86400) if active else None
         pool: int | None = None
+        pool_limit: int | None = None
         try:
             if self.accounts is not None:
                 summary = self.accounts.summary()
                 if int(summary.get("unknown_quota") or 0) == 0 and summary.get("remaining") is not None:
                     pool = max(0, int(summary["remaining"]))
+                    pool_limit = int(summary["limit"]) if summary.get("limit") is not None else None
             elif self._profile and self._profile.quota_known and self._profile.daily_remaining is not None:
                 pool = max(0, int(self._profile.daily_remaining))
+                pool_limit = int(self._profile.daily_limit) if self._profile.daily_limit is not None else None
         except Exception:
-            pool = None
-        if pool is not None:
-            left = min(left, pool)
-        return {"remaining": left, "limit": cap, "pool_known": pool is not None}
+            pool, pool_limit = None, None
+        if unlimited:
+            left = pool if pool is not None else -1
+            pool_limited = pool is not None
+            limit_value = -1
+            own_remaining = -1
+        else:
+            left = min(own_left, pool) if pool is not None else own_left
+            pool_limited = bool(pool is not None and pool < own_left)
+            limit_value = cap
+            own_remaining = own_left
+        return {
+            "remaining": left,
+            "limit": limit_value,
+            "own_remaining": own_remaining,
+            "used": used,
+            "pool_remaining": pool,
+            "pool_limit": pool_limit,
+            "pool_known": pool is not None,
+            "pool_limited": pool_limited,
+            "unlimited": unlimited,
+            "reset_at": reset_at,
+        }
 
-    def status(self, admin: bool = False, client: str | None = None) -> dict[str, Any]:
+    def status(self, admin: bool = False, client: str | None = None, client_limit: int | str | None = None) -> dict[str, Any]:
         flags = self.config.flags
         # Status is polled by the browser after startup.  Make one bounded,
         # lazy profile check when live search is enabled so an unknown account
@@ -1124,7 +1273,7 @@ class ZlibLive:
                 "admin": False,
             }
             if client is not None:
-                result["allowance"] = self.member_allowance(client)
+                result["allowance"] = self.member_allowance(client, client_limit)
             return result
         version = self.version()
         doctor = self._doctor or {"working": 0, "count": 0, "checked_at": None, "error": None}
@@ -1133,6 +1282,7 @@ class ZlibLive:
         result = {"flags": flags, "version": version.get("version"), "binary_found": bool(version.get("available")), "signed_in": signed_in, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}, "quota": {"known": bool(profile and profile.quota_known), "remaining": profile.daily_remaining if profile and profile.quota_known else None, "limit": profile.daily_limit if profile and profile.quota_known else None}, "cache": {key: stats[key] for key in ("books", "queries", "fetches", "size_bytes")}, "circuit": {"state": "open" if self._circuit_is_open() else "closed", "open_until": self._circuit_until if self._circuit_is_open() else None, "consecutive_failures": len(self._network_failures)}, "events": stats["events"]}
         if self.accounts is not None:
             result["accounts"] = self._pool_summary()
+        result["client_usage"] = self.client_usage()
         return result
 
     def admin_check(self) -> dict[str, Any]:
@@ -1159,7 +1309,7 @@ class ZlibLive:
         self._profile = profile
         return self.status(admin=True) | {"version": version.get("version"), "signed_in": signed, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}}
 
-    def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True) -> dict[str, Any]:
+    def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True, client_limit: int | str | None = None) -> dict[str, Any]:
         self._maybe_load_accounts()
         if not self.config.flags.get("downloads_enabled"):
             raise LiveError("disabled")
@@ -1176,7 +1326,8 @@ class ZlibLive:
         calls = self._client_downloads[client or "anonymous"]
         while calls and now - calls[0] >= 86400:
             calls.popleft()
-        if len(calls) >= int(self.config.flags.get("per_client_daily_downloads", 5)):
+        cap = self._client_cap(client_limit)
+        if cap is not None and len(calls) >= cap:
             raise LiveError("client_cap")
         if self.accounts is not None:
             summary = self.accounts.summary()

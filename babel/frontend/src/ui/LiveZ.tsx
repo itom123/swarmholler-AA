@@ -136,7 +136,7 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
             </p>
             {lookup.status?.allowance && lookup.status.downloads_enabled && (
               <p className="sz-zlib__allowance" data-empty={lookup.status.allowance.remaining === 0 || undefined}>
-                {LZ.allowanceLeft(lookup.status.allowance.remaining, lookup.status.allowance.limit)}
+                {LZ.allowanceLeft(lookup.status.allowance)}
               </p>
             )}
           </div>
@@ -234,7 +234,7 @@ function ConfirmDownload({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) 
       <div className="sz-confirm" role="alertdialog" aria-modal="true" aria-labelledby="sz-confirm-title">
         <h3 id="sz-confirm-title">{LZ.confirmTitle}</h3>
         <p>{LZ.confirmBody(row.title, format, formatSize(row))}</p>
-        <p>{lookup.status?.allowance ? LZ.allowanceUse(lookup.status.allowance.remaining) : LZ.quotaLine}</p>
+                    <p>{lookup.status?.allowance ? LZ.allowanceUse(lookup.status.allowance) : LZ.quotaLine}</p>
         {lookup.status?.quota === 'unknown' && <p className="sz-confirm__warn">{LZ.quotaUnknownWarn}</p>}
         <div><GlassButton size="md" material="tinted" className={ZLIB_BTN} icon={<DownloadIcon />} iconPosition="start" onClick={() => void lookup.confirmFetch()} disabled={lookup.queueing}>{lookup.queueing ? LZ.queueing : LZ.confirm}</GlassButton><GlassButton size="md" material="tinted" className={CANCEL_BTN} onClick={lookup.cancelFetch} disabled={lookup.queueing}>{LZ.cancel}</GlassButton></div>
       </div>

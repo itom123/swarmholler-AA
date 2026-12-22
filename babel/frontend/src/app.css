@@ -158,7 +158,9 @@ body {
   background: var(--accent-soft);
 }
 
-:where(button, a):focus-visible {
+/* Plain buttons and links only. The Liquid Glass controls (data-glass-host / data-slot) draw their own
+   focus ring; this unlayered rule used to override their rounded-full shape with 8px corners. */
+:where(button, a):not([data-glass-host], [data-slot]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 8px;

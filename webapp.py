@@ -30,6 +30,7 @@ from download_jobs import (
     JobLimitExceeded,
 )
 import zlib_live
+import zlib_accounts
 
 ROOT = Path(__file__).resolve().parent
 MAX_JSON_BODY = 16384
@@ -558,6 +559,29 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/admin/live"):
             if not self._is_live_admin_client():
                 return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/live/accounts":
+                try:
+                    return self._json(self.app.live.add_account(args.get("alias"), args.get("email"), args.get("password")))
+                except (ValueError, zlib_accounts.AccountPoolError) as exc:
+                    return self._json_error(400, zlib_live.redact_text(exc))
+            if path == "/api/admin/live/accounts/probe-all":
+                try:
+                    return self._json(self.app.live.probe_all_accounts())
+                except zlib_accounts.AccountPoolError as exc:
+                    return self._json_error(400, zlib_live.redact_text(exc))
+            if path == "/api/admin/live/accounts/reset-all":
+                return self._json(self.app.live.reset_all_accounts())
+            account_action = re.fullmatch(r"/api/admin/live/accounts/([a-z0-9][a-z0-9_-]{0,31})/(probe|reset|relogin)", path)
+            if account_action:
+                alias, action = account_action.group(1), account_action.group(2)
+                try:
+                    if action == "probe":
+                        return self._json(self.app.live.probe_account(alias))
+                    if action == "reset":
+                        return self._json(self.app.live.reset_account(alias))
+                    return self._json(self.app.live.relogin_account(alias))
+                except (ValueError, zlib_accounts.AccountPoolError) as exc:
+                    return self._json_error(400, zlib_live.redact_text(exc))
             if path == "/api/admin/live":
                 try:
                     return self._json(self.app.live.config.save_flags(args))
@@ -584,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
                     client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
                     try:
                         admission = self.app.live.check_download_admission(
-                            args.get("id"), client, confirm=bool(args.get("confirm")), reserve_slot=False
+                            args.get("id"), client, confirm=bool(args.get("confirm")), reserve_slot=False, client_limit=args.get("client_limit")
                         )
                     except zlib_live.LiveError as exc:
                         status = 412 if exc.code == "confirm_required" else 409 if exc.code == "busy" else 429 if exc.code in ("quota_exhausted", "client_cap") else 403 if exc.code == "disabled" else 400 if exc.code in ("invalid_id", "unknown_book") else 503
@@ -649,6 +673,17 @@ class Handler(BaseHTTPRequestHandler):
         client = query.get("client", [""])[0] or self.headers.get(
             "X-Swarmholler-Client", ""
         )
+        if parsed.path.startswith("/api/admin/live"):
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            account_delete = re.fullmatch(r"/api/admin/live/accounts/([a-z0-9][a-z0-9_-]{0,31})", parsed.path)
+            if account_delete:
+                purge = query.get("purge", ["1"])[0].lower() not in ("0", "false", "no")
+                try:
+                    return self._json(self.app.live.remove_account(account_delete.group(1), purge=purge))
+                except (ValueError, zlib_accounts.AccountPoolError) as exc:
+                    return self._json_error(400, zlib_live.redact_text(exc))
+            return self._json_error(404, "Not found")
         if parsed.path == "/api/jobs":
             ids_raw = query.get("ids", [""])[0].strip()
             ids = [value for value in ids_raw.split(",") if value] if ids_raw else None
@@ -716,7 +751,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/live/status":
             # The Babel proxy puts the member's keyed id in this header (and ignores the browser's value).
             live_client = (self.headers.get("X-Swarmholler-Client") or param("client") or "").strip()[:128]
-            payload = self.app.live.status(admin=False, client=live_client)
+            raw_limit = (self.headers.get("X-Swarmholler-Live-Limit") or "").strip()
+            try:
+                client_limit = int(raw_limit) if raw_limit else None
+            except ValueError:
+                client_limit = None
+            payload = self.app.live.status(admin=False, client=live_client, client_limit=client_limit)
             payload["admin"] = self._is_live_admin_client()
             return self._json(payload)
         if path == "/api/live/search":
@@ -748,6 +788,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/admin/live"):
             if not self._is_live_admin_client():
                 return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/live/accounts":
+                return self._json(self.app.live.admin_accounts())
             if path == "/api/admin/live":
                 return self._json(self.app.live.status(admin=True))
             if path == "/api/admin/live/check":

@@ -183,10 +183,16 @@ class AccountPoolTests(unittest.TestCase):
         self.assertTrue((Path(two.data_dir) / "session.json").is_file())
         self.assertEqual(len(self.account_calls("acct01", "login")), 1)
         self.assertEqual(len(self.account_calls("acct02", "login")), 1)
-        # Passwords and e-mail addresses must not be written to pool state.
-        raw = self.pool.db_path.read_bytes()
-        self.assertNotIn(b"secret-one", raw)
-        self.assertNotIn(b"one@example.invalid", raw)
+        # The operator-requested local backup keeps e-mail/password in plaintext,
+        # while every public/admin snapshot must omit the password field.
+        self.assertEqual(self.pool.get_credentials("acct01")["email"], "one@example.invalid")
+        self.assertEqual(self.pool.get_credentials("acct01")["password"], "secret-one")
+        self.assertEqual(self.pool.get_credentials("acct02")["password"], "secret-two")
+        snap = self.pool.admin_snapshot()
+        self.assertEqual(snap["accounts"][0]["email"], "one@example.invalid")
+        self.assertTrue(snap["accounts"][0]["has_password"])
+        self.assertNotIn("secret-one", json.dumps(snap))
+        self.assertNotIn('"password":', json.dumps(snap["accounts"][0]))
 
     def test_alias_is_path_safe_and_duplicate_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -282,6 +288,31 @@ class AccountPoolTests(unittest.TestCase):
         after = self.pool.mark_success("acct01")
         self.assertEqual((after.daily_used, after.daily_remaining), (10, 0))
         self.assertEqual(after.state(self.clock[0]), "blocked")
+
+    def test_shared_domain_is_discovered_from_session_and_passed_to_add_and_relogin(self):
+        session = self.root / "default-session.json"
+        session.write_text(json.dumps({"cookies": {"remix_userkey": "x"}, "domain": "https://z-lib.gd"}), encoding="utf-8")
+        self.fake.set({
+            "acct01": {"profile": {"daily_allowed": 10, "daily_amount": 0}},
+            "acct02": {"profile": {"daily_allowed": 10, "daily_amount": 0}},
+        })
+        self.pool.import_session("acct01", session)
+        self.assertEqual(self.pool.get_setting("domain"), "https://z-lib.gd")
+        self.assertEqual(self.pool.resolve_domain(), "https://z-lib.gd")
+
+        self.pool.add("acct02", email="two@example.invalid", password="pw2")
+        login_line = [line for line in self.account_calls("acct02", "login")][-1]
+        self.assertIn("--domain https://z-lib.gd", login_line)
+        self.assertEqual(self.pool.get_setting("domain"), "https://z-lib.gd")
+
+        self.pool.relogin("acct02", "two@example.invalid", "pw2")
+        login_line = [line for line in self.account_calls("acct02", "login")][-1]
+        self.assertIn("--domain https://z-lib.gd", login_line)
+
+        # Explicit/environment domain still wins for a future different mirror.
+        with mock.patch.dict(os.environ, {"SWARMHOLLER_ZLIB_DOMAIN": "https://mirror.example"}, clear=False):
+            self.assertEqual(self.pool.resolve_domain(), "https://mirror.example")
+        self.assertEqual(self.pool.resolve_domain("https://explicit.example/"), "https://explicit.example")
 
 
 class ZlibLivePoolTests(unittest.TestCase):
@@ -460,6 +491,43 @@ class ZlibLivePoolTests(unittest.TestCase):
         result = standalone.download(BOOK_ID, self.stage)
         self.assertEqual(Path(result["path"]).name, "Rotated Book.epub")
         self.assertEqual(self.pool.get("acct01").daily_used, 1)
+
+    def test_member_allowance_reports_personal_cap_and_pooled_supply(self):
+        self.set_accounts({
+            "acct01": {"profile": {"daily_allowed": 10, "daily_amount": 0}},
+            "acct02": {"profile": {"daily_allowed": 10, "daily_amount": 0}},
+        })
+        self.pool.add("acct01", email="a@example.invalid", password="x")
+        self.pool.add("acct02", email="b@example.invalid", password="x")
+        now = time.time()
+        self.live._client_downloads["member-a"].extend([now - 100, now - 50])
+        allowance = self.live.member_allowance("member-a")
+        self.assertAlmostEqual(allowance.pop("reset_at"), now - 100 + 86400, places=2)
+        self.assertEqual(allowance, {
+            "remaining": 20, "limit": 50, "own_remaining": 48, "used": 2,
+            "pool_remaining": 20, "pool_limit": 20, "pool_known": True, "pool_limited": True,
+            "unlimited": False,
+        })
+        # With a lower personal cap, the personal allowance is the binding limit.
+        self.live.config.save_flags({"per_client_daily_downloads": 5})
+        allowance = self.live.member_allowance("member-a")
+        allowance.pop("reset_at")
+        self.assertEqual(allowance, {
+            "remaining": 3, "limit": 5, "own_remaining": 3, "used": 2,
+            "pool_remaining": 20, "pool_limit": 20, "pool_known": True, "pool_limited": False,
+            "unlimited": False,
+        })
+        # When the shared pool is the binding constraint, remaining follows the pool.
+        self.set_accounts({
+            "acct01": {"profile": {"daily_allowed": 10, "daily_amount": 9}},
+            "acct02": {"profile": {"daily_allowed": 10, "daily_amount": 10}},
+        })
+        self.pool.refresh("acct01")
+        self.pool.refresh("acct02")
+        allowance = self.live.member_allowance("member-a")
+        self.assertEqual((allowance["remaining"], allowance["own_remaining"]), (1, 3))
+        self.assertEqual((allowance["pool_remaining"], allowance["pool_limit"]), (1, 20))
+        self.assertTrue(allowance["pool_limited"])
 
     def test_cli_download_wrapper_rotates_and_prints_only_json(self):
         self.set_accounts({

@@ -143,6 +143,16 @@ CREATE TABLE IF NOT EXISTS accounts (
   last_error_code TEXT,
   last_error TEXT
 );
+CREATE TABLE IF NOT EXISTS account_credentials (
+  alias TEXT PRIMARY KEY,
+  email TEXT NOT NULL DEFAULT '',
+  password TEXT NOT NULL DEFAULT '',
+  updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pool_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 """
 
 
@@ -261,6 +271,61 @@ class AccountPool:
         with self._db() as db:
             db.executescript(_SCHEMA)
 
+    # ---- pool settings / login domain ----------------------------------------
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        with self._db() as db:
+            row = db.execute("SELECT value FROM pool_settings WHERE key=?", (str(key),)).fetchone()
+            return str(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO pool_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(key), str(value)),
+            )
+
+    @staticmethod
+    def _normalise_domain(value: Any) -> str | None:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        if not text.startswith(("http://", "https://")):
+            text = "https://" + text
+        return text.rstrip("/")
+
+    def _session_domain(self, session_path: Path) -> str | None:
+        """Read only the non-secret domain field from a CLI session.json."""
+        try:
+            if not session_path.is_file() or session_path.stat().st_size > 2 * 1024 * 1024:
+                return None
+            data = json.loads(session_path.read_text(encoding="utf-8"))
+            if isinstance(data, Mapping):
+                return self._normalise_domain(data.get("domain"))
+        except Exception:
+            pass
+        return None
+
+    def _discover_domain(self) -> str | None:
+        for account in self.list(enabled_only=False):
+            found = self._session_domain(Path(account.data_dir) / "session.json")
+            if found:
+                return found
+        # A fresh pool can inherit the operator's existing default CLI domain.
+        return self._session_domain(Path.home() / ".config" / "zlib" / "session.json")
+
+    def resolve_domain(self, explicit: str | None = None, *, persist: bool = False) -> str | None:
+        """Return the shared login domain: explicit > env > saved setting > session."""
+        domain = self._normalise_domain(explicit)
+        if not domain:
+            domain = self._normalise_domain(os.environ.get("SWARMHOLLER_ZLIB_DOMAIN") or os.environ.get("ZLIB_DOMAIN"))
+        if not domain:
+            domain = self._normalise_domain(self.get_setting("domain"))
+        if not domain:
+            domain = self._discover_domain()
+        if domain and persist:
+            self.set_setting("domain", domain)
+        return domain
+
     @staticmethod
     def _row(row: Mapping[str, Any]) -> Account:
         return Account(
@@ -312,6 +377,56 @@ class AccountPool:
     def count(self) -> int:
         with self._db() as db:
             return int(db.execute("SELECT COUNT(*) FROM accounts WHERE enabled=1").fetchone()[0])
+
+    # ---- plaintext local credential store ------------------------------------
+    def save_credentials(self, alias: str, email: str, password: str) -> None:
+        """Store the login pair locally in plaintext (operator-requested backup)."""
+        alias = self._validate_alias(alias)
+        with self._db() as db:
+            self._get(db, alias)
+            db.execute(
+                "INSERT INTO account_credentials(alias,email,password,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(alias) DO UPDATE SET email=excluded.email,password=excluded.password,updated_at=excluded.updated_at",
+                (alias, str(email or "").strip(), str(password or ""), self._now()),
+            )
+
+    def get_credentials(self, alias: str) -> dict[str, str] | None:
+        alias = self._validate_alias(alias)
+        with self._db() as db:
+            row = db.execute("SELECT alias,email,password,updated_at FROM account_credentials WHERE alias=?", (alias,)).fetchone()
+            return dict(row) if row else None
+
+    def list_credential_emails(self) -> dict[str, str]:
+        with self._db() as db:
+            return {row["alias"]: row["email"] for row in db.execute("SELECT alias,email FROM account_credentials").fetchall()}
+
+    def delete_credentials(self, alias: str) -> None:
+        alias = self._validate_alias(alias)
+        with self._db() as db:
+            db.execute("DELETE FROM account_credentials WHERE alias=?", (alias,))
+
+    def next_alias(self, prefix: str = "acct") -> str:
+        """Return the first free ``prefixNN`` slot. There is no account-count cap."""
+        used = {a.alias for a in self.list()}
+        for number in range(1, 1000):
+            candidate = f"{prefix}{number:02d}"
+            if candidate not in used:
+                return candidate
+        raise AccountPoolError("no free account alias in 01..999")
+
+    def admin_snapshot(self) -> dict[str, Any]:
+        """Pool overview for local/admin desks; includes e-mail but never passwords."""
+        data = self.summary()
+        emails = self.list_credential_emails()
+        for item in data["accounts"]:
+            alias = item["alias"]
+            item["email"] = emails.get(alias, "")
+            item["has_password"] = bool(self.get_credentials(alias))
+        data["db_path"] = str(self.db_path)
+        data["binary"] = self.binary or ""
+        data["reset_at"] = _iso(self.next_reset_at())
+        data["server_time"] = _iso(self._now())
+        return data
 
     # ---- reset / block helpers ------------------------------------------------
     def next_reset_at(self, now: float | None = None) -> float:
@@ -388,8 +503,9 @@ class AccountPool:
             args.extend(["--email", str(email)])
         if password:
             args.extend(["--password", str(password)])
-        if domain:
-            args.extend(["--domain", str(domain)])
+        resolved_domain = self.resolve_domain(domain)
+        if resolved_domain:
+            args.extend(["--domain", resolved_domain])
         try:
             completed = self._run_cli(directory, args, timeout or self.login_timeout)
         except Exception:
@@ -407,6 +523,10 @@ class AccountPool:
                 "INSERT INTO accounts(alias,data_dir,added_at,enabled,blocked_until) VALUES(?,?,?,?,0)",
                 (alias, str(directory), now, 1),
             )
+        if password:
+            self.save_credentials(alias, email or "", password)
+        if resolved_domain:
+            self.set_setting("domain", resolved_domain)
         try:
             return self.refresh(alias, timeout=20)
         except Exception as exc:
@@ -442,6 +562,9 @@ class AccountPool:
             cfg = Path(config_file).expanduser().resolve()
             if cfg.is_file():
                 shutil.copyfile(cfg, directory / "config.json")
+        domain = self._session_domain(target)
+        if domain:
+            self.set_setting("domain", domain)
         now = self._now()
         with self._db() as db:
             db.execute(
@@ -460,10 +583,47 @@ class AccountPool:
         with self._db() as db:
             account = self._get(db, alias)
             db.execute("DELETE FROM accounts WHERE alias=?", (alias,))
+            db.execute("DELETE FROM account_credentials WHERE alias=?", (alias,))
         if purge:
             directory = Path(account.data_dir).resolve()
             directory.relative_to(self.accounts_dir)
             shutil.rmtree(directory, ignore_errors=True)
+
+    def relogin(
+        self,
+        alias: str,
+        email: str,
+        password: str,
+        *,
+        domain: str | None = None,
+        timeout: float | None = None,
+    ) -> Account:
+        """Sign an existing slot in again with a fresh e-mail/password pair."""
+        alias = self._validate_alias(alias)
+        account = self.get(alias)
+        directory = Path(account.data_dir).resolve()
+        directory.relative_to(self.accounts_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        args = ["login", "--email", str(email), "--password", str(password)]
+        resolved_domain = self.resolve_domain(domain)
+        if resolved_domain:
+            args.extend(["--domain", resolved_domain])
+        completed = self._run_cli(directory, args, timeout or self.login_timeout)
+        if completed.returncode != 0 or not (directory / "session.json").is_file():
+            detail = redact_error(completed.stderr or completed.stdout or f"exit {completed.returncode}")
+            raise AccountPoolError(f"login failed for {alias}: {detail or 'unknown error'}")
+        if password:
+            self.save_credentials(alias, email, password)
+        if resolved_domain:
+            self.set_setting("domain", resolved_domain)
+        with self._db() as db:
+            db.execute("UPDATE accounts SET blocked_until=0,block_reason=NULL,quota_checked_at=NULL,last_error_code=NULL,last_error=NULL WHERE alias=?", (alias,))
+        try:
+            return self.refresh(alias, timeout=20)
+        except Exception as exc:
+            if not self.get(alias).last_error_code:
+                self._record_error(alias, "probe_failed", str(exc))
+            return self.get(alias)
 
     def set_enabled(self, alias: str, enabled: bool) -> Account:
         alias = self._validate_alias(alias)
