@@ -14,6 +14,8 @@ export type Source = {
   kind: SourceKind
   /** D7: present only when the service enables it. */
   optional?: boolean
+  /** Shown but not selectable yet (under construction). */
+  unavailable?: boolean
   /** Micro-label above the query field. */
   queryLabel: string
   /** Query placeholder; defaults to `Search {label}`. */

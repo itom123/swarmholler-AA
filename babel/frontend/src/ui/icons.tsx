@@ -84,6 +84,13 @@ export const ChevronIcon = (p: P) => (
     <path d="m7 10 5 5 5-5" />
   </svg>
 )
+/** Traffic cone: a source that is under construction. */
+export const ConeIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M10 4h4l4 15H6z" />
+    <path d="M8.7 9h6.6M7.3 14h9.4M3.5 19.5h17" />
+  </svg>
+)
 export const RefreshIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M19 8.5A7.5 7.5 0 1 0 20 14" />

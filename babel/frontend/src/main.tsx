@@ -10,6 +10,7 @@ import '@fontsource-variable/geist-mono'
 import './app.css'
 import './app/shell.css'
 import { Shell } from './app/Shell'
+import { installDropGuard } from './library/file-drop'
 import type { Adapter } from './library/types'
 import type { PreviewPlan } from './library/preview'
 import type { ComponentType } from 'react'
@@ -46,4 +47,6 @@ async function boot() {
   )
 }
 
+// A stray file drop never makes the browser open or download the file and leave the Library.
+installDropGuard()
 void boot()

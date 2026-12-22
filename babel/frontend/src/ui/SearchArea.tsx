@@ -16,12 +16,15 @@ import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { T, fill } from '@/library/copy'
 import type { Library } from '@/library/useLibrary'
 import { PageHead } from '@/ui/kit'
-import { CheckIcon, DownloadIcon, GlobeIcon, SearchIcon, SlidersIcon } from './icons'
+import { CheckIcon, ConeIcon, DownloadIcon, GlobeIcon, SearchIcon, SlidersIcon } from './icons'
 
 type TopProps = { lib: Library; fieldsOpen: boolean; onToggleFields: () => void; onSource: (code: string) => void }
 
 export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProps) {
   const filled = (lib.form.title ? 1 : 0) + (lib.form.author ? 1 : 0)
+  // Sources under construction stay visible but cannot be picked: a locked pill beside the tabs, a disabled menu row.
+  const ready = lib.sources.filter((s) => !s.unavailable)
+  const soon = lib.sources.filter((s) => s.unavailable)
   return (
     <div className="col" data-box="B1">
       <div data-box="B2">
@@ -40,25 +43,35 @@ export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProp
 
       {/* B3 · source: the kit's travelling-lens tabs where 8 fit; one glass select on phones */}
       <div data-box="B3">
-        <div className="mt-6 hidden md:block">
+        <div className="mt-6 hidden md:flex md:flex-wrap md:items-center md:gap-2">
           <GlassTabs
             aria-label={T.sourceLabel}
             value={lib.source}
             onValueChange={onSource}
             size="md"
-            options={lib.sources.map((s) => ({
+            options={ready.map((s) => ({
               value: s.code,
               label: s.label,
               icon: s.kind === 'remote' ? <GlobeIcon /> : undefined,
             }))}
           />
+          {soon.map((s) => (
+            <span key={s.code} className="src-soon" aria-disabled="true" title={fill(T.sourceSoonTip, { label: s.label })}>
+              {s.kind === 'remote' && <GlobeIcon className="src-soon__src" />}
+              <span>{s.label}</span>
+              <span className="src-soon__tag">
+                <ConeIcon />
+                {T.sourceSoon}
+              </span>
+            </span>
+          ))}
         </div>
         <div className="mt-5 md:hidden">
           <GlassSelect
             label={T.sourceLabel}
             value={lib.source}
             onValueChange={(v) => v && onSource(v)}
-            options={lib.sources.map((s) => ({ value: s.code, label: s.label }))}
+            options={lib.sources.map((s) => ({ value: s.code, label: s.unavailable ? fill(T.sourceSoonMenu, { label: s.label }) : s.label, disabled: !!s.unavailable }))}
             className="w-full"
           />
         </div>

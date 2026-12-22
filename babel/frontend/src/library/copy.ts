@@ -13,6 +13,9 @@ export const T = {
   hintStar: '*',
   hintAfter: ' after a stem for prefix search, or paste a full checksum.',
   sourceLabel: 'Source',
+  sourceSoon: 'Under construction',
+  sourceSoonTip: '{label} is under construction and can’t be selected yet.',
+  sourceSoonMenu: '{label} · under construction',
   remoteNotice: 'This lookup is not local. Running a search sends the query to a remote service and may use account credits.',
   remoteHead: 'Leaves this library · may use credits', // NEW: heading of the D6 notice
   collection: 'Collection',

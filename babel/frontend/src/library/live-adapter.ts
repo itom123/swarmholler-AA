@@ -104,6 +104,8 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     code: 'D6',
     label: 'D6 · Remote',
     kind: 'remote',
+    // Temporarily off for members: shown as "under construction", cannot be selected.
+    unavailable: true,
     queryLabel: 'Title, author, DOI, ISBN or MD5',
     placeholder: 'Search remote lookup',
     description: 'Runs a remote lookup only when you press Search. Query terms leave the library host and may use account credits.',

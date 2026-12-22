@@ -410,7 +410,7 @@ A remote member saw "The live catalogue is busy" on every Source Z card after th
 The page had read the status once, mid-download, and never again. Full record:
 [live-busy-incident-20261222.md](live-busy-incident-20261222.md).
 
-## 24. Results paging and one Refresh (2026-12-22, published about 15:57 GMT)
+## 24. Results paging and one Refresh (2026-12-22, published between 15:38 and 15:53 GMT; in auto-sync commit `1fd49af`)
 
 - **Owner's report:**
   - "Load more" belonged to Source Z, but the top arrows paged the library index.
@@ -438,3 +438,96 @@ The page had read the status once, mid-download, and never again. Full record:
   - Bottom-arrow flip lands the lane at 150 px.
   - Phone width: Refresh stays on the title row. No console errors.
 - **Published:** `npm run build:live`. SHA-256 `6691719e…` → `cae8447d…`; `http://127.0.0.1:8750/` serves the new hash.
+
+## 25. D6 remote lookup shown as "Under construction" (2026-12-22, published between 15:53 and 16:04 GMT)
+
+- **Owner's request:** "D6 remote feature currently is not available … temporarily make it un-clickable with appropriate UI to make it clear that this is under construction, no need for interface, just basic icon UI".
+- **One flag:** `unavailable: true` on the D6 entry in `SOURCE_DEFS` (`library/live-adapter.ts`; new optional `Source.unavailable` in `library/types.ts`). Remove that line to bring D6 back; nothing else needs undoing.
+- **Desktop** (`ui/SearchArea.tsx`, `.src-soon` in `app.css`):
+  - D6 leaves the source tabs.
+  - A dashed, dimmed pill follows the tabs: globe, `D6 · Remote`, and an amber `Under construction` tag with a traffic-cone icon (`ConeIcon`, `ui/icons.tsx`).
+  - Hover shows "D6 · Remote is under construction and can’t be selected yet." It has `aria-disabled` and a not-allowed cursor.
+  - The kit's `GlassTabs` was not edited (copy-verbatim kit code with no disabled option).
+- **Phones:** the source menu lists `D6 · Remote · under construction` as a disabled row.
+- **Guard:** `useLibrary.selectSource` refuses any `unavailable` source, so no path (tabs, menu, keyboard, preview script) can switch to D6. The remote options panel (B4) therefore never shows.
+- **Verified:**
+  - `npm run typecheck` passes.
+  - Scratch build against the mock with all 8 sources: tabs `All local, D1–D5, D7` plus the D6 pill.
+  - Clicking the pill keeps `All local`, with no remote panel.
+  - At phone width the D6 row is disabled, and tapping it keeps `All local`. No console errors.
+- **Published:** `npm run build:live`. SHA-256 `cae8447d…` → `4fe254b0…`; `http://127.0.0.1:8750/` serves the new hash.
+
+## 26. Upload a book: drag and drop fixed (2026-12-22, published before 16:04 GMT)
+
+- **Owner's report:**
+  - "dragging a book shows no ui and no upload feature … currently i can only use select file".
+  - "if we allow bulk upload, then ui should follow being designed, if not, it should be clear too … fix it, allow drag".
+- **Causes found:**
+  1. The drop box had a highlight style (`.mb-drop[data-active]`), but nothing ever set it, so a drag showed no feedback.
+  2. Only the dashed box handled drops. A file dropped anywhere else was handled by the browser, which may open or download it.
+  3. **Profile page:** a file chosen or dropped there was handed to the upload page but never uploaded. `UploadPage` pre-filled `file` from the hand-off, and its upload effect only ran when `file` was empty.
+- **Decision: one file per upload.** Each upload goes file → details form → save, and `/api/v2/items/upload` takes one file per request. So bulk is refused clearly, not half-supported.
+- **Changes:**
+  - `library/file-drop.ts` (new):
+    - `useFileDrop` makes the whole window the drop target while a drop zone is on screen.
+    - `installDropGuard` (called in `main.tsx`) ignores stray file drops on every other page or step, with a "no drop" cursor, so the browser never opens the file and leaves the Library.
+    - Text and link drags are untouched.
+  - `views/member/index.tsx` `UploadDrop`:
+    - A full-window overlay while a file is dragged: "Drop to upload this book / journal", the accepted formats, "One file at a time".
+    - The dashed box highlights and has a permanent "One file at a time" chip.
+    - Dropping several files shows "Drop one file at a time. You dropped N; each upload gets its own details step." and uploads nothing.
+    - The file chooser resets so the same file can be picked again after an error.
+  - The profile-page hand-off now always uploads.
+  - Copy: `MB.upload.oneAtATime`, `oneAtATimeError`, `dropOverlayBook`, `dropOverlayJournal`; `dropKeyboard` now says one file.
+- **Verified:**
+  - `npm run typecheck` passes.
+  - Scratch build with a mock upload endpoint, using real `DragEvent`s with a `DataTransfer` file:
+    - Dropping on the page heading of `/me/upload` showed the overlay, uploaded the file (2,048 bytes) and moved to Details with the title filled in.
+    - Three files showed the one-at-a-time message and uploaded nothing.
+    - A drop on the profile page went to the upload page and uploaded (4,096 bytes).
+    - On the Details step and on the search page, file drops were blocked (`dropEffect: none`) with no navigation or upload. A text drag was not intercepted.
+    - The overlay clears on drag leave. No console errors.
+  - Not tested: a physical drag from Finder or Explorer on a member's device. Synthetic events cover the same handlers.
+- **Published:** `npm run build:live`. SHA-256 `4fe254b0…` → `163d594a…`; `http://127.0.0.1:8750/` serves the new hash.
+
+_Times in §24–§26 were first written as estimates. They were corrected on 22 Dec from the auto-sync commit history: `cae8447d` is first in `1fd49af` (15:53), and §25–§26 went live before a 16:04 clock check._
+
+## 27. Enrichment worker: no more "offline", Chicago-style metadata, roomier Details step (2026-12-22; page 16:14:31 GMT, worker 0.3.1 16:16:37 GMT)
+
+- **Owner's report:**
+  - "The worker is offline right now … 5%; worker dies so easily for book detail crawling, make sure it is efficient and powerful enough and does not die so easily".
+  - "the worker is not clever enough to give correct title, i want CMOS standard for everything".
+  - "the awkward crowded ui in book upload page".
+- **Causes found (logs and DB):**
+  - **Silent, not dead.** Job 2 (792 pages, 38 MB) ran 15:59:09–16:00:32 with no heartbeat. The server calls the worker offline after 35 s of silence (`server.py` worker health), so members saw "offline" at 5%. `extract_pdf` called `extract_text` on every page even after collecting the 12 it used.
+  - **No crashes.** The worker's four restarts in 19 h coincided to the second with restarts of the server and mail connector (logon/boot), and `worker.log` holds no traceback.
+  - **Stranded jobs.** A job running during a restart would have stayed "running" forever: nothing reclaimed expired leases.
+  - **Bad titles.** The prompt says the JSON Schema is "provided below", but the worker never sent it. When the model returned confidence keyed per field, schema validation rejected the whole answer and the worker fell back to embedded PDF metadata or the file name, with no clean-up. Reproduced live on 22 Dec.
+- **Worker changes** (`babel/worker.py`, now `babel-worker 0.3.1`, prompt `metadata-v2`):
+  - `Pulse` thread with its own DB connection: heartbeat and job lease every 5 s while a job runs.
+  - File reading runs in a child process (`worker.py --extract`) with a 90 s limit (`BABEL_WORKER_EXTRACT_TIMEOUT`). A broken or hostile file can't hang or crash the worker; on timeout the member gets a file-name suggestion (`extract_timeout`).
+  - PDFs are read from the front matter only: at most 30 pages scanned, 15 text pages, 60,000 characters.
+  - `reclaim_orphans()` at start and every 30 s: a running job whose heartbeat is older than 90 s is requeued, or failed after `max_attempts`.
+  - Model call retried twice (3 s, 8 s) on timeout, dropped connection, 429 or 5xx.
+  - The JSON Schema is now sent. `repair_model_output()` fixes shape slips (per-field confidence, empty strings, hyphenated ISBN, list lengths) instead of discarding a good answer; doubtful values become null.
+  - Junk embedded titles ("Microsoft Word - …", "untitled", "scan0001") are ignored. File-name titles drop download-site tags and "(Author …)" blocks, and a double space becomes the subtitle break.
+  - Image-only files get an editable suggestion with `no_extractable_text` instead of failing.
+  - Default model input is 30,000 characters (`.env` still sets 60,000; front-matter text is ~19,000 characters on both real books, so either works).
+- **Chicago Manual of Style 18** (`babel/chicago_style.py`, applied in `finish_job` to every suggestion; same rules added to `worker-system-prompt.md`):
+  - English titles in title case (§8.160), hyphenated compounds (§8.162), subtitle after a colon and starting with a capital (§8.166–§8.167), double titles "…; or, The …" (§8.169).
+  - Titles in other languages: sentence case is left to the model (§11.8); only the first letter is ensured. CJK is untouched.
+  - Initials "P. D. James" (§10.14); natural name order; life dates and roles removed.
+  - Publisher short form without "The", Inc., Ltd., Co., & Co. (§14.33); "&"/"and" kept as printed (§14.34).
+  - Applying §14.33 (written for notes and bibliographies) to the catalogue's publisher field is a project choice, made to keep one form everywhere.
+- **Upload Details layout** (`views/member/index.tsx`, `member.css`):
+  - A labelled "Item type: Book | Journal" row (medium size instead of large).
+  - A divider and 22 px before the details.
+  - The file name and size under the cover.
+- **Verified:**
+  - New `test_babel_worker.py`: 14/14 pass. It covers Manual examples, front-matter-only reading of a 400-page PDF, file-name fallback, junk-title filter, extraction time limit, broken file, pulse, orphan reclaim, and repair of the real malformed answer. `test_babel_live` 19/19 and `npm run typecheck` also pass.
+  - Real files, read-only: the 792-page book now takes 1.9 s to read plus 1.5 s for the model (83 s before). Result: *The Hitch Hiker's Guide to the Galaxy: A Trilogy in Five Parts*, Douglas Adams, William Heinemann, 1995. The 134-page book: *Representations of the Intellectual: The 1993 Reith Lectures*, Edward W. Said, Vintage Books, 1994.
+  - Mock browser: the Details layout as described; no console errors.
+- **Published and restarted:**
+  - `npm run build:live`. SHA-256 `163d594a…` → `9caa6881…` at 16:14:31; `:8750` serves it.
+  - Worker task restarted with no jobs running: 0.3.0 at 16:14:48, then 0.3.1 at 16:16:37 with the schema fix. Heartbeat confirmed.
+  - Existing suggestions were not regenerated.
