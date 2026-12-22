@@ -1,0 +1,168 @@
+# Swarmholler user guide
+
+Swarmholler is a local search engine for books and papers. It builds SQLite indexes from Anna’s Archive database dumps and other catalogs. You can search them offline from a browser or terminal.
+
+When you pick a file, Swarmholler can look up which torrent contains it, fetch the pieces it needs, and check the result against the catalog hash. For papers with a DOI, it can also look for an open-access PDF via OpenAlex.
+
+## Run the home Wi-Fi library (Windows)
+
+Double-click **`Swarmholler.cmd`** (or run it from a Command Prompt). With no arguments it starts the listener on `0.0.0.0:8743`, opens the local page on this PC, and prints the addresses to share. If the registered loopback task (`Swarmholler Library (loopback 8743)`) is already answering, the launcher opens that existing page instead. The task is the PC's boot-time loopback service; the launcher is the manual LAN option.
+
+```text
+http://127.0.0.1:8743/
+LAN: http://<LAN-IP>:8743/
+Files: <repository>\downloads
+Keep this window open. Press Ctrl+C to stop.
+```
+
+The `LAN` line is this PC's Wi-Fi IPv4 address. Keep the Command Prompt window open while people are using the library. Devices on an allowed client network open that `http://…:8743/` link in a phone, tablet, or laptop browser — no domain, account, or app is needed. If the address changes after a reboot, run `ipconfig | findstr /i "IPv4"` or read the new `LAN:` line printed by the launcher. The local machine uses loopback `127.0.0.1`; real LAN and worker addresses belong in the untracked `docs/local/deployment-notes.md`.
+
+When launched with `--serve` or `--open`, the service writes rotating logs to `logs\swarmholler-server.log` and `GET /api/health` reports tunnel availability and its last error. Use `--allow-net CIDR` if the LAN is not a local `/24`.
+
+How a download works:
+
+1. Search a local catalog on the web page.
+2. Choose **Download book** (or **Download open PDF**). The job is queued on this PC; up to two transfers run at once.
+3. The **Downloads** panel polls the server and shows the live bar, bytes, speed, and ETA. Torrent transfers show a percentage and ETA once the file size is known; open-PDF links use a moving bar until the response size is known. While a torrent job is active the panel notes that speed follows seed availability and that ETA is only an estimate; each active torrent card repeats the short version. A client can cancel its own queued or active job with `DELETE /api/jobs/<id>` and its client token.
+4. The payload transfer runs on **SG-01** by default. For BitTorrent, the `.torrent` manifest, the selected file index, live progress, and the finished file bytes all travel through one dedicated SSH tunnel per job. SG-01 runs `aria2c` as the unprivileged `swarmholler` account inside a private temporary directory; the household connection never contacts a tracker, DHT node, or peer. Open-access PDF lookups and fetches use the same tunnel with `curl` on SG-01. The verified bytes are streamed back over the tunnel and written/hash-checked into `downloads\` on this PC.
+5. If a catalog only offers a legacy e-reader format (`LIT`, `MOBI`, `AZW`, `AZW3`, `FB2`), the PC converts the verified book to `<md5>.epub` with Calibre's `ebook-convert` and validates the EPUB before offering it. The original hash-verified `.lit`/legacy file stays in `downloads\`; the derived `.epub` is the file sent to every device, so it opens in Apple Books on iPhone.
+6. **Alternate copy** is PC-side only until it becomes a paper. The PC downloads the large SciMag ZIP into a private `downloads\.swarmholler-*\` staging directory, checks its size, scans the ZIP members in place, and extracts only the PDF whose MD5 matches the catalog. The ZIP is deleted immediately after extraction, before the job is marked ready, and that staging file is never exposed at `/api/jobs/<id>/file`. The device receives only the small `<md5>.pdf`. The same immediate-delete rule runs on failure or when `--keep-hours 0` disables the normal retention window.
+7. When the job is ready, the browser that queued it automatically receives that final device-ready file from `downloads\`. If a phone blocks the automatic handoff, tap **Save file** in Downloads; the same URL serves the same final file. The endpoint supports HTTP range requests, so interrupted transfers can resume.
+
+The converter is found automatically at `C:\Program Files\Calibre2\ebook-convert.exe` (or anywhere on `PATH`; set `SWARMHOLLER_EBOOK_CONVERT` to override it). If Calibre is missing or conversion fails, the job reports an error instead of handing the phone the unusable legacy file.
+
+The queue survives page reloads in the same browser and is stored in `swarmholler-jobs.db`. Jobs that had not started yet are requeued after a restart; jobs that were already running are marked failed on the next launch. Asking for the same mapped book while its file is still in `downloads\` reuses the existing device-ready file instead of downloading it twice. Older queued `.lit` results are retired on startup so requesting the book again runs the EPUB conversion. Each browser gets its own client token, and `GET /api/jobs` requires that token or a client header, so other people's queues do not appear in your Downloads panel. On Windows the listener takes an exclusive port binding, and a second process on the same queue database is refused before it can touch live jobs.
+
+Two cleanup rules apply:
+
+- **Immediate staging cleanup (alternate copies):** the large source ZIP is an intermediate file. It is removed as soon as extraction finishes, before the PDF becomes available, and also on transfer/extraction failure, server restart, or when retention is disabled. `intermediate_bytes` and `intermediate_cleared` in the job API record how large the archive was and that it is gone. This rule never waits for the 24-hour timer.
+- **Delivered-file retention (all ready files):** a background sweeper runs every 60 seconds and removes a final file once its `expires_at` time passes: by default **24 hours after it became ready**, or **24 hours after the last completed download to a phone, tablet, or laptop**, whichever is later. Only a response that reaches the final byte of the file resets the 24-hour clock; a partial range or probe does not. For alternate copies this timer applies only to the extracted PDF, never to the deleted ZIP. The original `.lit`/legacy source for a converted EPUB is removed together with the delivered `.epub`.
+
+Active HTTP responses hold a lease, so cleanup skips a final file while it is still being sent. The job row is kept with status `expired` (the API returns `410` for its file URL and the UI shows it as **Cleaned up**); requesting the same book again creates a fresh job and downloads it again. Expiry is persisted, so files that became due while the server was stopped are swept on the next launch.
+
+## Dedicated SG-01 download tunnel
+
+All payload transfers use the unprivileged `swarmholler-worker` SSH alias by default. The remote `authorized_keys` entry forces the worker program, so the local side invokes only:
+
+```text
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -- swarmholler-worker
+```
+
+The SG-01 side is installed at `/usr/local/lib/swarmholler/sg_worker.py` and needs `aria2c` and `curl`. The worker creates private per-job directories under the system temp root, removes them after each job (and sweeps stale ones at startup), and exposes no control port. Each aria2c run uses `--bt-max-peers=128 --bt-max-open-files=256 --bt-request-peer-speed-limit=10M --bt-tracker-interval=30` to seek more peers when the swarm is slow, and the worker terminates its aria2c child on every exit path (including a dropped SSH channel) so a timed-out job cannot leave an orphan downloader behind. For peer availability, `aria2c` listens on SG-01 TCP/UDP `51413-51420`; those are the only ports added to SG-01's UFW rules for this worker. It uses SG-01's normal outbound network, so all tracker, DHT, peer, OpenAlex, and publisher traffic for a job originates from SG-01, not the household IP. The local `downloads\` file, Calibre conversion, phone delivery, and 24-hour cleanup stay on this PC. See `docs/WORKER.md` for deployment, protocol, limits, and rollback.
+
+Configuration:
+
+- `--tunnel-host swarmholler-worker` (default) selects the unprivileged forced-command SSH alias used for the dedicated per-job tunnel. The `sg-01` root alias is retained only for the explicit deploy/rollback tool.
+- `--tunnel-host local` (or `SWARMHOLLER_TUNNEL_HOST=local`) bypasses the tunnel for local testing.
+- `SWARMHOLLER_TUNNEL_HOST` is the environment equivalent for processes started outside the launcher.
+- `SWARMHOLLER_SSH` overrides the SSH executable if needed.
+
+Scope: the tunnel covers job payload egress for web downloads and the `--get`, `--doi`, `--scimag` CLI modes. Local catalog searches, already-cached manifests, and the separate bulk `aa_sync.py` / `mirror_manifests.py` index-maintenance tools keep their existing network paths. An uncached manifest fetched on demand by `releases.cached_manifest()` also uses the existing metadata path; pre-fetch manifests before starting a download if metadata egress must be SG-01-only too.
+
+Useful launcher variants:
+
+```bat
+Swarmholler.cmd --serve --port 8743
+Swarmholler.cmd --serve --output-dir "D:\Books"
+Swarmholler.cmd --serve --timeout 1800
+Swarmholler.cmd --serve --keep-hours 48
+Swarmholler.cmd --serve --tunnel-host swarmholler-worker
+Swarmholler.cmd --serve --host 127.0.0.1
+```
+
+- `--host 127.0.0.1` disables LAN access and makes the page local-only.
+- `--output-dir` changes where the PC stores downloaded books; it defaults to `downloads\` beside the program.
+- `--timeout` is the base per-transfer limit in seconds (default `600`) for mapped files, alternate archives, and open-file jobs. Peer transfers also get a seed-friendly budget of `min(6 h, max(--timeout, 300 + 60 × size in MiB))` seconds (a 22 MiB book gets 1,620 s); set `SWARMHOLLER_MAX_TRANSFER_SECONDS` to change the cap. See `retrieval.torrent_timeout()`.
+- `--keep-hours` sets the final-file auto-clean window in hours (default `24`). A completed device download restarts the window. Use `0` to keep ready files until you remove them manually. It does not postpone the immediate deletion of alternate-copy source archives.
+- `--tunnel-host` selects the dedicated download server SSH alias (default `swarmholler-worker`). Use `local` only for local testing.
+- `--jobs-db` points the queue at a different SQLite file.
+
+The page validates the `Host` and same-origin `Origin` headers so a random public website cannot drive the local download queue. Clients must be on loopback or one of the local `/24` networks by default; use `--allow-net CIDR` to permit another LAN. It does not add user accounts. Job listings and cancellation require the browser's client token, while job-by-ID and file URLs remain capability links.
+
+If the phone cannot open the link, confirm both devices are on the same Wi-Fi network, the Wi-Fi profile is **Private**, and Python is allowed through Windows Firewall on Private networks:
+
+```powershell
+Get-NetFirewallApplicationFilter | Where-Object { $_.Program -match 'python' } |
+  Get-NetFirewallRule | Select-Object DisplayName,Enabled,Direction,Action,Profile
+```
+
+A router with client/AP isolation blocks phone-to-PC traffic even when the firewall is open. Autostart is the Windows scheduled task, not a Startup-folder shortcut. Install or replace it with `ops\windows\install-task.ps1` (see `docs/OPERATIONS.md`). Running both the task and a second server can conflict on the queue or port; the service now refuses a second owner instead of damaging live jobs.
+
+## Prerequisites
+
+| Platform | Needed |
+|---|---|
+| Windows workstation (primary) | Python 3.11+ (measured on 3.14.7), `aria2c` on `PATH`, Windows OpenSSH plus the configured `swarmholler-worker` alias for remote payloads, Calibre `ebook-convert` for legacy formats, optional `pdfinfo` for stricter open-file validation, free disk for staging/finals |
+| macOS/Linux developer CLI | Python 3.11+ with SQLite FTS5, curl; `aria2c` for manifest inspection and peer transfers; optional DuckDB, `orjson`, `isal` from `requirements.txt` |
+| Remote worker node | Python 3, `aria2c`, `curl`; unprivileged account; TCP+UDP worker listen range allowed; optional `nice`/`ionice`; see `docs/WORKER.md` |
+
+Operator documentation: [operations](OPERATIONS.md), [worker](WORKER.md), [security model](SECURITY.md), [architecture](ARCHITECTURE.md), [toolchain](TOOLCHAIN.md), and the UI guide in `docs/UI.md`. The sanitised blind-review topology is in `topology-handover-20261221/`.
+
+## Try it
+
+On macOS or Linux you’ll need Python 3.11+ with SQLite FTS5 and curl. You can fetch an open-access paper before building any indexes.
+
+```sh
+git clone https://github.com/itom123/swarmholler-AA.git
+cd swarmholler-AA
+./swarmholler --doi 10.21105/joss.00024
+```
+
+That asks OpenAlex where to find the [corner.py paper](https://doi.org/10.21105/joss.00024) and saves a PDF in `downloads/`.
+
+To try offline search, build the starter catalog. Our first build put 11.86 million records in a 1.71 GiB SQLite file. Allow about 11 GiB free during the build, including 4.5 GB of metadata downloaded over HTTPS.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install duckdb==2.0.1
+.venv/bin/python fetch.py
+.venv/bin/python build.py
+./swarmholler --author 'Le Guin' --title darkness
+./swarmholler --open
+```
+
+At this point you can unplug the network and keep searching. The starter catalog combines a [Z-Library snapshot through August 2022](https://huggingface.co/datasets/P1ayer-1/annas-archive-index) with Project Gutenberg. DuckDB reads the Parquet files during import. SQLite FTS5 handles search.
+
+## Glossary
+
+| UI / README term | API / code term | Meaning |
+|---|---|---|
+| Download book | `file` | One file selected from a mapped torrent release |
+| Alternate copy | `scimag` | Large SciMag ZIP downloaded on the PC; matching PDF extracted, archive deleted |
+| Download open PDF | `open` | DOI resolved through OpenAlex and fetched from an open HTTPS location |
+| All local / D0 | `catalog=all` | Aggregate local search; D1–D5 and optional D7 are individual catalogs |
+| Alternate copy source | `intermediate_*` fields | PC-only archive staged, verified, then removed before ready |
+| SG-01 | `swarmholler-worker` / deploy `sg-01` | Remote worker node; runtime uses the forced-command unprivileged alias, deploy tool uses admin alias |
+
+## Why does a 200 kB paper need a 639 MB download?
+
+Take [this BMJ paper about swallowed coins](https://doi.org/10.1136/bmj.b5066). The [SciMag index](../GUIDE.md#other-indexes) maps its DOI to record 44,768,452 and an MD5. The PDF is 200,751 bytes. It lives in `libgen.scimag44768000-44768999.zip`, a 639,239,745-byte ZIP inside a torrent covering 100,000 paper IDs.
+
+Swarmholler checks the torrent manifest against the archived infohash, requests the one ZIP, then checks the PDFs inside against the expected MD5. It keeps the matching PDF and discards the ZIP. That’s a lot of bandwidth for a paper that fits on a floppy.
+
+Other collections have one file per book. Some use a hash as the filename. Others use a numeric ID. The two LibGen fiction collections share 945 torrent filenames. Each of those names refers to two different torrents. That’s why the [resolver](../releases.py) cares which collection a record came from.
+
+A catalog hit can outlive every seed. The hash tells you whether you got the expected bytes. It can’t make somebody come online.
+
+## How much should I download?
+
+| What you want | Where to start |
+|---|---|
+| Search Anna’s February 2026 snapshot without building an index | [Optional online search via Scry](../GUIDE.md#search-the-hosted-snapshot). Requires a key and sends your query to Scry. |
+| Add LibGen, Sci-Hub DOI lookups and book-to-torrent mappings | [Selected tables from Anna’s export](../GUIDE.md#import-annas-archive-metadata), about 1.73 GiB compressed |
+| Search the original book and journal indexes locally | [Import one shard at a time](../GUIDE.md#expand-the-local-search-index). The 24 compressed shards take about 260 GB. Leave room for the SQLite indexes too. |
+| Add arXiv, IACR ePrint or SciMag | [Other indexes](../GUIDE.md#other-indexes) |
+| Inspect a manifest or retrieve a file | [Download commands and privacy notes](../GUIDE.md#save-a-file) |
+
+Open **Local index coverage** in the browser or run `python3 inventory.py` to see what’s actually on your machine. The collections overlap. Adding up their row counts will give you an impressively wrong answer.
+
+## Credits and upstreams
+
+Swarmholler is a fork of [emberian/swarmholler](https://github.com/emberian/swarmholler), maintained here at [itom123/swarmholler-AA](https://github.com/itom123/swarmholler-AA).
+
+- **[heartleo/zlib](https://github.com/heartleo/zlib)** (MIT) — the Z-Library command-line tool behind the Source Z live search and download lane. It is an external CLI dependency, not vendored code; [zlib_live.py](../zlib_live.py) calls its JSON interface. This deployment ships `v0.0.18`.
+- **[bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)** (MIT, © 2026 Bilal Abdullah Gürşen) — the React/WebGL glass controls used by the live search page and by The Library of Babel. Version `3.4.26`, vendored unmodified at commit `eb79ea775ff7f099145a2731c4468dc756337fbf` in `live-ui/src/components/liquid-glass/` and `babel/frontend/src/components/liquid-glass/`.
+
+Licence texts and attribution: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Machine-readable pins: [upstreams.lock.json](../upstreams.lock.json). Update procedure and drift check: [docs/UPSTREAMS.md](UPSTREAMS.md) and `python tools/check_upstreams.py`.
+
+Swarmholler is an independent project unaffiliated with Anna’s Archive.

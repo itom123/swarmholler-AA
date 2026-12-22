@@ -91,6 +91,8 @@ Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format
 
 ## Rebuild frontend
 
+**In the live folder this is a deploy:** `npm run build:live` replaces the page members are using. Agents build in a separate worktree; see the [root README](../README.md).
+
 ```powershell
 cd babel\frontend
 npm ci
@@ -101,6 +103,8 @@ npm run build:live
 `npm run build:live` writes `babel/frontend/dist-live/index.html`. The server reads it from disk on each HTML request; no restart is needed for a frontend rebuild.
 
 ## Restart services
+
+Only when the owner asks for it, and after checking that nothing is in progress ([OPERATIONS.md](../docs/OPERATIONS.md)).
 
 ```powershell
 foreach ($n in 'Babel Library Service','Babel Enrichment Worker','Babel Mail Connector') {

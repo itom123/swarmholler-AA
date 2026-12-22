@@ -1,5 +1,7 @@
 # Sync, CI and issue automation
 
+How to work with this as an agent: [README.md](../README.md).
+
 ```
 live checkout ──commit, push──▶ review-implementation-20261221 ──CI green──▶ main
       ▲                                                                       │ ▲
