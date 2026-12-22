@@ -11,12 +11,19 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
+import types
 import unittest
 import urllib.parse
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
+
+
+def studio_module():
+    return next(module for name, module in sys.modules.items() if name.endswith("studio_api"))
 
 
 class StudioIntegration(unittest.TestCase):
@@ -156,6 +163,15 @@ class StudioIntegration(unittest.TestCase):
         audits = self.conn.execute("SELECT * FROM audit_log WHERE action='database.write'").fetchall()
         self.assertTrue(audits)
         self.assertNotIn("changed-again", audits[-1]["detail_json"])
+
+    def test_first_write_after_boot_is_backed_up(self):
+        self.assertEqual(self.req("GET", "/api/v2/admin/database/schema", uid=1)[0], 200)
+        booted = time.monotonic() - 60
+        clock = types.SimpleNamespace(monotonic=lambda: time.monotonic() - booted)
+        with patch.object(studio_module(), "time", clock), patch.dict(studio_module()._LAST_WRITE_BACKUPS, clear=True):
+            status, data, _ = self.query(sql="UPDATE items SET visibility='private' WHERE id='item-a'", mode="write", confirm_write=True)
+        self.assertEqual(status, 200)
+        self.assertIsNotNone(data["backup"])
 
     def test_05_sql_error_timeout_and_export(self):
         status, data, _ = self.query(sql="SELECT * FROM no_such_table", mode="read")

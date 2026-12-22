@@ -37,7 +37,8 @@ class WebAppTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
+        self.enterContext(patch.dict(os.environ, {"SWARMHOLLER_ZLIB_CACHE": str(self.root / "zlib_live.db")}))
         self.downloads = self.root / "downloads"
         self.sources = []
 

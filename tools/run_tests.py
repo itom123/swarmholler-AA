@@ -79,6 +79,7 @@ def main() -> int:
     parser.add_argument("--shards", type=int, default=6)
     parser.add_argument("--shard", type=int)
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     groups = shards(args.shards)
     if {name.split(".")[0] for group in groups for name in group} != set(modules()):
         raise SystemExit("shards do not cover every test module")

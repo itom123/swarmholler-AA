@@ -308,8 +308,8 @@ def scan_staged(names: list[str], extra_env: dict[str, str]) -> None:
             raise Review("possible %s in staged %s" % (rule, rel))
 
 
-def build_candidate_tree(state_dir: str = str(STATE_DIR)):
-    td = tempfile.mkdtemp(prefix="index-", dir=state_dir)
+def build_candidate_tree():
+    td = tempfile.mkdtemp(prefix="index-", dir=STATE_DIR)
     idx = Path(td) / "index"
     shutil.copy2(ROOT / ".git" / "index", idx)
     extra_env = {"GIT_INDEX_FILE": str(idx)}

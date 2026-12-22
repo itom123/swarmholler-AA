@@ -722,8 +722,8 @@ def _run_query(ctx, handler, conn, user) -> dict:
     admin_id = user["id"] if isinstance(user, dict) else user["id"]
     now_mono = time.monotonic()
     with _BACKUP_LOCK:
-        last = _LAST_WRITE_BACKUPS.get(admin_id, 0.0)
-        if now_mono - last >= 30 * 60:
+        last = _LAST_WRITE_BACKUPS.get(admin_id)
+        if last is None or now_mono - last >= 30 * 60:
             try:
                 backup = ctx.make_backup(conn, "before_write")
             except Exception:
