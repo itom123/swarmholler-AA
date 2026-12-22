@@ -245,7 +245,6 @@ function LiveRowCard({ row, n, width, lookup }: { row: LiveRow; n: number; width
             {verified ? primaryLabel : LZ.download}
           </GlassButton>
         </div>
-        <button type="button" className="sz-details-link" onClick={() => void lookup.openRow(row)}>{LZ.details} →</button>
         {!verified && ownReason && <p className="sz-row-reason">{ownReason}</p>}
       </div>
     </li>
