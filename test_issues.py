@@ -26,8 +26,9 @@ def issue(number=7, author="itom123", labels=("agent-fix",)):
 
 def pull(**changes):
     row = {
-        "number": 9, "headRefName": "agent/issue-7", "headRefOid": "a" * 40, "author": {"login": "itom123"},
-        "labels": [], "isCrossRepository": False, "mergeable": "MERGEABLE", "autoMergeRequest": {"x": 1},
+        "number": 9, "title": "Search fails", "body": "", "headRefName": "agent/issue-7", "headRefOid": "a" * 40,
+        "baseRefName": "main", "author": {"login": "itom123"}, "labels": [], "isCrossRepository": False,
+        "isDraft": False, "mergeable": "MERGEABLE", "autoMergeRequest": {"x": 1},
     }
     return {**row, **changes}
 
@@ -42,21 +43,63 @@ class IssueRules(unittest.TestCase):
         self.assertFalse(self.tool.eligible(issue(labels=("bug",))))
         self.assertFalse(self.tool.eligible(issue(labels=("agent-fix", "needs-owner"))))
 
-    def test_only_own_branches_are_treated_as_agent_pulls(self):
-        self.assertTrue(self.tool.agent_pr(pull()))
-        self.assertFalse(self.tool.agent_pr(pull(isCrossRepository=True)))
-        self.assertFalse(self.tool.agent_pr(pull(author={"login": "stranger"})))
-        self.assertFalse(self.tool.agent_pr(pull(headRefName="feature")))
-        self.assertFalse(self.tool.agent_pr(pull(labels=[{"name": "needs-owner"}])))
+    def test_every_ready_pull_from_the_owner_is_looked_after(self):
+        self.assertTrue(self.tool.owner_pr(pull()))
+        self.assertTrue(self.tool.owner_pr(pull(headRefName="feature")))
+        for change in (
+            {"isCrossRepository": True}, {"author": {"login": "stranger"}}, {"isDraft": True}, {"baseRefName": "feature"},
+            {"headRefName": self.tool.base.LIVE_BRANCH}, {"labels": [{"name": "needs-owner"}]},
+        ):
+            self.assertFalse(self.tool.owner_pr(pull(**change)), change)
 
-    def test_next_step(self):
-        step = self.tool.next_step
-        self.assertEqual(step(pull(), "pending", 1), "wait")
-        self.assertEqual(step(pull(), "success", 1), "wait")
-        self.assertEqual(step(pull(autoMergeRequest=None), "success", 1), "merge")
-        self.assertEqual(step(pull(), "failure", 2), "repair")
-        self.assertEqual(step(pull(), "failure", 3), "hold")
-        self.assertEqual(step(pull(mergeable="CONFLICTING"), "success", 1), "rebuild")
+    def step(self, row, ci, rounds, age=0, reran=True, main_red=False):
+        trouble = self.tool.situation(row, ci)
+        seen = {"since": self.tool.time.time() - age, "reran": reran}
+        return self.tool.next_step(row, trouble, rounds, seen, main_red)
+
+    def test_next_step_for_the_agents_own_pull(self):
+        self.assertEqual(self.step(pull(), "pending", 1), "wait")
+        self.assertEqual(self.step(pull(), "success", 1), "wait")
+        self.assertEqual(self.step(pull(autoMergeRequest=None), "success", 1), "merge")
+        self.assertEqual(self.step(pull(), "failure", 2, reran=False), "rerun")
+        self.assertEqual(self.step(pull(), "failure", 2), "repair")
+        self.assertEqual(self.step(pull(), "failure", 3), "hold")
+        self.assertEqual(self.step(pull(mergeable="CONFLICTING"), "success", 1), "rebuild")
+        self.assertEqual(self.step(pull(), "failure", 1, main_red=True), "wait")
+        self.assertEqual(self.step(pull(headRefName="agent/repair-main"), "failure", 1, main_red=True), "repair")
+
+    def test_other_pulls_get_time_before_they_are_touched(self):
+        late = self.tool.GRACE_SECONDS + 1
+        row = pull(headRefName="feature")
+        self.assertEqual(self.step(row, "failure", 0, reran=False), "rerun")
+        self.assertEqual([self.step(row, "failure", 0, age) for age in (0, late)], ["wait", "repair"])
+        self.assertEqual(self.step(row, "failure", 3, late), "hold")
+        row = pull(headRefName="feature", mergeable="CONFLICTING")
+        self.assertEqual([self.step(row, "success", 0, age) for age in (0, late)], ["wait", "resolve"])
+        row = pull(headRefName="feature", autoMergeRequest=None)
+        self.assertEqual([self.step(row, "success", 0, age) for age in (0, late)], ["wait", "merge"])
+
+    def test_a_new_commit_or_a_new_trouble_restarts_the_clock(self):
+        state = {}
+        first = self.tool.watched(state, "pr-9", "a", "failure")
+        first.update(since=5, reran=True)
+        self.assertEqual(self.tool.watched(state, "pr-9", "a", None)["since"], 5)
+        self.assertEqual(self.tool.watched(state, "pr-9", "a", "failure")["since"], 5)
+        self.assertGreater(self.tool.watched(state, "pr-9", "a", "conflict")["since"], 5)
+        self.assertNotIn("reran", self.tool.watched(state, "pr-9", "b", "failure"))
+
+    def test_the_error_is_kept_when_noise_follows_it(self):
+        stamp = "2026-12-22T22:42:38.6048511Z "
+        def row(job, text):
+            return "%s\tRun tests\t%s%s" % (job, stamp, text)
+        noise = [row("python (3)", "[#4ac210 SEED CN:0 UL:%d]" % n) for n in range(600)]
+        log = "\n".join(
+            noise + [row("python (3)", "ERROR: test_happy_path"), row("python (3)", "TypeError: broken")] + noise
+            + [row("python (3)", "##[error]Process completed with exit code 1."), row("ci", 'test "$FAILED" = "false"')])
+        excerpt = self.tool.log_excerpt(log)
+        self.assertIn("ERROR: test_happy_path\nTypeError: broken", excerpt)
+        self.assertNotIn("$FAILED", excerpt)
+        self.assertLess(len(excerpt.splitlines()), 100)
 
     def test_private_text_is_refused_before_anything_is_sent(self):
         address = "someone" + "@" + "example.org"
@@ -103,16 +146,19 @@ class WorkerFlow(unittest.TestCase):
         self.g(seed, "commit", "-q", "-m", "base")
         self.g(seed, "push", "-q", "origin", "main")
         self.calls = []
+        self.prompts = []
         self.edits = {}
         self.pulls = []
         self.ci = "pending"
+        self.states = {self.g(self.origin, "rev-parse", "main"): "success"}
+        self.seed = seed
         work = root / "agent"
         work.mkdir()
         for name, value in {"WORK_DIR": work, "CLONE": work / "repo", "STATE_PATH": work / "state.json"}.items():
             self.enterContext(patch.object(self.tool, name, value))
         self.enterContext(patch.object(self.tool.base, "ORIGIN_URL", str(self.origin)))
         self.enterContext(patch.object(self.tool.base, "BASE_ENV", self.env))
-        self.enterContext(patch.object(self.tool.base, "ci_state", side_effect=lambda _sha: self.ci))
+        self.enterContext(patch.object(self.tool.base, "ci_state", side_effect=lambda sha: self.states.get(sha, self.ci)))
         self.enterContext(patch.object(self.tool, "gh", side_effect=self.gh))
         self.enterContext(patch.object(self.tool, "run_agent", side_effect=self.agent))
 
@@ -129,9 +175,17 @@ class WorkerFlow(unittest.TestCase):
             return json.dumps([] if "--head" in args else self.pulls)
         if args[:2] == ("pr", "create"):
             return "https://example.invalid/pull/9"
+        if args[0] == "api":
+            branch = args[1].rsplit("/", 1)[1]
+            return self.g(self.origin, "rev-parse", branch if branch in self.branches() else "main")
+        if args[:2] == ("run", "list"):
+            return json.dumps([{"databaseId": 5, "status": "completed", "conclusion": "failure"}])
+        if args[:2] == ("run", "view"):
+            return "python (0)\tRun tests\t2026-12-22T22:42:38Z ERROR: test_x"
         return "[]"
 
-    def agent(self, _prompt):
+    def agent(self, prompt):
+        self.prompts.append(prompt)
         for name, text in self.edits.items():
             path = self.tool.CLONE / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,6 +194,20 @@ class WorkerFlow(unittest.TestCase):
 
     def called(self, *start):
         return [call for call in self.calls if call[:len(start)] == start]
+
+    def later(self, seconds=3600):
+        now = self.tool.time.time() + seconds
+        return patch.object(self.tool.time, "time", return_value=now)
+
+    def push(self, branch, files, start="origin/main"):
+        self.g(self.seed, "fetch", "-q", "origin")
+        self.g(self.seed, "checkout", "-q", "-B", branch.replace("main", "main-work"), start)
+        for name, text in files.items():
+            (self.seed / name).write_bytes(text.encode())
+        self.g(self.seed, "add", "-A")
+        self.g(self.seed, "commit", "-q", "-m", "work")
+        self.g(self.seed, "push", "-q", "origin", "HEAD:refs/heads/" + branch)
+        return self.g(self.seed, "rev-parse", "HEAD")
 
     def branches(self):
         return self.g(self.origin, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
@@ -177,13 +245,120 @@ class WorkerFlow(unittest.TestCase):
         self.pulls = [pull()]
         self.assertIn("waiting for CI", self.tool.tick()[0])
         self.ci = "failure"
+        self.assertIn("repeating the failed jobs once", self.tool.tick()[0])
         for number in (2, 3):
-            self.edits = {"app.py": "attempt %d\n" % number}
-            self.assertIn("repair round %d" % number, self.tool.tick()[0])
-        self.assertEqual(self.g(self.origin, "show", "agent/issue-7:app.py"), "attempt 3")
+            self.edits = {"app.py": "attempt = %d\n" % number}
+            self.assertIn("repaired, round %d" % number, self.tool.tick()[0])
+        self.assertEqual(self.g(self.origin, "show", "agent/issue-7:app.py"), "attempt = 3")
         line, notice = self.tool.tick()
         self.assertIn("stopped after 3 rounds", line)
         self.assertEqual(notice["key"], "pr-9")
+
+    def test_failed_pull_of_another_agent_is_rerun_then_repaired(self):
+        tip = self.push("feature", {"app.py": "broken\n"})
+        self.pulls = [pull(headRefName="feature", headRefOid=tip, title="Add colours")]
+        self.states[tip] = "failure"
+        self.edits = {"app.py": "repaired\n"}
+        self.assertIn("repeating the failed jobs once", self.tool.tick()[0])
+        self.assertEqual(self.called("run", "rerun")[0][2], "5")
+        self.edits = {}
+        self.assertNotIn("PR #9", self.tool.tick()[0])
+        self.edits = {"app.py": "repaired\n"}
+        with self.later():
+            line, notice = self.tool.tick()
+        self.assertIn("PR #9: repaired, round 1", line)
+        self.assertIsNone(notice)
+        self.assertEqual(self.g(self.origin, "show", "feature:app.py"), "repaired")
+        self.assertEqual(self.g(self.origin, "rev-parse", "feature^"), tip)
+        for text in ("Add colours", "+broken", "ERROR: test_x"):
+            self.assertIn(text, self.prompts[-1])
+
+    def test_repair_never_overwrites_commits_that_arrived_meanwhile(self):
+        tip = self.push("feature", {"app.py": "broken\n"})
+        self.pulls = [pull(headRefName="feature", headRefOid=tip)]
+        self.states[tip] = "failure"
+        self.tool.tick()
+        newer = []
+
+        def agent(_prompt):
+            (self.tool.CLONE / "app.py").write_bytes(b"repaired\n")
+            newer.append(self.push("feature", {"app.py": "fixed by its author\n"}, tip))
+            return "Fixed.", 0.1
+
+        with self.later(), patch.object(self.tool, "run_agent", side_effect=agent):
+            line, notice = self.tool.tick()
+        self.assertIn("repair dropped", line)
+        self.assertIsNone(notice)
+        self.assertEqual(self.g(self.origin, "rev-parse", "feature"), newer[0])
+
+    def conflict(self):
+        tip = self.push("feature", {"app.py": "feature\n"})
+        merged = self.push("main", {"app.py": "main\n"})
+        self.states.update({tip: "success", merged: "success"})
+        self.pulls = [pull(headRefName="feature", headRefOid=tip, mergeable="CONFLICTING")]
+        return tip, merged
+
+    def test_conflict_is_merged_with_both_histories(self):
+        tip, merged = self.conflict()
+        self.edits = {"app.py": "feature and main\n"}
+        self.tool.write_state({"watch": {"pr-9": {"sha": tip, "trouble": "conflict", "since": 0}}})
+        self.assertIn("conflict resolved", self.tool.tick()[0])
+        self.assertEqual(self.g(self.origin, "show", "feature:app.py"), "feature and main")
+        self.assertEqual(self.g(self.origin, "rev-parse", "feature^1", "feature^2").split(), [tip, merged])
+
+    def test_unresolved_conflict_is_not_published(self):
+        tip, _ = self.conflict()
+        self.edits = {"notes.md": "gave up\n"}
+        self.tool.write_state({"watch": {"pr-9": {"sha": tip, "trouble": "conflict", "since": 0}}})
+        line, notice = self.tool.tick()
+        self.assertIn("safety check", line)
+        self.assertIn("unresolved conflict", notice["text"])
+        self.assertEqual(self.g(self.origin, "rev-parse", "feature"), tip)
+
+    def test_green_pull_without_auto_merge_is_set_to_merge(self):
+        tip = self.push("feature", {"app.py": "new\n"})
+        self.states[tip] = "success"
+        self.pulls = [pull(headRefName="feature", headRefOid=tip, autoMergeRequest=None)]
+        self.tool.write_state({"watch": {"pr-9": {"sha": tip, "trouble": "unmerged", "since": 0}}})
+        self.assertIn("set to merge", self.tool.tick()[0])
+        self.assertEqual(self.called("pr", "merge")[0][-2:], ("--match-head-commit", tip))
+
+    def test_red_main_is_repaired_before_anything_else(self):
+        red = self.push("main", {"app.py": "broken\n"})
+        tip = self.push("feature", {"other.py": "x\n"})
+        self.states.update({red: "failure", tip: "failure"})
+        self.pulls = [pull(headRefName="feature", headRefOid=tip)]
+        self.assertIn("main failed CI", self.tool.tick()[0])
+        self.assertIn("new fixes wait", self.tool.tick()[0])
+        self.edits = {"app.py": "repaired\n"}
+        with self.later():
+            line, notice = self.tool.tick()
+        self.assertIn("main: PR #9", line)
+        self.assertIsNone(notice)
+        self.assertEqual(self.g(self.origin, "show", "agent/repair-main:app.py"), "repaired")
+        self.assertIn("--squash", self.called("pr", "merge")[0])
+        self.assertEqual(self.called("issue", "edit"), [])
+
+    def test_red_live_branch_is_repaired_with_its_history(self):
+        live = self.tool.base.LIVE_BRANCH
+        red = self.push(live, {"app.py": "broken\n"})
+        self.states[red] = "failure"
+        self.edits = {"app.py": "repaired\n"}
+        self.tool.tick()
+        with self.later():
+            self.assertIn("the live branch: PR #9", self.tool.tick()[0])
+        self.assertEqual(self.g(self.origin, "rev-parse", "agent/repair-live^", live).split(), [red, red])
+        self.assertIn("--merge", self.called("pr", "merge")[0])
+
+    def test_a_branch_the_agent_cannot_repair_is_reported_once(self):
+        red = self.push("main", {"app.py": "broken\n"})
+        self.states[red] = "failure"
+        self.tool.tick()
+        with self.later():
+            _, notice = self.tool.tick()
+            self.assertIn("CI fails on main", notice["title"])
+            self.assertEqual(self.tool.tick(), ("没事可做：main fails CI, new fixes wait", None))
+        self.assertEqual(self.branches(), ["main"])
 
 
 if __name__ == "__main__":
