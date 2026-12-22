@@ -402,6 +402,58 @@ class RecoverTests(unittest.TestCase):
                 SimpleNamespace(limit=None, reverse=False, interval=0),
             )
 
+    def _state_env(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        inventory = folder / "inventory.json"
+        inventory.write_text("[]")
+        self.enterContext(patch.object(recover, "CACHE", folder / "cache"))
+        self.enterContext(patch.object(recover, "ROOT", folder))
+        self.enterContext(patch.object(archive_map, "DB", folder / "map.db"))
+        self.enterContext(patch.object(recover.mirror, "INVENTORY", inventory))
+        self.enterContext(patch.object(recover.mirror, "RESERVE", 0))
+        return folder / "recovery_state.txt"
+
+    def _run_with_failing_fetch(self, records, *flags):
+        fetched = []
+
+        def fake_fetch(row, target, snapshot):
+            fetched.append(row["btih"])
+            raise ValueError("unusable capture")
+
+        argv = [
+            "recover_manifests.py",
+            "--interval",
+            "0",
+            "--hosts",
+            "annas-archive.pk",
+            *flags,
+        ]
+        with (
+            patch.object(recover.mirror, "releases", return_value=records),
+            patch.object(recover.mirror, "prepare", return_value=set()),
+            patch.object(recover.mirror, "fetch", side_effect=fake_fetch),
+            patch.object(recover.shutil, "which", return_value="aria2c"),
+            patch.object(sys, "argv", argv),
+            redirect_stdout(io.StringIO()),
+        ):
+            recover.main()
+        return fetched
+
+    def test_unrecovered_release_is_recorded_and_skipped_next_run(self):
+        state = self._state_env()
+        h = "a" * 40
+        records = {h: self._record(h)}
+        self.assertEqual(self._run_with_failing_fetch(records), [h])
+        self.assertEqual(state.read_text().splitlines(), [h])
+        self.assertEqual(self._run_with_failing_fetch(records), [])
+
+    def test_ignore_state_fetches_recorded_release_again(self):
+        state = self._state_env()
+        h = "a" * 40
+        state.write_text(h + "\n")
+        records = {h: self._record(h)}
+        self.assertEqual(self._run_with_failing_fetch(records, "--ignore-state"), [h])
+
 
 class MirrorHardeningTests(unittest.TestCase):
     def _setup(self):
