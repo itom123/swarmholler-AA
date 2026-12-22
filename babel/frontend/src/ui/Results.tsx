@@ -3,6 +3,8 @@ import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupTe
 import { T, fill, pad } from '@/library/copy'
 import type { Action, LibraryRecord, Source, SpellSuggestion } from '@/library/types'
 import type { ActState, Library } from '@/library/useLibrary'
+import { usePaged } from '@/library/paging'
+import { ListPager } from './ListPager'
 import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
 
 export const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
@@ -29,8 +31,10 @@ type Props = {
 
 export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, othersShown = false, liveSlot, indexHeading = false, onRefresh, refreshing = false, refreshVisible = false, onSuggest }, ref) {
   const { view, src } = lib
-  const from = (view.page - 1) * view.pageSize
-  const width = from + view.items.length > 99 ? 3 : 2
+  const remote = usePaged(view.remote ? view.items : [], view.shownKey ?? '')
+  const items = view.remote ? remote.items : view.items
+  const from = view.remote ? remote.from : (view.page - 1) * view.pageSize
+  const width = from + items.length > 99 ? 3 : 2
   const paged = view.phase === 'results' && !view.remote && (view.page > 1 || view.hasMore)
   const words = useMemo(() => wordsOf(view.shown ? [view.shown.q, view.shown.title, view.shown.author].join(' ') : ''), [view.shown])
 
@@ -38,7 +42,7 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
   if (view.phase === 'searching') count = '[ ·· ]'
   else if (view.phase === 'error') count = '[ × ]'
   else if (view.phase === 'none') count = '[ 0 ]'
-  else if (view.phase === 'results') count = `[ ${pad(from + 1, width)}–${pad(from + view.items.length, width)}${view.remote ? ' · ' + T.remoteRecord.toUpperCase() : ''} ]`
+  else if (view.phase === 'results') count = `[ ${pad(from + 1, width)}–${pad(from + items.length, width)}${view.remote ? ' · ' + T.remoteRecord.toUpperCase() : ''} ]`
 
   const range = view.phase === 'results' ? count : null
   const headCount = indexHeading ? null : count
@@ -68,6 +72,7 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
 
       {uploadedSlot}
       {liveSlot}
+      <div id="sec-index" className="sec-index" data-paged="">
       {view.phase === 'initial' && <Initial src={src} onTry={onTry} />}
       {view.phase === 'searching' && <Searching remote={lib.remote} />}
       {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} onRetry={lib.submit} onLocal={onLocal} />}
@@ -81,18 +86,20 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
           </span>
           <div>
             <h3 className="grp-head__title">{T.indexHeading}{range && <span className="count grp-head__count">{range}</span>}</h3>
-            <p className="grp-head__meta">{fill(view.items.length === 1 ? T.indexMetaOne : T.indexMeta, { n: view.items.length, src: src.label })}</p>
+            <p className="grp-head__meta">{fill(items.length === 1 ? T.indexMetaOne : T.indexMeta, { n: items.length, src: src.label })}</p>
           </div>
         </header>
       )}
       {view.phase === 'results' && (
         <ol className="recs" data-paging={view.paging ? 'true' : 'false'} aria-busy={view.paging}>
-          {view.items.map((rec, i) => (
+          {items.map((rec, i) => (
             <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} demo={demo} onQueue={onQueue} />
           ))}
         </ol>
       )}
       {pager && <footer className="panel__foot">{pager}</footer>}
+      {view.phase === 'results' && view.remote && <ListPager page={remote.page} pages={remote.pages} step={remote.step} label={T.indexPagesA11y} />}
+      </div>
     </section>
   )
 })

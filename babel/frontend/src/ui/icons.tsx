@@ -150,3 +150,33 @@ export const SlidersIcon = (p: P) => (
     <circle cx="9" cy="17" r="2" />
   </svg>
 )
+export const BookIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M6 18.5V6a2.5 2.5 0 0 1 2.5-2.5H18v13H8a2 2 0 0 0 0 4h10v-4" />
+  </svg>
+)
+export const JournalIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M5 4.5h11v13.5a1.5 1.5 0 0 0 3 0V9h-3" />
+    <path d="M17.5 19.5H6.5A1.5 1.5 0 0 1 5 18V4.5M8 8.5h5M8 12h5M8 15.5h3" />
+  </svg>
+)
+export const DocumentIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M7 3.5h6.5L18 8v12.5H7z" />
+    <path d="M13.5 3.5V8H18M10 12.5h5M10 16h5" />
+  </svg>
+)
+export const MediaIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="5.5" width="17" height="13" rx="2.5" />
+    <path d="m10.5 9.5 4 2.5-4 2.5z" />
+  </svg>
+)
+export const ImageIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <circle cx="9" cy="10" r="1.5" />
+    <path d="m5 18 5-4.5 3.5 3 2.5-2 4 3.5" />
+  </svg>
+)

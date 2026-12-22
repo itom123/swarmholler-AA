@@ -1,3 +1,4 @@
+import { SECTION_PAGE_SIZE } from './paging'
 import type { Action, Adapter, Job, JobMode, JobStatus, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, SearchResult, Source } from './types'
 
 export const SOURCES: Source[] = [
@@ -101,7 +102,7 @@ function matches(r: LibraryRecord, words: string[], hay: string) {
 }
 
 const has = (text: string, part: string) => !norm(part) || norm(text).includes(norm(part))
-const PAGE = 40
+const PAGE = SECTION_PAGE_SIZE
 
 function localSearch(req: SearchRequest, enabled: string[]): SearchResult {
   const words = norm(req.q).split(' ').filter(Boolean)

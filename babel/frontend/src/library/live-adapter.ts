@@ -1,3 +1,4 @@
+import { SECTION_PAGE_SIZE } from './paging'
 import { csrfHeader } from './csrf'
 import type {
   Action,
@@ -17,7 +18,7 @@ import type {
   Source,
 } from './types'
 
-const PAGE_SIZE = 40
+const PAGE_SIZE = SECTION_PAGE_SIZE
 const REMOTE_LIMIT = 60
 const REQUEST_TIMEOUT_MS = 8000
 const CLIENT_KEY = 'swarmholler.client'
