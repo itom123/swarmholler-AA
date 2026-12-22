@@ -373,3 +373,26 @@ Owner: make the Database page a direct view of the live database ("ideally make 
   - Anonymous studio routes 401 (POST 403, CSRF); public pages render with no errors; live search index consistent (1 item, 1 indexed doc, title search hits).
 - **Not checked.** The signed-in studio on the live service itself; that needs the owner's admin sign-in (no session was created in production).
 - **Left over.** `sql.js` and `@types/sql.js` can be removed from `babel/frontend/package.json` later; they are no longer imported.
+
+## 21. Auto-sync review (2026-12-22, about 02:55 GMT)
+
+Owner: "check our local github to cloud auto syncing setup".
+
+- **Outage found and fixed.**
+  - The task (`Swarmholler AA - local authority sync`, every 5 minutes) had failed every run from 00:48 to 02:38 UTC, so GitHub was two hours behind, including the live builds.
+  - Trigger: this session deleted and staged the removal of the stale studio `schema.sql` (§17).
+  - Underlying bug: the script could not handle any deleted file.
+  - Fixed in `tools/auto_sync.py` (deleted paths are skipped in the size and secret scans, still counted and path-checked) and verified as described in `docs/AUTO_SYNC.md` → Incident log.
+  - The next scheduled runs (02:43 scan, 02:48 commit) pushed `90788a7` to `main` and `review-implementation-20261221`; the local tree is clean.
+- **Working as designed:**
+  - identity guard (branch, origin URL, `gh` user);
+  - temporary-index scan;
+  - forbidden paths (no `.env`, `secrets.env`, databases, logs, `node_modules` or `incognito-*` are tracked: checked with `git ls-files`);
+  - size limits;
+  - secret patterns plus a search for the actual values in `babel/secrets.env`;
+  - 60-second quiet interval;
+  - lease-protected push with `autosync-backup/*` branches for any remote-only commits;
+  - it never pulls, builds or deploys.
+- **Decisions for the owner.**
+  1. **The GitHub repository `itom123/swarmholler-AA` is public**, and auto-sync pushes the whole working tree to it every 5 minutes. No secrets, databases or private IPs/host aliases are tracked. Public files do include the Babel mail Worker address (`…workers.dev/send`, whose Cloudflare account subdomain contains the owner's name; bearer-protected), the site's sender and reply-to addresses, and the full server code and operations docs. These were first pushed at 22:47 on 21 Dec by another session. Options: make the repository private (simplest; history stays but is no longer public), or keep it public and move operational details out of tracked docs (history would still hold them).
+  2. **No failure alert.** Options: a Windows notification after two consecutive failures; a line on the Admin → Overview page; or an email through the existing mail connector.

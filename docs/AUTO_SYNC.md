@@ -47,3 +47,11 @@ Get-Content "$env:LOCALAPPDATA\SwarmhollerAutoSync\sync.log" -Tail 10
 - **Do not run two writers.** The lock file serializes sync runs. Other deploy/session work may edit the checkout; the quiet-interval rule waits for it to settle, and each run only commits a consistent scanned tree.
 - **Manual recovery.** If a run reports `PAUSED: Review: …`, fix or ignore the named local file, then wait for the next cycle. If a wrong commit reached GitHub, the previous local commit is still in local reflog; revert only deliberately. Tags are never pushed or moved by auto-sync.
 - **pinning upstreams remains separate.** `tools/check_upstreams.py` stays a read-only drift report; auto-sync does not upgrade or re-vendor anything.
+
+## Incident log
+
+- **2026-12-22, 00:48–02:43 UTC: no sync for two hours.**
+  - Cause: every run stopped with `git cat-file failed … does not exist` after a tracked file was deleted (`babel/frontend/src/views/studio/schema.sql`, removed by a session that also staged the deletion). `validate_candidate()` listed deleted paths and then asked git for their size and content, which deleted paths do not have.
+  - Fix in `tools/auto_sync.py`: deleted paths are still counted and path-checked, but are skipped in the size and secret scans (they add no content). Tested in a throwaway repository: the old code failed on a deletion; the new code passed it and still flagged a planted token. A dry run on the live checkout passed.
+  - The 02:48 UTC run committed `90788a7` and pushed both branches.
+  - Failures are only visible in `sync.log` / `state.json`; nothing alerted anyone during the outage.
