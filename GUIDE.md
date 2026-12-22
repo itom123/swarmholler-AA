@@ -1,6 +1,6 @@
 # Building and using the indexes
 
-[Swarmholler](README.md) can search a single database or combine several. Run these commands from the repository root. Each section describes a separate option.
+[Swarmholler](docs/USER_GUIDE.md) can search a single database or combine several. Run these commands from the repository root. Each section describes a separate option.
 
 ## Start with one catalog
 
@@ -92,7 +92,7 @@ python3 mirror_manifests.py
 
 ## Save a file
 
-On Windows, `Swarmholler.cmd` starts the LAN web interface described in the [README](README.md#run-the-home-wi-fi-library-windows). Search there, press a download button, and follow the live bar in the Downloads panel; the finished local file is then sent to that browser. The CLI commands below remain available for exact IDs and scripted use.
+On Windows, `Swarmholler.cmd` starts the LAN web interface described in the [user guide](docs/USER_GUIDE.md#run-the-home-wi-fi-library-windows). Search there, press a download button, and follow the live bar in the Downloads panel; the finished local file is then sent to that browser. The CLI commands below remain available for exact IDs and scripted use.
 
 Supply exact IDs from JSON results. Use files you have permission to download. By default files go in the downloads folder beside the program. Set --output-dir for a different location.
 

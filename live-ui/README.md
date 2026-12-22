@@ -54,7 +54,7 @@ npm run build:live        # runs typecheck first, then vite build --mode live ->
 - `npm run build:proto` builds the design prototype (simulated service, sample data) into `dist-proto\`. It carries `data-build="production"` and "Prototype controls", and the deploy gate refuses it.
 - No build writes outside `live-ui\`. `..\index.html`, the page the service serves, is replaced only by `tools/deploy_ui.py`.
 
-Deploy and roll back from the repository root **only** through the script (gate, backup, atomic `os.replace`, log):
+Deploying is the owner's decision; agents stop at a merged pull request (see the [root README](../README.md)). Deploy and roll back from the repository root **only** through the script (gate, backup, atomic `os.replace`, log):
 
 ```powershell
 python tools\deploy_ui.py --check     # gate only
