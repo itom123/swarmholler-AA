@@ -24,11 +24,15 @@ type Props = {
   onTry: (q: string) => void
   onQueue: (rec: LibraryRecord, a: Action) => void
   onLocal: () => void
-  /** Source Z live lane, rendered inside the Results panel above local records. */
+  /** Member's own uploads that match the search — always the first lane, ahead of Source Z. */
+  uploadedSlot?: ReactNode
+  /** Number of matched uploads; when above zero the local-index empty state is suppressed. */
+  uploadedCount?: number
+  /** Source Z live lane, rendered inside the Results panel above local index records. */
   liveSlot?: ReactNode
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onQueue, onLocal, liveSlot }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onQueue, onLocal, uploadedSlot, uploadedCount = 0, liveSlot }, ref) {
   const { view, src } = lib
   const from = (view.page - 1) * view.pageSize
   const width = from + view.items.length > 99 ? 3 : 2
@@ -54,11 +58,12 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
         {pager && <span className="ml-auto hidden md:block">{pager}</span>}
       </header>
 
+      {uploadedSlot}
       {liveSlot}
       {view.phase === 'initial' && <Initial src={src} onTry={onTry} />}
       {view.phase === 'searching' && <Searching remote={lib.remote} />}
       {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} onRetry={lib.submit} onLocal={onLocal} />}
-      {view.phase === 'none' && (
+      {view.phase === 'none' && uploadedCount === 0 && (
         <div className="none" data-box="B7b">
           <AsciiGlitch labels={T.noneArt} still={stillGlitch} />
           <p className="none__title">{T.noneTitle}</p>
@@ -83,7 +88,8 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
   )
 })
 
-function wordsOf(q: string) {
+/** Query words used for match highlighting; exported so the uploads lane highlights the same words. */
+export function wordsOf(q: string) {
   return q
     .toLowerCase()
     .split(/\s+/)
@@ -93,7 +99,7 @@ function wordsOf(q: string) {
 }
 
 /** The search words marked in Signal Yellow; built from strings, never HTML. */
-function Hit({ text, words }: { text: string; words: string[] }) {
+export function Hit({ text, words }: { text: string; words: string[] }) {
   const lower = text.toLowerCase()
   if (!words.length || lower.length !== text.length) return <>{text}</>
   const marks: [number, number][] = []

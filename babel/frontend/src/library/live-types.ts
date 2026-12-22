@@ -32,6 +32,8 @@ export type LiveStatus = {
   downloads_enabled: boolean
   available: 'ready' | 'off' | 'signed_out' | 'unavailable' | 'busy'
   quota: 'available' | 'exhausted' | 'unknown'
+  /** Live downloads this member can still start today (own cap, never more than the shared pool). */
+  allowance?: { remaining: number; limit: number; pool_known: boolean } | null
   admin?: boolean
 }
 

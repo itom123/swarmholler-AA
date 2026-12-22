@@ -207,14 +207,28 @@ export function useLibrary(adapter: Adapter) {
     [adapter, poll],
   )
 
-  const clearJobs = useCallback(() => {
-    adapter.clearJobs?.()
-    poll()
-  }, [adapter, poll])
+  /** Clears the given finished jobs and returns the service's counts; the list refreshes after. */
+  const clearJobs = useCallback(
+    async (ids: string[]) => {
+      const result = await adapter.clearJobs?.(ids)
+      poll()
+      return result
+    },
+    [adapter, poll],
+  )
+
+  const cancelJob = useCallback(
+    async (id: string) => {
+      if (!adapter.cancelJob) return
+      await adapter.cancelJob(id)
+      poll()
+    },
+    [adapter, poll],
+  )
 
   return {
     ready, sources, src, remote, remoteOptions, source, form, setForm, view, acts, jobs, retention, online,
-    params, formKey, empty, lit, run, submit, goPage, selectSource, clearAll, queue, poll, clearJobs,
+    params, formKey, empty, lit, run, submit, goPage, selectSource, clearAll, queue, poll, clearJobs, cancelJob,
   }
 }
 

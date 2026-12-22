@@ -62,6 +62,18 @@ export const T = {
   badgeRecent: '{n} recent',
   showAll: 'Show all {n}', // NEW
   showFewer: 'Show fewer', // NEW
+  clearAll: 'Clear all', // ported from the Swarmholler page
+  clearFinished: 'Clear finished', // while a transfer is still running
+  clearing: 'Clearing…',
+  cancel: 'Cancel', // stops one queued or active transfer
+  cancelling: 'Cancelling…',
+  clearConfirmTitle: 'Remove finished downloads?', // shown when a ready file was never saved to a device
+  clearConfirmText: 'This removes {n} finished entries from Downloads. {u} ready files have not been saved to a device and will be deleted from the library host too.',
+  clearConfirmTextOne: 'This removes {n} finished entries from Downloads. 1 ready file has not been saved to a device and will be deleted from the library host too.',
+  clearConfirmYes: 'Remove finished',
+  clearConfirmNo: 'Keep them',
+  torrentNotice: 'Torrent downloads come from other people’s copies, so speed rises and falls with how many seeds are online. ETA is only an estimate; larger files automatically get more time before a timeout. You can keep using this page while it runs.',
+  torrentStage: 'Shared torrent · speed varies with seeders online',
   untitled: 'Untitled record',
   statusLabel: {
     queued: 'Queued',
@@ -76,7 +88,7 @@ export const T = {
   detail: {
     queued: 'Queued on the library host',
     preparing: 'Preparing the transfer',
-    downloading: '{done} MB / {total} MB · {speed} MB/s · ETA {eta}s',
+    downloading: '{done} MB / {total} MB · {speed} MB/s · {eta}',
     verifying: 'Verifying the file',
     converting: 'Converting for the device',
     ready: 'Ready on the library host · auto-clears in {left}',
@@ -130,7 +142,18 @@ export const T = {
     queued: 'Queued. Live progress is in Downloads; the file follows automatically when ready.',
     already: 'Already on the library host. Find it in Downloads.', // NEW
   },
-  toast: { queued: 'Queued', ready: 'Ready on the library host', failed: 'Transfer failed', show: 'Show', notQueued: 'Not queued' }, // NEW
+  toast: {
+    queued: 'Queued', ready: 'Ready on the library host', failed: 'Transfer failed', show: 'Show', notQueued: 'Not queued',
+    cleared: 'Downloads cleared',
+    clearedDescOne: 'Removed 1 finished entry from Downloads.',
+    clearedDesc: 'Removed {n} finished entries from Downloads.',
+    clearedDeletedOne: '1 ready file deleted from the library host.',
+    clearedDeleted: '{f} ready files deleted from the library host.',
+    clearedRemain: '{r} entries remain in Downloads.',
+    clearedRemainOne: '1 entry remains in Downloads.',
+    clearFailed: 'Could not clear Downloads',
+    cancelFailed: 'Could not cancel the transfer',
+  },
 
   /* B11 · footer */
   footLeft: 'Runs on the library host. Member uploads stay there until their owner removes them; legacy transfers clear after 24 hours.', // UPDATED for R1.8
@@ -146,6 +169,16 @@ export const pad = (n: number, w = 2) => String(n).padStart(w, '0')
 
 /** MB with one decimal, as the copy deck writes transfer amounts. */
 export const mb = (bytes?: number) => ((bytes ?? 0) / 1048576).toFixed(1)
+
+/** `8s`, `2m 05s`, `1h 10m`: download ETA, rounded up and never faked as 1s. */
+export function formatEta(seconds?: number | null) {
+  if (seconds == null || !Number.isFinite(seconds)) return 'ETA estimating…'
+  const s = Math.max(0, Math.ceil(seconds))
+  if (s < 60) return `ETA ${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return s % 60 === 0 ? `ETA ${m}m` : `ETA ${m}m ${pad(s % 60)}s`
+  return m % 60 === 0 ? `ETA ${Math.floor(m / 60)}h` : `ETA ${Math.floor(m / 60)}h ${pad(m % 60)}m`
+}
 
 /** `23h 58m`, `14m`, `40s`: the auto-clear countdown. */
 export function countdown(ms: number) {

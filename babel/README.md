@@ -10,6 +10,8 @@ This folder is the working implementation built from `../incognito-design-handov
 | Enrichment worker | `worker.py` | `Babel Enrichment Worker` | outbound only |
 | Mail connector | `mail_connector.py` | `Babel Mail Connector` | outbound only |
 
+All three tasks are headless (since 2026-12-21): they run `.venv\Scripts\pythonw.exe` (no console window, output goes to `babel/logs/`), have no execution time limit, and carry a 2-minute watchdog trigger that restarts a dead unit (a live one is left alone). Re-create them with `ops\windows\install-babel-tasks.ps1 -Interactive`; without `-Interactive` (needs an elevated PowerShell) they run as S4U in session 0 and survive log-off too. Never start these from a cmd window: closing it kills the service.
+
 Public URL: **https://library.a-v-a-n-t-g-a-r-d-e.com/** — Cloudflare Tunnel → `http://127.0.0.1:8750` directly. The old shared-password Basic Auth prompt is no longer in the public path.
 
 The old loopback service on `8743` is retained only as the legacy catalogue/download upstream. The new app proxies its read-only catalogue and transfer APIs for approved signed-in members.

@@ -520,6 +520,21 @@ class ZlibLiveTests(unittest.TestCase):
         self.assertEqual(live.status()["available"], "ready")
         self.assertEqual(self.fake.calls("profile"), 3)
 
+    def test_member_allowance_counts_rolling_day_and_never_exceeds_pool(self):
+        live = self.live()
+        cap = int(zlib_live.Config.DEFAULTS["per_client_daily_downloads"])
+        now = time.time()
+        live._client_downloads["member-a"].extend([now - 90000, now - 600, now - 30])
+        own = live.member_allowance("member-a")
+        self.assertEqual(own, {"remaining": cap - 2, "limit": cap, "pool_known": False})
+        self.assertEqual(live.member_allowance("member-b")["remaining"], cap)
+        self.assertNotIn("member-b", live._client_downloads)  # reading never creates a window
+        live._profile = zlib_live.Profile(True, 1, 10, 9, now)
+        self.assertEqual(live.member_allowance("member-b"), {"remaining": 1, "limit": cap, "pool_known": True})
+        status = live.status(admin=False, client="member-a")
+        self.assertEqual(set(status["allowance"]), {"remaining", "limit", "pool_known"})
+        self.assertNotIn("daily_remaining", json.dumps(status))
+
     def test_http_live_status_sets_admin_only_for_loopback_without_private_fields(self):
         live = self.live(search=False, downloads=False)
         payload = live.status(admin=False)

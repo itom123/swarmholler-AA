@@ -9,6 +9,8 @@ import { AlertIcon, CheckIcon, CloseIcon, DashIcon, DownloadIcon, GlobeIcon, Inf
 const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
 const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
 const ZLIB_BTN = 'bg-[#0a84ff] text-white sz-btn-glow'
+/** Cancel in the confirmation: tinted glass coloured by an ordinary background, the kit's documented way (no !important). */
+const CANCEL_BTN = 'bg-white text-[#0b3f8f] ring-[1.5px] ring-inset ring-[#0a6ed2]/55 hover:bg-[#eef7ff] dark:bg-[#244a78] dark:text-white dark:ring-[#a0d7ff]/70 dark:hover:bg-[#2f5d94]'
 
 const RefreshIcon = (props: SVGProps<SVGSVGElement>) => (
   <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 8.5A7.5 7.5 0 1 0 20 14" /><path d="M19 4.5v4h-4" /></svg>
@@ -70,9 +72,13 @@ function statusMessage(lookup: LiveLookup): string | null {
 
 function gateReason(lookup: LiveLookup, row: LiveRow): string | null {
   if (row.local.state === 'verified') return null
+  // ZIP collections fail the library host's file check after the download has already used an
+  // allowance, so they are not offered until ZIP handling exists (report §11, §12.5).
+  if (/^zip$/i.test((row.extension ?? '').replace(/^\./, ''))) return LZ.zipUnsupported
   if (lookup.status?.downloads_enabled !== true) return LZ.downloadsOff
   if (lookup.status?.available === 'signed_out') return LZ.signedOutAction
   if (lookup.status?.quota === 'exhausted') return LZ.quotaOut
+  if (lookup.status?.allowance?.remaining === 0) return LZ.quotaExceeded
   if (lookup.status?.available !== 'ready') return statusMessage(lookup) ?? LZ.unavailable
   return null
 }
@@ -102,7 +108,7 @@ export function LiveZ({ lookup, onQueued, onOpenDownloads }: Props) {
       {lookup.showPrivacy && (
         <aside className="sz-privacy" role="note" aria-label="Live search privacy notice">
           <InfoIcon className="size-5 shrink-0" /><p>{LZ.privacy}</p>
-          <GlassButton size="sm" material="tinted" className={SOFT} onClick={lookup.dismissPrivacy}>{LZ.gotIt}</GlassButton>
+          <GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.dismissPrivacy}>{LZ.gotIt}</GlassButton>
         </aside>
       )}
       {lookup.started && <LivePanel lookup={lookup} onOpenDownloads={onOpenDownloads} />}
@@ -128,17 +134,22 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
             <p className="sz-zlib__meta">
               {result ? `${count} ${count === 1 ? 'result' : 'results'} · page ${result.page} of ${result.total_pages} · ${result.state === 'stale' ? 'may be stale' : result.state === 'cached' ? LZ.cachedAge(age) : LZ.justNow}` : lookup.loading ? LZ.searching : ''}
             </p>
+            {lookup.status?.allowance && lookup.status.downloads_enabled && (
+              <p className="sz-zlib__allowance" data-empty={lookup.status.allowance.remaining === 0 || undefined}>
+                {LZ.allowanceLeft(lookup.status.allowance.remaining, lookup.status.allowance.limit)}
+              </p>
+            )}
           </div>
         </div>
         <div className="sz-zlib__actions">
-          {lookup.queued && onOpenDownloads && <GlassButton size="sm" material="tinted" className={SOFT} onClick={onOpenDownloads}>{LZ.openDownloads}</GlassButton>}
-          <GlassButton size="sm" material="tinted" className={SOFT} icon={<RefreshIcon />} onClick={lookup.refresh} disabled={lookup.loading || lookup.refreshing} aria-label="Refresh live catalogue results">
+          {lookup.queued && onOpenDownloads && <GlassButton size="md" material="tinted" className={SOFT} onClick={onOpenDownloads}>{LZ.openDownloads}</GlassButton>}
+          <GlassButton size="md" material="tinted" className={SOFT} icon={<RefreshIcon />} onClick={lookup.refresh} disabled={lookup.loading || lookup.refreshing} aria-label="Refresh live catalogue results">
             {lookup.refreshing ? LZ.refreshing : LZ.refresh}
           </GlassButton>
         </div>
       </header>
       {stale && <p className="sz-note sz-note--warn"><AlertIcon className="size-4 shrink-0" />{result?.cached_at ? LZ.staleNote(age) : LZ.staleUnknown}</p>}
-      {message && <div className="sz-state" role="status"><AlertIcon className="size-5 shrink-0" /><p>{message}</p><GlassButton size="sm" material="tinted" className={SOFT} onClick={lookup.refresh}>{LZ.tryAgain}</GlassButton></div>}
+      {message && <div className="sz-state" role="status"><AlertIcon className="size-5 shrink-0" /><p>{message}</p><GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.refresh}>{LZ.tryAgain}</GlassButton></div>}
       {lookup.queued && (
         <p className="sz-banner sz-banner--ok" role="status"><CheckIcon className="size-4 shrink-0" />{lookup.queued.already ? LZ.alreadyLocal : LZ.jobQueued}{onOpenDownloads && <button type="button" className="sz-link" onClick={onOpenDownloads}>{LZ.openDownloads}</button>}</p>
       )}
@@ -223,9 +234,9 @@ function ConfirmDownload({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) 
       <div className="sz-confirm" role="alertdialog" aria-modal="true" aria-labelledby="sz-confirm-title">
         <h3 id="sz-confirm-title">{LZ.confirmTitle}</h3>
         <p>{LZ.confirmBody(row.title, format, formatSize(row))}</p>
-        <p>{LZ.quotaLine}</p>
+        <p>{lookup.status?.allowance ? LZ.allowanceUse(lookup.status.allowance.remaining) : LZ.quotaLine}</p>
         {lookup.status?.quota === 'unknown' && <p className="sz-confirm__warn">{LZ.quotaUnknownWarn}</p>}
-        <div><GlassButton size="md" material="tinted" className={ZLIB_BTN} icon={<DownloadIcon />} iconPosition="start" onClick={() => void lookup.confirmFetch()} disabled={lookup.queueing}>{lookup.queueing ? LZ.queueing : LZ.confirm}</GlassButton><GlassButton size="md" material="tinted" className="sz-btn-cancel" onClick={lookup.cancelFetch} disabled={lookup.queueing}>{LZ.cancel}</GlassButton></div>
+        <div><GlassButton size="md" material="tinted" className={ZLIB_BTN} icon={<DownloadIcon />} iconPosition="start" onClick={() => void lookup.confirmFetch()} disabled={lookup.queueing}>{lookup.queueing ? LZ.queueing : LZ.confirm}</GlassButton><GlassButton size="md" material="tinted" className={CANCEL_BTN} onClick={lookup.cancelFetch} disabled={lookup.queueing}>{LZ.cancel}</GlassButton></div>
       </div>
     </div>
   )

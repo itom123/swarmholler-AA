@@ -91,7 +91,12 @@ export type Job = {
   clears_at?: number | null
   /** Present when the file can be saved. */
   file_url?: string
+  /** Completed hand-overs to a device; 0 means a ready file was never saved anywhere. */
+  delivery_count?: number
 }
+
+/** What the service reports after clearing finished jobs. */
+export type ClearResult = { cleared: number; remaining: number; files_removed?: number }
 
 export type SearchRequest = {
   source: string
@@ -139,5 +144,8 @@ export type Adapter = {
   queue(record: LibraryRecord, action: Action): Promise<QueueResult>
   jobs(): Promise<{ retention_hours: number; jobs: Job[] }>
   /** Prototype only: empties the job list ("Clear jobs"). */
-  clearJobs?(): void
+  /** Removes only the given finished jobs (the ones on screen) for this member. */
+  clearJobs?(ids: string[]): Promise<ClearResult | void> | ClearResult | void
+  /** Stops one queued or active job that belongs to this member. */
+  cancelJob?(id: string): Promise<void>
 }
