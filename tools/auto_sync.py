@@ -37,6 +37,7 @@ MAX_TOTAL_BYTES = 64 * 1024 * 1024
 LOG_ROTATE_BYTES = 512 * 1024
 PROMOTE_DEPTH = 20
 ALERT_AFTER = 3
+CI_OVERDUE_SECONDS = 3600
 AUTOLOOP = Path.home() / ".agent-autoloop" / "app" / "bin" / "agent-autoloop.ts"
 
 
@@ -461,6 +462,8 @@ def promote() -> str | None:
             return sha
         if status == "failure" and sha == head:
             raise Review("CI failed on live commit %s; main stays at %s" % (sha[:7], main[:7]))
+    if commits and time.time() - int(git("show", "-s", "--format=%ct", commits[-1])) > CI_OVERDUE_SECONDS:
+        raise Review("no CI result for live commits since %s in over %d minutes" % (commits[-1][:7], CI_OVERDUE_SECONDS // 60))
     return None
 
 

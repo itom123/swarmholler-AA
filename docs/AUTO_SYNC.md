@@ -22,7 +22,7 @@ Each run:
 4. **Push** the live branch. Unknown commits on it are saved to `autosync-backup/*` first.
 5. **Promote.** Fast-forwards `main` to the newest live commit with a green `ci` check.
 
-The same problem on three runs in a row raises a desktop card through agent-autoloop.
+If CI gives no result within an hour, that counts as a problem. The same problem on three runs in a row raises a desktop card through agent-autoloop.
 
 ```powershell
 .venv\Scripts\python.exe tools\auto_sync.py --status

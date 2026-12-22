@@ -109,6 +109,12 @@ class AutoSyncTests(unittest.TestCase):
         self.assertNotEqual(self.head(), first)
         self.assertEqual(self.tip("main"), first)
 
+    def test_missing_ci_result_is_reported_after_the_deadline(self):
+        self.write(self.live, "app.py", "changed\n")
+        self.assertEqual(self.tool.sync({})[1], [])
+        with patch.object(self.tool, "CI_OVERDUE_SECONDS", -5):
+            self.assertIn("no CI result", self.tool.sync({})[1][0])
+
     def test_merged_pr_fast_forwards_live(self):
         sha = self.merged_pr("fix.py", "fixed\n")
         result, problems = self.tool.sync({})
