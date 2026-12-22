@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Append one raw Z-Library profile sample per account to reports/quota_refresh_probe.jsonl.
-
-Read-only against Z-Library: runs `zlib profile --json` with each account's
-isolated ZLIB_DATA_DIR and records the server-reported daily counters.
-"""
 from __future__ import annotations
 
 import datetime as dt

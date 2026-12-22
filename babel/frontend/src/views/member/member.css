@@ -1,4 +1,3 @@
-/* Member surfaces: quiet, single-column extensions of the Liquid Glass family. */
 .mb-page { padding: 0 0 28px; }
 .mb-page > .panel + .panel { margin-top: 18px; }
 .mb-member-line { display: block; margin-top: 7px; color: var(--ink-3); font-size: 13px; }
@@ -12,9 +11,6 @@
 .mb-drop strong { font-size: 16px; font-weight: 600; }
 .mb-drop-hint, .mb-fine { color: var(--ink-3); font-size: 13px; line-height: 1.5; }
 .mb-drop-one { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--chip, rgba(0,0,0,.06)); }
-/* Whole-window drop target while a file is dragged over an upload page. Plain translucent fill (no
-   backdrop-filter: glass comes only from the kit). It never takes pointer events, so the drag keeps
-   reaching the window and the drop is handled there. */
 .mb-drop-overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; pointer-events: none; background: color-mix(in srgb, var(--accent, #0a84ff) 14%, rgba(255,255,255,.72)); animation: mb-drop-in .12s ease-out; }
 [data-theme='dark'] .mb-drop-overlay { background: color-mix(in srgb, var(--accent, #0a84ff) 22%, rgba(0,0,0,.62)); }
 .mb-drop-overlay__frame { display: grid; place-items: center; gap: 8px; width: min(560px, 100%); padding: 44px 28px; border: 2px dashed var(--accent, #0a84ff); border-radius: 28px; background: var(--card, #fff); text-align: center; box-shadow: 0 24px 70px rgba(0,0,0,.18); }
@@ -31,13 +27,11 @@
 .mb-item-card:first-child { border-top: 0; }
 .mb-item-main { min-width: 0; }
 .mb-item-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 7px; }
-/* The title always takes its own line, so the kind / year chips sit in the same place on every card. */
 .mb-item-title-line h3 { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
 .mb-item-title-line h3, .mb-shelf-card h3 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; }
 .mb-item-byline, .mb-shelf-card p { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .mb-item-tools { display: flex; align-items: center; gap: 8px; }
 .mb-item-tools > div:first-child { min-width: 112px; }
-/* Exact 44 px circle (was sized by its text + padding, so it could come out slightly oval). */
 .mb-item-tools .mb-more { box-sizing: border-box; width: 44px; height: 44px; min-width: 44px; padding: 0; gap: 0; flex: none; border-radius: 999px; letter-spacing: 0.06em; }
 .mb-worker { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
 .mb-worker--compact { margin-top: 7px; padding: 0; border: 0; background: transparent; }
@@ -52,8 +46,6 @@
 .mb-account-actions, .mb-form-spacer, .mb-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .mb-form-spacer { flex: 1; }
 .mb-fields { min-width: 0; }
-/* Tracks are minmax(0, 1fr): an auto track grows to the glass input's intrinsic width and pushed author
-   rows past the panel edge on phones. */
 .mb-field-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; }
 .mb-fields > .fld, .mb-fields > .mb-field-row + .fld { margin-top: 16px; }
 .mb-fields > :first-child { margin-top: 0; }
@@ -71,7 +63,6 @@
 .mb-suggestion-heading .glass-button { margin-left: auto; }
 .mb-suggestion-source { color: var(--accent-ink); font-size: 12px; font-weight: 500; }
 .mb-suggestion-list p { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; }
-/* Upload: a labelled Book/Journal switch, then the details below a divider with room to breathe. */
 .mb-kind-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
 .mb-kind-label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .mb-upload-panel .mb-detail-layout { margin-top: 22px; padding-top: 24px; border-top: 1px solid var(--line); }
@@ -118,8 +109,6 @@
 @media (max-width: 639px) { .mb-upload-actions { grid-template-columns: 1fr; } .mb-upload-actions > * { width: 100%; } .mb-item-card { grid-template-columns: auto minmax(0, 1fr); align-items: start; } .mb-item-tools { grid-column: 2; justify-content: space-between; align-items: center; } .mb-item-tools > div:first-child { min-width: 0; } .mb-field-row--three, .mb-field-row--four { grid-template-columns: minmax(0, 1fr); } .mb-item-actions > div { min-width: 0; width: 100%; } .mb-item-actions > div > label { width: 100%; justify-content: space-between; } .mb-form-spacer { display: none; } .mb-editor-actions > * { flex: 1 1 100%; } }
 @media (prefers-reduced-motion: reduce) { .mb-drop { transition: none; } .mb-drop-overlay { animation: none; } }
 
-/* Visibility switch: the long "Make <title> public" label stays the accessible name but is hidden
-   visually; a short Private / Public word shows instead (tinted when public). */
 .mb-item-tools label > span:first-child {
   position: absolute;
   width: 1px;

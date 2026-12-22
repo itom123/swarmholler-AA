@@ -1,8 +1,3 @@
-/**
- * Box 03 · Results (brief B7, B7a, B7b, B8, B8a, B8b). A plain panel of plain record cards; the glass is on
- * the actions, the Try chips and the pager. Local pages hold 40 (Next while the service says there is more);
- * D6 answers once, up to 60, with no pager. Totals are never assumed.
- */
 import { forwardRef, memo, useMemo, useState, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
 import { T, fill, pad } from '@/library/copy'
@@ -11,7 +6,6 @@ import type { ActState, Library } from '@/library/useLibrary'
 import { AsciiGlitch } from './AsciiGlitch'
 import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon } from './icons'
 
-/* Tinted glass inside the plain panels (clear glass over a flat panel reads grey, says the kit). */
 export const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
 export const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
 const SECONDARY = 'bg-[#e8edf6] text-[#0b1f3f] ring-1 ring-inset ring-[#0b1f3f]/30 hover:bg-[#dbe5f5] dark:bg-white/[0.18] dark:text-white dark:ring-white/40 dark:hover:bg-white/[0.24]'
@@ -23,7 +17,6 @@ type Props = {
   demo: boolean
   stillGlitch: boolean
   onTry: (q: string) => void
-  /** Routes the failure panel's "Try again" through the Search button's press path. */
   onRetry: () => void
   onQueue: (rec: LibraryRecord, a: Action) => void
   onLocal: () => void
@@ -99,7 +92,6 @@ function wordsOf(q: string) {
     .filter(Boolean)
 }
 
-/** The search words marked in Signal Yellow; built from strings, never HTML. */
 function Hit({ text, words }: { text: string; words: string[] }) {
   const lower = text.toLowerCase()
   if (!words.length || lower.length !== text.length) return <>{text}</>
@@ -134,7 +126,6 @@ function Hit({ text, words }: { text: string; words: string[] }) {
   return <>{out}</>
 }
 
-/** B6 (moved here) · example terms. A click resets the form, fills the query and searches. */
 function TryRow({ examples, onTry }: { examples: readonly string[]; onTry: (q: string) => void }) {
   return (
     <div className="try" data-box="B6">
@@ -148,7 +139,6 @@ function TryRow({ examples, onTry }: { examples: readonly string[]; onTry: (q: s
   )
 }
 
-/** B7a · first load: names the source and orients a cold start. */
 function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
   const remote = src.kind === 'remote'
   return (
@@ -162,7 +152,6 @@ function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
   )
 }
 
-/** B7a while searching: the title and line of the copy deck over placeholder cards. */
 function Searching({ remote }: { remote: boolean }) {
   return (
     <div data-box="B7a">
@@ -190,11 +179,6 @@ function Searching({ remote }: { remote: boolean }) {
   )
 }
 
-/**
- * B7b · failures, each with its own shape: local (×), offline (no signal), remote (globe on amber).
- * A 4xx answer from the service is not an outage: its own message is shown instead, and a 400
- * (the query itself was refused) offers no "Try again".
- */
 function Fail({ kind, message, status, onRetry, onLocal }: { kind: 'search' | 'offline' | 'remote'; message: string | null; status: number | null; onRetry: () => void; onLocal: () => void }) {
   const rejected = message != null
   const title = rejected ? T.rejectedTitle : kind === 'offline' ? T.offlineTitle : kind === 'remote' ? T.remoteTitle : T.failTitle
@@ -224,7 +208,6 @@ function Fail({ kind, message, status, onRetry, onLocal }: { kind: 'search' | 'o
   )
 }
 
-/** Previous · Page N · Next, as one body of glass. */
 function Pager({ page, hasMore, busy, onPage }: { page: number; hasMore: boolean; busy: boolean; onPage: (dir: number) => void }) {
   return (
     <GlassButtonGroup aria-label={T.pagesA11y} size="md" material="tinted" className={SOFT}>
@@ -239,14 +222,12 @@ function Pager({ page, hasMore, busy, onPage }: { page: number; hasMore: boolean
   )
 }
 
-/** Copies text on secure and plain-HTTP pages alike; true only when the copy really happened. */
 async function copyPlainText(text: string): Promise<boolean> {
   if (navigator.clipboard && window.isSecureContext) {
     try {
       await navigator.clipboard.writeText(text)
       return true
     } catch {
-      /* fall through to the textarea path */
     }
   }
   const area = document.createElement('textarea')
@@ -266,7 +247,6 @@ async function copyPlainText(text: string): Promise<boolean> {
   return ok
 }
 
-/** B8 · one record: only the fields, actions and links it has. Memoised: poll ticks do not re-render the cards. */
 export const RecordCard = memo(function RecordCard({
   rec, n, width, words, acts, demo, onQueue,
 }: { rec: LibraryRecord; n: number; width: number; words: string[]; acts: Record<string, ActState>; demo: boolean; onQueue: (rec: LibraryRecord, a: Action) => void }) {

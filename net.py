@@ -1,5 +1,3 @@
-"""Shared HTTPS fetches routed through the configured worker tunnel."""
-
 from __future__ import annotations
 
 import re
@@ -20,7 +18,6 @@ def _remaining(deadline):
 
 
 def fetch_https(url, path, limit, deadline):
-    """Fetch an HTTPS resource through SG-01, following at most four redirects."""
     host = sg_tunnel.tunnel_host()
     for _ in range(5):
         parts = urlsplit(url)
@@ -53,7 +50,6 @@ def fetch_https(url, path, limit, deadline):
 def fetch_manifest_tunnel(
     source_url, target, btih, snapshot="20261210000000", timeout=90, limit=128 * 1024**2
 ):
-    """Fetch one archived manifest through the worker and verify its infohash."""
     from gather_manifests import replay_url
     from manifests import verify
     import fsutil

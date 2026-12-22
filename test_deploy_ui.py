@@ -1,8 +1,3 @@
-"""Tests for tools/deploy_ui.py: the live-page gate, backups, atomic swap, logging and rollback.
-
-Every test works in temporary directories; the repository's real index.html is never read or written.
-"""
-
 import contextlib
 import hashlib
 import io
@@ -57,8 +52,6 @@ class DeployUiTests(unittest.TestCase):
         self.write_dist(data)
         return deploy_ui.deploy(self.dist, self.target, self.releases, self.log)
 
-    # ---- gate ----
-
     def test_gate_accepts_a_live_build(self):
         self.assertEqual(deploy_ui.gate_failures(live_page()), [])
 
@@ -96,8 +89,6 @@ class DeployUiTests(unittest.TestCase):
         self.assertTrue(any('data-build="live"' in p for p in problems))
         self.assertTrue(any("Prototype controls" in p for p in problems))
 
-    # ---- deploy ----
-
     def test_deploy_backs_up_swaps_logs_and_prints_hashes(self):
         old = b"<html><body>previous page</body></html>"
         new = live_page("NEW BUILD")
@@ -110,16 +101,13 @@ class DeployUiTests(unittest.TestCase):
         self.assertEqual(code, 0, err.getvalue())
         self.assertEqual(self.target.read_bytes(), new)
 
-        # The previous page is kept as live-ui/releases/index.<UTC time>.html.
         backups = sorted(self.releases.glob("index.*.html"))
         self.assertEqual(len(backups), 1)
         self.assertRegex(backups[0].name, r"^index\.\d{8}T\d{6}\.\d{6}Z\.html$")
         self.assertEqual(backups[0].read_bytes(), old)
 
-        # The staged file is gone: it was moved over the target, not copied.
         self.assertFalse(self.target.with_name("index.html.new").exists())
 
-        # Both hashes are printed and logged, with the backup name.
         self.assertIn(sha(old), out.getvalue())
         self.assertIn(sha(new), out.getvalue())
         log = self.log.read_text(encoding="utf-8")
@@ -199,8 +187,6 @@ class DeployUiTests(unittest.TestCase):
             deploy_ui.deploy(self.dist, self.target, self.releases, self.log)
         self.assertEqual(calls, [(self.target.with_name("index.html.new"), self.target)])
 
-    # ---- rollback ----
-
     def test_rollback_restores_the_newest_release_and_logs_it(self):
         self.target.write_bytes(live_page("v0"))
         self.deploy(live_page("v1"))
@@ -220,7 +206,6 @@ class DeployUiTests(unittest.TestCase):
         self.assertIn(sha(live_page("v2")), rows[0])
         self.assertIn(sha(live_page("v1")), rows[0])
 
-        # Rolling back again restores the same newest saved release.
         result = deploy_ui.rollback(self.target, self.releases, self.log)
         self.assertEqual(result["new_sha256"], sha(live_page("v1")))
         self.assertEqual(self.target.read_bytes(), live_page("v1"))
@@ -241,8 +226,6 @@ class DeployUiTests(unittest.TestCase):
         with self.assertRaises(deploy_ui.DeployError):
             deploy_ui.rollback(self.target, self.releases, self.log)
         self.assertEqual(self.target.read_bytes(), old)
-
-    # ---- --check ----
 
     def test_check_reports_pass_and_fail_without_writing(self):
         self.write_dist(live_page())

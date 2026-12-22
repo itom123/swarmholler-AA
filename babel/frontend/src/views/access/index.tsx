@@ -37,11 +37,6 @@ function PasswordEnd({ visible, onToggle, show, hide }: { visible: boolean; onTo
   )
 }
 
-/**
- * Cloudflare Turnstile, rendered only when the server reports both saved keys. The site key is
- * public; the secret stays on the library host. Tokens are single-use, so callers remount this
- * widget with a new `key` after a failed submission.
- */
 function TurnstileWidget({ onToken }: { onToken: (token: string | null) => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const siteKey = useStore((s) => (s as unknown as { turnstileSiteKey?: string | null }).turnstileSiteKey ?? null)
@@ -77,7 +72,7 @@ function TurnstileWidget({ onToken }: { onToken: (token: string | null) => void 
     }
     return () => {
       alive = false
-      if (widgetId !== null) { try { w.turnstile?.render; (window as any).turnstile?.remove?.(widgetId) } catch { /* already gone */ } }
+      if (widgetId !== null) { try { w.turnstile?.render; (window as any).turnstile?.remove?.(widgetId) } catch { } }
     }
   }, [siteKey]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!siteKey) return null
@@ -89,8 +84,6 @@ function AccessFrame({ children, className = '' }: { children: ReactNode; classN
 }
 
 export function VisitorHome() {
-  // Operator decision #1: visitors cannot search, browse or use any library feature.
-  // The only actions are requesting an invitation or signing in.
   return (
     <AccessFrame className="ac-home">
       <PageHead label={AC.home.label} title={AC.home.title} lead={AC.home.lead} />
@@ -113,7 +106,6 @@ function PublicResult({ item }: { item: Item }) {
   const format = item.file.ext ? item.file.ext.toUpperCase() : AC.home.formatLabel
   return (
     <li className="ac-result">
-      {/* The same generated cover as My uploads and the item page (was a bare "·" marker). */}
       <span className="ac-result__cover">
         <Monogram title={item.meta.title} hue={item.coverHue} size={40} />
       </span>

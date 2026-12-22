@@ -1,14 +1,3 @@
-"""Quota-aware multi-account pool for the heartleo/zlib CLI (v0.0.18).
-
-Each account owns an isolated absolute ``ZLIB_DATA_DIR``.  The stock CLI keeps
-``session.json`` inside that directory, so no upstream fork is needed and the
-operator's default ``~/.config/zlib`` session is never touched.
-
-The pool stores only account aliases and numeric quota/health state.  Passwords,
-cookies, e-mail addresses and session tokens stay in each account's private CLI
-data directory and are never written to the pool database or printed by this
-module.
-"""
 from __future__ import annotations
 
 import argparse
@@ -34,9 +23,6 @@ MIN_BLOCK_ENV = "SWARMHOLLER_ZLIB_MIN_BLOCK"
 RESET_HOUR_ENV = "SWARMHOLLER_ZLIB_RESET_HOUR"
 RESET_MINUTE_ENV = "SWARMHOLLER_ZLIB_RESET_MINUTE"
 
-# Messages the stock CLI surfaces from EAPI when a server-side quota rejects a
-# fetch.  Upstream's own fixtures use "Daily download limit reached"; the others
-# cover the equivalent wording seen on mirrors and the >= 5/10 early stop.
 _QUOTA_PATTERNS = (
     r"daily\s+(?:download\s+)?limit",
     r"(?:download|downloads)\s+(?:limit|quota)\s+(?:has\s+been\s+|was\s+)?(?:reached|exceeded|exhausted|used)",
@@ -53,7 +39,7 @@ QUOTA_ERROR_RE = re.compile("|".join(f"(?:{part})" for part in _QUOTA_PATTERNS),
 
 
 class AccountPoolError(RuntimeError):
-    """Base error for pool operations."""
+    pass
 
 
 class AccountExists(AccountPoolError):
@@ -65,7 +51,7 @@ class AccountNotFound(AccountPoolError):
 
 
 class NoAccountsAvailable(AccountPoolError):
-    """Every enabled account is blocked, exhausted, excluded or none exist."""
+    pass
 
 
 def strip_ansi(value: Any) -> str:
@@ -73,12 +59,6 @@ def strip_ansi(value: Any) -> str:
 
 
 def is_quota_error(stderr: Any, exit_code: int | None = 1) -> bool:
-    """True only for an upstream quota rejection, never for network/auth errors.
-
-    The CLI exits 1 for EAPI rejections and prints the server's message to
-    stderr.  Exit 4 (network), 3 (signed out), timeout and cancelled are never
-    quota hits.
-    """
     if exit_code != 1:
         return False
     return bool(QUOTA_ERROR_RE.search(strip_ansi(stderr)))
@@ -210,8 +190,6 @@ def _iso(ts: float | None) -> str | None:
 
 
 class AccountPool:
-    """SQLite-backed account pool with per-account CLI data directories."""
-
     def __init__(
         self,
         root: str | os.PathLike[str] | None = None,
@@ -232,8 +210,6 @@ class AccountPool:
         try:
             self.binary = _find_binary(binary)
         except AccountPoolError:
-            # Listing/resetting accounts does not need the executable; commands
-            # that launch it report the missing binary through _run_cli.
             self.binary = ""
         self.reset_hour = self._env_int(RESET_HOUR_ENV, 0, reset_hour)
         self.reset_minute = self._env_int(RESET_MINUTE_ENV, 0, reset_minute)
@@ -271,7 +247,6 @@ class AccountPool:
         with self._db() as db:
             db.executescript(_SCHEMA)
 
-    # ---- pool settings / login domain ----------------------------------------
     def get_setting(self, key: str, default: str | None = None) -> str | None:
         with self._db() as db:
             row = db.execute("SELECT value FROM pool_settings WHERE key=?", (str(key),)).fetchone()
@@ -294,7 +269,6 @@ class AccountPool:
         return text.rstrip("/")
 
     def _session_domain(self, session_path: Path) -> str | None:
-        """Read only the non-secret domain field from a CLI session.json."""
         try:
             if not session_path.is_file() or session_path.stat().st_size > 2 * 1024 * 1024:
                 return None
@@ -310,11 +284,9 @@ class AccountPool:
             found = self._session_domain(Path(account.data_dir) / "session.json")
             if found:
                 return found
-        # A fresh pool can inherit the operator's existing default CLI domain.
         return self._session_domain(Path.home() / ".config" / "zlib" / "session.json")
 
     def resolve_domain(self, explicit: str | None = None, *, persist: bool = False) -> str | None:
-        """Return the shared login domain: explicit > env > saved setting > session."""
         domain = self._normalise_domain(explicit)
         if not domain:
             domain = self._normalise_domain(os.environ.get("SWARMHOLLER_ZLIB_DOMAIN") or os.environ.get("ZLIB_DOMAIN"))
@@ -378,9 +350,7 @@ class AccountPool:
         with self._db() as db:
             return int(db.execute("SELECT COUNT(*) FROM accounts WHERE enabled=1").fetchone()[0])
 
-    # ---- plaintext local credential store ------------------------------------
     def save_credentials(self, alias: str, email: str, password: str) -> None:
-        """Store the login pair locally in plaintext (operator-requested backup)."""
         alias = self._validate_alias(alias)
         with self._db() as db:
             self._get(db, alias)
@@ -406,7 +376,6 @@ class AccountPool:
             db.execute("DELETE FROM account_credentials WHERE alias=?", (alias,))
 
     def next_alias(self, prefix: str = "acct") -> str:
-        """Return the first free ``prefixNN`` slot. There is no account-count cap."""
         used = {a.alias for a in self.list()}
         for number in range(1, 1000):
             candidate = f"{prefix}{number:02d}"
@@ -415,7 +384,6 @@ class AccountPool:
         raise AccountPoolError("no free account alias in 01..999")
 
     def admin_snapshot(self) -> dict[str, Any]:
-        """Pool overview for local/admin desks; includes e-mail but never passwords."""
         data = self.summary()
         emails = self.list_credential_emails()
         for item in data["accounts"]:
@@ -428,9 +396,7 @@ class AccountPool:
         data["server_time"] = _iso(self._now())
         return data
 
-    # ---- reset / block helpers ------------------------------------------------
     def next_reset_at(self, now: float | None = None) -> float:
-        """Local reset boundary estimate.  Z-Library's EAPI exposes no reset time."""
         now = self._now() if now is None else now
         local = datetime.fromtimestamp(now).astimezone()
         target = local.replace(hour=max(0, min(23, self.reset_hour)), minute=max(0, min(59, self.reset_minute)), second=0, microsecond=0)
@@ -448,7 +414,6 @@ class AccountPool:
             (now,),
         )
 
-    # ---- account lifecycle ----------------------------------------------------
     def _run_cli(self, data_dir: str | os.PathLike[str], args: Iterable[str], timeout: float) -> subprocess.CompletedProcess[str]:
         if not self.binary:
             raise AccountPoolError("zlib binary not found; install it, pass --binary, or set SWARMHOLLER_ZLIB_BIN")
@@ -541,7 +506,6 @@ class AccountPool:
         *,
         config_file: str | os.PathLike[str] | None = None,
     ) -> Account:
-        """Copy an already-authenticated CLI session into an isolated account dir."""
         alias = self._validate_alias(alias)
         source = Path(session_file).expanduser().resolve()
         if not source.is_file():
@@ -598,7 +562,6 @@ class AccountPool:
         domain: str | None = None,
         timeout: float | None = None,
     ) -> Account:
-        """Sign an existing slot in again with a fresh e-mail/password pair."""
         alias = self._validate_alias(alias)
         account = self.get(alias)
         directory = Path(account.data_dir).resolve()
@@ -632,7 +595,6 @@ class AccountPool:
             db.execute("UPDATE accounts SET enabled=? WHERE alias=?", (1 if enabled else 0, alias))
             return self._get(db, alias)
 
-    # ---- quota probing --------------------------------------------------------
     def refresh(self, alias: str, *, timeout: float = 20.0) -> Account:
         alias = self._validate_alias(alias)
         account = self.get(alias)
@@ -666,8 +628,6 @@ class AccountPool:
             )
             counter_dropped = bool(old.daily_used is not None and used is not None and used < old.daily_used)
             rolled = day_changed or (bool(old.block_reason) and counter_dropped) or bool(old.blocked_until and old.blocked_until <= now)
-            # A profile response can lag a just-finished download.  Do not let a
-            # lower same-day counter raise the cached allowance back up.
             if known and counter_dropped and not rolled and old.daily_remaining is not None:
                 used = old.daily_used
                 remaining = old.daily_remaining
@@ -675,8 +635,6 @@ class AccountPool:
             block_reason = old.block_reason
             if blocked_until and blocked_until <= now:
                 blocked_until, block_reason = 0.0, None
-            # An observed counter drop proves the daily window rolled over, even
-            # if the estimated reset boundary was set later.
             if old.block_reason and counter_dropped:
                 blocked_until, block_reason = 0.0, None
             if known and (remaining is None or remaining <= 0):
@@ -749,7 +707,6 @@ class AccountPool:
             )
 
     def mark_success(self, alias: str) -> Account:
-        """Record one successful download against the cached server quota."""
         alias = self._validate_alias(alias)
         now = self._now()
         with self._db() as db:
@@ -771,7 +728,6 @@ class AccountPool:
             return self._get(db, alias)
 
     def mark_quota_hit(self, alias: str, detail: Any = "") -> Account:
-        """The server refused the fetch as over quota, even if profile still shows 5/10."""
         alias = self._validate_alias(alias)
         now = self._now()
         blocked_until = self._block_until(now)
@@ -804,9 +760,7 @@ class AccountPool:
             )
             return int(cursor.rowcount)
 
-    # ---- selection and accounting --------------------------------------------
     def pick(self, *, exclude: Iterable[str] = (), touch: bool = True, allow_unknown: bool = True) -> Account:
-        """Atomically choose the least-recently-used available account."""
         excluded = {self._validate_alias(a) for a in exclude}
         now = self._now()
         with self._db() as db:
@@ -840,7 +794,6 @@ class AccountPool:
                 raise
 
     def pick_any(self, *, exclude: Iterable[str] = (), touch: bool = True) -> Account:
-        """Prefer an available account; for non-quota operations fall back to any enabled one."""
         try:
             return self.pick(exclude=exclude, touch=touch)
         except NoAccountsAvailable:
@@ -876,8 +829,6 @@ class AccountPool:
         usable_known = [a for a in enabled if a.quota_known and a.state(now) == "available"]
         unknown = [a for a in enabled if not a.quota_known]
         total_remaining = sum(max(0, a.daily_remaining or 0) for a in usable_known)
-        # Include unknown-quota available accounts as usable even though their
-        # numeric contribution cannot be summed.
         can_try = sum(1 for a in enabled if a.state(now) == "available")
         return {
             "total": len(rows),
@@ -913,8 +864,6 @@ class AccountPool:
             lines.append(f"{account.alias:<12} {state:<10} {quota}{extra}")
         return "\n".join(lines) if lines else "no accounts"
 
-
-# ---- standalone CLI ---------------------------------------------------------
 
 def _make_pool(args: argparse.Namespace) -> AccountPool:
     return AccountPool(args.root, binary=args.binary)

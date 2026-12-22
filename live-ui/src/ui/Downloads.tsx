@@ -1,8 +1,3 @@
-/**
- * Box 02 · Downloads (brief B9, B9a–c). A plain panel: its glass is the controls in it.
- * Jobs come from the poll, at most 14, active before recent. Three show until "Show all".
- * The bar is a plain capsule (the kit has no progress glass) with the copy deck's states.
- */
 import { forwardRef, useEffect, useRef, useState, type ReactElement } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { T, countdown, fill, formatEta, mb } from '@/library/copy'
@@ -18,9 +13,7 @@ type Props = {
   retention: number
   open: boolean
   onToggle: () => void
-  /** Receives the ids of the finished jobs on screen; resolves once the service has answered. */
   onClearJobs: (ids: string[]) => Promise<void>
-  /** Stops one queued or active transfer; absent when the service cannot cancel. */
   onCancelJob?: (id: string) => Promise<void>
   demo: boolean
   savedDemo: string | null
@@ -40,7 +33,6 @@ export const Downloads = forwardRef<HTMLElement, Props>(function Downloads({ job
   const torrentActive = jobs.some((job) => job.mode === 'File' && isActive(job))
   const now = Date.now()
 
-  /* Finished entries on screen, and how many ready files among them were never saved to a device. */
   const finished = jobs.filter((job) => !isActive(job))
   const unsaved = finished.filter((job) => job.status === 'ready' && (job.delivery_count ?? 0) === 0).length
 
@@ -59,7 +51,6 @@ export const Downloads = forwardRef<HTMLElement, Props>(function Downloads({ job
     if (clearing) return
     const ids = finished.map((job) => job.id)
     if (!ids.length) return
-    // Removing a ready file that no device has saved yet deletes it from this PC: ask first.
     if (unsaved > 0) {
       setConfirming(true)
       return
@@ -190,7 +181,6 @@ const ICON: Record<Job['status'], ReactElement> = {
   expired: <span className="mono">○</span>,
 }
 
-/** B9b · one transfer. */
 export function JobCard({
   job, now, demo, saved, onSaveDemo, onCancel,
 }: { job: Job; now: number; demo: boolean; saved: boolean; onSaveDemo: (id: string) => void; onCancel?: (id: string) => Promise<void> }) {

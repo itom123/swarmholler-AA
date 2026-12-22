@@ -1,20 +1,3 @@
-# Re-registers the three Babel services as invisible background tasks.
-#
-# Why: the tasks used to start python.exe in the interactive session, so each one opened a
-# console window; closing that window (Ctrl+C / X) killed the service (exit 0xC000013A).
-#
-# Now each task:
-#   - runs pythonw.exe (no console window at all; logsetup.py already redirects stdout/stderr
-#     to babel/logs/<name>.log),
-#   - runs as S4U ("run whether user is logged on or not"), i.e. in session 0, so nothing ever
-#     shows on the desktop or taskbar and logging off does not stop it,
-#   - starts at boot and is re-checked every 2 minutes: with MultipleInstances=IgnoreNew a live
-#     instance is left alone and a dead one is restarted,
-#   - has no 72-hour execution limit.
-#
-# Usage (normal PowerShell, no elevation needed for your own account):
-#   powershell -NoProfile -ExecutionPolicy Bypass -File ops\windows\install-babel-tasks.ps1
-#   ... -Interactive   fallback if S4U is refused: same, but in your session (still no window)
 param(
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
     [switch]$Interactive,

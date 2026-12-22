@@ -80,9 +80,9 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 | Client 403 | Client address is outside loopback/local `/24`; add `--allow-net` or use `--host 127.0.0.1` |
 | `/status` first call slow | Inventory scan populates a 10-minute cache; subsequent calls are fast |
 
-## Automatic local → GitHub sync
+## Sync, CI and issue automation
 
-The live checkout on this PC is authoritative. Scheduled task `Swarmholler AA - local authority sync` runs `tools\auto_sync.py` at logon and every 5 minutes: after a 60-second quiet interval it checkpoints eligible working-tree edits, pushes the local tree to `origin/main` and `origin/review-implementation-20261221`, and never pulls, merges, rebuilds or deploys. Remote-only commits are preserved under `refs/heads/autosync-backup/*` before the local tree replaces them. State and log: `%LOCALAPPDATA%\SwarmhollerAutoSync\`. Details, safety gates and recovery: [AUTO_SYNC.md](AUTO_SYNC.md).
+Edits in this checkout are committed and published automatically, `main` follows when CI passes, and merged pull requests come back into this checkout. Python changes still need the restart above. Details: [AUTO_SYNC.md](AUTO_SYNC.md).
 
 ## "Did you mean" spelling suggestions
 

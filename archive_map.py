@@ -30,7 +30,6 @@ SIZE = re.compile(rb"^ *\|[^\r\n]*\(([0-9,]+)\)$")
 
 
 def entries(path, btih):
-    """Stream aria2's own one-based selection order. Consume through EOF."""
     with subprocess.Popen(
         ["aria2c", "--no-conf", "--show-files=true", str(path.resolve())],
         env={**os.environ, "LC_ALL": "C"},
@@ -161,7 +160,6 @@ create index if not exists release_stats_seeders on release_stats(seeders);
 
 
 def sync_stats(inventory_path=INVENTORY, db_path=DB):
-    """Load the already-scraped per-torrent seeder/embargo state into SQLite."""
     records = json.loads(Path(inventory_path).read_bytes())
     with closing(sqlite3.connect(db_path, timeout=30)) as db:
         db.execute("pragma journal_mode=wal")

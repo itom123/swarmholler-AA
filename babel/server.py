@@ -1,8 +1,3 @@
-"""The Library of Babel - community library service.
-
-Single-host Python service: SQLite user/library store, sessions, waiting list, uploads,
-member/admin API and the live single-page frontend. No third-party web framework.
-"""
 from __future__ import annotations
 
 import base64
@@ -96,14 +91,6 @@ def sha256_hex(value: str | bytes) -> str:
 
 
 def legacy_client_id(user) -> str:
-    """Stable opaque per-member identity for the legacy catalogue/job service.
-
-    The legacy service rate-limits live searches and caps live downloads per
-    client. Forwarding its loopback address for every member would put all
-    members in one bucket, and using a browser-supplied token would let a
-    member rotate identities. Derive a keyed, non-reversible id from the
-    member's database id instead.
-    """
     key_path = DATA_DIR / ".legacy-client.key"
     try:
         raw = key_path.read_bytes().strip()
@@ -122,11 +109,6 @@ def legacy_client_id(user) -> str:
 
 
 def legacy_admin_call(method: str, path: str, payload: dict | None = None, timeout: float = 120.0):
-    """Host-local call to the current service's loopback-only live settings API.
-
-    The browser never sends the local-admin header; this server adds it on its
-    own outbound request after checking the signed-in user's admin role.
-    """
     headers = {
         "Host": urllib.parse.urlsplit(LEGACY_ORIGIN).netloc,
         "Origin": LEGACY_ORIGIN,
@@ -168,12 +150,6 @@ _LIVE_USAGE_CACHE = {"at": 0.0, "usage": {}, "default": 10}
 
 
 def live_usage_snapshot(max_age: float = 3.0) -> dict:
-    """Cached rolling-day counts from the legacy live service for admin views.
-
-    The legacy service owns the enforcement windows, so Babel reads its opaque
-    client ids and merges them into member rows.  A short cache keeps the 2.5 s
-    client-state poll cheap; failure keeps the last known snapshot.
-    """
     now = time.monotonic()
     with _LIVE_USAGE_LOCK:
         if _LIVE_USAGE_CACHE["at"] and now - _LIVE_USAGE_CACHE["at"] < max_age:
@@ -226,7 +202,6 @@ def token_raw(nbytes: int = 32) -> str:
 
 
 def load_env_file() -> None:
-    """Load KEY=VALUE lines from babel/.env and babel/.env.local without overriding real env."""
     for name in (".env", ".env.local", "secrets.env"):
         p = ROOT / name
         if not p.is_file():
@@ -268,8 +243,6 @@ def init_db() -> None:
     try:
         row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_log'").fetchone()
         if row and "'live.fetch.request'" not in (row["sql"] or ""):
-            # SQLite cannot alter a CHECK constraint in place. Rebuild the append-only
-            # audit table once so the live-lookup actions can be recorded, keeping rows.
             conn.executescript(
                 """
                 PRAGMA foreign_keys=OFF;
@@ -320,9 +293,6 @@ def init_db() -> None:
 
 
 def _migrate_items_fts_trigger(conn: sqlite3.Connection) -> None:
-    """Replace the old items_fts_after_update trigger (fired on every UPDATE) with the column-scoped one
-    from schema.sql, then rebuild the search index once. The old trigger also fired for the nested
-    updated_at UPDATE of items_touch_updated_at and made title edits fail with "malformed"."""
     row = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='items_fts_after_update'").fetchone()
     if not row or "UPDATE OF" in (row[0] or "").upper():
         return
@@ -343,7 +313,6 @@ def _migrate_items_fts_trigger(conn: sqlite3.Connection) -> None:
     )
 
 
-# Raw invitation tokens are deliberately kept only in process memory for the one-time admin copy-link fallback.
 _RAW_INVITES: dict[int, tuple[str, int]] = {}
 _RAW_RESETS: dict[int, tuple[str, int]] = {}
 
@@ -401,7 +370,6 @@ def turnstile_site_key() -> str | None:
 
 
 def verify_turnstile(token: str, remote_ip: str = "") -> bool:
-    """Validate a Cloudflare Turnstile token when both site and secret keys are configured."""
     secret = (os.environ.get("BABEL_TURNSTILE_SECRET_KEY") or "").strip()
     if not turnstile_site_key():
         return True
@@ -457,7 +425,6 @@ def enqueue_mail(conn: sqlite3.Connection, template: str, recipient: str, vars_:
         (key, template, recipient, json.dumps(vars_ or {}), now_iso(), now_iso(), invitation_id, reset_id, email_change_id),
     )
     oid = cur.lastrowid
-    # Local transports deliver inline to a preview file and mark sent. Cloudflare leaves queued for the connector.
     transport = os.environ.get("BABEL_MAIL_TRANSPORT") or setting(conn, "mail_transport", "console")
     if transport in ("console", "file"):
         subject, body = render_mail(template, recipient, vars_)
@@ -744,7 +711,6 @@ def client_state(conn: sqlite3.Connection, user, csrf: str) -> dict:
             for a in conn.execute("SELECT a.*, u.display_name FROM audit_log a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.id DESC LIMIT 300"):
                 state["audit"].append({"id": a["id"], "actor": a["display_name"] or "System", "action": a["action"], "target": f"{a['target_type'] or ''} {a['target_id'] or ''}".strip(), "at": ms(a["created_at"]) or 0})
         else:
-            # Members see their own items including deleted drafts, and other members' public live items.
             rows = conn.execute("SELECT * FROM items WHERE owner_id=? OR (visibility='public' AND deleted_at IS NULL) ORDER BY created_at DESC, id", (uid,)).fetchall()
         state["items"] = [item_from_row(conn, r) for r in rows]
     return state
@@ -772,9 +738,6 @@ _BABEL_STUDIO_API = None
 
 
 class _ModuleContext:
-    """This module's globals for studio_api, read at call time. Works however server.py was loaded
-    (as __main__ in production, or under another name in tests), unlike sys.modules[__name__]."""
-
     def __getattr__(self, name):
         try:
             return globals()[name]
@@ -797,14 +760,12 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        # Keep request logs free of query strings / tokens: the request line is logged without its query.
         try:
             line = re.sub(r"(/[^\s?\"']*)\?[^\s\"']*", r"\1?…", fmt % args)
             logging.getLogger("access").info("%s - %s", self.address_string(), line)
         except Exception:
             pass
 
-    # ------------------------------------------------------------------ helpers
     def send_json(self, status: int, obj=None, extra_headers: dict | None = None):
         data = b"" if obj is None else json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
@@ -884,9 +845,6 @@ class Handler(BaseHTTPRequestHandler):
     def require_turnstile(self, body: dict):
         if not turnstile_site_key():
             return
-        # Public traffic arrives through Cloudflare and always carries CF-Connecting-IP.
-        # Direct loopback access (the operator on the library host) is exempt so a Turnstile
-        # challenge can never lock the admin out of their own machine.
         edge_marker = self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For")
         if not edge_marker and str(self.client_address[0]) in ("127.0.0.1", "::1"):
             return
@@ -911,7 +869,6 @@ class Handler(BaseHTTPRequestHandler):
             self._csrf_set = self.set_cookie(CSRF_COOKIE, csrf, max_age=60 * 60 * 24 * 30, http_only=False)
         return csrf
 
-    # ------------------------------------------------------------------ dispatch
     def do_GET(self):
         self.dispatch("GET")
 
@@ -958,7 +915,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-    # ------------------------------------------------------------------ static + legacy proxy
     def serve_static(self, path: str):
         if path == "/favicon.ico":
             self.send_response(204)
@@ -979,7 +935,6 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _legacy_audit_live_jobs(self, user_id: int, payload) -> None:
-        """Record terminal live-fetch outcomes once per job, as members poll Downloads."""
         jobs = payload.get("jobs") if isinstance(payload, dict) else None
         if not isinstance(jobs, list):
             return
@@ -1032,7 +987,6 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def handle_legacy(self, method: str, path: str, query: str):
-        # Existing read-only catalogue/transfer API, available only to signed-in approved members.
         conn = db()
         try:
             user = self.require_user(conn)
@@ -1042,12 +996,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
-        # M1: live settings belong to the next-version admin console only. A forwarded
-        # member request arrives from loopback, so refuse the settings paths here and
-        # never forward the local-admin header.
         if path == "/api/admin/live" or path.startswith("/api/admin/live/"):
             raise ApiError(403, "forbidden", "This area is for the librarian only.")
-        # Unsafe legacy calls (queue, clear, cancel, remote search) need the same CSRF token as /api/v2.
         if method not in ("GET", "HEAD", "OPTIONS"):
             self.require_csrf()
         member_client = legacy_client_id(user)
@@ -1055,8 +1005,6 @@ class Handler(BaseHTTPRequestHandler):
         target_query = query
         live_request_body: dict | None = None
         is_live_read = path.startswith("/api/live/")
-        # /api/jobs and /api/jobs/<id> (cancel) both act for the signed-in member only: the browser's
-        # own client value is always replaced by the member's keyed id.
         is_jobs = path == "/api/jobs" or re.fullmatch(r"/api/jobs/[0-9a-f]{32}", path) is not None
         if is_jobs and method in ("GET", "HEAD", "DELETE"):
             pairs = [(k, v) for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True) if k != "client"]
@@ -1085,7 +1033,6 @@ class Handler(BaseHTTPRequestHandler):
             headers["X-Swarmholler-Client"] = member_client
         if is_live_read and member_live_limit is not None:
             headers["X-Swarmholler-Live-Limit"] = str(member_live_limit)
-        # Deliberately never copy X-Swarmholler-Admin from a member request.
         req = urllib.request.Request(target, data=body, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=300) as resp:
@@ -1099,7 +1046,6 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self.send_json(502, {"error": {"code": "legacy_unavailable", "message": "The catalogue service is not answering right now."}})
             return
-        # Audit only after the legacy service answered. Parsing failures never alter the response.
         if live_request_body is not None and isinstance(resp_headers, object):
             try:
                 parsed_response = json.loads(data.decode("utf-8")) if data else None
@@ -1122,7 +1068,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    # ------------------------------------------------------------------ API
     def handle_api(self, method: str, path: str, query: dict):
         conn = db()
         try:
@@ -1131,7 +1076,6 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def route_api(self, conn: sqlite3.Connection, method: str, path: str, query: dict):
-        # ---------- client state / csrf
         if method == "GET" and path == "/client-state":
             csrf = self.ensure_csrf()
             user = self.current_user(conn)
@@ -1144,7 +1088,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"csrf_token": csrf}, {"Set-Cookie": self._csrf_set} if self._csrf_set else None)
             return
 
-        # ---------- auth
         if method == "POST" and path == "/auth/login":
             body = self.read_json()
             self.require_turnstile(body)
@@ -1259,7 +1202,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True})
             return
 
-        # ---------- waitlist public
         if method == "POST" and path == "/waitlist":
             body = self.read_json()
             self.require_turnstile(body)
@@ -1319,7 +1261,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"status": row["status"], "email_verified": bool(row["email_verified"]), "created_at": row["created_at"]})
             return
 
-        # ---------- everything below needs an active member
         if method == "GET" and path == "/me":
             u = self.require_user(conn)
             used = conn.execute("SELECT COALESCE(SUM(f.size_bytes),0) FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.deleted_at IS NULL", (u["id"],)).fetchone()[0]
@@ -1362,7 +1303,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True})
             return
 
-        # ---------- upload
         if method == "POST" and path == "/items/upload":
             u = self.require_user(conn)
             kind = str(query.get("kind", "book"))
@@ -1435,7 +1375,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(201, {"ok": True, "item": item_from_row(conn, row)})
             return
 
-        # ---------- item operations
         m = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})", path)
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
         m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
@@ -1520,7 +1459,6 @@ class Handler(BaseHTTPRequestHandler):
                 audit(conn, u["id"], "item.restore", "item", item_id); conn.commit()
                 row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
                 self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
-            # enrichment retry
             active = conn.execute("SELECT 1 FROM enrichment_jobs WHERE item_id=? AND status IN ('queued','running')", (item_id,)).fetchone()
             if active:
                 raise ApiError(409, "job_unavailable", "The worker is already reading this item.")
@@ -1534,7 +1472,6 @@ class Handler(BaseHTTPRequestHandler):
             audit(conn, u["id"], "worker.retry", "item", item_id); conn.commit()
             self.send_json(202, {"ok": True}); return
 
-        # ---------- admin waiting list
         if path.startswith("/admin/"):
             u = self.require_admin(conn)
             self.route_admin(conn, u, method, path, query)
@@ -1542,16 +1479,8 @@ class Handler(BaseHTTPRequestHandler):
 
         raise ApiError(404, "not_found", "Nothing here.")
 
-    # ------------------------------------------------------------------ admin
     def route_admin(self, conn: sqlite3.Connection, u, method: str, path: str, query: dict):
-        # Source Z live lookup settings live in the admin console only. Calls go
-        # host-locally to the current service with the local-admin header added
-        # by this server, never by the browser or a forwarded member request.
         def audit_account_change(change: str, alias: str, detail: dict | None = None) -> None:
-            # The existing audit_log CHECK only permits the live.* actions below.
-            # Account mutations are recorded under live.settings.update with an
-            # explicit change key; a logging failure must never turn a completed
-            # account action into an HTTP 500.
             try:
                 audit(conn, u["id"], "live.settings.update", "source-z-account", alias[:64], {"change": change, **(detail or {})})
                 conn.commit()
@@ -1580,9 +1509,6 @@ class Handler(BaseHTTPRequestHandler):
             audit(conn, u["id"], "live.cache.clear", "cache", "source-z-live", {})
             conn.commit()
             self.send_json(200, status_payload); return
-        # Source Z account pool management. Passwords are forwarded host-locally
-        # to the loopback service, stored there in plaintext by operator choice,
-        # and never returned in any response or written to the audit log.
         if path == "/admin/live/accounts" and method == "GET":
             self.send_json(200, legacy_admin_call("GET", "/api/admin/live/accounts")); return
         if path == "/admin/live/accounts" and method == "POST":
@@ -1826,7 +1752,6 @@ class Handler(BaseHTTPRequestHandler):
         enqueue_mail(conn, "password_reset", target["email"], {"display_name": target["display_name"], "reset_url": f"{PUBLIC_ORIGIN}/reset-password?token={raw}", "expiry_minutes": int(setting(conn, "reset_ttl_minutes", 60) or 60)}, reset_id=cur.lastrowid)
         audit(conn, actor["id"] if actor else None, "user.send_reset", "user", target["id"]); conn.commit()
 
-    # ------------------------------------------------------------------ file download
     def item_download(self, conn: sqlite3.Connection, item_id: str):
         u = self.require_user(conn)
         row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
@@ -1879,7 +1804,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def run_server():
-    from logsetup import setup as setup_logs  # rotating logs/server.log; only when run as the service
+    from logsetup import setup as setup_logs
     setup_logs("server")
     load_env_file(); init_db()
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")

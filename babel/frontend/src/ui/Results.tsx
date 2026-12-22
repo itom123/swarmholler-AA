@@ -1,8 +1,3 @@
-/**
- * Box 03 · Results (brief B7, B7a, B7b, B8, B8a, B8b). A plain panel of plain record cards; the glass is on
- * the actions, the Try chips and the pager. Local pages hold 40 (Next while the service says there is more);
- * D6 answers once, up to 60, with no pager. Totals are never assumed.
- */
 import { forwardRef, useMemo, useState, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
 import { T, fill, pad } from '@/library/copy'
@@ -10,7 +5,6 @@ import type { Action, LibraryRecord, Source, SpellSuggestion } from '@/library/t
 import type { ActState, Library } from '@/library/useLibrary'
 import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
 
-/* Tinted glass inside the plain panels (clear glass over a flat panel reads grey, says the kit). */
 export const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
 export const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
 export const GHOST = 'bg-white/60 text-[#1d1d1f] dark:bg-white/[0.04] dark:text-white'
@@ -22,22 +16,14 @@ type Props = {
   onTry: (q: string) => void
   onQueue: (rec: LibraryRecord, a: Action) => void
   onLocal: () => void
-  /** Member's own uploads that match the search — always the first lane, ahead of Source Z. */
   uploadedSlot?: ReactNode
-  /** Another group (uploads or Source Z) is shown above: give the library index a matching heading. */
   indexHeading?: boolean
-  /** Number of matched uploads. */
   uploadedCount?: number
-  /** Another group (uploads, Source Z) has results or is loading them: the no-match state stays compact. */
   othersShown?: boolean
-  /** Source Z live lane, rendered inside the Results panel above local index records. */
   liveSlot?: ReactNode
-  /** One Refresh for everything in this panel (library index and live catalogue), in the panel header. */
   onRefresh?: () => void
   refreshing?: boolean
-  /** Show Refresh even before the library index has answered (the live lane is open). */
   refreshVisible?: boolean
-  /** Runs the "Did you mean" search (fills the corrected fields and presses Search). */
   onSuggest?: (s: SpellSuggestion) => void
 }
 
@@ -54,8 +40,6 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
   else if (view.phase === 'none') count = '[ 0 ]'
   else if (view.phase === 'results') count = `[ ${pad(from + 1, width)}–${pad(from + view.items.length, width)}${view.remote ? ' · ' + T.remoteRecord.toUpperCase() : ''} ]`
 
-  // The record range belongs to the library index. When other groups (uploads, Source Z) sit between the
-  // panel header and the index, the range moves to the index's own heading, next to the records it counts.
   const range = view.phase === 'results' ? count : null
   const headCount = indexHeading ? null : count
   const pager = paged ? (
@@ -80,8 +64,6 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
         )}
       </header>
 
-      {/* Google-style: results stay, and a better spelling is one tap away. With no local results the
-          no-match state offers the same suggestion as its main action instead. */}
       {lib.suggestion && onSuggest && view.phase === 'results' && <DidYouMean s={lib.suggestion} onSuggest={onSuggest} />}
 
       {uploadedSlot}
@@ -115,7 +97,6 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, de
   )
 })
 
-/** Query words used for match highlighting; exported so the uploads lane highlights the same words. */
 export function wordsOf(q: string) {
   return q
     .toLowerCase()
@@ -125,7 +106,6 @@ export function wordsOf(q: string) {
     .filter(Boolean)
 }
 
-/** The search words marked in Signal Yellow; built from strings, never HTML. */
 export function Hit({ text, words }: { text: string; words: string[] }) {
   const lower = text.toLowerCase()
   if (!words.length || lower.length !== text.length) return <>{text}</>
@@ -160,7 +140,6 @@ export function Hit({ text, words }: { text: string; words: string[] }) {
   return <>{out}</>
 }
 
-/** B6 (moved here) · example terms. A click resets the form, fills the query and searches. */
 function TryRow({ examples, onTry }: { examples: readonly string[]; onTry: (q: string) => void }) {
   return (
     <div className="try" data-box="B6">
@@ -174,12 +153,6 @@ function TryRow({ examples, onTry }: { examples: readonly string[]; onTry: (q: s
   )
 }
 
-/**
- * B7b · nothing matched. Same family as the first-load state (tile, code, title, glass actions), not an
- * error plate. The next steps are buttons built from the search itself: a prefix variant of the last
- * word, All local when a single index was searched, and Clear search. When another group (uploads,
- * Source Z) already shows results above, it shrinks to the library index heading plus those buttons.
- */
 function DidYouMean({ s, onSuggest }: { s: SpellSuggestion; onSuggest: (s: SpellSuggestion) => void }) {
   return (
     <p className="didyou" role="status">
@@ -251,7 +224,6 @@ function NoMatches({ lib, compact, onTry, onLocal, onSuggest }: { lib: Library; 
   )
 }
 
-/** B7a · first load: names the source and orients a cold start. */
 function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
   const remote = src.kind === 'remote'
   return (
@@ -265,7 +237,6 @@ function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
   )
 }
 
-/** B7a while searching: the title and line of the copy deck over placeholder cards. */
 function Searching({ remote }: { remote: boolean }) {
   return (
     <div data-box="B7a">
@@ -293,7 +264,6 @@ function Searching({ remote }: { remote: boolean }) {
   )
 }
 
-/** B7b · failures, each with its own shape: local (×), offline (no signal), remote (globe on amber). */
 function Fail({ kind, onRetry, onLocal }: { kind: 'search' | 'offline' | 'remote'; onRetry: () => Promise<void>; onLocal: () => void }) {
   const title = kind === 'offline' ? T.offlineTitle : kind === 'remote' ? T.remoteTitle : T.failTitle
   const text = kind === 'offline' ? T.offlineText : kind === 'remote' ? T.remoteText : T.failText
@@ -318,7 +288,6 @@ function Fail({ kind, onRetry, onLocal }: { kind: 'search' | 'offline' | 'remote
   )
 }
 
-/** Previous · Page N · Next, as one body of glass. Each result group (library index, Source Z) has its own. */
 export function Pager({ label, ariaLabel, canPrev, canNext, busy, onPrev, onNext, className = SOFT }: {
   label: string; ariaLabel: string; canPrev: boolean; canNext: boolean; busy: boolean; onPrev: () => void; onNext: () => void; className?: string
 }) {
@@ -335,7 +304,6 @@ export function Pager({ label, ariaLabel, canPrev, canNext, busy, onPrev, onNext
   )
 }
 
-/** B8 · one record: only the fields, actions and links it has. */
 export function RecordCard({
   rec, n, width, words, acts, demo, onQueue,
 }: { rec: LibraryRecord; n: number; width: number; words: string[]; acts: Record<string, ActState>; demo: boolean; onQueue: (rec: LibraryRecord, a: Action) => void }) {

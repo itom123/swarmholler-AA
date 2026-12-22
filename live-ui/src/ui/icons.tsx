@@ -1,7 +1,3 @@
-/**
- * Line icons, 24-unit grid, 1.75 stroke, round caps (drawn for this pack; the kit ships none).
- * Inside a glass control the control sizes the icon; elsewhere give it a size class.
- */
 import type { SVGProps } from 'react'
 
 type P = SVGProps<SVGSVGElement>

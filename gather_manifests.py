@@ -65,7 +65,6 @@ def replay_url(url, snapshot):
 
 
 def write_backoff(db, key, until):
-    """Persist a cooldown without ever shortening a later existing deadline."""
     db.execute(
         "insert into backoff(key,until) values(?,?) "
         "on conflict(key) do update set until=max(backoff.until, excluded.until)",
@@ -96,7 +95,6 @@ def fetch(row, target, snapshot):
         try:
             os.link(tmp, target)
         except FileExistsError:
-            # A concurrent import won. add() verifies the winning manifest.
             pass
 
 

@@ -1,8 +1,3 @@
-/**
- * The page (brief B0): one column on every width, in the order of the owner's layout sketch —
- * 01 Search (its form bar frozen), 02 Downloads, 03 Results — then the footer notes (B11).
- * Glass is on the controls (the kit's components, verbatim); the boxes are plain panels over a fixed colour field.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { createToaster, GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { T, fill } from '@/library/copy'
@@ -20,9 +15,7 @@ const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').ma
 
 type DockProps = { plan: PreviewPlan; onClearJobs: () => void }
 
-/** Pending automatic handoffs survive a reload (a phone may discard the tab while a torrent runs). */
 const PENDING_KEY = 'swarmholler.pending'
-/** Several files finishing in one poll are handed over one per second; browsers may drop a burst. */
 const HANDOFF_STAGGER_MS = 1000
 
 function readStoredIds(key: string): string[] {
@@ -35,7 +28,6 @@ function readStoredIds(key: string): string[] {
   }
 }
 
-/** `preview` and `Dock` come from main.tsx in prototype builds only; the live build passes neither. */
 export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: PreviewPlan | null; Dock?: ComponentType<DockProps> }) {
   const lib = useLibrary(adapter)
   const liveQuery = lib.form.q || lib.form.title || lib.form.author
@@ -51,9 +43,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
   const downloads = useRef<HTMLElement>(null)
   const results = useRef<HTMLElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
-  /* A job queued from this page is handed to this browser exactly once, only
-     after the PC has produced its final device-ready file. Pending ids are kept in
-     localStorage so a discarded tab still receives the file after it comes back. */
   const autoPending = useRef<Set<string>>(new Set())
   const autoDelivered = useRef<Set<string>>(new Set())
   const pendingLoaded = useRef(false)
@@ -66,14 +55,9 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     try {
       localStorage.setItem(PENDING_KEY, JSON.stringify([...autoPending.current]))
     } catch {
-      /* storage unavailable: the handoff still happens in memory */
     }
   }, [adapter.demo])
 
-  /* Every search a person starts goes through the Search button, so it plays its own states
-     (Search → Searching → Searched): Enter, a Try term, a source switch with words in the form,
-     the failure panel's Try again. Each press remounts the button (key={press}) as a fresh idle
-     one; if the remounted button is not in the DOM yet the press is retried on the next ticks. */
   const [press, setPress] = useState(0)
   const pressSearch = useCallback(() => setPress((n) => n + 1), [])
   useEffect(() => {
@@ -102,7 +86,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     const run = submit()
     run.then(
       () => {
-        // On a phone the results start below the fold: bring them up under the frozen bar.
         const top = results.current?.getBoundingClientRect().top ?? 0
         if (top > window.innerHeight * 0.6) scrollTo(results.current)
       },
@@ -113,7 +96,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
 
   const onSource = useCallback((code: string) => selectSource(code) && pressSearch(), [selectSource, pressSearch])
 
-  /* A Try term resets the form, fills the query and searches (copy deck B6). */
   const onTry = useCallback(
     (q: string) => {
       setForm((f) => ({ ...f, q, title: '', author: '' }))
@@ -147,7 +129,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     },
     [adapter, lib, scrollTo, toast],
   )
-
 
   const onQueue = useCallback(
     (rec: LibraryRecord, a: Action) => {
@@ -202,12 +183,10 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     [cancelJobRequest, toast],
   )
 
-  /* A failed page turn keeps the page on screen and says so in a toast. */
   useEffect(() => {
     if (lib.pageError) toast.error(T.toast.pageFailed, { description: lib.pageError.message })
   }, [lib.pageError, toast])
 
-  /* Paging: bring the new page's results under the frozen bar and move focus to them. */
   const lastShown = useRef<{ key: string | null; page: number }>({ key: null, page: 1 })
   useEffect(() => {
     const v = lib.view
@@ -222,7 +201,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     scrollTo(results.current)
   }, [lib.view, scrollTo])
 
-  /* Automatic handoffs, one per second: queued from this page, or still pending from before a reload. */
   const handoffTimer = useRef<number | null>(null)
   const handoffBusy = useRef(false)
   const handoffQueue = useRef<{ id: string; url: string; name: string }[]>([])
@@ -255,7 +233,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     [],
   )
 
-  /* Toasts for transfers that finish while the person looks elsewhere. */
   const seen = useRef<Record<string, string>>({})
   useEffect(() => {
     for (const j of lib.jobs) {
@@ -269,7 +246,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
       }
       if (autoPending.current.has(j.id)) {
         if (j.status === 'failed' || j.status === 'expired') {
-          // Terminal without a deliverable file: stop waiting for it.
           autoPending.current.delete(j.id)
           persistPending()
         } else if (
@@ -287,7 +263,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     pumpHandoffs()
   }, [adapter.demo, lib.jobs, persistPending, pumpHandoffs, toast])
 
-  /* Frozen bar: a sentinel above it says when it has stuck (its hairline and shadow show). */
   useEffect(() => {
     const el = sentinel.current
     if (!el) return
@@ -296,7 +271,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     return () => io.disconnect()
   }, [])
 
-  /* The downloads chip shows in the bar once Downloads has slid under it. */
   useEffect(() => {
     let frame = 0
     const check = () => {
@@ -318,7 +292,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     }
   }, [])
 
-  /* First load: the query field takes focus where there is a fine pointer (not on touch screens). */
   const focused = useRef(false)
   useEffect(() => {
     if (focused.current || !lib.ready || (preview && preview.name !== 'default')) return
@@ -326,7 +299,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     if (window.matchMedia?.('(pointer: fine)').matches) bar.current?.querySelector<HTMLInputElement>('input[name="q"]')?.focus({ preventScroll: true })
   }, [lib.ready, preview])
 
-  /* "/" jumps to the query field. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -338,7 +310,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
-  /* Prototype previews: replay what a person would do, once the sources are in. */
   const step = useRef<'start' | 'searching' | 'done'>('start')
   useEffect(() => {
     if (!preview || !lib.ready) return
@@ -365,7 +336,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
     }
   }, [lib, preview, pressSearch, onQueue])
 
-  /* Glass gathering animates the page behind every toast; on touch devices toasts stay still. */
   const coarse = useMemo(() => window.matchMedia?.('(pointer: coarse)').matches === true, [])
 
   const active = lib.jobs.filter(isActive)
@@ -410,7 +380,6 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
   )
 }
 
-/** The status line (B7's live status, in the frozen bar so it is always in view). */
 function Status({ lib }: { lib: Library }) {
   const { view } = lib
   const shownQ = view.shown ? view.shown.q || view.shown.title || view.shown.author : ''

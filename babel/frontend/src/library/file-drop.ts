@@ -1,13 +1,3 @@
-/**
- * Dragging files onto the Library page.
- *
- * - `installDropGuard()` (once, at boot): a file dropped where nothing accepts it is ignored instead of
- *   the browser opening or downloading it and leaving the Library. The cursor shows "no drop" there.
- * - `useFileDrop(enabled, onFiles)`: while enabled, the whole window is a drop target. It reports when a
- *   file drag is over the window (for the drop overlay) and hands over the dropped files.
- *
- * Only drags that carry files count; dragging text or links inside the page is untouched.
- */
 import { useEffect, useRef, useState } from 'react'
 
 let targets = 0
@@ -36,7 +26,6 @@ export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void):
   useEffect(() => {
     if (!enabled) { setActive(false); return }
     targets += 1
-    // dragenter/dragleave fire for every element crossed; count them so the overlay does not flicker.
     let depth = 0
     const enter = (event: DragEvent) => { if (!carriesFiles(event)) return; event.preventDefault(); depth += 1; setActive(true) }
     const over = (event: DragEvent) => { if (!carriesFiles(event)) return; event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy' }
@@ -49,7 +38,6 @@ export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void):
       const files = Array.from(event.dataTransfer?.files ?? [])
       if (files.length) handler.current(files)
     }
-    // Leaving the window (or pressing Escape) ends the drag without a drop.
     const end = () => { depth = 0; setActive(false) }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragover', over)

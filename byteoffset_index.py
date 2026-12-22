@@ -160,7 +160,6 @@ def _layout(btih, torrent_path, mtime_ns, size):
 
 
 def locate(md5, cache_dir=CACHE, db_path=DB):
-    """Resolve MD5 to torrent fingerprint, 1-based file index and relative offset."""
     row = lookup(md5, db_path)
     if not row:
         return None

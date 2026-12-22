@@ -40,7 +40,6 @@ SNAPSHOT = "20261210000000"
 
 
 def mapped_releases():
-    """Every torrent that a local search hit can resolve to a download."""
     entries = []
     if (ROOT / "releases.db").is_file():
         with closing(sqlite3.connect(ROOT / "releases.db")) as db:

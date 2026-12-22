@@ -1,19 +1,3 @@
-/**
- * Live adapter — private build only.
- *
- * Wires the finished Liquid Glass screen to the existing Swarmholler service:
- *   sources() → GET /catalogs + GET /api/info
- *   search()  → GET /search (local) or POST /archive (remote)
- *   queue()   → POST /api/jobs
- *   jobs()    → GET /api/jobs?client=…&limit=14[&since=<cursor>] (8 s timeout; retention comes from
- *               sources()). Changed jobs are merged by id; a full listing (no since) replaces the
- *               merge when asked, after Clear, on tab return, and periodically.
- *   clearJobs(ids) → DELETE /api/jobs?client=…&ids=a,b,c
- *   cancelJob(id)  → DELETE /api/jobs/<id>?client=…
- *
- * Public labels stay anonymous (All local, D1–D7); anything the underlying
- * rows carry is mapped into the neutral LibraryRecord shape before rendering.
- */
 import { csrfHeader } from './csrf'
 import type {
   Action,
@@ -45,8 +29,6 @@ type QueuePayload =
   | { mode: 'file'; md5: string; id: string }
   | { mode: 'open'; doi: string }
   | { mode: 'scimag'; doi: string; md5: string }
-
-/* ------------------------------------------------------------------ sources */
 
 type SourceDef = Omit<Source, 'optional'> & { optional?: boolean }
 
@@ -104,7 +86,6 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     code: 'D6',
     label: 'D6 · Remote',
     kind: 'remote',
-    // Temporarily off for members: shown as "under construction", cannot be selected.
     unavailable: true,
     queryLabel: 'Title, author, DOI, ISBN or MD5',
     placeholder: 'Search remote lookup',
@@ -158,8 +139,6 @@ const REMOTE_OPTIONS: RemoteOptions = {
   format: FORMAT_OPTIONS.map((o) => o.label),
 }
 
-/* --------------------------------------------------------------- text helpers */
-
 const text = (value: unknown): string => (value == null ? '' : String(value).trim())
 
 const finite = (value: unknown, fallback = 0): number => {
@@ -187,7 +166,6 @@ function isAbort(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError'
 }
 
-/** A per-request timeout signal; `done()` releases the fallback timer once the body has been read. */
 function timed(ms = REQUEST_TIMEOUT_MS): { signal: AbortSignal; done: () => void } {
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
     return { signal: AbortSignal.timeout(ms), done: () => {} }
@@ -196,8 +174,6 @@ function timed(ms = REQUEST_TIMEOUT_MS): { signal: AbortSignal; done: () => void
   const timer = setTimeout(() => controller.abort(), ms)
   return { signal: controller.signal, done: () => clearTimeout(timer) }
 }
-
-/* ------------------------------------------------------------------- client id */
 
 let memoryClientId: string | null = null
 
@@ -226,8 +202,6 @@ function getClientId(): string {
 }
 
 const CLIENT_ID = getClientId()
-
-/* ------------------------------------------------------------ record mapping */
 
 const actionPayloads = new Map<string, QueuePayload>()
 
@@ -357,13 +331,6 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
   }
 }
 
-/* ------------------------------------------------------------- job mapping */
-
-/**
- * The service and its download worker sometimes put endpoint, region or infrastructure names into
- * job text. Readers see none of that: those words are replaced with neutral descriptions before
- * anything reaches the page. Order matters: the specific codes are replaced before bare SG / UK.
- */
 const PRIVATE_WORDING: Array<[RegExp, string]> = [
   [/\bSG[-\s]?0?1\b/gi, 'Remote'],
   [/\bSG\b/gi, 'Remote'],
@@ -375,7 +342,6 @@ const PRIVATE_WORDING: Array<[RegExp, string]> = [
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, 'an address'],
 ]
 
-/** Neutral, location-free wording for text that originated outside the page. */
 export function publicWording(value: string): string {
   let text = value
   for (const [pattern, replacement] of PRIVATE_WORDING) text = text.replace(pattern, replacement)
@@ -423,8 +389,6 @@ function mapJob(raw: RawJob): Job {
   return job
 }
 
-/* ---------------------------------------------------------------- fetch helpers */
-
 async function readJson(res: Response): Promise<unknown> {
   try {
     return await res.json()
@@ -440,19 +404,8 @@ function errorMessage(data: unknown, fallback: string): string {
   return fallback
 }
 
-/* ------------------------------------------------------------------- adapter */
-
 export function createLiveAdapter(): Adapter {
   let retentionHours = 24
-  // No per-id workaround for jobs deduplicated to another browser's entry: JobManager.submit
-  // subscribes this client to the existing job (job_clients), so GET /api/jobs lists it.
-  //
-  // Incremental polling: GET /api/jobs?…&since=<cursor> answers {jobs, cursor} with only the jobs
-  // whose updated_at is newer than <cursor>. Changed jobs are merged into `entries` by id; the list
-  // is rebuilt from the merge in the service's own order (active first, then newest updated_at).
-  // A cursor only ever tells us what changed, not what was deleted, so a full listing (no `since`)
-  // replaces the merge whenever the caller asks for one, when a page comes back at the limit, and
-  // after Clear.
   const JOB_LIMIT = 14
   let jobCursor: number | null = null
   let entries = new Map<string, { job: Job; updatedAt: number }>()
@@ -499,7 +452,6 @@ export function createLiveAdapter(): Adapter {
 
   return {
     async sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions; retention_hours: number }> {
-      // /api/info is read here once at load; jobs() does not refetch it on every poll.
       const t = timed()
       let catalogRes: Response
       let infoRes: Response | null = null
@@ -684,14 +636,11 @@ export function createLiveAdapter(): Adapter {
       const page = await fetchJobPage(full ? null : jobCursor)
       let cursor = page.cursor
       if (full) {
-        // Authoritative listing: entries the service no longer lists (cleared elsewhere) drop out.
         entries = new Map()
         for (const raw of page.raw) remember(raw)
       } else {
         for (const raw of page.raw) remember(raw)
         if (page.raw.length >= JOB_LIMIT) {
-          // A full incremental page may have been cut at the limit; re-read the whole list so
-          // nothing older than the newest changes is skipped and the cursor stays trustworthy.
           const all = await fetchJobPage(null)
           entries = new Map()
           for (const raw of all.raw) remember(raw)
@@ -699,8 +648,6 @@ export function createLiveAdapter(): Adapter {
         }
       }
       jobCursor = cursor
-      // Bound memory: entries beyond the newest 200 by the same ordering can never be displayed
-      // before a full listing brings them back.
       if (entries.size > 200) {
         const keep = [...entries.entries()]
           .sort((a, b) => (jobActive(a[1].job) ? 0 : 1) - (jobActive(b[1].job) ? 0 : 1) || b[1].updatedAt - a[1].updatedAt)
@@ -711,8 +658,6 @@ export function createLiveAdapter(): Adapter {
     },
 
     async clearJobs(ids: string[]): Promise<ClearResult> {
-      // Only the finished entries the member saw are sent. The library host replaces `client`
-      // with the member's own id, so nobody can clear another member's jobs.
       const params = new URLSearchParams({ client: CLIENT_ID, ids: ids.join(',') })
       const t = timed()
       let res: Response
@@ -732,7 +677,6 @@ export function createLiveAdapter(): Adapter {
         t.done()
       }
       if (!res.ok) throw fail('QUEUE_FAILED', errorMessage(data, `Could not clear Downloads (${res.status})`))
-      // Drop the cleared entries now; the next poll is a full listing, so a clear from another tab shows too.
       for (const id of ids) entries.delete(id)
       jobCursor = null
       const out = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}

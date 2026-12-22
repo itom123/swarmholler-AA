@@ -1,10 +1,3 @@
-"""The Library of Babel - local enrichment worker.
-
-Polls the new user/library SQLite store, extracts metadata locally with open-source libraries,
-optionally calls a DeepSeek v4.1 compatible endpoint using operator-supplied env settings, validates
-the result against enrichment.schema.json and writes editable suggestions. It never publishes and
-never generates cover images (operator decision #11: no OCR, no cover images).
-"""
 from __future__ import annotations
 
 import io
@@ -33,14 +26,9 @@ WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
 PROMPT_VERSION = "metadata-v2"
-# The server shows the worker offline after 35 s without a heartbeat; pulse well inside that.
 PULSE_SECONDS = 5.0
-# A running job whose heartbeat is older than this belongs to a worker that stopped (restart, crash).
 ORPHAN_SECONDS = 90
-# Reading a file runs in a child process with this limit, so a hostile or broken file cannot hang
-# or crash the worker itself.
 EXTRACT_TIMEOUT = float(os.environ.get("BABEL_WORKER_EXTRACT_TIMEOUT", "90"))
-# Catalogue data lives in the front matter (title page, copyright page, contents, opening text).
 PDF_SCAN_PAGES = 30
 PDF_TEXT_PAGES = 15
 TEXT_CHARS = 60000
@@ -58,7 +46,6 @@ _JUNK_TITLE = re.compile(r"(?i)^(microsoft (word|powerpoint)|untitled|document|s
 
 
 def clean_meta_title(title) -> str | None:
-    """Embedded document titles are often software leftovers ("Microsoft Word - draft.docx")."""
     value = re.sub(r"\s+", " ", str(title or "")).strip()
     if len(value) < 3 or _JUNK_TITLE.search(value):
         return None
@@ -66,8 +53,6 @@ def clean_meta_title(title) -> str | None:
 
 
 def split_authors(value) -> list[str]:
-    """Split an embedded author field into people. "Wells, H. G." is one inverted name (styled later);
-    "Ann Lee, Bo Ma" or "Lee; Ma" or "Ann Lee and Bo Ma" are several."""
     text = str(value or "").strip()
     if not text:
         return []
@@ -79,7 +64,7 @@ def split_authors(value) -> list[str]:
         left, _, right = piece.partition(",")
         given_words = [w for w in right.split() if not re.fullmatch(r"[A-Za-z]\.?", w)]
         if piece.count(",") == 1 and not (len(left.split()) >= 2 and len(given_words) >= 2):
-            names.append(piece)  # "Wells, H. G." / "Le Guin, Ursula K.": one inverted name
+            names.append(piece)
         else:
             names.extend(part.strip() for part in re.split(r",(?![^(]*\))", piece) if part.strip())
     return names[:20]
@@ -93,8 +78,6 @@ def extract_pdf(path: Path):
     title = clean_meta_title(info.get("/Title")) or ""
     author = str(info.get("/Author") or "").strip()
     authors = split_authors(author)
-    # Only the front matter is read. Extracting every page made a 792-page book take 80 s; the
-    # catalogue facts are on the first pages and the rest only cost time.
     chunks, total = [], 0
     for i in range(min(pages, PDF_SCAN_PAGES)):
         try:
@@ -181,13 +164,8 @@ def local_extract(path: Path, ext: str):
 
 
 def extract_isolated(path: Path, ext: str, timeout: float = EXTRACT_TIMEOUT) -> dict:
-    """Run local_extract in a child process with a time limit.
-
-    Returns the extracted dict; raises ValueError(code) for an unreadable file and
-    TimeoutError when reading takes longer than `timeout` (the child is killed).
-    """
     exe = Path(sys.executable)
-    console = exe.with_name("python.exe")  # pythonw has no stdout; the child needs one for its answer
+    console = exe.with_name("python.exe")
     if exe.name.lower() == "pythonw.exe" and console.is_file():
         exe = console
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -210,7 +188,6 @@ def extract_isolated(path: Path, ext: str, timeout: float = EXTRACT_TIMEOUT) -> 
 
 
 def _extract_child(path: str, ext: str) -> int:
-    """`worker.py --extract PATH EXT`: print {"result": ...} or {"error": code} as JSON."""
     try:
         answer = {"result": local_extract(Path(path), ext)}
     except ValueError as exc:
@@ -223,12 +200,6 @@ def _extract_child(path: str, ext: str) -> int:
 
 
 class Pulse:
-    """Keeps a running job visibly alive: worker heartbeat plus job lease every PULSE_SECONDS.
-
-    Uses its own database connection on a daemon thread, so slow file reading or a long model
-    call never makes the worker look offline, and the lease shows the job is still owned.
-    """
-
     def __init__(self, job_id: int):
         self.job_id = job_id
         self.progress: int | None = None
@@ -262,11 +233,8 @@ class Pulse:
 
 
 def reclaim_orphans(conn) -> int:
-    """Requeue (or, after max attempts, fail) running jobs whose worker stopped heart-beating."""
     now = server.now_iso()
     stale = server.iso_after(seconds=-ORPHAN_SECONDS)
-    # A live job's Pulse refreshes last_heartbeat_at every few seconds, so a stale one means its
-    # worker stopped (restart, crash, power loss) and the job would otherwise stay "running" forever.
     rows = conn.execute(
         "SELECT id,item_id,attempts,max_attempts FROM enrichment_jobs WHERE status='running' AND (worker_id IS NULL OR worker_id<>?) "
         "AND (last_heartbeat_at IS NULL OR last_heartbeat_at<?)",
@@ -291,20 +259,13 @@ def _progress(conn, job_id: int, progress: int, phase: str = "extract"):
 
 
 def system_prompt() -> str:
-    """The system message: the prompt section of worker-system-prompt.md (between the first two
-    '---' rules), without the template and example that follow it."""
     doc = (server.ROOT / "worker-system-prompt.md").read_text(encoding="utf-8")
     parts = re.split(r"\n-{3,}\n", doc)
     prompt = (parts[1] if len(parts) >= 3 else doc).strip()
-    # The prompt promises the schema "below"; send it, or the model guesses shapes (it returned
-    # per-field confidence keys, the answer failed validation and only the file name was used).
     return prompt + "\n\nJSON Schema:\n" + json.dumps(SCHEMA, separators=(",", ":"))
 
 
 def repair_model_output(result: dict, member_kind: str = "book") -> dict:
-    """Fix the small, safe shape slips a model makes so one stray key does not throw away an
-    otherwise good answer: missing/extra keys, confidence keyed per field, empty strings,
-    hyphenated ISBNs, over-long lists. Content is never invented; doubtful values become null."""
     props = SCHEMA["properties"]
     fixed: dict = {}
     for key, spec in props.items():
@@ -390,7 +351,6 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     max_chars = int(os.environ.get("BABEL_LLM_MAX_INPUT_CHARS", "30000"))
     text = (extracted.get("text") or "")[:max_chars]
     prompt = system_prompt()
-    # Append the final contract requirements compactly.
     prompt += "\n\nReturn one JSON object with exactly these keys: " + ", ".join(SCHEMA["properties"].keys()) + ". All are required; use null or [] when unknown.\n"
     user = json.dumps({"member_selected_kind": kind, "filename_hint": filename, "local_candidates": {"title": extracted.get("title"), "authors": extracted.get("authors") or [], "page_count": extracted.get("page_count")}, "document_text": "<<<UNTRUSTED_DOCUMENT_TEXT>>>\n" + text + "\n<<<END_UNTRUSTED_DOCUMENT_TEXT>>>"}, ensure_ascii=False)
     payload = {
@@ -398,14 +358,10 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
         "temperature": float(os.environ.get("BABEL_LLM_TEMPERATURE", "0.1")),
         "max_tokens": int(os.environ.get("BABEL_LLM_MAX_OUTPUT_TOKENS", "4096")),
         "response_format": {"type": "json_object"},
-        # DeepSeek V4.1 Flash enables thinking by default. Catalogue extraction needs strict,
-        # bounded JSON rather than a long chain of thought, so ask for non-thinking mode.
         "thinking": {"type": "disabled"},
         "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": user}],
     }
     timeout = float(os.environ.get("BABEL_LLM_TIMEOUT_SECONDS", "90"))
-    # Transient provider trouble (timeout, dropped connection, 429, 5xx) is retried twice with a
-    # short backoff instead of dropping straight to filename-only suggestions.
     resp = None
     for attempt, pause in enumerate((0, 3, 8)):
         if pause:
@@ -430,7 +386,6 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
         raise RuntimeError("model_output_invalid")
     content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
     result = repair_model_output(json.loads(content), kind)
-    # Normalise optional identifiers that the schema sometimes demands as null rather than "".
     for k in ("title","subtitle","language","publisher","isbn","journal_name","issn","volume","issue","pages","doi","abstract","description"):
         if result.get(k) == "": result[k] = None
     if result.get("year") in ("", 0): result["year"] = None
@@ -439,21 +394,18 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
 
 
 def title_from_filename(name: str) -> str:
-    """A readable title guess from a file name: drop the extension, download-site tags and a
-    trailing "(Author, Name ...)" / "[...]" block. Chicago capitalization is applied later."""
     base = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", name or "")
     base = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", base)
     base = re.sub(r"(?i)\b(z-?lib(rary)?(\.org)?|libgen(\.\w+)?|anna'?s archive|ebook|retail)\b", " ", base)
     if " " not in base.strip():
-        base = re.sub(r"[-_]+", " ", base)  # a slug: "edward-said-representations" -> words
+        base = re.sub(r"[-_]+", " ", base)
     base = re.sub(r"_+", " ", base)
-    base = re.sub(r"\s{2,}", ": ", base.strip(), count=1)  # a double space usually separates the subtitle
+    base = re.sub(r"\s{2,}", ": ", base.strip(), count=1)
     base = re.sub(r"\s+", " ", base).strip(" -_.:")
     return base or server.title_from_filename(name)
 
 
 def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, model: str | None, status: str, page_count=None):
-    # Every suggestion, from the model or local, leaves in one Chicago-style form (CMOS 18).
     payload = chicago_style.apply(payload)
     conf = payload.get("confidence") or {}
     now = server.now_iso()
@@ -494,7 +446,6 @@ def _run_job(conn, job, item, f, path: Path):
     try:
         extracted = extract_isolated(path, f["extension"])
     except TimeoutError:
-        # The file took too long to read: keep the upload, suggest from the file name, let the member edit.
         extracted = {"title": None, "authors": [], "page_count": None, "text": "", "text_chars": 0, "language": None, "year": None}
         warnings.append("extract_timeout")
     except ValueError as e:
@@ -506,7 +457,7 @@ def _run_job(conn, job, item, f, path: Path):
         conn.execute("UPDATE items SET metadata_state='failed', updated_at=? WHERE id=?", (now, item_id)); conn.commit(); return
     text = (extracted.get("text") or "").strip()
     if len(text) < 20 and not warnings:
-        warnings.append("no_extractable_text")  # image-only file: suggest from metadata or file name
+        warnings.append("no_extractable_text")
     _progress(conn, job_id, 45)
     payload = None; source = "local"; model = None; status = "needs_review"
     if llm_enabled(conn) and len(text) >= 20:
@@ -520,7 +471,6 @@ def _run_job(conn, job, item, f, path: Path):
         except RuntimeError as e:
             code = str(e)
             if code in ("llm_rate_limited", "llm_unavailable", "llm_auth"):
-                # Transient/provider failures fall back to local suggestions but remain editable.
                 payload = None; status = "needs_review"
             else:
                 payload = None; status = "needs_review"
@@ -528,7 +478,6 @@ def _run_job(conn, job, item, f, path: Path):
             payload = None; status = "needs_review"
     if payload is None:
         payload = build_local_suggestion(item["kind"], extracted, False)
-        # Merge any existing user title? suggestions only; do not overwrite.
         if not payload.get("title"):
             payload["title"] = title_from_filename(f["original_filename"])
             payload["confidence"]["title"] = 0.35
@@ -542,7 +491,7 @@ def _run_job(conn, job, item, f, path: Path):
 def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--extract":
         sys.exit(_extract_child(sys.argv[2], sys.argv[3]))
-    from logsetup import setup as setup_logs  # rotating logs/worker.log
+    from logsetup import setup as setup_logs
     setup_logs("worker")
     server.load_env_file(); server.init_db()
     conn = server.db()

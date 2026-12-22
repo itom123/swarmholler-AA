@@ -1,5 +1,3 @@
-"""Retrieve one DOI from a scimag ZIP. Only the digest-matched PDF is published."""
-
 import hashlib
 import os
 import re
@@ -41,7 +39,6 @@ def select(path, btih, zip_name):
 
 
 def _member(zf, digest):
-    # Scan untrusted member bytes without ever using their names as filesystem paths.
     for info in zf.infolist():
         if info.is_dir():
             continue
@@ -94,7 +91,6 @@ def _manifest(hit):
 
 
 def _download_ranged(doi, hit, manifest, btih, index, size, target, stage, budget):
-    """Fetch only central-directory/member pieces; return None to allow fallback."""
     deadline = time.monotonic() + budget
     try:
         entries = ziprange.directory(
@@ -131,7 +127,6 @@ def _download_ranged(doi, hit, manifest, btih, index, size, target, stage, budge
 
 
 def _download_byteoffset(hit, manifest, btih, target, stage, budget):
-    """Direct range fetch when the byte-offset metadata locates this exact PDF."""
     try:
         return byteoffset_fetch.fetch_file(
             hit["md5"],
@@ -179,9 +174,6 @@ def download(doi, folder, timeout=600):
         if shutil.disk_usage(target.parent).free < size + RESERVE:
             raise OSError("Insufficient disk space for scimag ZIP")
         archive = stage / "book"
-        # The archive is an intermediate, never the device download. Register it
-        # before transfer so the job manager can also remove a partial archive
-        # if this worker is interrupted.
         job_progress.register_intermediate(archive, size)
         archive = retrieval.transfer(
             path, idx, stage, budget, expected_size=size

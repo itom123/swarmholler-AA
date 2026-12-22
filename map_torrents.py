@@ -1,5 +1,3 @@
-"""Join only exact, unambiguous release names to a local inventory."""
-
 import json
 import re
 import sqlite3

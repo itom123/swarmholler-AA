@@ -1,13 +1,3 @@
-/**
- * The app frame: global header (by role), route switch with access rules, footer, the one toaster,
- * and (prototype builds only) the Prototype controls.
- *
- * Access rules (R1, 03 §1):
- *   /me…            members and admins; visitors go to /login?next=…
- *   /admin…         admins; visitors go to /login?next=…, members see "Admin only" (403)
- *   /item/<id>      public items for anyone; private items only for owner/admin, everyone else gets the 404 page
- *   /               members and admins: the existing search page, untouched; visitors: the public library home
- */
 import { useEffect, type ComponentType } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuSeparator, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu'
@@ -34,8 +24,6 @@ export function Shell({ adapter, preview, Dock }: { adapter: Adapter; preview: P
   const role = viewer?.role ?? 'visitor'
   const isLibrary = route.path === '/' && role !== 'visitor'
 
-  // Operator decision #1: visitors get no library feature until approved and signed in.
-  // Only the public entry pages are reachable without a session.
   const publicRoutes = new Set(['', 'waitlist', 'login', 'forgot-password', 'reset-password', 'register'])
   const needsSignIn = loaded && role === 'visitor' && !publicRoutes.has(route.parts[0] ?? '')
   useEffect(() => {
@@ -54,7 +42,6 @@ export function Shell({ adapter, preview, Dock }: { adapter: Adapter; preview: P
         <Header route={route} />
       </div>
       {!loaded ? null : isLibrary ? (
-        // The existing search / downloads / results page, visually intact (R4.8).
         <App adapter={adapter} preview={preview} Dock={Dock} />
       ) : (
         <main className="page route-page" id="main" tabIndex={-1}>
@@ -105,8 +92,6 @@ function View({ route, role }: { route: Route; role: 'visitor' | 'member' | 'adm
   }
 }
 
-/* --------------------------------------------------------------------------------- header */
-
 function Header({ route }: { route: Route }) {
   const viewer = useStore(viewerOf)
   const role = viewer?.role ?? 'visitor'
@@ -121,7 +106,6 @@ function Header({ route }: { route: Route }) {
   return (
     <header className="gh col" role="banner">
       <div className="gh__row">
-        {/* The visible text is the link's name (WCAG 2.5.3); on phones the words are visually hidden, not removed. */}
         <A to="/" className="gh__brand" title={S.brandA11y}>
           <span className="idx">261216</span>{' '}
           <span className="gh__brand-text">{T.eyebrow}</span>
@@ -153,7 +137,6 @@ function Header({ route }: { route: Route }) {
               )}
               {route.path !== '/waitlist' && (
                 <GlassButton size="md" onClick={() => navigate('/waitlist')}>
-                  {/* Narrow phones show the short label; the full one stays the accessible name. */}
                   <span className="gh__label-long">{S.nav.requestInvite}</span>
                   <span className="gh__label-short" aria-hidden>
                     {S.nav.requestInviteShort}
@@ -163,15 +146,12 @@ function Header({ route }: { route: Route }) {
             </>
           ) : (
             <GlassDropdownMenu>
-              {/* Sizing lives in .gh__account (shell.css): a true 44 px circle on phones, a name pill from 640 px. */}
               <GlassDropdownMenuTrigger className="gh__account">
                 <Avatar name={viewer!.displayName} size={32} />
                 <span className="gh__who">{viewer!.displayName}</span>
                 <span className="visually-hidden">{S.accountA11ySuffix}</span>
               </GlassDropdownMenuTrigger>
               <GlassDropdownMenuContent align="end" className="gh__menu">
-                {/* Who is signed in. Decorative for assistive tech: the trigger's name already says it.
-                    data-glass-item: arrives with the items, as the kit's list children do (glass-popup.tsx). */}
                 <div className="gh__menu-who" data-glass-item="" aria-hidden>
                   <Avatar name={viewer!.displayName} size={36} />
                   <span className="gh__menu-id">

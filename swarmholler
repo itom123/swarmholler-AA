@@ -13,8 +13,6 @@ from pathlib import Path
 from time import monotonic
 
 if sys.platform == "win32":
-    # Piped output uses the ANSI code page (cp1252 here), which cannot encode
-    # catalog titles. Keep UTF-8; a console's own encoding is already UTF-8.
     for _stream in (sys.stdout, sys.stderr):
         if not _stream.isatty() and (_stream.encoding or "").lower().replace("-", "") != "utf8":
             _stream.reconfigure(encoding="utf-8")

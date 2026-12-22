@@ -19,7 +19,6 @@
   margin-top: 24px;
 }
 
-/* Only head-less panels need the extra top space; a titled panel already has its head padding. */
 .ac-screen .panel:not(:has(.panel__head)) > .panel__body {
   padding-top: 24px;
 }
@@ -149,8 +148,6 @@
   font: 500 12px/1.35 var(--font-sans);
 }
 
-/* Separators sit before every entry; the row is shifted left by one separator and clipped back, so a
-   wrapped line never starts with a stray "·". */
 .ac-result__meta {
   gap: 6px 0;
   margin-left: -18px;
@@ -438,7 +435,6 @@
     grid-template-columns: 1fr;
   }
 
-  /* Full width on phones, like the Sign in and Request actions. */
   .ac-search-row .ac-primary-action {
     width: 100%;
   }

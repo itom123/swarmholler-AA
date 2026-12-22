@@ -1,11 +1,3 @@
-/**
- * Entry. Two builds from one source:
- *   npm run build        → dist-live/index.html   the live page: live-adapter.ts only (no sample data, no previews)
- *   npm run build:live   → the same build, after `npm run typecheck`
- *   npm run build:proto  → dist-proto/index.html  the design prototype: simulated service, previews, Prototype controls
- * index.html carries data-build="%MODE%": "live" in the live build, "production" in the prototype.
- * Neither build touches ../index.html, the page the service serves. Deploy only with tools/deploy_ui.py (see docs/UI.md).
- */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/geist'
@@ -18,7 +10,6 @@ import type { ComponentType } from 'react'
 
 const params = new URLSearchParams(location.search)
 
-// Theme follows the system unless ?theme= forces it (index.html also sets it before paint).
 const forced = params.get('theme')
 const media = matchMedia('(prefers-color-scheme: dark)')
 const applyTheme = () =>

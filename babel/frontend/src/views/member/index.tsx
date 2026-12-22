@@ -103,11 +103,6 @@ function WorkerStatus({ item, online, compact = false, retry = false }: { item: 
   return <div className={`mb-worker ${compact ? 'mb-worker--compact' : ''}`} aria-live="polite"><Chip tone={workerTone(item.job.state)} dot>{workerLabel(item.job.state)}</Chip><span className="mb-worker-detail">{workerDetail(item, online)}{item.job.state === 'extracting' || item.job.state === 'enriching' ? ` ${item.job.progress}%` : ''}</span>{retry && item.job.state === 'failed' && <GlassButton size="sm" onClick={() => actions.retryJob(item.id)}>{MB.worker.retry}</GlassButton>}</div>
 }
 
-/**
- * The upload drop zone. While it is on screen the whole window accepts a dropped file (useFileDrop), and a
- * full-window overlay shows while a file is dragged over the page. One file per upload: each file gets
- * its own details step, so several dropped files are refused with a clear message instead of guessing.
- */
 function UploadDrop({ kind, maxMiB, onFile, error }: { kind: Kind; maxMiB: number; onFile: (file: { name: string; size: number; raw?: File }) => void; error?: string | null }) {
   const input = useRef<HTMLInputElement>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -198,8 +193,6 @@ export function UploadPage() {
   const [discardOpen, setDiscardOpen] = useState(false)
   const items = useStore((s) => s.items)
   useEffect(() => { if (item) { const latest = items.find((candidate) => candidate.id === item.id); if (latest) { setItem(latest); setMeta((current) => mergeSuggestions(current, latest, typed)) } } }, [items, item?.id, typed])
-  // A file chosen or dropped on the profile page arrives here. `file` is already pre-filled from it, so
-  // upload whenever there is a hand-off (checking `!file` here used to skip it and nothing was uploaded).
   useEffect(() => { const chosen = handoff; handoff = null; if (chosen?.file) void acceptFile(chosen.file, chosen.kind) }, [])
   const setTyped = (field: MetaField) => setTypedState((current) => new Set(current).add(field))
   const acceptFile = async (chosen: { name: string; size: number; raw?: File }, chosenKind = kind) => {
@@ -276,5 +269,4 @@ function PasswordDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   return <GlassDialog open={open} onOpenChange={onOpenChange}><GlassDialogContent><GlassDialogTitle>{MB.account.changePasswordTitle}</GlassDialogTitle><GlassDialogDescription>{MB.account.changePasswordText}</GlassDialogDescription><div className="mb-dialog-form"><TextField label={MB.account.currentPassword} name="current-password" type="password" value={current} onChange={setCurrent} autoComplete="current-password" error={error || null} /><TextField label={MB.account.newPassword} name="new-password" type="password" value={next} onChange={setNext} autoComplete="new-password" /><TextField label={MB.account.confirmPassword} name="confirm-password" type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" /></div><GlassDialogFooter><GlassDialogClose>{MB.common.cancel}</GlassDialogClose><GlassDialogClose variant="solid" onClick={() => void save()}>{MB.account.savePassword}</GlassDialogClose></GlassDialogFooter></GlassDialogContent></GlassDialog>
 }
 
-/** Unknown, private-to-others and hidden items all get the one shared 404, so existence never leaks. */
 const NotFoundFallback = NotFound
