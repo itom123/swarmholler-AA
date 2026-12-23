@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import re
 import subprocess
 import sys
 import time
@@ -70,10 +71,18 @@ def snapshot() -> set[str]:
 def run_shard(names: list[str]) -> tuple[int, float, str]:
     started = time.monotonic()
     proc = subprocess.run(
-        [sys.executable, "-B", "-m", "unittest", *names],
+        [sys.executable, "-B", "-m", "unittest", "--durations", "0", *names],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     return proc.returncode, time.monotonic() - started, proc.stdout.decode("utf-8", "replace")
+
+
+def slowest(output: str, count: int = 5) -> str:
+    seconds: dict[str, float] = {}
+    for value, module in re.findall(r"^([\d.]+)s\s+\w+ \((\w+)\.", output, re.M):
+        seconds[module] = seconds.get(module, 0.0) + float(value)
+    ranked = sorted(seconds.items(), key=lambda item: -item[1])[:count]
+    return ", ".join("%s %.0fs" % item for item in ranked if item[1] >= 1)
 
 
 def main() -> int:
@@ -93,8 +102,8 @@ def main() -> int:
     with ThreadPoolExecutor(max_workers=len(selected)) as pool:
         for index, (code, seconds, output) in enumerate(pool.map(run_shard, selected)):
             label = args.shard if args.shard is not None else index
-            verdict = next((line for line in reversed(output.splitlines()) if line.startswith(("OK", "FAILED"))), "no result")
-            print("shard %s: exit %d in %.0fs: %s" % (label, code, seconds, verdict))
+            verdict = next((line for line in reversed(output.splitlines()) if line.startswith(("OK", "FAILED ("))), "no result")
+            print("shard %s: exit %d in %.0fs: %s; slowest: %s" % (label, code, seconds, verdict, slowest(output) or "none"))
             if code:
                 failed = True
                 print(output)
