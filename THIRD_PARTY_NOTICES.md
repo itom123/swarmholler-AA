@@ -133,3 +133,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## The Library of Babel favicon
+
+The favicon adapts [Book](https://thenounproject.com/icon/book-2349051/) by scott desmond from [Noun Project](https://thenounproject.com/browse/icons/term/book/) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The adaptation simplifies the shapes for small sizes and adds colour.
