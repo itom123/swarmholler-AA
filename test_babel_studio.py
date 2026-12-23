@@ -99,6 +99,23 @@ class StudioIntegration(unittest.TestCase):
             status, payload, _ = self.req(method, "/api/v2/admin/database" + suffix, uid=2, body=body)
             self.assertEqual(status, 403, (method, suffix, payload))
 
+    def test_rejected_post_body_is_consumed_before_the_next_request(self):
+        for path, expected in (("/api/v2/admin/database/query", 403), ("/api/jobs", 401)):
+            with self.subTest(path=path):
+                connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+                try:
+                    connection.request("POST", path, json.dumps({"sql": "SELECT 1"}), {"Content-Type": "application/json"})
+                    response = connection.getresponse()
+                    response.read()
+                    self.assertEqual(response.status, expected)
+                    self.assertIsNotNone(connection.sock)
+                    connection.request("GET", "/api/v2/client-state")
+                    response = connection.getresponse()
+                    response.read()
+                    self.assertEqual(response.status, 200)
+                finally:
+                    connection.close()
+
     def test_02_schema_metadata_hides_fts_shadows(self):
         status, data, _ = self.req("GET", "/api/v2/admin/database/schema", uid=1)
         self.assertEqual(status, 200)

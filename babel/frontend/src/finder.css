@@ -1,0 +1,19 @@
+.finder { display: grid; gap: 12px; margin-bottom: 14px; }
+.finder__tabs { display: none; overflow-x: auto; padding: 2px; scrollbar-width: none; }
+.finder__tabs::-webkit-scrollbar { display: none; }
+.finder__type { width: 100%; }
+.finder__n { margin-left: 6px; font: 500 10.5px/1 var(--font-mono); opacity: .62; font-variant-numeric: tabular-nums; }
+.finder__form .bar__row { padding-top: 22px; }
+.finder__selects { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: 10px 12px; }
+.finder__status { display: flex; align-items: center; gap: 12px; min-height: 32px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+@media (min-width: 768px) {
+  .finder__tabs { display: flex; }
+  .finder__type { display: none !important; }
+}
+.finder + .empty, .finder ~ .librarian-table-scroll { margin-top: 0; }
+[data-paged], #sec-zlib { scroll-margin-top: calc(var(--bar-h, 0px) + 16px); }
+@media (max-width: 1023px) {
+  .railed [data-paged], .railed #sec-zlib { scroll-margin-top: calc(var(--bar-h, 0px) + 84px); }
+}
+.paged__foot { display: flex; justify-content: center; padding-top: 16px; }
+.mylib__foot { display: flex; justify-content: center; padding: 2px 0 12px; }

@@ -11,6 +11,7 @@ import { useStore, viewerOf } from '@/proto/store'
 import { Downloads } from '@/ui/Downloads'
 import { LiveZ } from '@/ui/LiveZ'
 import { Results, wordsOf } from '@/ui/Results'
+import { SectionRail, type RailSection } from '@/ui/SectionRail'
 import { DownloadChip, SearchBar, SearchTop } from '@/ui/SearchArea'
 import { UploadedResults } from '@/ui/UploadedResults'
 import './live-z.css'
@@ -256,6 +257,24 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
       <DownloadChip active={active.length} recent={lib.jobs.length - active.length} pct={total ? Math.floor((loaded / total) * 100) : 0} onClick={() => scrollTo(downloads.current)} />
     ) : null
 
+  const view = lib.view
+  const liveOn = !adapter.demo && live.started
+  const indexCount =
+    view.phase === 'results' ? `${view.items.length}${view.hasMore ? '+' : ''}`
+    : view.phase === 'none' ? '0'
+    : view.phase === 'searching' ? '…'
+    : '–'
+  const zlibCount =
+    !liveOn ? '–'
+    : live.result ? `${live.rows.length}${live.result.total_pages > 1 ? '+' : ''}`
+    : live.loading ? '…'
+    : '0'
+  const sections: RailSection[] = [
+    { id: 'sec-library', count: uploadMatches.length ? String(uploadMatches.length) : uploadParams ? '0' : '–', ready: uploadMatches.length > 0 },
+    ...(adapter.demo ? [] : [{ id: 'sec-zlib' as const, count: zlibCount, ready: liveOn }]),
+    { id: 'sec-index', count: indexCount, ready: view.phase !== 'initial' },
+  ]
+
   return (
     <>
       <a className="skip" href="#lib-results">
@@ -266,26 +285,29 @@ export function App({ adapter, preview, Dock }: { adapter: Adapter; preview: Pre
           <SearchTop lib={lib} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((o) => !o)} onSource={onSource} />
         </div>
         <div ref={sentinel} className="sentinel" aria-hidden />
-        <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} chip={chip} status={<Status lib={lib} />} onSearch={onSearch} />
+        <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} chip={chip} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />
         <div className="page-band">
         <Downloads ref={downloads} jobs={lib.jobs} retention={lib.retention} open={jobsOpen} onToggle={() => setJobsOpen((o) => !o)} onClearJobs={onClearJobs} onCancelJob={adapter.cancelJob ? onCancelJob : undefined} demo={!!adapter.demo} savedDemo={savedDemo} onSaveDemo={setSavedDemo} />
-        <Results
-          ref={results}
-          lib={lib}
-          demo={!!adapter.demo}
-          onTry={onTry}
-          onQueue={onQueue}
-          onLocal={() => onSource('D0')}
-          uploadedSlot={uploadMatches.length ? <UploadedResults matches={uploadMatches} words={uploadWords} demo={!!adapter.demo} /> : undefined}
-          uploadedCount={uploadMatches.length}
-          othersShown={uploadMatches.length > 0 || (!adapter.demo && live.started && (live.rows.length > 0 || live.loading))}
-          indexHeading={uploadMatches.length > 0 || (!adapter.demo && live.started)}
-          liveSlot={!adapter.demo ? <LiveZ lookup={live} onQueued={onLiveQueued} onOpenDownloads={() => scrollTo(downloads.current)} /> : undefined}
-          onRefresh={onRefreshAll}
-          onSuggest={onSuggest}
-          refreshing={lib.view.paging || live.refreshing || live.paging}
-          refreshVisible={!adapter.demo && live.started}
-        />
+        <div className="railed col">
+          <SectionRail sections={sections} />
+          <Results
+            ref={results}
+            lib={lib}
+            demo={!!adapter.demo}
+            onTry={onTry}
+            onQueue={onQueue}
+            onLocal={() => onSource('D0')}
+            uploadedSlot={uploadMatches.length ? <UploadedResults matches={uploadMatches} words={uploadWords} demo={!!adapter.demo} /> : undefined}
+            uploadedCount={uploadMatches.length}
+            othersShown={uploadMatches.length > 0 || (!adapter.demo && live.started && (live.rows.length > 0 || live.loading))}
+            indexHeading={uploadMatches.length > 0 || (!adapter.demo && live.started)}
+            liveSlot={!adapter.demo ? <LiveZ lookup={live} onQueued={onLiveQueued} onOpenDownloads={() => scrollTo(downloads.current)} /> : undefined}
+            onRefresh={onRefreshAll}
+            onSuggest={onSuggest}
+            refreshing={lib.view.paging || live.refreshing || live.paging}
+            refreshVisible={!adapter.demo && live.started}
+          />
+        </div>
         <footer className="foot col" data-box="B11">
           <p>{T.footLeft}</p>
           <p>{T.footRight}</p>

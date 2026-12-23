@@ -127,6 +127,7 @@ export const T = {
   prev: 'Previous',
   next: 'Next',
   page: 'Page {p}',
+  pageOfTotal: 'Page {p} of {n}',
   pageOf: 'Page {p} of {n}',
   pagesA11y: 'Result pages',
   indexPagesA11y: 'Library index pages',

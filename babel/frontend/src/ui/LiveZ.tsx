@@ -3,6 +3,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { LZ } from '@/library/live-copy'
 import type { LiveRow } from '@/library/live-types'
 import type { LiveLookup } from '@/library/useLiveZ'
+import { SECTION_PAGE_SIZE } from '@/library/paging'
 import { AlertIcon, CheckIcon, CloseIcon, DashIcon, DownloadIcon, GlobeIcon, InfoIcon, SearchEmptyIcon } from './icons'
 import { Pager } from './Results'
 
@@ -11,7 +12,7 @@ const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
 const ZLIB_BTN = 'bg-[#0a84ff] text-white sz-btn-glow'
 const CANCEL_BTN = 'bg-white text-[#0b3f8f] ring-[1.5px] ring-inset ring-[#0a6ed2]/55 hover:bg-[#eef7ff] dark:bg-[#244a78] dark:text-white dark:ring-[#a0d7ff]/70 dark:hover:bg-[#2f5d94]'
 
-const LIVE_PAGE_SIZE = 20
+const LIVE_PAGE_SIZE = SECTION_PAGE_SIZE
 const pad = (n: number, w: number) => String(n).padStart(w, '0')
 const ZLIB_PAGER = 'bg-[#0a84ff]/[0.10] text-[#0a3d86] dark:bg-[#0a84ff]/20 dark:text-[#eaf5ff]'
 
@@ -146,7 +147,7 @@ function LivePanel({ lookup, onOpenDownloads }: { lookup: LiveLookup; onOpenDown
   }, [result?.page, lookup.paging])
   const freshness = result ? (result.state === 'stale' ? 'may be stale' : result.state === 'cached' ? LZ.cachedAge(age) : LZ.justNow) : ''
   return (
-    <section ref={lane} className="sz-zlib" aria-labelledby="sz-live-title" aria-live="polite" data-state={lookup.loading && !result ? 'loading' : count ? 'results' : 'empty'}>
+    <section ref={lane} id="sec-zlib" className="sz-zlib" aria-labelledby="sz-live-title" aria-live="polite" data-state={lookup.loading && !result ? 'loading' : count ? 'results' : 'empty'}>
       <header className="sz-zlib__head">
         <div className="sz-zlib__heading">
           <span className="sz-zlib__orb" aria-hidden><GlobeIcon /></span>
