@@ -13,6 +13,7 @@ $python = Join-Path $live '.venv\Scripts\python.exe'
 $pythonw = Join-Path $live '.venv\Scripts\pythonw.exe'
 $source = Join-Path $live 'tools\go_live.py'
 $tool = Join-Path $ReleaseHome 'tools\go_live.py'
+$guard = Join-Path $ReleaseHome 'guard\tool_guard.py'
 $launch = Join-Path $ReleaseHome 'tools\launch_service.py'
 $saved = Join-Path $ReleaseHome 'saved-tasks.json'
 
@@ -94,7 +95,7 @@ if (-not (Test-Path -LiteralPath $saved)) {
     }
 }
 
-$action = New-ScheduledTaskAction -Execute $pythonw -Argument "-I -B `"$tool`"" -WorkingDirectory $ReleaseHome
+$action = New-ScheduledTaskAction -Execute $pythonw -Argument "-I -B `"$guard`"" -WorkingDirectory $ReleaseHome
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
 $repeat = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 1)
