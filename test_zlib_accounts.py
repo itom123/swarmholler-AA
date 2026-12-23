@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta
@@ -129,6 +130,18 @@ class FakeAccountsCLI:
         if not self.log_path.exists():
             return []
         return self.log_path.read_text(encoding="utf-8").splitlines()
+
+
+class PausingProbeStop(threading.Event):
+    def __init__(self):
+        super().__init__()
+        self.paused = threading.Event()
+        self.pauses = []
+
+    def wait(self, timeout=None):
+        self.pauses.append(timeout)
+        self.paused.set()
+        return super().wait()
 
 
 class AccountPoolTests(unittest.TestCase):
@@ -325,14 +338,12 @@ class AccountPoolTests(unittest.TestCase):
         self.assertEqual((added.daily_used, added.daily_remaining, added.reported_used), (9, 1, 9))
         self.clock[0] = datetime(2026, 12, 22, 21, 0, 1).timestamp()
         self.set_account("acct01", profile={"daily_allowed": 10, "daily_amount": 0})
+        probe_stop = auto._auto_probe_stop = PausingProbeStop()
         self.assertTrue(auto.start_auto_probe())
         self.assertFalse(auto.start_auto_probe())
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            account = auto.get("acct01")
-            if account.daily_used == 0:
-                break
-            time.sleep(0.02)
+        self.assertTrue(probe_stop.paused.wait(60))
+        self.assertEqual(probe_stop.pauses, [auto.auto_probe_interval])
+        account = auto.get("acct01")
         self.assertEqual((account.daily_used, account.daily_remaining, account.reported_used), (0, 10, 0))
         status = auto.admin_snapshot()["auto_probe"]
         self.assertTrue(status["running"])
