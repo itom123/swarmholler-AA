@@ -7,7 +7,7 @@
 .venv\Scripts\python.exe tools\go_live.py --dry-run
 ```
 
-Both only read. `--dry-run --build` also builds the pages in a temporary folder and compares them with the pages being served.
+Both change nothing, except that a dry run can let SQLite undo an interrupted write (see step 3 below). `--dry-run --build` also builds the pages in a temporary folder and compares them with the pages being served.
 
 ## Where things run from
 
@@ -48,6 +48,8 @@ A scheduled task runs the tool every 2 minutes.
    | Mail connector | unsent mail |
 
    The installer and `-Remove` wait for all of it. A server that does not answer counts as busy. Nothing is built while something is in progress. After 6 hours of waiting you get a card.
+
+   The check and the backup only run queries, but they open the databases with write access. A service that is stopped during a write can leave a rollback journal. SQLite must undo that write before it can read, and a read-only connection cannot do this: it fails with `attempt to write a readonly database`. The tool never creates a missing database.
 4. **Restart.** Only services that load a changed file. The list comes from their imports and the files they name.
 5. **Check.** The Library and Babel must answer their health checks with the new commit and serve their page. The worker must send a heartbeat. All of them must keep running for another 20 seconds. A service that exits during its start fails at once; one that is only slow gets 150 seconds.
 6. **Deploy pages.** Backup, one-step replacement, then the served page must equal the build.
