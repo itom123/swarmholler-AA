@@ -45,7 +45,11 @@ A scheduled task runs the tool every 2 minutes.
 
 The pages are built without the previous built page in the folder. Tailwind scans that file when it is there and adds styles nothing uses, so a page built in the live folder can be slightly larger than the same page built here.
 
-**When something fails**, the previous commit or page comes back, the tool stops, and one desktop card says why. That includes errors of Windows itself, such as a Task Scheduler command that hangs. It stays stopped until you run `--mode on`. Services that had not moved to the failed version are not restarted.
+**When something fails**, the previous commit or page comes back and one desktop card says why. That includes errors of Windows itself, such as a Task Scheduler command that hangs. Services that had not moved to the failed version are not restarted.
+
+**The fix goes live by itself.** The failed commit is not tried again. The next tested commit that changes the part that failed is, together with everything merged in between. Until then nothing else goes live. A commit that leaves that part as it was would only fail the same way.
+
+The tool stops completely, until you run `--mode on`, after three failed versions in a row or when going back fails too. `--mode on` also tries a failed commit again, for example when the PC was only too slow.
 
 `Babel Reading Room Sync` is not a permanent service. It uses the new commit at its next run and has no health check here.
 
@@ -66,7 +70,7 @@ Do the manual part first: deploy the worker, install the packages or back up the
 .venv\Scripts\python.exe tools\go_live.py --approve
 ```
 
-**A version with an approved database change is not rolled back**, because old code may not understand the new tables. If it fails, the tool stops and leaves it to you.
+**A version with an approved database change is not rolled back**, because old code may not understand the new tables. If it fails, the services stay on it until a fix is merged.
 
 The tool, the launcher and the installer never update themselves. Run the installer again to take in a new version; it does not restart anything. If an installation was interrupted, run it with `-Remove` first, then install again.
 
@@ -106,7 +110,8 @@ To return to the live folder completely, run the installer with `-Remove`. It wa
 | `WAITING` | Ready, but something is in progress |
 | `HELD` | Waits for the owner's approval |
 | `REVIEW` | A task no longer uses the launcher, or a release copy was edited |
-| `STOPPED` | Something failed; `--mode on` starts it again |
+| `FAILED` | The previous version is back; waiting for a commit that changes the part named |
+| `STOPPED` | Three failures in a row, or going back failed; `--mode on` starts it again |
 | `ERROR`, `PAUSED` | The run itself failed, for example without a network. The next run tries again; 15 in a row raise a card |
 
 `--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt downloads.

@@ -18,7 +18,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -40,6 +40,7 @@ IDLE_GAP_SECONDS = 10
 UPLOAD_FRESH_SECONDS = 30 * 60
 WAIT_ALERT_SECONDS = 6 * 3600
 TROUBLE_RUNS = 15
+FAILED_LIMIT = 3
 TASK_SECONDS = 60
 BUILD_SECONDS = 15 * 60
 BUILD_CORES = 4
@@ -382,7 +383,7 @@ class Site:
     def run_record(self, service: Service) -> dict[str, Any]:
         return launcher.read_json(launcher.run_path(self.home, service.name))
 
-    def busy(self) -> list[str]:
+    def busy(self, answers: bool = True) -> list[str]:
         reasons = []
         library = self.live / "babel" / "data" / "user-library.sqlite3"
         checks = (
@@ -410,7 +411,7 @@ class Site:
             if service.name in HEALTH and self.installed and self.running(service):
                 health = self.health(service)
                 if health.get("ok") is not True:
-                    reasons.append("an answer from %s" % service.name)
+                    reasons += ["an answer from %s" % service.name] if answers else []
                 elif health.get("active"):
                     reasons.append("%d open %s requests" % (health["active"], service.name))
         return reasons
@@ -541,11 +542,11 @@ class Site:
         return "deployed"
 
 
-def busy_twice(site: Site) -> list[str]:
-    reasons = site.busy()
+def busy_twice(site: Site, answers: bool = True) -> list[str]:
+    reasons = site.busy(answers)
     if not reasons:
         time.sleep(IDLE_GAP_SECONDS)
-        reasons = site.busy()
+        reasons = site.busy(answers)
     return reasons
 
 
@@ -558,10 +559,20 @@ class Plan:
     pages: list[Page]
     held: list[Hold]
     database: bool
+    trying: list[str] = field(default_factory=list)
+    stuck: bool = False
 
     @property
     def empty(self) -> bool:
         return self.origin == self.target and not self.pages
+
+
+def repaired(site: Site, failed: dict[str, Any], commit: str) -> bool:
+    before, parts = failed["commit"], failed["parts"]
+    return commit != before and (
+        any(s.name in parts and site.changed(s, before, commit) for s in SERVICES)
+        or any(p.name + " page" in parts and site.page_key(before, p) != site.page_key(commit, p) for p in PAGES)
+    )
 
 
 def make_plan(site: Site, state: dict[str, Any]) -> Plan:
@@ -570,18 +581,30 @@ def make_plan(site: Site, state: dict[str, Any]) -> Plan:
         raise base.Review("main no longer contains the running version %s" % short(origin))
     approved = set(state.get("approved") or [])
     known = list(state.get("green") or [])
+    failed = state.get("failed") or {}
     target, held, green = origin, [], []
     for commit in site.newer_green(origin, known):
         green.append(commit)
+        if commit == failed.get("commit"):
+            break
+        if failed and not repaired(site, failed, commit):
+            continue
         waiting = [hold for hold in site.holds(origin, commit) if hold.key not in approved]
         if not waiting:
             target = commit
             break
         held = held or waiting
-    affected = {s.name: files for s in SERVICES if (files := site.changed(s, origin, target))}
+    affected = {
+        s.name: files for s in SERVICES
+        if (files := site.changed(s, origin, target) or (site.changed(s, site.pin, target) if origin != target else []))
+    }
     state["green"] = list(dict.fromkeys(green + known))[:LOOK_BACK]
     deployed = state.get("pages") or {}
-    pages = [page for page in PAGES if deployed.get(page.name) != site.page_key(target, page) and not site.disabled(page.name)]
+    broken = failed.get("parts") or [] if failed and not repaired(site, failed, target) else []
+    pages = [
+        page for page in PAGES
+        if deployed.get(page.name) != site.page_key(target, page) and page.name + " page" not in broken and not site.disabled(page.name)
+    ]
     database = any(hold.database for hold in site.holds(origin, target)) if origin != target else False
     return Plan(origin, target, green[0] if green else origin, affected, pages, held, database)
 
@@ -604,6 +627,7 @@ def roll_back(site: Site, plan: Plan, services: list[Service], cause: Exception)
     except Exception as exc:
         problems.append(str(exc))
     if problems:
+        plan.stuck = True
         return "%s. Rolling back to %s failed too: %s" % (cause, short(plan.origin), "; ".join(problems))
     return "%s. Rolled back to %s" % (cause, short(plan.origin))
 
@@ -616,25 +640,33 @@ def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool 
         if reasons:
             raise base.Pause("%s is ready; waiting for %s" % (short(plan.target), ", ".join(reasons)))
 
-    hold_while(site.busy)
+    answers = site.pin == plan.origin
+    hold_while(lambda: site.busy(answers))
     site.export(plan.target)
-    built = {page: site.build(page, plan.target) for page in plan.pages}
+    built = {}
+    for page in plan.pages:
+        plan.trying = [page.name + " page"]
+        built[page] = site.build(page, plan.target)
     done = []
     if plan.origin != plan.target:
-        hold_while(lambda: busy_twice(site))
+        hold_while(lambda: busy_twice(site, answers))
         site.set_pin(plan.target)
         started: dict[Service, float] = {}
         try:
             for service in services:
+                plan.trying = [service.name]
                 started[service] = site.restart(service, plan.target)
+            plan.trying = [service.name for service in services]
             site.confirm(started, plan.target)
         except Exception as exc:
             raise Failure(roll_back(site, plan, services, exc)) from exc
         state["verified"] = plan.target
+        state.pop("failed", None)
         done.append("Took %s live" % short(plan.target))
         if services:
             done.append("restarted " + ", ".join(s.name for s in services))
     for page, path in built.items():
+        plan.trying = [page.name + " page"]
         if site.deploy(page, path) == "deployed":
             done.append("deployed the %s page" % page.name)
         state.setdefault("pages", {})[page.name] = site.page_key(plan.target, page)
@@ -751,6 +783,7 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
         site.set_pin(target)
         state.pop("pages", None)
         state.pop("verified", None)
+        state.pop("failed", None)
         state["mode"] = "dry-run"
         for page in PAGES:
             copy = site.home / "pages" / page.name / "index.html"
@@ -855,7 +888,10 @@ def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False)
         details = "\n".join("%s: %s" % (hold.path, hold.reason) for hold in plan.held)
         tell(state, "held-" + plan.held[0].key, "%s waits for you:\n%s" % (short(plan.newest), details))
     if plan.empty:
-        return ("HELD: %s waits for the owner" % short(plan.newest)) if plan.held else "Current", lines
+        failed = state.get("failed")
+        if plan.held:
+            return "HELD: %s waits for the owner" % short(plan.newest), lines
+        return "FAILED: %s. Waiting for a version that changes %s" % (failed["reason"], ", ".join(failed["parts"])) if failed else "Current", lines
     try:
         result = carry_out(site, state, plan, even_if_busy)
     except base.Review:
@@ -866,10 +902,16 @@ def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False)
             tell(state, "waiting-" + short(plan.target), str(exc))
         return "WAITING: %s" % exc, lines
     except (Failure, deploy_ui.GateError, deploy_ui.DeployError) as exc:
-        state.update(mode="stopped", reason=str(exc))
         state.pop("waitingSince", None)
-        tell(state, "failed-%s-%d" % (short(plan.target), int(time.time())), "%s\nAutomatic go-live is stopped until you switch it on again." % exc)
-        return "STOPPED: %s" % exc, lines
+        count = int((state.pop("failed", None) or {}).get("count") or 0) + 1
+        if plan.stuck or not plan.trying or count >= FAILED_LIMIT:
+            state.update(mode="stopped", reason=str(exc))
+            result, advice = "STOPPED", "Automatic go-live is stopped until you switch it on again."
+        else:
+            state["failed"] = {"commit": plan.target, "parts": plan.trying, "reason": str(exc), "count": count}
+            result, advice = "FAILED", "The next tested version that changes %s goes live by itself." % ", ".join(plan.trying)
+        tell(state, "failed-%s-%d" % (short(plan.target), int(time.time())), "%s\n%s" % (exc, advice))
+        return "%s: %s" % (result, exc), lines
     state.pop("waitingSince", None)
     return result, lines
 
@@ -954,6 +996,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode:
             state["mode"] = args.mode
             state.pop("reason", None)
+            state.pop("failed", None)
             result = "Mode: " + args.mode
         elif args.approve:
             held = make_plan(site, state).held

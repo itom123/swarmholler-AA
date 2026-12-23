@@ -311,14 +311,14 @@ class GoLiveTests(unittest.TestCase):
         self.assertEqual(len(self.alerts), 1)
         self.assertIn("Took", self.run_once(even_if_busy=True))
 
-    def test_an_unhealthy_version_is_rolled_back_and_stops_the_tool(self):
+    def test_an_unhealthy_version_is_rolled_back(self):
         self.switched_over()
         bad = self.commit({"wording.py": WORDING % ("two", False)})
         self.assertIn("Rolled back to " + self.first[:7], self.run_once())
         self.assertEqual((self.answer("library", "/text"), self.site().pin), ("one", self.first))
-        self.assertEqual((self.state["mode"], self.state["verified"], len(self.alerts)), ("stopped", self.first, 1))
+        self.assertEqual((self.state["mode"], self.state["verified"], len(self.alerts)), ("on", self.first, 1))
         self.tasks.log.clear()
-        self.assertIn("STOPPED", self.run_once())
+        self.assertIn("Waiting for a version that changes library", self.run_once())
         self.assertEqual((self.tasks.log, len(self.alerts)), ([], 1))
         self.assertNotEqual(bad, self.first)
 
@@ -342,6 +342,60 @@ class GoLiveTests(unittest.TestCase):
         self.commit({"babel/server.py": "raise RuntimeError('broken')\n", "babel/worker.py": WORKER + "\n"})
         self.assertIn("babel stopped again (exit 1). Rolled back", self.run_once())
         self.assertEqual(self.site().run_record(go_live.SERVICES[2]), worker)
+
+    def test_a_newer_version_goes_live_only_if_it_changes_what_failed(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", False)})
+        self.assertIn("FAILED: library", self.run_once())
+        self.tasks.log.clear()
+        self.commit({"babel/server_text.py": WORDING % ("babel two", True), "live-ui/src/main.tsx": "two\n"})
+        self.assertIn("Waiting for a version that changes library", self.run_once())
+        self.assertEqual((self.tasks.log, self.site().pin), ([], self.first))
+        fixed = self.commit({"wording.py": WORDING % ("three", True)})
+        self.assertIn("Took " + fixed[:7], self.run_once())
+        self.assertEqual((self.answer("library", "/text"), self.answer("babel", "/text")), ("three", "babel two"))
+        self.assertEqual((self.answer("library", "/"), self.run_once(), len(self.alerts)), (library_page("two").decode(), "Current", 1))
+        self.assertNotIn("failed", self.state)
+
+    def test_an_older_version_is_never_tried_after_a_failed_one(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        self.commit({"wording.py": WORDING % ("three", False)})
+        self.assertIn("FAILED", self.run_once())
+        self.assertIn("Waiting for a version", self.run_once())
+        self.assertEqual(self.site().pin, self.first)
+
+    def test_a_third_failure_in_a_row_stops_the_tool(self):
+        self.switched_over()
+        results = []
+        for text in ("two", "three", "four"):
+            self.commit({"wording.py": WORDING % (text, True)})
+            with patch.object(go_live.Site, "confirm", side_effect=[go_live.Failure("odd"), None]):
+                results.append(self.run_once().split(":")[0])
+        self.assertEqual((results, self.state["mode"], len(self.alerts)), (["FAILED", "FAILED", "STOPPED"], "stopped", 3))
+        self.assertIn("STOPPED", self.run_once())
+        go_live.launcher.write_json(self.home / "state.json", self.state)
+        self.call("--mode", "on")
+        self.state = go_live.launcher.read_json(self.home / "state.json")
+        self.assertIn("Took", self.run_once())
+
+    def test_a_failed_rollback_stops_the_tool(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        with patch.object(go_live.Site, "confirm", side_effect=go_live.Failure("odd")):
+            self.assertIn("STOPPED: odd. Rolling back to", self.run_once())
+        self.assertEqual(self.state["mode"], "stopped")
+
+    def test_a_broken_build_waits_for_its_page_to_change(self):
+        self.switched_over()
+        self.commit({"live-ui/src/main.tsx": "broken\n"})
+        self.assertIn("FAILED: the build broke", self.run_once())
+        self.commit({"docs.md": "text\n"})
+        with patch.object(go_live.Site, "build") as build:
+            self.assertIn("Waiting for a version that changes library page", self.run_once())
+        build.assert_not_called()
+        self.commit({"live-ui/src/main.tsx": "two\n"})
+        self.assertIn("deployed the library page", self.run_once())
 
     def test_an_interrupted_run_is_finished_by_the_next_one(self):
         self.switched_over()
@@ -380,7 +434,10 @@ class GoLiveTests(unittest.TestCase):
         self.assertIn("HELD", self.run_once())
         self.state["approved"] = [hold.key for hold in go_live.make_plan(self.site(), self.state).held]
         self.assertIn("was not rolled back", self.run_once())
-        self.assertEqual((self.site().pin, self.state["mode"]), (held, "stopped"))
+        self.assertEqual((self.site().pin, self.state["mode"]), (held, "on"))
+        fixed = self.commit({"wording.py": WORDING % ("three", True)})
+        self.assertIn("Took " + fixed[:7], self.run_once())
+        self.assertEqual(self.answer("library", "/text"), "three")
 
     def test_table_code_is_noticed_but_other_edits_near_it_are_not(self):
         source = TABLES % "a" + "def other():\n    return 1\n"
@@ -404,7 +461,7 @@ class GoLiveTests(unittest.TestCase):
         with patch.object(go_live.Site, "served", return_value="something else"):
             self.assertIn("the previous page is back", self.run_once())
         self.assertEqual(self.answer("babel", "/"), babel_page("one").decode())
-        self.assertEqual((self.state["mode"], len(self.alerts)), ("stopped", 1))
+        self.assertEqual((self.state["mode"], self.run_once(), len(self.alerts)), ("on", "FAILED: the babel page was not served as built; the previous page is back. Waiting for a version that changes babel page", 1))
 
     def test_a_broken_build_changes_nothing(self):
         self.switched_over()
@@ -491,7 +548,7 @@ class GoLiveTests(unittest.TestCase):
         self.commit({"wording.py": WORDING % ("two", True)})
         with patch.object(go_live.Site, "confirm", side_effect=[OSError("odd"), None]):
             self.assertIn("odd. Rolled back", self.run_once())
-        self.assertEqual((self.answer("library", "/text"), self.state["mode"]), ("one", "stopped"))
+        self.assertEqual((self.answer("library", "/text"), self.state["mode"]), ("one", "on"))
         with patch.object(go_live.subprocess, "run", side_effect=subprocess.TimeoutExpired("schtasks.exe", 60)):
             for command in (go_live.Tasks().stop, go_live.Tasks().start, go_live.Tasks().state, go_live.Tasks().command):
                 self.assertRaisesRegex(go_live.Failure, "did not answer", command, "any")
