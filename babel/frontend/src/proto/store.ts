@@ -118,6 +118,8 @@ export type Item = {
   publishedAt: number | null
   deletedAt: number | null
   moderatedAt: number | null
+  deletedBy?: number | null
+  purgeAfter?: number | null
 }
 
 export type MailTemplate =
@@ -276,25 +278,7 @@ export function formatSize(bytes: number): string {
 }
 
 const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-const monthFmt = new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numeric' })
 export const formatDate = (t: number) => dateFmt.format(t)
-export const formatMonth = (t: number) => monthFmt.format(t)
-
-export function relativeTime(t: number, now = Date.now()): string {
-  const s = Math.round((now - t) / 1000)
-  if (s < 0) {
-    const d = Math.ceil(-s / 86400)
-    return d <= 1 ? 'within a day' : `in ${d} days`
-  }
-  if (s < 60) return 'just now'
-  const m = Math.round(s / 60)
-  if (m < 60) return m === 1 ? '1 minute ago' : `${m} minutes ago`
-  const h = Math.round(m / 60)
-  if (h < 24) return h === 1 ? '1 hour ago' : `${h} hours ago`
-  const d = Math.round(h / 24)
-  if (d < 30) return d === 1 ? 'yesterday' : `${d} days ago`
-  return formatDate(t)
-}
 
 export function greeting(now = new Date()): string {
   const h = now.getHours()
@@ -573,6 +557,14 @@ export const actions = {
   async deleteItem(id: string) {
     patchLocal(id, (i) => ({ ...i, deletedAt: Date.now(), visibility: 'private' }))
     try { await api(`/api/v2/items/${id}`, { method: 'DELETE' }) } finally { await refreshState() }
+  },
+
+  async renameItem(id: string, fileName: string) {
+    try { await api(`/api/v2/items/${id}`, { method: 'PATCH', body: { fileName } }) } finally { await refreshState() }
+  },
+
+  async purgeItem(id: string) {
+    try { await api(`/api/v2/items/${id}?permanent=1`, { method: 'DELETE' }) } finally { await refreshState() }
   },
 
   async restoreItem(id: string) {

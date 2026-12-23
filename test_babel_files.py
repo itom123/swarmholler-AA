@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import uuid
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent
+ADMIN, MEMBER, OTHER = 1, 2, 3
+TOKEN = "files-csrf-token-1234567890"
+
+
+class FileActionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="babel-files-test-"))
+        cls.room = cls.tmp / "reading-room"
+        cls.room.mkdir()
+        cls.env = patch.dict(os.environ, {"BABEL_DATA_DIR": str(cls.tmp / "data"), "BABEL_READING_ROOM_ROOT": str(cls.room)})
+        cls.env.start()
+        spec = importlib.util.spec_from_file_location("babel_server_files_test", ROOT / "babel" / "server.py")
+        cls.mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = cls.mod
+        spec.loader.exec_module(cls.mod)
+        cls.mod.init_db()
+        cls.conn = sqlite3.connect(cls.mod.DB_PATH, timeout=10)
+        cls.conn.row_factory = sqlite3.Row
+        cls.tokens = {}
+        for uid, name, role in ((ADMIN, "admin_synth", "admin"), (MEMBER, "member_synth", "member"), (OTHER, "other_synth", "member")):
+            cls.conn.execute(
+                "INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(?,?,?,?,'fake-secret',?,'active')",
+                (uid, name, f"{name}@example.invalid", name, role),
+            )
+            cls.tokens[uid] = cls.mod.make_session(cls.conn, uid)
+        cls.conn.commit()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), cls.mod.Handler)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.conn.close()
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.env.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def make_item(self, ext="txt", mime="text/plain; charset=utf-8", owner=MEMBER, room=False):
+        item_id = str(uuid.uuid4())
+        data = f"made-up content {item_id}".encode()
+        key = f"reading-room/{item_id}.{ext}" if room else f"uploads/{item_id}/original.{ext}"
+        path = self.room / f"{item_id}.{ext}" if room else self.mod.VAULT / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility) VALUES(?,?,'book','Synthetic','[]','private')", (item_id, owner))
+        self.conn.execute(
+            "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,?,?,?,?,?)",
+            (str(uuid.uuid4()), item_id, key, f"notes.{ext}", ext, mime, len(data), hashlib.sha256(data).hexdigest()),
+        )
+        self.conn.commit()
+        return item_id, path
+
+    def req(self, method, path, uid=MEMBER, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=20)
+        headers = {"Cookie": f"babel_session={self.tokens[uid]}; babel_csrf={TOKEN}", "X-CSRF-Token": TOKEN, "Connection": "close"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        connection.request(method, "/api/v2" + path, None if body is None else json.dumps(body), headers)
+        response = connection.getresponse()
+        raw = response.read()
+        found = {key.lower(): value for key, value in response.getheaders()}
+        connection.close()
+        payload = json.loads(raw) if found.get("content-type", "").startswith("application/json") else raw
+        return response.status, payload, found
+
+    def row(self, item_id):
+        return self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+
+    def test_rename_changes_the_download_name_only(self):
+        item_id, path = self.make_item()
+        status, payload, _ = self.req("PATCH", f"/items/{item_id}", body={"fileName": "field notes.txt"})
+        self.assertEqual((status, payload["item"]["file"]["name"]), (200, "field notes.txt"))
+        _, _, headers = self.req("GET", f"/items/{item_id}/download")
+        self.assertIn('filename="field notes.txt"', headers["content-disposition"])
+        self.assertTrue(path.is_file())
+
+    def test_rename_refuses_bad_names_and_other_members(self):
+        item_id, _ = self.make_item()
+        for name in ("", "   ", "notes.pdf", "notes", "../notes.txt", "a\\b.txt", 'a"b.txt', "x" * 200 + ".txt", ".txt"):
+            with self.subTest(name=name):
+                status, _, _ = self.req("PATCH", f"/items/{item_id}", body={"fileName": name})
+                self.assertEqual(status, 400)
+        status, _, _ = self.req("PATCH", f"/items/{item_id}", uid=OTHER, body={"fileName": "taken.txt"})
+        self.assertEqual(status, 404)
+        stored = self.conn.execute("SELECT original_filename FROM item_files WHERE item_id=?", (item_id,)).fetchone()[0]
+        self.assertEqual(stored, "notes.txt")
+
+    def test_open_is_inline_only_for_safe_types(self):
+        text_id, _ = self.make_item()
+        other_id, _ = self.make_item("epub", "application/epub+zip")
+        _, _, opened = self.req("GET", f"/items/{text_id}/download?inline=1")
+        self.assertTrue(opened["content-disposition"].startswith("inline;"))
+        self.assertEqual(opened["content-security-policy"], "sandbox")
+        for path in (f"/items/{text_id}/download", f"/items/{other_id}/download?inline=1"):
+            _, _, headers = self.req("GET", path)
+            self.assertTrue(headers["content-disposition"].startswith("attachment;"), path)
+
+    def test_permanent_delete_needs_the_trash_and_removes_the_upload(self):
+        item_id, path = self.make_item()
+        status, _, _ = self.req("DELETE", f"/items/{item_id}?permanent=1")
+        self.assertEqual(status, 409)
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}")[0], 200)
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}?permanent=1", uid=OTHER)[0], 404)
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}?permanent=1")[0], 200)
+        self.assertIsNone(self.row(item_id))
+        self.assertFalse(path.exists())
+        self.assertFalse(path.parent.exists())
+        detail = self.conn.execute("SELECT detail_json FROM audit_log WHERE target_id=? ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()[0]
+        self.assertEqual(json.loads(detail), {"permanent": True})
+
+    def test_permanent_delete_keeps_reading_room_files(self):
+        item_id, path = self.make_item(room=True)
+        self.req("DELETE", f"/items/{item_id}")
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}?permanent=1")[0], 200)
+        self.assertIsNone(self.row(item_id))
+        self.assertTrue(path.is_file())
+
+    def test_member_cannot_undo_or_purge_an_admin_removal(self):
+        item_id, path = self.make_item()
+        self.assertEqual(self.req("POST", f"/admin/items/{item_id}/moderate", uid=ADMIN, body={"action": "remove"})[0], 200)
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}")[0], 200)
+        self.assertEqual(self.row(item_id)["deleted_by"], ADMIN)
+        self.assertEqual(self.req("POST", f"/items/{item_id}/restore", body={})[0], 403)
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}?permanent=1")[0], 403)
+        self.assertTrue(path.is_file())
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}?permanent=1", uid=ADMIN)[0], 200)
+        self.assertFalse(path.exists())
+
+    def test_trash_reports_when_and_by_whom(self):
+        item_id, _ = self.make_item()
+        self.req("DELETE", f"/items/{item_id}")
+        _, payload, _ = self.req("GET", "/client-state")
+        item = next(entry for entry in payload["state"]["items"] if entry["id"] == item_id)
+        self.assertEqual(item["deletedBy"], MEMBER)
+        self.assertGreater(item["purgeAfter"], item["deletedAt"])
+
+
+class TimeStampTests(unittest.TestCase):
+    SCRIPT = """
+const t = await import(process.argv[1])
+const at = Date.UTC(2026, 11, 3, 4, 5)
+console.log(JSON.stringify([
+  t.stamp(at, at), t.stamp(at, Date.UTC(2027, 0, 1)), t.dayStamp(at), t.monthStamp(at), t.stamp(0), t.stamp(null),
+  t.ageStamp(30e3), t.ageStamp(5 * 60e3), t.ageStamp(3 * 3600e3), t.ageStamp(72 * 3600e3),
+]))
+"""
+
+    def test_times_use_the_short_flight_form(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is not installed")
+        module = (ROOT / "babel" / "frontend" / "src" / "library" / "time.ts").as_uri()
+        done = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types", "--input-type=module", "-e", self.SCRIPT, module],
+            capture_output=True, text=True, encoding="utf-8", env={**os.environ, "TZ": "UTC"}, timeout=60,
+        )
+        if "bad option" in done.stderr:
+            self.skipTest("Node.js cannot run TypeScript")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), ["03DEC 04:05", "03DEC26", "03DEC26", "DEC26", "—", "—", "now", "5m", "3h", "3d"])
+
+
+if __name__ == "__main__":
+    unittest.main()

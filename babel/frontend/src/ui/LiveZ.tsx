@@ -1,3 +1,4 @@
+import { ageStamp } from '@/library/time'
 import { useEffect, useRef } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { LZ } from '@/library/live-copy'
@@ -26,12 +27,8 @@ function ageLabel(value: string | null | undefined): string {
   if (!value) return LZ.justNow
   const parsed = Date.parse(value)
   if (!Number.isFinite(parsed)) return LZ.unknownAge
-  const minutes = Math.max(0, Math.floor((Date.now() - parsed) / 60000))
-  if (minutes < 1) return LZ.justNow
-  if (minutes < 60) return `${minutes} min`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 48) return `${hours} h`
-  return `${Math.floor(hours / 24)} d`
+  const age = ageStamp(Date.now() - parsed)
+  return age === 'now' ? LZ.justNow : age
 }
 
 function formatSize(row: LiveRow): string {

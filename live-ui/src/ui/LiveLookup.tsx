@@ -87,7 +87,7 @@ function ageLabel(value: string | null | undefined): string {
   if (!Number.isFinite(parsed)) return T.live.cachedShort
   const hours = Math.max(0, Math.floor((Date.now() - parsed) / 3600000))
   if (hours < 1) return T.live.justNow
-  return `${hours} h ago`
+  return hours < 48 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`
 }
 
 function formatSize(row: LiveRow): string {

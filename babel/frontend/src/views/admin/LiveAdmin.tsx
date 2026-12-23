@@ -1,3 +1,4 @@
+import { ageStamp, stamp } from '@/library/time'
 import { useCallback, useEffect, useState } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
@@ -40,22 +41,16 @@ function bytes(n: number): string {
 
 function timeAgo(seconds: number | null | undefined): string {
   if (!seconds) return 'not checked'
-  const delta = Math.max(0, Math.floor(Date.now() / 1000 - seconds))
-  if (delta < 60) return 'just now'
-  if (delta < 3600) return `${Math.floor(delta / 60)} min ago`
-  return `${Math.floor(delta / 3600)} h ago`
+  const age = ageStamp(Date.now() - seconds * 1000)
+  return age === 'now' ? 'just now' : `${age} ago`
 }
 
 function eventTime(ts: number | null | undefined): string {
-  if (!ts) return '-'
-  return new Date(ts * 1000).toLocaleString()
+  return stamp(ts ? ts * 1000 : null)
 }
 
 function shortTime(value: unknown): string {
-  if (!value) return '-'
-  const date = new Date(String(value))
-  if (Number.isNaN(date.getTime())) return '-'
-  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return stamp(value ? Date.parse(String(value)) : null)
 }
 
 function accountStatus(account: Raw): { label: string; tone: Tone } {
@@ -255,7 +250,7 @@ export function LiveAdminPage() {
   const events: Raw[] = Array.isArray(admin.events) ? admin.events : []
   const signedIn = pool ? Number(pool.enabled || 0) > 0 && Number(pool.signed_out || 0) < Number(pool.enabled || 0) : admin.signed_in === true
   const binary = admin.binary_found === true
-  const circuitState = circuit.state === 'open' ? `open until ${circuit.open_until ? new Date(circuit.open_until * 1000).toLocaleTimeString() : 'later'}` : 'closed'
+  const circuitState = circuit.state === 'open' ? `open until ${circuit.open_until ? stamp(circuit.open_until * 1000) : 'later'}` : 'closed'
   const enabled = Number(pool?.enabled || 0)
   const available = Number(pool?.available || 0)
   const blocked = Number(pool?.blocked || 0)

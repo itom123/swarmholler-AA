@@ -3,7 +3,8 @@ import { GlassActionButton, GlassButton, GlassSlideToConfirm, GlassTabs } from '
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import Switch from '@/components/liquid-glass/controls/Switch'
-import { formatDate, formatSize } from '@/proto/store'
+import { formatSize } from '@/proto/store'
+import { stamp } from '@/library/time'
 import { DB } from '@/copy/studio'
 import { StudioApiError, createStudioApi, type Backup, type QueryResponse, type RowFilterOperator, type RowsResponse, type SchemaObject, type SchemaResponse } from '@/library/studio-api'
 import { Panel, Notice, Chip } from '@/ui/kit'
@@ -44,7 +45,7 @@ function timestampMs(value: string | number) {
 
 function dateLabel(value: string | number) {
   const ms = timestampMs(value)
-  return ms === null ? String(value) : formatDate(ms)
+  return ms === null ? String(value) : stamp(ms)
 }
 
 function rowCountLabel(rows: number | null | undefined) {

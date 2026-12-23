@@ -54,6 +54,7 @@ SEE_THROUGH_SURFACES = {
         ".librarian-request-card",
         ".librarian-table tbody tr:hover td",
         ".librarian-row-private td",
+        ".librarian-table tbody tr[data-selected] td",
     ],
     "babel/frontend/src/views/member/member.css": [
         ".mb-drop",
@@ -61,6 +62,7 @@ SEE_THROUGH_SURFACES = {
         ".mb-suggestion-list",
         ".mb-worker",
         ".mb-file-pill",
+        ".mb-item-card[data-selected]",
     ],
     "babel/frontend/src/views/studio/studio.css": [".db-filter"],
     "live-ui/src/app.css": [
