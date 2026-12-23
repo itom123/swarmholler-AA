@@ -127,6 +127,7 @@ def launch(home: Path, service: str, arguments: list[str]) -> int:
     write_json(run_path(home, service), record)
     note(home, "%s started from %s" % (service, commit[:7]))
     os.environ.update(environment(home, live, commit))
+    os.environ.pop("SWARMHOLLER_GH_TOKEN", None)
     os.chdir(live)
     sys.argv = [str(script), *arguments]
     sys.path.insert(0, str(script.parent))

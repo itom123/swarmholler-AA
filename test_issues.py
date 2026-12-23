@@ -429,5 +429,39 @@ class WorkerFlow(unittest.TestCase):
         self.assertEqual(self.branches(), ["main"])
 
 
+
+class WorkerRunTests(unittest.TestCase):
+    def setUp(self):
+        self.tool = load_tool()
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(self.tool, "RUNS_PATH", self.work / "runs.json"))
+        self.alert = self.enterContext(patch.object(self.tool.base, "alert"))
+        self.log = self.enterContext(patch.object(self.tool.base, "log"))
+
+    def test_a_notice_for_the_owner_is_saved(self):
+        notice = {"title": "Issue #7 needs you", "text": "why", "key": "issue-7"}
+        with patch.object(self.tool, "tick", return_value=("Issue #7: stopped", notice)):
+            self.assertEqual(self.tool.step(), ("Issue #7: stopped", 0))
+        self.alert.assert_called_once_with("swarmholler-agent-issue-7", "Issue #7 needs you\nwhy")
+
+    def test_repeated_errors_raise_one_notice_and_a_good_run_starts_the_count_again(self):
+        limit = self.tool.ERRORS_BEFORE_NOTICE
+        with patch.object(self.tool, "tick", side_effect=RuntimeError("no network")):
+            codes = [self.tool.step()[1] for _ in range(limit + 3)]
+        self.assertEqual((set(codes), self.alert.call_count, self.log.call_count), ({1}, 1, 1))
+        with patch.object(self.tool, "tick", return_value=("nothing to do", None)):
+            self.assertEqual(self.tool.step(), ("nothing to do", 0))
+        with patch.object(self.tool, "tick", side_effect=RuntimeError("no network")):
+            self.tool.step()
+        self.assertEqual((json.loads((self.work / "runs.json").read_text(encoding="utf-8"))["errors"], self.alert.call_count), (1, 1))
+
+    def test_the_coding_agent_does_not_get_the_github_login(self):
+        with patch.dict(os.environ, SWARMHOLLER_GH_TOKEN="made-up-login", GH_TOKEN="made-up-login"):
+            tool = load_tool()
+            with patch.object(tool.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b'{"subtype": "success", "result": "done"}', b"")) as run:
+                tool.run_agent("fix it")
+        self.assertNotIn("made-up-login", run.call_args.kwargs["env"].values())
+
+
 if __name__ == "__main__":
     unittest.main()

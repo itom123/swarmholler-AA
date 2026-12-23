@@ -41,7 +41,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "%(health)s":
             busy = DATA / "%(name)s-active"
             active = int(busy.read_text()) if busy.exists() else 0
-            body = json.dumps({"ok": wording.HEALTHY, "release": os.environ["SWARMHOLLER_RELEASE"], "active": active}).encode()
+            body = json.dumps({"ok": wording.HEALTHY, "release": os.environ["SWARMHOLLER_RELEASE"], "active": active, "login": "SWARMHOLLER_GH_TOKEN" in os.environ}).encode()
         else:
             return self.send_error(404)
         self.send_response(200)
@@ -313,6 +313,11 @@ class GoLiveTests(unittest.TestCase):
 
     def answer(self, name, path):
         return go_live.fetch("http://127.0.0.1:%d%s" % (self.ports[name], path))[1].decode()
+
+    def test_a_service_does_not_get_the_github_login(self):
+        with patch.dict(os.environ, SWARMHOLLER_GH_TOKEN="made-up-login"):
+            self.switched_over()
+            self.assertIs(self.site().health(go_live.SERVICES[0])["login"], False)
 
     def test_a_green_change_restarts_only_the_service_that_loads_it(self):
         self.switched_over()

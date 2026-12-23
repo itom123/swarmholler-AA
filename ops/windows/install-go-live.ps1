@@ -100,5 +100,6 @@ $repeat = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -Repetit
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 1)
 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($logon, $repeat) -Settings $settings -Principal $principal -Description 'Takes tested commits on main live: restarts services, deploys pages, rolls back on failure.' -Force | Out-Null
+if ($needsElevation.Count) { & (Join-Path $PSScriptRoot 'start-with-windows.ps1') }
 Write-Output "Installed '$TaskName', every $IntervalMinutes minutes. Mode and last result:"
 Invoke-Tool $tool @('--status') | Out-Null

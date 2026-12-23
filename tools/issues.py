@@ -22,7 +22,9 @@ WORK_DIR = Path(os.environ.get("SWARMHOLLER_AGENT_DIR") or base.ROOT.parent / "s
 CLONE = WORK_DIR / "repo"
 STATE_PATH = WORK_DIR / "state.json"
 LOCK_PATH = WORK_DIR / "worker.lock"
-RULE = "swarmholler issues"
+TASK = "Swarmholler AA - fixing agent"
+RUNS_PATH = WORK_DIR / "runs.json"
+ERRORS_BEFORE_NOTICE = 12
 
 QUEUE, WORKING, IN_PR, HELD = "agent-fix", "agent-working", "agent-pr", "needs-owner"
 LABELS = {
@@ -63,7 +65,7 @@ End with a summary for the pull request: what was wrong, what changed, how it is
 
 def gh(*args: str, stdin: str | None = None, timeout: int = 60) -> str:
     proc = subprocess.run(
-        [base.GH, *args], env=base.BASE_ENV, input=(stdin or "").encode("utf-8"),
+        [base.GH, *args], env={**base.BASE_ENV, **base.login_env()}, input=(stdin or "").encode("utf-8"),
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -74,7 +76,7 @@ def gh(*args: str, stdin: str | None = None, timeout: int = 60) -> str:
 
 def git(*args: str, ok: tuple[int, ...] = (0,)) -> str:
     proc = subprocess.run(
-        base.git_command(*args), cwd=CLONE, env=base.BASE_ENV, stdin=subprocess.DEVNULL,
+        base.git_command(*args), cwd=CLONE, env={**base.BASE_ENV, **base.login_env()}, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -108,10 +110,9 @@ def ensure_labels() -> None:
 
 
 def wake_worker() -> None:
-    node = shutil.which("node")
-    if node and base.AUTOLOOP.is_file():
+    if sys.platform == "win32":
         subprocess.run(
-            [node, "--disable-warning=ExperimentalWarning", str(base.AUTOLOOP), "run", RULE, "--reason", "new issue"],
+            ["schtasks.exe", "/Run", "/TN", TASK],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -628,6 +629,27 @@ def tick() -> tuple[str, dict[str, str] | None]:
         write_state(state)
 
 
+def step() -> tuple[str, int]:
+    try:
+        before = json.loads(RUNS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
+    errors = 0
+    try:
+        line, notice = tick()
+    except Exception as exc:
+        line, notice = "ERROR: %s: %s" % (type(exc).__name__, str(exc)[:300]), None
+        errors = int(before.get("errors") or 0) + 1
+        if errors == ERRORS_BEFORE_NOTICE:
+            notice = {"title": "The fixing agent does not work", "text": "%d errors in a row.\n%s" % (errors, line), "key": "worker-errors"}
+    if line != before.get("line"):
+        base.log("Fixing agent: " + line)
+    if notice:
+        base.alert("swarmholler-agent-" + notice["key"], "%s\n%s" % (notice["title"], notice["text"]))
+    RUNS_PATH.write_text(json.dumps({"checkedUTC": base.utc_now(), "line": line, "errors": errors}, ensure_ascii=False), encoding="utf-8")
+    return line, int(errors > 0)
+
+
 def work() -> int:
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     import msvcrt
@@ -638,11 +660,9 @@ def work() -> int:
         except OSError:
             print("没事可做：another run is active")
             return 0
-        line, notice = tick()
+        line, code = step()
     print(line)
-    if notice:
-        print("\n```agent-autoloop\n%s\n```" % json.dumps({"notice": [notice]}, ensure_ascii=False))
-    return 0
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -38,7 +38,7 @@ LOG_ROTATE_BYTES = 512 * 1024
 PROMOTE_DEPTH = 20
 ALERT_AFTER = 3
 CI_OVERDUE_SECONDS = 3600
-AUTOLOOP = Path.home() / ".agent-autoloop" / "app" / "bin" / "agent-autoloop.ts"
+TOKEN_NAME = "SWARMHOLLER_GH_TOKEN"
 
 
 class Pause(Exception):
@@ -69,7 +69,7 @@ GIT = find_exe("git", [
 ])
 GH = find_exe("gh", [r"C:\Program Files\GitHub CLI\gh.exe"])
 
-BASE_ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GH_", "GITHUB_"))}
+BASE_ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith(("GIT_", "GH_", "GITHUB_", TOKEN_NAME))}
 BASE_ENV.update(
     GIT_TERMINAL_PROMPT="0",
     GH_PROMPT_DISABLED="1",
@@ -79,10 +79,22 @@ BASE_ENV.update(
 )
 
 
+def login_env() -> dict[str, str]:
+    token = os.environ.get(TOKEN_NAME) or ""
+    if not token and sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                token = str(winreg.QueryValueEx(key, TOKEN_NAME)[0])
+        except OSError:
+            pass
+    return {"GH_TOKEN": token} if token else {}
+
+
 def run(
     args: list[str], extra_env: dict[str, str] | None = None, timeout: int = 120, ok: tuple[int, ...] = (0,),
 ) -> subprocess.CompletedProcess:
-    env = dict(BASE_ENV)
+    env = {**BASE_ENV, **login_env()}
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(
@@ -499,17 +511,15 @@ def align_local_main() -> None:
 
 
 def alert(key: str, text: str) -> None:
-    node = shutil.which("node")
-    if not node or not AUTOLOOP.is_file():
-        return
+    folder = STATE_DIR / "notices"
+    path = folder / (hashlib.sha256(key.encode("utf-8")).hexdigest()[:16] + ".json")
     try:
-        subprocess.run(
-            [node, "--disable-warning=ExperimentalWarning", str(AUTOLOOP), "tell", key],
-            input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except (OSError, subprocess.SubprocessError):
-        pass
+        folder.mkdir(parents=True, exist_ok=True)
+        staged = path.with_suffix(".new")
+        staged.write_text(json.dumps({"text": text, "createdUTC": utc_now()}, ensure_ascii=False), encoding="utf-8")
+        os.replace(staged, path)
+    except OSError as exc:
+        log("ERROR: a notice was not saved: %s" % exc)
 
 
 def count_problems(before: Any, problems: list[str]) -> tuple[dict[str, int], list[str]]:
@@ -577,14 +587,36 @@ def check_range(base: str, head: str) -> int:
     return 1 if problems else 0
 
 
+def check_login() -> int:
+    try:
+        missing = [name for name in ("node", "npm") if not shutil.which(name)]
+        if missing:
+            raise RuntimeError("not found: " + ", ".join(missing))
+        if not login_env():
+            raise RuntimeError(TOKEN_NAME + " is not set")
+        account = gh("api", "user", "--jq", ".login")
+        if account != GITHUB_LOGIN:
+            raise RuntimeError("wrong GitHub account")
+        git("push", "--dry-run", "origin", "HEAD:refs/heads/login-check")
+        result = "Login check: passed"
+    except Exception as exc:
+        result = "Login check: FAILED: %s" % str(exc)[:300]
+    log(result)
+    print(result)
+    return int("FAILED" in result)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Two-way Swarmholler workspace sync gated by CI")
     parser.add_argument("--status", action="store_true", help="print the last state and exit")
+    parser.add_argument("--check-login", action="store_true", help="installer: test the GitHub login that works without a signed-in user")
     parser.add_argument("--check-range", nargs=2, metavar=("BASE", "HEAD"), help="scan a commit range for forbidden files, books and secrets")
     args = parser.parse_args(argv)
     if args.status:
         print(json.dumps(read_state(), indent=2, ensure_ascii=False))
         return 0
+    if args.check_login:
+        return check_login()
     if args.check_range:
         return check_range(*args.check_range)
     lock = acquire_lock()

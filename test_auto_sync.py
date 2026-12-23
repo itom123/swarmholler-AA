@@ -286,6 +286,39 @@ class BookRuleTests(unittest.TestCase):
             self.assertIsNone(self.tool.content_reason(data), data[:20])
 
 
+class LoginTests(unittest.TestCase):
+    def tool_with(self, **values):
+        self.enterContext(patch.dict(os.environ, values))
+        tool = load_tool()
+        self.enterContext(patch.object(tool, "log"))
+        return tool
+
+    def test_the_stored_login_reaches_git_and_gh_but_not_other_programs(self):
+        tool = self.tool_with(SWARMHOLLER_GH_TOKEN="made-up-login", GH_TOKEN="other")
+        self.assertTrue({"SWARMHOLLER_GH_TOKEN", "GH_TOKEN"}.isdisjoint(tool.BASE_ENV))
+        code = "import os; print(os.environ.get('GH_TOKEN'), 'SWARMHOLLER_GH_TOKEN' in os.environ)"
+        self.assertEqual(tool.run([sys.executable, "-c", code]).stdout.decode().split(), ["made-up-login", "False"])
+
+    @unittest.skipUnless(sys.platform == "win32", "needs Windows")
+    def test_the_login_is_read_from_the_user_settings_when_the_task_has_no_variable(self):
+        import winreg
+        tool = self.tool_with(SWARMHOLLER_GH_TOKEN="")
+        with patch.object(winreg, "QueryValueEx", return_value=("made-up-login", 1)):
+            self.assertEqual(tool.login_env(), {"GH_TOKEN": "made-up-login"})
+        with patch.object(winreg, "QueryValueEx", side_effect=FileNotFoundError):
+            self.assertEqual(tool.login_env(), {})
+
+    def test_the_login_check_needs_the_stored_login_the_right_account_and_push_access(self):
+        tool = self.tool_with()
+        good = {"login_env": {"GH_TOKEN": "x"}, "gh": tool.GITHUB_LOGIN, "git": ""}
+        for change, expected in (({}, 0), ({"login_env": {}}, 1), ({"gh": "someone-else"}, 1), ({"git": RuntimeError("denied")}, 1)):
+            with self.subTest(change), patch.object(tool.shutil, "which", return_value="x"):
+                values = {**good, **change}
+                fakes = {k: patch.object(tool, k, side_effect=v if isinstance(v, Exception) else None, return_value=v) for k, v in values.items()}
+                with fakes["login_env"], fakes["gh"], fakes["git"]:
+                    self.assertEqual(tool.main(["--check-login"]), expected)
+
+
 class RepositoryContentTests(unittest.TestCase):
     def test_no_tracked_file_is_a_book_or_private(self):
         root = Path(__file__).resolve().parent
