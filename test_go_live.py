@@ -65,6 +65,8 @@ while True:
 '''
 
 WORDING = "TEXT = %r\nHEALTHY = %r\n"
+CRASH = "raise SystemExit(1)\n"
+ALREADY_READ = {"_trees": {}, "_texts": {}, "_loaded": {}}
 COLUMNS = """def columns(conn):
     for name in (%s):
         conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
@@ -129,21 +131,59 @@ class FakeTasks:
             process.wait()
 
 
+FIRST = {
+    ".gitattributes": "* text=auto eol=lf\n",
+    "swarmholler_headless.py": WEB_SERVICE % {"page": "SWARMHOLLER_PAGE", "health": "/api/health", "name": "library"},
+    "wording.py": WORDING % ("one", True),
+    "sg_worker.py": "REMOTE = 1\n",
+    "babel/server.py": (WEB_SERVICE % {"page": "BABEL_PAGE", "health": "/api/v2/health", "name": "babel"}).replace("wording", "server_text"),
+    "babel/server_text.py": WORDING % ("babel one", True),
+    "babel/worker.py": WORKER,
+    "babel/mail_connector.py": "import time, server_text\nwhile True:\n    time.sleep(1)\n",
+    "babel/reading_room_sync.py": "import server_text\n",
+    "live-ui/src/main.tsx": "one\n", "live-ui/package.json": "{}\n",
+    "babel/frontend/src/main.tsx": "one\n", "babel/frontend/package.json": "{}\n",
+    "requirements.txt": "a==1\n", "babel/requirements.txt": "b==1\n",
+    "index.html": library_page("one").decode(),
+    "babel/frontend/dist-live/index.html": babel_page("one").decode(),
+    **{name: (ROOT / name).read_text(encoding="utf-8") for name in go_live.TOOL_FILES},
+}
+
+
+def write_files(folder, files):
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+
+
 @unittest.skipUnless(sys.platform == "win32", "the services run on the Windows workstation")
 class GoLiveTests(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))).resolve()
-        self.live, self.home, self.origin = self.root / "live", self.root / "release", self.root / "origin.git"
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(
-            GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+    @classmethod
+    def setUpClass(cls):
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        cls.env.update(
+            GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TEMPLATE_DIR="",
             GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
             GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
         )
-        self.g("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.root)
-        self.g("clone", "-q", str(self.origin), str(self.live), cwd=self.root)
-        self.g("switch", "-q", "-c", "main")
-        self.ci, self.alerts = {}, []
+        cls.template = Path(cls.enterClassContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))).resolve() / "template"
+        live = cls.template / "live"
+        live.mkdir(parents=True)
+        cls.git(cls.template, "init", "-q", "--bare", "-b", "main", "origin.git")
+        cls.git(live, "init", "-q", "-b", "main")
+        cls.git(live, "remote", "add", "origin", "../origin.git")
+        write_files(live, FIRST)
+        cls.git(live, "add", "--", ".")
+        cls.git(live, "commit", "-q", "-m", "change")
+        cls.git(live, "push", "-q", "-u", "origin", "main")
+        cls.first = cls.git(live, "rev-parse", "HEAD")
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))).resolve() / "copy"
+        shutil.copytree(self.template, self.root)
+        self.live, self.home = self.root / "live", self.root / "release"
+        self.ci, self.alerts = {self.first: "success"}, []
         for target, name, value in (
             (go_live.base, "BASE_ENV", self.env),
             (go_live.base, "ROOT", self.live),
@@ -157,28 +197,12 @@ class GoLiveTests(unittest.TestCase):
         self.enterContext(patch.object(go_live.base, "ci_state", side_effect=lambda sha: self.ci.get(sha, "pending")))
         self.enterContext(patch.object(go_live.base, "alert", side_effect=lambda key, text: self.alerts.append(text)))
         self.enterContext(patch.object(go_live.Site, "build", self.fake_build))
+        self.enterContext(patch.object(go_live.Site, "__init__", self.remembering(go_live.Site.__init__)))
         self.github, self.issues = {}, []
         self.enterContext(patch.object(go_live.base, "gh", side_effect=self.fake_github))
         self.enterContext(patch.object(go_live.issues, "gh", side_effect=self.fake_issues))
         self.wake = self.enterContext(patch.object(go_live.issues, "wake_worker"))
         self.built = {}
-        self.first = self.commit({
-            ".gitattributes": "* text=auto eol=lf\n",
-            "swarmholler_headless.py": WEB_SERVICE % {"page": "SWARMHOLLER_PAGE", "health": "/api/health", "name": "library"},
-            "wording.py": WORDING % ("one", True),
-            "sg_worker.py": "REMOTE = 1\n",
-            "babel/server.py": (WEB_SERVICE % {"page": "BABEL_PAGE", "health": "/api/v2/health", "name": "babel"}).replace("wording", "server_text"),
-            "babel/server_text.py": WORDING % ("babel one", True),
-            "babel/worker.py": WORKER,
-            "babel/mail_connector.py": "import time, server_text\nwhile True:\n    time.sleep(1)\n",
-            "babel/reading_room_sync.py": "import server_text\n",
-            "live-ui/src/main.tsx": "one\n", "live-ui/package.json": "{}\n",
-            "babel/frontend/src/main.tsx": "one\n", "babel/frontend/package.json": "{}\n",
-            "requirements.txt": "a==1\n", "babel/requirements.txt": "b==1\n",
-            "index.html": library_page("one").decode(),
-            "babel/frontend/dist-live/index.html": babel_page("one").decode(),
-            **{name: (ROOT / name).read_text(encoding="utf-8") for name in go_live.TOOL_FILES},
-        })
         self.ports = {"library": free_port(), "babel": free_port()}
         for name, port in self.ports.items():
             (self.live / (name + "-port")).write_text(str(port))
@@ -196,8 +220,21 @@ class GoLiveTests(unittest.TestCase):
         self.addCleanup(self.tasks.close)
         self.state = {}
 
-    def g(self, *args, cwd=None):
-        return subprocess.run(["git", *args], cwd=cwd or self.live, env=self.env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
+    @classmethod
+    def git(cls, folder, *args):
+        return subprocess.run(["git", *args], cwd=folder, env=cls.env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
+
+    def g(self, *args):
+        return self.git(self.live, *args)
+
+    @staticmethod
+    def remembering(start):
+        def started(site, *args, **options):
+            start(site, *args, **options)
+            for name, known in ALREADY_READ.items():
+                setattr(site, name, known)
+
+        return started
 
     def database(self, name, statements):
         with contextlib.closing(sqlite3.connect(self.live / name)) as conn:
@@ -212,10 +249,7 @@ class GoLiveTests(unittest.TestCase):
         self.database("babel/data/user-library.sqlite3", statements)
 
     def commit(self, files, ci="success"):
-        for name, text in files.items():
-            path = self.live / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(text.encode())
+        write_files(self.live, files)
         self.g("add", "--", *files)
         self.g("commit", "-q", "-m", "change")
         self.g("push", "-q", "origin", "main")
@@ -398,7 +432,7 @@ class GoLiveTests(unittest.TestCase):
 
     def test_a_newer_version_goes_live_only_if_it_changes_what_failed(self):
         self.switched_over()
-        self.commit({"wording.py": WORDING % ("two", False)})
+        self.commit({"wording.py": CRASH})
         self.assertIn("FAILED: library", self.run_once())
         self.tasks.log.clear()
         self.commit({"babel/server_text.py": WORDING % ("babel two", True), "live-ui/src/main.tsx": "two\n"})
@@ -413,7 +447,7 @@ class GoLiveTests(unittest.TestCase):
     def test_an_older_version_is_never_tried_after_a_failed_one(self):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True)})
-        self.commit({"wording.py": WORDING % ("three", False)})
+        self.commit({"wording.py": CRASH})
         self.assertIn("FAILED", self.run_once())
         self.assertIn("Waiting for a version", self.run_once())
         self.assertEqual(self.site().pin, self.first)
@@ -435,7 +469,7 @@ class GoLiveTests(unittest.TestCase):
     def test_a_failed_version_opens_one_issue_without_the_error_text(self):
         self.switched_over()
         (self.live / "babel/secrets.env").write_text("BABEL_SECRET=made-up-secret-value\n")
-        crash = "raise SystemExit('made-up-secret-value in C:/private/folder')\n"
+        crash = "import time\ntime.sleep(0.2)\nraise SystemExit('made-up-secret-value in C:/private/folder')\n"
         bad = self.commit({"babel/mail_connector.py": crash, "babel/server_text.py": WORDING % ("babel two", True)})
         go_live.launcher.write_json(self.home / "state.json", self.state)
         with patch.object(go_live, "START_SECONDS", 60):
@@ -465,7 +499,7 @@ class GoLiveTests(unittest.TestCase):
     def test_a_second_failure_of_the_same_part_adds_no_issue_while_one_is_open(self):
         self.switched_over()
         for text in ("two", "three"):
-            self.commit({"wording.py": WORDING % (text, False)})
+            self.commit({"wording.py": "TEXT = %r\n" % text + CRASH})
             self.assertIn("FAILED", self.run_once())
             result = go_live.file_issue(self.state)
         self.assertIn("Already open", result)
@@ -473,7 +507,7 @@ class GoLiveTests(unittest.TestCase):
 
     def test_an_issue_waits_for_github_and_is_dropped_once_a_fix_is_live(self):
         self.switched_over()
-        self.commit({"wording.py": WORDING % ("two", False)})
+        self.commit({"wording.py": CRASH})
         self.run_once()
         with patch.object(go_live.issues, "gh", side_effect=RuntimeError("no network")):
             self.assertIn("tries again", go_live.file_issue(self.state))
@@ -494,7 +528,7 @@ class GoLiveTests(unittest.TestCase):
     def test_a_run_keeps_its_lock_until_everything_is_written(self):
         self.switched_over()
         go_live.launcher.write_json(self.home / "state.json", self.state)
-        self.commit({"wording.py": WORDING % ("two", False)})
+        self.commit({"wording.py": CRASH})
         seen = []
 
         def look(*args):
@@ -504,6 +538,14 @@ class GoLiveTests(unittest.TestCase):
         with patch.object(go_live.issues, "new_issue", side_effect=look):
             self.call()
         self.assertEqual(seen, [(None, ["library"])])
+
+    def test_two_restarts_within_a_second_are_told_apart(self):
+        self.switched_over()
+        mail, pids = go_live.SERVICES[3], []
+        for _ in range(2):
+            self.site().restart(mail, self.first)
+            pids.append(self.site().run_record(mail)["pid"])
+        self.assertEqual((self.tasks.log, len(set(pids))), (["stop mail", "start mail"] * 2, 2))
 
     def test_a_failed_rollback_stops_the_tool(self):
         self.switched_over()
@@ -663,7 +705,7 @@ class GoLiveTests(unittest.TestCase):
 
     def test_an_approved_database_change_is_never_rolled_back(self):
         self.switched_over()
-        held = self.commit({"wording.py": TABLES % "new" + WORDING % ("two", False)})
+        held = self.commit({"wording.py": TABLES % "new" + CRASH})
         self.assertIn("HELD", self.run_once())
         self.state["approved"] = [hold.key for hold in go_live.make_plan(self.site(), self.state).held]
         self.assertIn("was not rolled back", self.run_once())
@@ -786,7 +828,9 @@ class GoLiveTests(unittest.TestCase):
         self.assertNotIn("failed", self.state)
         with patch.object(go_live.subprocess, "run", side_effect=subprocess.TimeoutExpired("schtasks.exe", 60)):
             for command in (go_live.Tasks().stop, go_live.Tasks().start, go_live.Tasks().state, go_live.Tasks().command):
-                self.assertRaisesRegex(go_live.Failure, "did not answer", command, "any")
+                self.assertRaisesRegex(go_live.Disturbance, "did not answer", command, "any")
+        with patch.object(go_live.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"access is denied")):
+            self.assertRaisesRegex(go_live.Disturbance, "could not be started: access is denied", go_live.Tasks().start, "any")
 
     def test_a_windows_error_before_a_switch_is_tried_again(self):
         self.switched_over()
@@ -848,7 +892,7 @@ class GoLiveTests(unittest.TestCase):
 
     def test_a_rollback_tries_every_service(self):
         self.switched_over()
-        self.commit({"wording.py": WORDING % ("two", True), "babel/server_text.py": WORDING % ("babel two", False)})
+        self.commit({"wording.py": WORDING % ("two", True), "babel/server_text.py": CRASH})
         restart = go_live.Site.restart
 
         def stuck(site, service, commit):

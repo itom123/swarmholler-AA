@@ -61,7 +61,7 @@ STRAY_DATA = ("*.db", "*.sqlite3", "babel/data", "babel/logs", "downloads", "log
 
 
 class Failure(Exception):
-    pass
+    part = ""
 
 
 class Disturbance(Failure):
@@ -562,11 +562,12 @@ class Site:
         return ""
 
     def restart(self, service: Service, commit: str) -> float:
-        name, since = self.task(service), time.time()
+        name, since, last = self.task(service), time.time(), self.run_record(service).get("started")
 
         def new_run() -> dict[str, Any]:
             record = self.run_record(service)
-            return record if record.get("commit") == commit and float(record.get("started") or 0) >= since - 1 else {}
+            fresh = record.get("started") != last and float(record.get("started") or 0) >= since - 1
+            return record if fresh and record.get("commit") == commit else {}
 
         def replaced() -> bool:
             record = new_run()
@@ -593,7 +594,9 @@ class Site:
         for service, since in started.items():
             problem = self.unhealthy(service, commit, since)
             if problem or self.run_record(service).get("pid") != pids[service]:
-                raise Failure(problem or "%s restarted by itself" % service.name)
+                failure = Failure(problem or "%s restarted by itself" % service.name)
+                failure.part = service.name
+                raise failure
         stray = self.stray_data(commit)
         if stray:
             raise Failure("data appeared inside the release copy: " + ", ".join(stray[:5]))
@@ -848,8 +851,10 @@ def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool 
             plan.trying = [service.name for service in services]
             site.confirm(started, plan.target)
         except Exception as exc:
-            plan.exits = exit_codes(site, plan)
             plan.disturbed = not isinstance(exc, Failure) or isinstance(exc, Disturbance)
+            if isinstance(exc, Failure) and exc.part:
+                plan.trying = [exc.part]
+            plan.exits = exit_codes(site, plan)
             raise Failure(roll_back(site, plan, services, exc)) from exc
         state["verified"] = plan.target
         forget_failures(state)
