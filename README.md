@@ -75,7 +75,7 @@ Not ready to merge? Open it with `gh pr create --draft`. Any other pull request 
 | Docs, tests, tools | Once synced |
 | Python in a service | When the go-live tool restarts that service, once nothing is in progress |
 | Page source in `live-ui/src` or `babel/frontend/src` | When the go-live tool builds and deploys the page |
-| `sg_worker.py`, the database schema or table code, dependencies, page build setup | Held until the owner approves it |
+| `sg_worker.py`, the database schema or table code, dependencies, page build setup | Held until the owner approves it. Tables and page setup: on GitHub. Worker and dependencies: also at the PC |
 | The go-live tool, its launcher and the task installers | When the owner runs the installer again |
 
 `tools\go_live.py --status` in the live folder shows the mode. While it says anything but `on`, the owner restarts services and deploys pages by hand.

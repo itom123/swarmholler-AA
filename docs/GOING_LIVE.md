@@ -38,7 +38,16 @@ A scheduled task runs the tool every 2 minutes.
 
 1. **Choose.** The newest commit on `main` with a green `ci` check and nothing in it that needs the owner.
 2. **Build.** Changed pages are built from that commit outside the live folder, on four cores at low priority, and checked. If a build fails, nothing else happens.
-3. **Wait.** Until nothing is in progress, checked twice: downloads, enrichment jobs, upload sessions, unsent mail, unfinished upload files and open requests on both servers. A server that does not answer counts as busy. Nothing is built while something is in progress. After 6 hours of waiting you get a card.
+3. **Wait.** Until the services to restart have nothing in progress, checked twice. A stuck job elsewhere does not matter:
+
+   | Restarted | Waits for |
+   |---|---|
+   | Library | downloads, open requests to the Library and to Babel, which calls the Library |
+   | Babel | uploads, open requests to Babel |
+   | Worker | enrichment jobs |
+   | Mail connector | unsent mail |
+
+   The installer and `-Remove` wait for all of it. A server that does not answer counts as busy. Nothing is built while something is in progress. After 6 hours of waiting you get a card.
 4. **Restart.** Only services that load a changed file. The list comes from their imports and the files they name.
 5. **Check.** The Library and Babel must answer their health checks with the new commit and serve their page. The worker must send a heartbeat. All of them must keep running for another 20 seconds. A service that exits during its start fails at once; one that is only slow gets 150 seconds.
 6. **Deploy pages.** Backup, one-step replacement, then the served page must equal the build.
@@ -55,16 +64,23 @@ The tool stops completely, until you run `--mode on`, after three failed version
 
 ## What waits for the owner
 
-These are held, with one desktop card, and so is every later commit:
+| Change | What it needs |
+|---|---|
+| `babel/schema.sql`, or a function that creates or changes tables | Your approval on GitHub. The tool then backs up the database and continues by itself |
+| `package.json`, `package-lock.json` and `vite.config.ts` of both pages | Your approval on GitHub |
+| `sg_worker.py`, `requirements.txt` and `babel/requirements.txt` | Manual work, then `--approve` at the PC |
 
-- `sg_worker.py`
-- `babel/schema.sql`, and any change to a function that creates or changes tables
-- `requirements.txt` and `babel/requirements.txt`
-- `package.json`, `package-lock.json` and `vite.config.ts` of both pages
+Until then the change is held with one desktop card, and so is every later commit.
 
-This is separate from the [owner approval](AUTO_SYNC.md#owner-approval) of a pull request. That one lets a change merge; this one says the manual part is done. It also covers commits that came from the live folder, which no pull request check has held.
+**What counts as your approval on GitHub.** GitHub must have a record that your account approved the `owner-approval` environment for the last commit of the merged pull request, and its `hold` job must have passed. A green `owner-approval` check is not enough: it is also green when nothing was held. Every commit behind the change needs this proof. These have none and stay held:
 
-Do the manual part first: deploy the worker, install the packages or back up the database. Then:
+- a commit that came from the live folder
+- a table change that the [owner approval](AUTO_SYNC.md#owner-approval) check did not list, so you never saw it
+- table code of an index file, because the tool does not know which database to back up
+
+**The backup** goes to `backups/<time>-<commit>/` in the release folder, right before the switch. It is checked for damage and compared with the original, table by table. If it fails, the change does not go live, you get a card, and the tool tries again every hour. Backups are never restored or deleted by the tool. The one of the account database contains the stored logins, like the original.
+
+**Why the last group stays manual.** The remote worker is deployed to another machine. Python packages are shared by the running services and cannot be rolled back with a commit. Do that work first, then:
 
 ```powershell
 .venv\Scripts\python.exe tools\go_live.py --approve
@@ -109,16 +125,16 @@ To return to the live folder completely, run the installer with `-Remove`. It wa
 | `Took … live` | Went live, with the services restarted and pages deployed |
 | `WAITING` | Ready, but something is in progress |
 | `HELD` | Waits for the owner's approval |
-| `REVIEW` | A task no longer uses the launcher, or a release copy was edited |
+| `REVIEW` | A task no longer uses the launcher, a release copy was edited, or the history of `main` was rewritten; 3 in a row raise a card |
 | `FAILED` | The previous version is back; waiting for a commit that changes the part named |
 | `STOPPED` | Three failures in a row, or going back failed; `--mode on` starts it again |
 | `ERROR`, `PAUSED` | The run itself failed, for example without a network. The next run tries again; 15 in a row raise a card |
 
-`--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt downloads.
+`--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt work.
 
 ## Limits
 
-- The scheduled run needs the owner to be logged on, like the sync that fetches `main`. The services start without that.
+- After a reboot nothing new goes live until the owner logs on. The services start without that, on the last good version. The scheduled run needs the GitHub login from the Windows credential store, and the sync that fetches `main` needs a logged-on user too. Windows gives a task without a logged-on user no access to network resources or encrypted files.
 - A page of a disabled service is deployed once the service is enabled and running again.
 - Nothing here watches a service after it went live. The three permanent Babel tasks start again within 2 minutes; the Library task only starts at boot.
 - A job that starts between the last idle check and the restart can be interrupted.

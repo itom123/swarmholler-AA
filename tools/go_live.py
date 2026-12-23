@@ -41,11 +41,17 @@ UPLOAD_FRESH_SECONDS = 30 * 60
 WAIT_ALERT_SECONDS = 6 * 3600
 TROUBLE_RUNS = 15
 FAILED_LIMIT = 3
+BACKUP_RETRY_SECONDS = 3600
+BACKUP_SPARE_BYTES = 1 << 30
+UNPROVEN_SECONDS = 3600
+APPROVAL_WORKFLOW = ".github/workflows/owner-approval.yml"
+APPROVAL_ENVIRONMENT = "owner-approval"
 TASK_SECONDS = 60
 BUILD_SECONDS = 15 * 60
 BUILD_CORES = 4
 POLL_SECONDS = 0.5
 HEALTH = {"library": "/api/health", "babel": "/api/v2/health"}
+CALLED_BY = {"library": ("library",), "babel": ("babel", "library")}
 JOB_STATES = ("queued", "resolving", "downloading", "verifying", "converting")
 STRAY_DATA = ("*.db", "*.sqlite3", "babel/data", "babel/logs", "downloads", "logs", "manifests", "aa-index")
 
@@ -87,6 +93,12 @@ PAGES = (
 BUILD_SETUP = ("package.json", "package-lock.json", "vite.config.ts")
 SAVED_TASKS = "saved-tasks.json"
 PAGE_FILES = (*BUILD_SETUP, "index.html", "tsconfig.json")
+USER_LIBRARY = "babel/data/user-library.sqlite3"
+DATABASES = {
+    "download_jobs.py": "swarmholler-jobs.db",
+    "zlib_accounts.py": "data/zlib-accounts/account_pool.db",
+    "zlib_live.py": "zlib_live.db",
+}
 
 
 @dataclass(frozen=True)
@@ -95,6 +107,7 @@ class Hold:
     path: str
     reason: str
     database: bool = False
+    manual: bool = False
 
 
 class Tasks:
@@ -228,8 +241,49 @@ def rows(path: Path, query: str, values: tuple = ()) -> list[tuple]:
         return conn.execute(query, values).fetchall()
 
 
+def database_of(path: str) -> str:
+    return USER_LIBRARY if path.startswith("babel/") else DATABASES.get(path, "")
+
+
+def contents(conn: sqlite3.Connection) -> dict[str, Any]:
+    entries = conn.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
+    tables = [name for kind, name, sql in entries if kind == "table" and not str(sql).upper().startswith("CREATE VIRTUAL")]
+    counts = {name: conn.execute('SELECT count(*) FROM "%s"' % name.replace('"', '""')).fetchone()[0] for name in tables}
+    return {"entries": entries, "counts": counts}
+
+
+def copy_database(source: Path, target: Path) -> None:
+    with (
+        contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10)) as old,
+        contextlib.closing(sqlite3.connect(target)) as new,
+    ):
+        old.execute("BEGIN")
+        expected = contents(old)
+        old.backup(new)
+        new.execute("PRAGMA journal_mode=DELETE")
+        if new.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or contents(new) != expected:
+            raise Failure("the backup of %s is not a true copy" % source.name)
+
+
 def short(commit: str) -> str:
     return commit[:7] or "nothing"
+
+
+def github(path: str) -> Any:
+    return json.loads(base.gh("api", "repos/%s/%s" % (base.REPO_SLUG, path)))
+
+
+def owner_reviewed(head: str) -> bool:
+    checks = github("commits/%s/check-runs?check_name=hold&per_page=50" % head)["check_runs"]
+    if not any(check["app"]["slug"] == "github-actions" and check["conclusion"] == "success" for check in checks):
+        return False
+    runs = github("actions/runs?head_sha=%s&event=pull_request&per_page=50" % head)["workflow_runs"]
+    return any(
+        review["state"] == "approved" and review["user"]["login"] == base.GITHUB_LOGIN
+        and any(place["name"] == APPROVAL_ENVIRONMENT for place in review["environments"])
+        for run in runs if run["path"] == APPROVAL_WORKFLOW
+        for review in github("actions/runs/%d/approvals" % run["id"])
+    )
 
 
 class Site:
@@ -293,13 +347,14 @@ class Site:
         before, after = self.tree(old), self.tree(new)
         found: dict[str, Hold] = {}
 
-        def hold(path: str, reason: str, database: bool = False) -> None:
+        def hold(path: str, reason: str, database: bool = False, manual: bool = False) -> None:
             pair = "%s %s %s" % (path, before.get(path), after.get(path))
-            found[path] = Hold(hashlib.sha256(pair.encode()).hexdigest()[:12], path, reason, database)
+            manual = manual or database and not database_of(path)
+            found[path] = Hold(hashlib.sha256(pair.encode()).hexdigest()[:12], path, reason, database, manual)
 
         for path in sorted({path for service in SERVICES for path in self.changed(service, old, new)}):
             if path == "sg_worker.py":
-                hold(path, "the remote worker")
+                hold(path, "the remote worker", manual=True)
             elif path.endswith(".sql"):
                 hold(path, "the database schema", True)
             elif path.endswith(".py") or path == "swarmholler":
@@ -308,12 +363,58 @@ class Site:
                     hold(path, "code that creates or changes tables", True)
         for path in sorted({service.requirements for service in SERVICES}):
             if before.get(path) != after.get(path):
-                hold(path, "Python dependencies")
+                hold(path, "Python dependencies", manual=True)
         for page in PAGES:
             for path in ("%s/%s" % (page.app, name) for name in BUILD_SETUP):
                 if before.get(path) != after.get(path):
                     hold(path, "the page build setup")
         return list(found.values())
+
+    def parents(self, commit: str) -> list[str]:
+        return base.git("rev-list", "--parents", "--max-count=1", commit).split()[1:]
+
+    def content(self, commit: str, path: str) -> str:
+        blob = self.tree(commit).get(path)
+        return self.text(blob) if blob else ""
+
+    def needs_approval(self, commit: str, path: str) -> bool:
+        if not path.endswith(".py"):
+            return True
+        after = database_code(self.content(commit, path))
+        return all(database_code(self.content(parent, path)) != after for parent in self.parents(commit))
+
+    def owner_approved(self, commit: str, path: str) -> bool:
+        parents = self.parents(commit)
+        if len(parents) != 1:
+            return False
+        sides = [self.content(side, path).encode() for side in (parents[0], commit)]
+        if not owner_only.owner_paths([path]) and not owner_only.changes_schema(path, *sides):
+            return False
+        for pull in github("commits/%s/pulls" % commit):
+            if pull["merged_at"] and pull["merge_commit_sha"] == commit and pull["base"]["ref"] == base.MAIN_BRANCH:
+                return owner_reviewed(pull["head"]["sha"])
+        return False
+
+    def approved_on_github(self, hold: Hold, old: str, new: str) -> bool:
+        if hold.manual:
+            return False
+        commits = base.git("rev-list", "--full-history", "%s..%s" % (old, new), "--", hold.path).split()
+        changing = [commit for commit in commits if self.needs_approval(commit, hold.path)]
+        return bool(changing) and all(self.owner_approved(commit, hold.path) for commit in changing)
+
+    def back_up(self, commit: str, files: list[str]) -> Path:
+        folder = self.home / "backups" / ("%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), short(commit)))
+        folder.mkdir(parents=True)
+        try:
+            for name in files:
+                source = self.live / name
+                if shutil.disk_usage(folder).free < 2 * source.stat().st_size + BACKUP_SPARE_BYTES:
+                    raise Failure("there is not enough free space")
+                copy_database(source, folder / source.name)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return folder
 
     def page_key(self, commit: str, page: Page) -> str:
         wanted = {page.app + "/" + name for name in PAGE_FILES}
@@ -383,16 +484,22 @@ class Site:
     def run_record(self, service: Service) -> dict[str, Any]:
         return launcher.read_json(launcher.run_path(self.home, service.name))
 
-    def busy(self, answers: bool = True) -> list[str]:
+    def busy(self, names: set[str] | None = None, answers: bool = True) -> list[str]:
         reasons = []
+
+        def matters(*owners: str) -> bool:
+            return names is None or not names.isdisjoint(owners)
+
         library = self.live / "babel" / "data" / "user-library.sqlite3"
         checks = (
-            ("downloads", self.live / "swarmholler-jobs.db", "SELECT count(*) FROM jobs WHERE status IN (%s)" % ",".join("?" * len(JOB_STATES)), JOB_STATES),
-            ("enrichment jobs", library, "SELECT count(*) FROM enrichment_jobs WHERE status IN ('queued','running')", ()),
-            ("upload sessions", library, "SELECT count(*) FROM upload_sessions WHERE state IN ('initiated','uploading','completing')", ()),
-            ("unsent mails", library, "SELECT count(*) FROM email_outbox WHERE status IN ('queued','sending')", ()),
+            ("library", "downloads", self.live / "swarmholler-jobs.db", "SELECT count(*) FROM jobs WHERE status IN (%s)" % ",".join("?" * len(JOB_STATES)), JOB_STATES),
+            ("worker", "enrichment jobs", library, "SELECT count(*) FROM enrichment_jobs WHERE status IN ('queued','running')", ()),
+            ("babel", "upload sessions", library, "SELECT count(*) FROM upload_sessions WHERE state IN ('initiated','uploading','completing')", ()),
+            ("mail", "unsent mails", library, "SELECT count(*) FROM email_outbox WHERE status IN ('queued','sending')", ()),
         )
-        for label, path, query, values in checks:
+        for owner, label, path, query, values in checks:
+            if not matters(owner):
+                continue
             try:
                 count = rows(path, query, values)[0][0]
             except (sqlite3.Error, OSError) as exc:
@@ -405,10 +512,10 @@ class Site:
         for path in uploads.glob("*/.incoming-*"):
             with contextlib.suppress(OSError):
                 fresh += time.time() - path.stat().st_mtime < UPLOAD_FRESH_SECONDS
-        if fresh:
+        if fresh and matters("babel"):
             reasons.append("%d uploads" % fresh)
         for service in SERVICES:
-            if service.name in HEALTH and self.installed and self.running(service):
+            if service.name in HEALTH and matters(*CALLED_BY[service.name]) and self.installed and self.running(service):
                 health = self.health(service)
                 if health.get("ok") is not True:
                     reasons += ["an answer from %s" % service.name] if answers else []
@@ -542,11 +649,11 @@ class Site:
         return "deployed"
 
 
-def busy_twice(site: Site, answers: bool = True) -> list[str]:
-    reasons = site.busy(answers)
+def busy_twice(site: Site, names: set[str] | None = None, answers: bool = True) -> list[str]:
+    reasons = site.busy(names, answers)
     if not reasons:
         time.sleep(IDLE_GAP_SECONDS)
-        reasons = site.busy(answers)
+        reasons = site.busy(names, answers)
     return reasons
 
 
@@ -559,6 +666,7 @@ class Plan:
     pages: list[Page]
     held: list[Hold]
     database: bool
+    files: list[str] = field(default_factory=list)
     trying: list[str] = field(default_factory=list)
     stuck: bool = False
 
@@ -575,11 +683,24 @@ def repaired(site: Site, failed: dict[str, Any], commit: str) -> bool:
     )
 
 
+def cleared(site: Site, state: dict[str, Any], hold: Hold, old: str, new: str) -> bool:
+    if hold.key in (state.get("approved") or []):
+        return True
+    unproven = state.setdefault("unproven", {})
+    if hold.manual or time.time() < unproven.get(hold.key, 0):
+        return False
+    if site.approved_on_github(hold, old, new):
+        state["approved"] = [*(state.get("approved") or []), hold.key][-200:]
+        unproven.pop(hold.key, None)
+        return True
+    unproven[hold.key] = time.time() + UNPROVEN_SECONDS
+    return False
+
+
 def make_plan(site: Site, state: dict[str, Any]) -> Plan:
     origin = str(state.get("verified") or site.pin)
     if origin and not base.is_ancestor(origin, base.remote_tip(base.MAIN_BRANCH)):
         raise base.Review("main no longer contains the running version %s" % short(origin))
-    approved = set(state.get("approved") or [])
     known = list(state.get("green") or [])
     failed = state.get("failed") or {}
     target, held, green = origin, [], []
@@ -589,7 +710,7 @@ def make_plan(site: Site, state: dict[str, Any]) -> Plan:
             break
         if failed and not repaired(site, failed, commit):
             continue
-        waiting = [hold for hold in site.holds(origin, commit) if hold.key not in approved]
+        waiting = [hold for hold in site.holds(origin, commit) if not cleared(site, state, hold, origin, commit)]
         if not waiting:
             target = commit
             break
@@ -605,8 +726,9 @@ def make_plan(site: Site, state: dict[str, Any]) -> Plan:
         page for page in PAGES
         if deployed.get(page.name) != site.page_key(target, page) and page.name + " page" not in broken and not site.disabled(page.name)
     ]
-    database = any(hold.database for hold in site.holds(origin, target)) if origin != target else False
-    return Plan(origin, target, green[0] if green else origin, affected, pages, held, database)
+    changes = [hold.path for hold in site.holds(origin, target) if hold.database] if origin != target else []
+    files = sorted({database_of(path) for path in changes} - {""})
+    return Plan(origin, target, green[0] if green else origin, affected, pages, held, bool(changes), files)
 
 
 def roll_back(site: Site, plan: Plan, services: list[Service], cause: Exception) -> str:
@@ -632,6 +754,18 @@ def roll_back(site: Site, plan: Plan, services: list[Service], cause: Exception)
     return "%s. Rolled back to %s" % (cause, short(plan.origin))
 
 
+def back_up_first(site: Site, state: dict[str, Any], plan: Plan) -> str:
+    try:
+        folder = site.back_up(plan.target, plan.files)
+    except (Failure, OSError, sqlite3.Error) as exc:
+        reason = "%s changes a database and waits, because the backup failed: %s" % (short(plan.target), exc)
+        state["backupFailed"] = {"commit": plan.target, "until": time.time() + BACKUP_RETRY_SECONDS, "reason": reason}
+        tell(state, "backup-" + short(plan.target), reason)
+        raise base.Pause(reason) from exc
+    state.pop("backupFailed", None)
+    return "backed up %s to %s" % (", ".join(Path(name).name for name in plan.files), folder.name)
+
+
 def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool = False) -> str:
     services = [s for s in SERVICES if s.name in plan.affected and not s.periodic and not site.disabled(s.name)]
 
@@ -640,8 +774,11 @@ def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool 
         if reasons:
             raise base.Pause("%s is ready; waiting for %s" % (short(plan.target), ", ".join(reasons)))
 
-    answers = site.pin == plan.origin
-    hold_while(lambda: site.busy(answers))
+    names, answers = {service.name for service in services}, site.pin == plan.origin
+    failed = state.get("backupFailed") or {}
+    if failed.get("commit") == plan.target and time.time() < failed["until"]:
+        raise base.Pause(failed["reason"])
+    hold_while(lambda: site.busy(names, answers))
     site.export(plan.target)
     built = {}
     for page in plan.pages:
@@ -649,7 +786,9 @@ def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool 
         built[page] = site.build(page, plan.target)
     done = []
     if plan.origin != plan.target:
-        hold_while(lambda: busy_twice(site, answers))
+        hold_while(lambda: busy_twice(site, names, answers))
+        if plan.files:
+            done.append(back_up_first(site, state, plan))
         site.set_pin(plan.target)
         started: dict[Service, float] = {}
         try:
@@ -699,6 +838,7 @@ def describe(site: Site, plan: Plan) -> list[str]:
                 action = "uses it at its next run" if service.periodic else "restart"
                 lines.append("  %s: %s (%s)" % (service.name, action, ", ".join(files[:6]) + (" and %d more" % (len(files) - 6) if len(files) > 6 else "")))
     lines += ["  %s page: build and deploy" % page.name for page in plan.pages]
+    lines += ["  backup first: %s" % name for name in plan.files]
     lines += ["  held for the owner: %s (%s)" % (hold.path, hold.reason) for hold in plan.held]
     return lines
 
@@ -848,12 +988,15 @@ def tell(state: dict[str, Any], key: str, text: str) -> None:
 
 
 def count_trouble(state: dict[str, Any], result: str) -> None:
-    if not result.startswith(("ERROR", "PAUSED")):
+    kind = result.split(":")[0]
+    limit = {"REVIEW": base.ALERT_AFTER, "ERROR": TROUBLE_RUNS, "PAUSED": TROUBLE_RUNS}.get(kind)
+    if limit is None:
         state.pop("troubleRuns", None)
         return
     state["troubleRuns"] = int(state.get("troubleRuns") or 0) + 1
-    if state["troubleRuns"] == TROUBLE_RUNS:
-        tell(state, "trouble-" + base.utc_now()[:10], "Nothing has gone live for %d runs in a row.\n%s" % (TROUBLE_RUNS, result))
+    if state["troubleRuns"] >= limit:
+        about = hashlib.sha256(result.encode()).hexdigest()[:10] if kind == "REVIEW" else kind.lower()
+        tell(state, "trouble-%s-%s" % (base.utc_now()[:10], about), "Nothing goes live until this is solved.\n" + result)
 
 
 def take_lock(home: Path, seconds: float):
@@ -877,11 +1020,7 @@ def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False)
         return "PAUSED: the services have not been switched over yet", []
     problems = standing_problems(site)
     if problems:
-        state["problemRuns"] = int(state.get("problemRuns") or 0) + 1
-        if state["problemRuns"] == base.ALERT_AFTER:
-            tell(state, hashlib.sha256(problems[0].encode()).hexdigest()[:10], "\n".join(problems))
         return "REVIEW: " + "; ".join(problems), []
-    state["problemRuns"] = 0
     plan = make_plan(site, state)
     lines = describe(site, plan)
     if plan.held:

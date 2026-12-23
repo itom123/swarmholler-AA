@@ -65,6 +65,10 @@ while True:
 '''
 
 WORDING = "TEXT = %r\nHEALTHY = %r\n"
+COLUMNS = """def columns(conn):
+    for name in (%s):
+        conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
+"""
 TABLES = "def tables(conn):\n    conn.execute('CREATE TABLE IF NOT EXISTS %s (id INTEGER)')\n"
 
 
@@ -153,6 +157,8 @@ class GoLiveTests(unittest.TestCase):
         self.enterContext(patch.object(go_live.base, "ci_state", side_effect=lambda sha: self.ci.get(sha, "pending")))
         self.enterContext(patch.object(go_live.base, "alert", side_effect=lambda key, text: self.alerts.append(text)))
         self.enterContext(patch.object(go_live.Site, "build", self.fake_build))
+        self.github = {}
+        self.enterContext(patch.object(go_live.base, "gh", side_effect=self.fake_github))
         self.built = {}
         self.first = self.commit({
             ".gitattributes": "* text=auto eol=lf\n",
@@ -215,6 +221,23 @@ class GoLiveTests(unittest.TestCase):
         self.ci[sha] = ci
         return sha
 
+    def fake_github(self, command, address):
+        self.assertEqual(command, "api")
+        path = address.split("?")[0].removeprefix("repos/%s/" % go_live.base.REPO_SLUG)
+        return json.dumps(self.github.get(path, [] if path.endswith(("/pulls", "/approvals")) else {"check_runs": [], "workflow_runs": []}))
+
+    def owner_approves(self, sha):
+        head = "head-of-" + sha
+        self.github["commits/%s/pulls" % sha] = [
+            {"merged_at": "2026-12-23T00:00:00Z", "merge_commit_sha": sha, "base": {"ref": "main"}, "head": {"sha": head}},
+        ]
+        self.github["commits/%s/check-runs" % head] = {"check_runs": [{"app": {"slug": "github-actions"}, "conclusion": "success"}]}
+        self.github["actions/runs"] = {"workflow_runs": [{"id": 7, "path": ".github/workflows/owner-approval.yml"}]}
+        self.github["actions/runs/7/approvals"] = [
+            {"state": "approved", "user": {"login": go_live.base.GITHUB_LOGIN}, "environments": [{"name": "owner-approval"}]},
+        ]
+        return head
+
     def fake_build(self, page, commit):
         text = self.g("show", "%s:%s/src/main.tsx" % (commit, page.app))
         if text == "broken":
@@ -238,7 +261,9 @@ class GoLiveTests(unittest.TestCase):
         self.tasks.log.clear()
 
     def run_once(self, **options):
-        return go_live.scheduled_run(self.site(), self.state, **options)[0]
+        result = go_live.scheduled_run(self.site(), self.state, **options)[0]
+        go_live.count_trouble(self.state, result)
+        return result
 
     def answer(self, name, path):
         return go_live.fetch("http://127.0.0.1:%d%s" % (self.ports[name], path))[1].decode()
@@ -276,7 +301,7 @@ class GoLiveTests(unittest.TestCase):
 
     def test_every_kind_of_work_in_progress_delays_the_restart(self):
         self.switched_over()
-        self.commit({"wording.py": WORDING % ("two", True)})
+        self.commit({"wording.py": WORDING % ("two", True), "babel/server_text.py": WORDING % ("babel two", True)})
         upload = self.live / "babel/data/vault/uploads/item/.incoming-1"
         active = self.live / "library-active"
         cases = (
@@ -295,6 +320,22 @@ class GoLiveTests(unittest.TestCase):
         self.assertEqual(self.tasks.log, [])
         self.assertIn("Took", self.run_once())
 
+    def test_a_restart_waits_only_for_the_services_it_touches(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        self.accounts("INSERT INTO enrichment_jobs VALUES ('queued')", "INSERT INTO email_outbox VALUES ('queued')")
+        (self.live / "babel/data/vault/uploads/item/.incoming-1").write_bytes(b"part")
+        active = self.live / "babel-active"
+        active.write_text("1")
+        self.assertIn("waiting for 1 open babel requests", self.run_once())
+        active.unlink()
+        self.assertIn("restarted library", self.run_once())
+        self.accounts("DELETE FROM enrichment_jobs", "DELETE FROM email_outbox")
+        (self.live / "babel/data/vault/uploads/item/.incoming-1").unlink()
+        self.jobs("INSERT INTO jobs VALUES ('a', 'downloading')")
+        self.commit({"babel/server_text.py": WORDING % ("babel two", True)})
+        self.assertIn("restarted babel, worker, mail", self.run_once())
+
     def test_an_unreadable_queue_counts_as_busy(self):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True)})
@@ -304,7 +345,7 @@ class GoLiveTests(unittest.TestCase):
     def test_a_long_wait_raises_one_card_and_the_owner_can_skip_it(self):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True)})
-        self.accounts("INSERT INTO email_outbox VALUES ('queued')")
+        self.jobs("INSERT INTO jobs VALUES ('a', 'queued')")
         with patch.object(go_live, "WAIT_ALERT_SECONDS", -1):
             self.run_once()
             self.run_once()
@@ -420,6 +461,112 @@ class GoLiveTests(unittest.TestCase):
                 plan = go_live.make_plan(self.site(), self.state)
                 self.state["approved"] = self.state.get("approved", []) + [hold.key for hold in plan.held]
                 self.assertIn("Took " + held[:7], self.run_once())
+
+    def test_a_database_change_approved_on_github_is_backed_up_and_goes_live(self):
+        self.switched_over()
+        self.jobs("INSERT INTO jobs VALUES ('a', 'ready')")
+        held = self.commit({"download_jobs.py": TABLES % "new", "wording.py": "import download_jobs\n" + WORDING % ("two", True)})
+        self.assertIn("HELD", self.run_once())
+        self.owner_approves(held)
+        self.assertIn("HELD", self.run_once())
+        self.state["unproven"].clear()
+        self.tasks.log.clear()
+        self.assertRegex(self.run_once(), "backed up swarmholler-jobs.db to .*; Took " + held[:7])
+        copies = list((self.home / "backups").glob("*/*"))
+        self.assertEqual([copy.name for copy in copies], ["swarmholler-jobs.db"])
+        self.assertEqual(go_live.rows(copies[0], "SELECT * FROM jobs"), [("a", "ready")])
+        self.assertEqual((self.answer("library", "/text"), self.run_once()), ("two", "Current"))
+
+    def test_without_a_backup_a_database_change_does_not_go_live(self):
+        self.switched_over()
+        held = self.commit({"download_jobs.py": TABLES % "new", "wording.py": "import download_jobs\n" + WORDING % ("two", True)})
+        self.owner_approves(held)
+        with patch.object(go_live, "copy_database", side_effect=go_live.Failure("the disk is odd")) as copy:
+            for _ in range(3):
+                self.assertIn("the backup failed: the disk is odd", self.run_once())
+        self.assertEqual((copy.call_count, len(self.alerts), self.tasks.log, self.site().pin), (1, 1, [], self.first))
+        self.assertEqual(list((self.home / "backups").iterdir()), [])
+        self.state["backupFailed"]["until"] = 0
+        self.assertIn("Took " + held[:7], self.run_once())
+
+    def test_a_backup_that_differs_is_refused(self):
+        source, target = self.live / "swarmholler-jobs.db", self.root / "copy.db"
+        self.jobs("PRAGMA journal_mode=WAL", "INSERT INTO jobs VALUES ('a', 'ready')")
+        go_live.copy_database(source, target)
+        self.assertEqual(go_live.rows(target, "SELECT * FROM jobs"), [("a", "ready")])
+        with patch.object(go_live, "contents", side_effect=[1, 2]), self.assertRaisesRegex(go_live.Failure, "not a true copy"):
+            go_live.copy_database(source, self.root / "other.db")
+        self.assertRaises(OSError, self.site().back_up, "abc", ["missing.db"])
+        with patch.object(go_live, "BACKUP_SPARE_BYTES", 1 << 60), self.assertRaisesRegex(go_live.Failure, "free space"):
+            self.site().back_up("abc", ["swarmholler-jobs.db"])
+
+    def test_only_a_recorded_approval_by_the_owner_counts(self):
+        head = self.owner_approves("abc")
+        self.assertTrue(go_live.owner_reviewed(head))
+        checks, runs, reviews = "commits/%s/check-runs" % head, "actions/runs", "actions/runs/7/approvals"
+        cases = (
+            (checks, {"check_runs": [{"app": {"slug": "github-actions"}, "conclusion": "skipped"}]}),
+            (checks, {"check_runs": [{"app": {"slug": "another-app"}, "conclusion": "success"}]}),
+            (runs, {"workflow_runs": [{"id": 7, "path": ".github/workflows/other.yml"}]}),
+            (reviews, []),
+            (reviews, [{"state": "rejected", "user": {"login": go_live.base.GITHUB_LOGIN}, "environments": [{"name": "owner-approval"}]}]),
+            (reviews, [{"state": "approved", "user": {"login": "someone-else"}, "environments": [{"name": "owner-approval"}]}]),
+            (reviews, [{"state": "approved", "user": {"login": go_live.base.GITHUB_LOGIN}, "environments": [{"name": "other"}]}]),
+        )
+        for path, reply in cases:
+            with self.subTest(path=path, reply=reply), patch.dict(self.github, {path: reply}):
+                self.assertFalse(go_live.owner_reviewed(head))
+
+    def test_every_commit_behind_a_database_change_needs_the_approval(self):
+        self.switched_over()
+        first = self.commit({"download_jobs.py": TABLES % "new", "wording.py": "import download_jobs\n" + WORDING % ("two", True)})
+        self.owner_approves(first)
+        from_live_folder = self.commit({"download_jobs.py": TABLES % "newer"})
+        self.commit({"download_jobs.py": TABLES % "newer" + "OTHER = 1\n"})
+        self.assertIn("Took " + first[:7], self.run_once())
+        self.assertIn("HELD", self.run_once())
+        self.state["unproven"].clear()
+        self.owner_approves(from_live_folder)
+        self.assertIn("Took", self.run_once())
+
+    def test_a_change_the_merge_check_did_not_show_the_owner_stays_held(self):
+        self.switched_over()
+        first = self.commit({"download_jobs.py": COLUMNS % "'a',", "wording.py": "import download_jobs\n" + WORDING % ("two", True)})
+        self.owner_approves(first)
+        self.assertIn("Took " + first[:7], self.run_once())
+        second = self.commit({"download_jobs.py": COLUMNS % "'a', 'b'", "sg_worker.py": "REMOTE = 2\n"})
+        self.owner_approves(second)
+        self.assertIn("HELD", self.run_once())
+        self.assertIn("download_jobs.py", self.alerts[-1])
+
+    def test_github_approval_is_enough_for_the_page_setup_but_not_for_manual_work(self):
+        self.switched_over()
+        worker = {"wording.py": "import pathlib\nWORKER = 'sg_worker.py'\n" + WORDING % ("two", True)}
+        self.commit(worker)
+        self.assertIn("HELD", self.run_once())
+        self.state["approved"] = [hold.key for hold in go_live.make_plan(self.site(), self.state).held]
+        self.assertIn("Took", self.run_once())
+        setup = self.commit({"live-ui/package.json": '{"a": 1}\n', "live-ui/src/main.tsx": "two\n"})
+        self.owner_approves(setup)
+        self.assertIn("deployed the library page", self.run_once())
+        for name, text in (("sg_worker.py", "REMOTE = 3\n"), ("requirements.txt", "a==3\n")):
+            with self.subTest(name):
+                self.owner_approves(self.commit({name: text}))
+                self.assertIn("HELD", self.run_once())
+
+    def test_rewritten_history_raises_one_card(self):
+        self.switched_over()
+        go_live.launcher.write_json(self.home / "state.json", self.state)
+        self.g("commit", "-q", "--amend", "-m", "rewritten")
+        self.g("push", "-q", "--force", "origin", "main")
+        with patch.object(go_live, "Tasks", return_value=self.tasks):
+            self.call()
+            self.assertEqual(self.alerts, [])
+            for _ in range(3):
+                self.call()
+        self.assertEqual(len(self.alerts), 1)
+        self.assertIn("main no longer contains the running version", self.alerts[0])
+        self.assertEqual(self.tasks.log, [])
 
     def test_a_tested_change_before_a_held_one_still_goes_live(self):
         self.switched_over()
