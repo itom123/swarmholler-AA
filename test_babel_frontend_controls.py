@@ -2,10 +2,23 @@ from __future__ import annotations
 
 import re
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "babel" / "frontend" / "src"
+
+
+class FaviconTests(unittest.TestCase):
+    def test_single_file_build_inlines_the_book_favicon(self):
+        page = (FRONTEND.parent / "index.html").read_text(encoding="utf-8")
+        head, body = page.split("</head>")
+        self.assertIn('rel="icon" type="image/svg+xml" href="/src/favicon.svg?inline"', head)
+        self.assertNotIn("favicon.svg", body)
+        icon = ET.parse(FRONTEND / "favicon.svg").getroot()
+        self.assertEqual(icon.get("viewBox"), "0 0 64 64")
+        fills = {path.get("fill") for path in icon.findall("{*}path")}
+        self.assertTrue({"#CB1B45", "#000000"} <= fills)
 
 
 class ResultCardControlsTests(unittest.TestCase):
