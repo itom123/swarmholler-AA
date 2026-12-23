@@ -1740,3 +1740,20 @@ body.annotate [data-box]::after {
   }
 }
 
+.stamp { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.file-select { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; }
+.file-select label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.file-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-height: 44px; padding: 6px 0; }
+.file-bar__count { margin: 0; color: var(--ink-2); font-size: 13px; }
+.file-bar__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.file-note { margin: 10px 0 0; color: var(--ink-2); font-size: 13px; }
+.file-menu { --file-menu-room: calc(var(--available-height, 100dvh) - 0.75rem); }
+.file-menu [data-glass-list] { max-height: var(--file-menu-room); overflow-y: auto; overscroll-behavior: contain; }
+.file-menu [data-glass-list] > * { flex-shrink: 0; }
+.file-rename { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.file-rename > :first-child { flex: 1; min-width: 0; }
+.file-rename__suffix { flex: none; color: var(--ink-2); font: 500 13px/1 var(--font-mono); }
+.file-info { max-height: min(62dvh, 34rem); overflow-y: auto; overflow-wrap: anywhere; }
+.file-info code { font: 400 11.5px/1.5 var(--font-mono); }
+

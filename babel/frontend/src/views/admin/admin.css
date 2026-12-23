@@ -502,6 +502,8 @@
   background: linear-gradient(color-mix(in srgb, var(--chip) 30%, transparent), color-mix(in srgb, var(--chip) 30%, transparent));
 }
 
+.librarian-table tbody tr[data-selected] td { background: linear-gradient(color-mix(in srgb, var(--accent-soft) 60%, transparent), color-mix(in srgb, var(--accent-soft) 60%, transparent)); }
+
 .librarian-item-cell {
   display: flex;
   min-width: 13rem;

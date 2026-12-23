@@ -53,6 +53,7 @@ GiB = 1024 * MiB
 RESERVED_USERNAMES = {"admin", "administrator", "api", "me", "login", "logout", "register", "waitlist", "library", "root", "support", "u", "item", "items", "static", "assets", "favicon.ico"}
 ALLOWED_EXT = {"book": {"pdf", "epub", "mobi", "azw3", "fb2", "djvu", "txt"}, "journal": {"pdf", "epub"}}
 MIME_BY_EXT = {"pdf": "application/pdf", "epub": "application/epub+zip", "mobi": "application/x-mobipocket-ebook", "azw3": "application/vnd.amazon.ebook", "fb2": "application/x-fictionbook+xml", "djvu": "image/vnd.djvu", "txt": "text/plain; charset=utf-8"}
+INLINE_TYPES = frozenset(("application/pdf", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp", "audio/mpeg", "audio/mp4", "audio/wav", "video/mp4", "video/webm", "video/quicktime"))
 ALL_ITEM_KINDS = ("book", "journal", "document", "media", "image")
 MAX_JSON = 2 * MiB
 META_FIELDS = {
@@ -671,6 +672,10 @@ def sniff_file(path: Path, ext: str) -> bool:
     return False
 
 
+def removed_by_other(user, row) -> bool:
+    return user["role"] != "admin" and row["deleted_by"] not in (None, user["id"])
+
+
 def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) -> dict:
     meta = {}
     for camel, (col, typ) in META_FIELDS.items():
@@ -730,7 +735,7 @@ def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) ->
         extra = {}
     if not isinstance(extra, dict):
         extra = {}
-    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta, "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "moderatedAt": ms(row["moderated_at"])}
+    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta, "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "deletedBy": row["deleted_by"], "purgeAfter": ms(row["purge_after"]), "moderatedAt": ms(row["moderated_at"])}
 
 
 def invitation_obj(row) -> dict | None:
@@ -1565,7 +1570,7 @@ class Handler(BaseHTTPRequestHandler):
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
         m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
         if m_dl and method == "GET":
-            self.item_download(conn, m_dl.group(1)); return
+            self.item_download(conn, m_dl.group(1), query.get("inline") == "1"); return
         if m and method == "GET":
             u = self.require_user(conn)
             row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
@@ -1578,6 +1583,7 @@ class Handler(BaseHTTPRequestHandler):
             if not row or (row["owner_id"] != u["id"] and u["role"] != "admin"):
                 raise ApiError(404, "not_found", "Nothing here.")
             body = self.read_json()
+            new_name = self.checked_file_name(conn, row["id"], body["fileName"]) if "fileName" in body else None
             sets, vals = [], []
             for camel, (col, typ) in META_FIELDS.items():
                 if camel not in body:
@@ -1608,8 +1614,11 @@ class Handler(BaseHTTPRequestHandler):
                     if vis == "public" and not row["published_at"]:
                         sets.append("published_at=?"); vals.append(now_iso())
                     audit(conn, u["id"], "item.publish" if vis == "public" else "item.unpublish", "item", row["id"])
-            if not sets:
+            if not sets and new_name is None:
                 self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+            if new_name is not None:
+                conn.execute("UPDATE item_files SET original_filename=? WHERE item_id=?", (new_name, row["id"]))
+                audit(conn, u["id"], "item.update", "item", row["id"], {"renamed": True})
             sets.append("updated_at=?"); vals.append(now_iso()); vals.append(row["id"])
             conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id=?", vals)
             if any(k in body for k in META_FIELDS):
@@ -1625,6 +1634,11 @@ class Handler(BaseHTTPRequestHandler):
             row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
             if not row or (row["owner_id"] != u["id"] and u["role"] != "admin"):
                 raise ApiError(404, "not_found", "Nothing here.")
+            if query.get("permanent") == "1":
+                self.purge_item(conn, u, row)
+                self.send_json(200, {"ok": True}); return
+            if row["deleted_at"] is not None:
+                self.send_json(200, {"ok": True}); return
             grace = int(setting(conn, "delete_grace_days", 7) or 0)
             purge_after = iso_after(days=grace) if grace > 0 else None
             conn.execute("UPDATE items SET deleted_at=?, deleted_by=?, visibility='private', purge_after=?, updated_at=? WHERE id=?", (now_iso(), u["id"], purge_after, now_iso(), row["id"]))
@@ -1639,6 +1653,8 @@ class Handler(BaseHTTPRequestHandler):
             if action == "restore":
                 if row["deleted_at"] is None:
                     self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+                if removed_by_other(u, row):
+                    raise ApiError(403, "forbidden", "An admin removed this item. Only an admin can restore it.")
                 if row["purge_after"] and (ms(row["purge_after"]) or 0) < int(time.time() * 1000):
                     raise ApiError(410, "expired_token", "This item can no longer be restored.")
                 conn.execute("UPDATE items SET deleted_at=NULL, deleted_by=NULL, purge_after=NULL, updated_at=? WHERE id=?", (now_iso(), item_id))
@@ -1938,7 +1954,36 @@ class Handler(BaseHTTPRequestHandler):
         enqueue_mail(conn, "password_reset", target["email"], {"display_name": target["display_name"], "reset_url": f"{PUBLIC_ORIGIN}/reset-password?token={raw}", "expiry_minutes": int(setting(conn, "reset_ttl_minutes", 60) or 60)}, reset_id=cur.lastrowid)
         audit(conn, actor["id"] if actor else None, "user.send_reset", "user", target["id"]); conn.commit()
 
-    def item_download(self, conn: sqlite3.Connection, item_id: str):
+    def checked_file_name(self, conn: sqlite3.Connection, item_id: str, requested) -> str | None:
+        current = conn.execute("SELECT original_filename, extension FROM item_files WHERE item_id=?", (item_id,)).fetchone()
+        if not current:
+            raise ApiError(404, "not_found", "Nothing here.")
+        name = str(requested or "").strip()
+        if not name or len(name) > 200 or clean_filename(name) != name:
+            raise ApiError(400, "invalid_request", 'Use 200 characters or less. Do not use \\ / : * ? " < > |')
+        if ext_of(name) != current["extension"].lower():
+            raise ApiError(400, "invalid_request", f"Keep the .{current['extension']} extension.")
+        return None if name == current["original_filename"] else name
+
+    def purge_item(self, conn: sqlite3.Connection, u, row):
+        if row["deleted_at"] is None:
+            raise ApiError(409, "invalid_request", "Move the item to the trash first.")
+        if removed_by_other(u, row):
+            raise ApiError(403, "forbidden", "An admin removed this item. Only an admin can delete it.")
+        stored = conn.execute("SELECT storage_key FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
+        conn.execute("DELETE FROM items WHERE id=?", (row["id"],))
+        audit(conn, u["id"], "item.delete", "item", row["id"], {"permanent": True})
+        conn.commit()
+        if not stored or not stored["storage_key"].startswith(f"uploads/{row['id']}/"):
+            return
+        target = _long_path(resolve_storage_path(stored["storage_key"]))
+        try:
+            os.remove(target)
+            os.rmdir(os.path.dirname(target))
+        except OSError as error:
+            self.log_message("purge left a file behind for item %s: %s", row["id"], type(error).__name__)
+
+    def item_download(self, conn: sqlite3.Connection, item_id: str, inline: bool = False):
         u = self.require_user(conn)
         row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
         if not row or row["deleted_at"] is not None or (row["owner_id"] != u["id"] and u["role"] != "admin" and row["visibility"] != "public"):
@@ -1966,15 +2011,19 @@ class Handler(BaseHTTPRequestHandler):
             end = min(end, size - 1); status = 206
         length = end - start + 1
         self.send_response(status)
+        media_type = f["mime_type"].split(";")[0].strip().lower()
+        inline = inline and media_type in INLINE_TYPES
         self.send_header("Content-Type", f["mime_type"])
         self.send_header("Content-Length", str(length))
+        if inline and media_type != "application/pdf":
+            self.send_header("Content-Security-Policy", "sandbox")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "private, no-store")
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", f["original_filename"]) or f"download.{f['extension']}"
-        self.send_header("Content-Disposition", f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{urllib.parse.quote(f['original_filename'])}")
+        self.send_header("Content-Disposition", f"{'inline' if inline else 'attachment'}; filename=\"{fallback}\"; filename*=UTF-8''{urllib.parse.quote(f['original_filename'])}")
         self.end_headers()
         if self.command == "HEAD":
             return

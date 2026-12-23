@@ -25,6 +25,8 @@
 .mb-item-list { display: grid; gap: 0; }
 .mb-item-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; min-width: 0; padding: 15px 0; border-top: 1px solid var(--line); }
 .mb-item-card:first-child { border-top: 0; }
+.mb-item-lead { display: flex; align-items: center; gap: 10px; }
+.mb-item-card[data-selected] { background: linear-gradient(color-mix(in srgb, var(--accent-soft) 45%, transparent), color-mix(in srgb, var(--accent-soft) 45%, transparent)); }
 .mb-item-main { min-width: 0; }
 .mb-item-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 7px; }
 .mb-item-title-line h3 { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }

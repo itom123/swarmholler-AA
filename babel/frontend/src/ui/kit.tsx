@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { GlassInput } from '@/components/liquid-glass/glass-input'
+import { fullStamp, stamp } from '@/library/time'
 import { initials } from '@/proto/store'
 
 export function PageHead({ title, lead, aside, id }: { label?: string; title: ReactNode; lead?: ReactNode; aside?: ReactNode; size?: 'sm' | 'md'; id?: string }) {
@@ -167,6 +168,11 @@ export function Notice({ tone = 'warn', title, children, action }: { tone?: 'war
       {action && <div className="notice__act">{action}</div>}
     </div>
   )
+}
+
+export function Stamp({ at }: { at: number | null | undefined }) {
+  const known = typeof at === 'number' && at > 0
+  return known ? <time className="stamp" dateTime={new Date(at).toISOString()} title={fullStamp(at)}>{stamp(at)}</time> : <span className="stamp">{stamp(at)}</span>
 }
 
 export function Facts({ rows }: { rows: [string, ReactNode][] }) {

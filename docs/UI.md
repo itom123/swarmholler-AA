@@ -248,3 +248,23 @@ The vendored kit stays identical to upstream, so both front ends follow two rule
 - **Give tinted glass a colour.** `material="tinted"` takes its colour from the button's own background. Without one, no glass is drawn and only the label shows. Use the default clear material, or add a `bg-…` class.
 
 `test_babel_frontend_controls.py` checks both.
+
+## 11. Time display and file actions
+
+Pages show time in a short flight style, so that it does not wrap.
+The Babel functions are in `babel/frontend/src/library/time.ts`. Do not write a new date format.
+
+| Value | Format | Example |
+| --- | --- | --- |
+| Date and time, this year | `DDMMM HH:MM`, 24-hour, local time | `23DEC 00:22` |
+| Date and time, other year | `DDMMMYY`, no time | `23DEC25` |
+| Date only | `DDMMMYY` | `23DEC26` |
+| Month | `MMMYY` | `DEC26` |
+| Age | `now`, `5m`, `3h`, `2d` | `3h ago` |
+
+- In Babel, use `<Stamp at={…}>` for a time. The tooltip gives the full date.
+- Each list of files uses one More actions menu, `useFileActions` in `ui/FileActions.tsx`. Add a new action there, not in one view.
+- A right-click on an item opens the menu. The F2 key renames the file. The Delete key moves the item to the trash.
+- The user can undo "Move to trash". "Delete permanently" is available only in the trash, and it asks first.
+- A member cannot restore or delete an item that an administrator removed.
+- "Delete permanently" never removes a file that belongs to the reading room.
