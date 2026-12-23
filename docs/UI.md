@@ -244,12 +244,14 @@ Phone over `http://<LAN address>:8743/` (plain HTTP, not a secure context):
 
 ## 10. Liquid Glass in page styles
 
-The vendored kit stays identical to upstream, so both front ends follow two rules in their own styles.
+The vendored kit stays identical to upstream, so both front ends follow these rules in their own code.
 
 - **Paint see-through fills behind glass as a layer.** The kit takes the first ancestor with a `background-color` as the surface under the glass and ignores its alpha. A 4% blue row hover reads as solid blue, so the button turns dark and stays dark until something makes it redraw. On any box that holds a glass control, write `background: linear-gradient(var(--chip), var(--chip))`, not `background: var(--chip)`. The kit skips gradients when it picks the surface and still draws them behind the glass.
 - **Give tinted glass a colour.** `material="tinted"` takes its colour from the button's own background. Without one, no glass is drawn and only the label shows. Use the default clear material, or add a `bg-…` class.
+- **Do not wrap a glass button in a menu trigger.** `GlassDropdownMenuTrigger` draws its own glass and starts the menu. If it wraps a `GlassButton` with `asChild`, the menu opens but you cannot see it. Use `asChild` only for a `GlassButtonGroupItem` in a `GlassButtonGroup`.
+- **Give the page container no focus outline.** A click focuses `main`, and the next key press then draws a box around the whole page.
 
-`test_babel_frontend_controls.py` checks both.
+`test_babel_frontend_controls.py` checks all of these.
 
 ## 11. Time display and file actions
 
