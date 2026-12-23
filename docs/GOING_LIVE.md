@@ -47,7 +47,7 @@ A scheduled task runs the tool every 2 minutes.
    | Worker | enrichment jobs |
    | Mail connector | unsent mail |
 
-   The installer and `-Remove` wait for all of it. A server that does not answer counts as busy. Nothing is built while something is in progress. After 6 hours of waiting you get a card.
+   The installer and `-Remove` wait for all of it. A server that does not answer counts as busy. Nothing is built while something is in progress. After 6 hours of waiting you get a notice.
 
    The check and the backup only run queries, but they open the databases with write access. A service that is stopped during a write can leave a rollback journal. SQLite must undo that write before it can read, and a read-only connection cannot do this: it fails with `attempt to write a readonly database`. The tool never creates a missing database.
 4. **Restart.** Only services that load a changed file. The list comes from their imports and the files they name.
@@ -56,7 +56,7 @@ A scheduled task runs the tool every 2 minutes.
 
 The pages are built without the previous built page in the folder. Tailwind scans that file when it is there and adds styles nothing uses, so a page built in the live folder can be slightly larger than the same page built here.
 
-**When something fails**, the previous commit or page comes back and one desktop card says why. Services that had not moved to the failed version are not restarted.
+**When something fails**, the previous commit or page comes back and one notice says why. Services that had not moved to the failed version are not restarted.
 
 **The fix goes live by itself.** The failed commit is not tried again. The next tested commit that changes the part that failed is, together with everything merged in between. Until then nothing else goes live. A commit that leaves that part as it was would only fail the same way.
 
@@ -64,11 +64,11 @@ The pages are built without the previous built page in the folder. Tailwind scan
 
 - **The issue is public.** It contains the part that failed, its exit code, the failed and the last good commit, and the names of the repository files that changed between them. The error text stays in `go-live.log`, because it can contain paths and data of this PC.
 - While an issue about the same part is open, no second one is opened.
-- Without a connection to GitHub, the tool tries again for 24 hours. If the issue still cannot be opened, you get a card.
+- Without a connection to GitHub, the tool tries again for 24 hours. If the issue still cannot be opened, you get a notice.
 - No issue is opened for an error of the PC, or when going back fails too. If the version that worked before fails as well, the cause is probably the PC.
-- The agent cannot see the error text or run the service. If it does not find the cause, it labels the issue `needs-owner`, and you get a card.
+- The agent cannot see the error text or run the service. If it does not find the cause, it labels the issue `needs-owner`, and you get a notice.
 
-**Errors of the PC do not count against a version.** Examples are a Task Scheduler command that hangs, a service that does not stop, or a file that is locked. The previous version comes back if something had already changed, and the tool tries the same version again after 10 minutes. The wait doubles each time, up to 6 hours. The third error in a row raises a card.
+**Errors of the PC do not count against a version.** Examples are a Task Scheduler command that hangs, a service that does not stop, or a file that is locked. The previous version comes back if something had already changed, and the tool tries the same version again after 10 minutes. The wait doubles each time, up to 6 hours. The third error in a row raises a notice.
 
 The tool stops completely, until you run `--mode on`, after three failed versions in a row or when going back fails too. `--mode on` also tries a failed commit again, for example when the PC was only too slow.
 
@@ -82,7 +82,7 @@ The tool stops completely, until you run `--mode on`, after three failed version
 | `package.json`, `package-lock.json` and `vite.config.ts` of both pages | An approval on GitHub, which an agent gives |
 | `sg_worker.py`, `requirements.txt` and `babel/requirements.txt` | Manual work, then `--approve` at the PC |
 
-Until then the change is held with one desktop card, and so is every later commit.
+Until then the change is held with one notice, and so is every later commit.
 
 **What counts as an approval on GitHub.** GitHub must have a record that your account, which agents also use, approved the `owner-approval` environment for the last commit of the merged pull request, and its `hold` job must have passed. A green `owner-approval` check is not enough: it is also green when nothing was held. Every commit behind the change needs this proof. These have none and stay held:
 
@@ -90,7 +90,7 @@ Until then the change is held with one desktop card, and so is every later commi
 - a table change that the [owner approval](AUTO_SYNC.md#owner-approval) check did not list, so nothing approved it
 - table code of an index file, because the tool does not know which database to back up
 
-**The backup** goes to `backups/<time>-<commit>/` in the release folder, right before the switch. It is checked for damage and compared with the original, table by table. If it fails, the change does not go live, you get a card, and the tool tries again every hour. Backups are never restored or deleted by the tool. The one of the account database contains the stored logins, like the original.
+**The backup** goes to `backups/<time>-<commit>/` in the release folder, right before the switch. It is checked for damage and compared with the original, table by table. If it fails, the change does not go live, you get a notice, and the tool tries again every hour. Backups are never restored or deleted by the tool. The one of the account database contains the stored logins, like the original.
 
 **Why the last group stays manual.** The remote worker is deployed to another machine. Python packages are shared by the running services and cannot be rolled back with a commit. Do that work first, then:
 
@@ -118,6 +118,7 @@ powershell -ExecutionPolicy Bypass -File ops\windows\install-go-live.ps1
 | Move five tasks to the launcher | Definitions and permissions are saved in `saved-tasks.json` first | Restored automatically if a later step fails; only services that had moved are restarted |
 | Restart the four services once, when idle | They now run from the release folder | Same |
 | Add the task `Swarmholler AA - go live` | Starts in dry run | `-Remove` |
+| Let the automation [start with Windows](AUTO_SYNC.md#start-with-windows) | Runs `start-with-windows.ps1` | `start-with-windows.ps1 -Remove` |
 
 Read the dry run with `--status`, then switch it on:
 
@@ -137,16 +138,16 @@ To return to the live folder completely, run the installer with `-Remove`. It wa
 | `Took … live` | Went live, with the services restarted and pages deployed |
 | `WAITING` | Ready, but something is in progress, or the PC had an error and the next try is planned |
 | `HELD` | Waits for the owner's approval |
-| `REVIEW` | A task no longer uses the launcher, a release copy was edited, or the history of `main` was rewritten; 3 in a row raise a card |
+| `REVIEW` | A task no longer uses the launcher, a release copy was edited, or the history of `main` was rewritten; 3 in a row raise a notice |
 | `FAILED` | The previous version is back; waiting for a commit that changes the part named |
 | `STOPPED` | Three failures in a row, or going back failed; `--mode on` starts it again |
-| `ERROR`, `PAUSED` | The run itself failed, for example without a network. The next run tries again; 15 in a row raise a card |
+| `ERROR`, `PAUSED` | The run itself failed, for example without a network. The next run tries again; 15 in a row raise a notice |
 
 `--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt work.
 
 ## Limits
 
-- After a reboot nothing new goes live until the owner logs on. The services start without that, on the last good version. The scheduled run needs the GitHub login from the Windows credential store, and the sync that fetches `main` needs a logged-on user too. Windows gives a task without a logged-on user no access to network resources or encrypted files.
+- After a reboot, going live starts with Windows, without a signed-in user. [AUTO_SYNC.md](AUTO_SYNC.md#start-with-windows) tells how. Before the installer has set this up, nothing new goes live until the owner signs in.
 - A page of a disabled service is deployed once the service is enabled and running again.
 - Nothing here watches a service after it went live. The three permanent Babel tasks start again within 2 minutes; the Library task only starts at boot.
 - A job that starts between the last idle check and the restart can be interrupted.
