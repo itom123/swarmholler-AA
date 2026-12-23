@@ -47,6 +47,7 @@ BACKUP_SPARE_BYTES = 1 << 30
 UNPROVEN_SECONDS = 3600
 ISSUE_RETRY_SECONDS = 24 * 3600
 ISSUE_FILES = 40
+DISTURBED_SECONDS = 600
 APPROVAL_WORKFLOW = ".github/workflows/owner-approval.yml"
 APPROVAL_ENVIRONMENT = "owner-approval"
 TASK_SECONDS = 60
@@ -60,6 +61,10 @@ STRAY_DATA = ("*.db", "*.sqlite3", "babel/data", "babel/logs", "downloads", "log
 
 
 class Failure(Exception):
+    pass
+
+
+class Disturbance(Failure):
     pass
 
 
@@ -121,7 +126,7 @@ class Tasks:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise Failure("Task Scheduler did not answer (%s)" % type(exc).__name__) from exc
+            raise Disturbance("Task Scheduler did not answer (%s)" % type(exc).__name__) from exc
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:
         return self._call(["schtasks.exe", *args], stderr=subprocess.STDOUT)
@@ -132,7 +137,7 @@ class Tasks:
     def start(self, name: str) -> None:
         proc = self._run("/Run", "/TN", name)
         if proc.returncode:
-            raise Failure("%s could not be started: %s" % (name, proc.stdout.decode("utf-8", "replace").strip()[:200]))
+            raise Disturbance("%s could not be started: %s" % (name, proc.stdout.decode("utf-8", "replace").strip()[:200]))
 
     def state(self, name: str) -> str:
         script = "$t = Get-ScheduledTask -TaskName $env:SWARMHOLLER_TASK -ErrorAction SilentlyContinue; if ($t) { [int]$t.State }"
@@ -575,7 +580,7 @@ class Site:
         if not replaced():
             self.tasks.start(name)
         if not ended:
-            raise Failure("%s did not stop in time" % service.name)
+            raise Disturbance("%s did not stop in time" % service.name)
         if not wait_until(lambda: gave_up() or not self.unhealthy(service, commit, since), START_SECONDS) or gave_up():
             raise Failure(self.unhealthy(service, commit, since) or "%s started too slowly" % service.name)
         return since
@@ -604,7 +609,7 @@ class Site:
         shutil.copytree(source, work, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", "dist-live", "dist-proto", "releases"))
         npm, node = shutil.which("npm"), shutil.which("node")
         if not npm or not node:
-            raise Failure("npm was not found")
+            raise Disturbance("npm was not found")
         packages = "".join(blob_id((work / name).read_bytes()) for name in ("package.json", "package-lock.json"))
         marker = work / ".installed"
         with few_cores(BUILD_CORES):
@@ -646,9 +651,10 @@ class Site:
         if target.is_file() and deploy_ui.sha256_file(target) == wanted:
             return "unchanged"
         deploy_ui.deploy(built, target, releases, record, gate=page.gate)
-        if self.served(page) != wanted:
+        shown = self.served(page)
+        if shown != wanted:
             deploy_ui.rollback(target, releases, record)
-            raise Failure("the %s page was not served as built; the previous page is back" % page.name)
+            raise (Failure if shown else Disturbance)("the %s page was not served as built; the previous page is back" % page.name)
         return "deployed"
 
 
@@ -673,6 +679,7 @@ class Plan:
     trying: list[str] = field(default_factory=list)
     stuck: bool = False
     exits: dict[str, int] = field(default_factory=dict)
+    disturbed: bool = False
 
     @property
     def empty(self) -> bool:
@@ -801,7 +808,15 @@ def back_up_first(site: Site, state: dict[str, Any], plan: Plan) -> str:
     return "backed up %s to %s" % (", ".join(Path(name).name for name in plan.files), folder.name)
 
 
+def forget_failures(state: dict[str, Any]) -> None:
+    for key in ("failed", "issue", "disturbed"):
+        state.pop(key, None)
+
+
 def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool = False) -> str:
+    disturbed = state.get("disturbed") or {}
+    if time.time() < float(disturbed.get("until") or 0):
+        raise base.Pause(disturbed["reason"])
     services = [s for s in SERVICES if s.name in plan.affected and not s.periodic and not site.disabled(s.name)]
 
     def hold_while(look: Callable[[], list[str]]) -> None:
@@ -834,10 +849,10 @@ def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool 
             site.confirm(started, plan.target)
         except Exception as exc:
             plan.exits = exit_codes(site, plan)
+            plan.disturbed = not isinstance(exc, Failure) or isinstance(exc, Disturbance)
             raise Failure(roll_back(site, plan, services, exc)) from exc
         state["verified"] = plan.target
-        state.pop("failed", None)
-        state.pop("issue", None)
+        forget_failures(state)
         done.append("Took %s live" % short(plan.target))
         if services:
             done.append("restarted " + ", ".join(s.name for s in services))
@@ -960,8 +975,7 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
         site.set_pin(target)
         state.pop("pages", None)
         state.pop("verified", None)
-        state.pop("failed", None)
-        state.pop("issue", None)
+        forget_failures(state)
         state["mode"] = "dry-run"
         for page in PAGES:
             copy = site.home / "pages" / page.name / "index.html"
@@ -1023,6 +1037,16 @@ def tell(state: dict[str, Any], key: str, text: str) -> None:
     if key not in told:
         base.alert("swarmholler-live-" + key, "Swarmholler go-live\n" + text)
         state["told"] = (told + [key])[-50:]
+
+
+def try_again_later(state: dict[str, Any], reason: str) -> str:
+    count = int((state.get("disturbed") or {}).get("count") or 0) + 1
+    seconds = min(DISTURBED_SECONDS * 2 ** (count - 1), WAIT_ALERT_SECONDS)
+    reason = "%s. The cause is this PC, not the version; the next try is in %d minutes" % (reason, seconds // 60)
+    state["disturbed"] = {"count": count, "until": time.time() + seconds, "reason": reason}
+    if count == FAILED_LIMIT:
+        tell(state, "disturbed-%d" % time.time(), "This went wrong %d times in a row.\n%s" % (count, reason))
+    return "WAITING: " + reason
 
 
 def count_trouble(state: dict[str, Any], result: str) -> None:
@@ -1093,18 +1117,21 @@ def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False)
         return "WAITING: %s" % exc, lines
     except (Failure, deploy_ui.GateError, deploy_ui.DeployError) as exc:
         state.pop("waitingSince", None)
+        if not plan.stuck and (plan.disturbed or not plan.trying or isinstance(exc, Disturbance)):
+            return try_again_later(state, str(exc)), lines
         count = int((state.pop("failed", None) or {}).get("count") or 0) + 1
-        if plan.stuck or not plan.trying or count >= FAILED_LIMIT:
+        if plan.stuck or count >= FAILED_LIMIT:
             state.update(mode="stopped", reason=str(exc))
             result, advice = "STOPPED", "Automatic go-live is stopped until you switch it on again."
         else:
             state["failed"] = {"commit": plan.target, "parts": plan.trying, "reason": str(exc), "count": count}
             result, advice = "FAILED", "The next tested version that changes %s goes live by itself." % ", ".join(plan.trying)
         tell(state, "failed-%s-%d" % (short(plan.target), int(time.time())), "%s\n%s" % (exc, advice))
-        if plan.trying and not plan.stuck:
+        if not plan.stuck:
             state["issue"] = issue_about(site, plan)
         return "%s: %s" % (result, exc), lines
     state.pop("waitingSince", None)
+    state.pop("disturbed", None)
     return result, lines
 
 
@@ -1190,8 +1217,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.mode:
                 state["mode"] = args.mode
                 state.pop("reason", None)
-                state.pop("failed", None)
-                state.pop("issue", None)
+                forget_failures(state)
                 result = "Mode: " + args.mode
             elif args.approve:
                 held = make_plan(site, state).held

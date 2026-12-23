@@ -783,9 +783,68 @@ class GoLiveTests(unittest.TestCase):
         with patch.object(go_live.Site, "confirm", side_effect=[OSError("odd"), None]):
             self.assertIn("odd. Rolled back", self.run_once())
         self.assertEqual((self.answer("library", "/text"), self.state["mode"]), ("one", "on"))
+        self.assertNotIn("failed", self.state)
         with patch.object(go_live.subprocess, "run", side_effect=subprocess.TimeoutExpired("schtasks.exe", 60)):
             for command in (go_live.Tasks().stop, go_live.Tasks().start, go_live.Tasks().state, go_live.Tasks().command):
                 self.assertRaisesRegex(go_live.Failure, "did not answer", command, "any")
+
+    def test_a_windows_error_before_a_switch_is_tried_again(self):
+        self.switched_over()
+        target = self.commit({"wording.py": WORDING % ("two", True)})
+        plan = go_live.make_plan(self.site(), self.state)
+        with patch.object(go_live, "make_plan", return_value=plan), patch.object(self.tasks, "state", side_effect=go_live.Disturbance("Task Scheduler did not answer")):
+            self.assertIn("WAITING: Task Scheduler did not answer. The cause is this PC", self.run_once())
+        self.assertEqual((self.tasks.log, self.state["mode"], self.alerts), ([], "on", []))
+        self.assertIn("next try", self.run_once())
+        self.assertEqual(self.tasks.log, [])
+        self.state["disturbed"]["until"] = 0
+        self.assertIn("Took " + target[:7], self.run_once())
+        self.assertNotIn("disturbed", self.state)
+
+    def test_a_windows_error_during_a_switch_does_not_blame_the_version(self):
+        self.switched_over()
+        target = self.commit({"wording.py": WORDING % ("two", True)})
+        start, broken = self.tasks.start, [True]
+
+        def fail_once(name):
+            if broken:
+                broken.clear()
+                raise go_live.Disturbance("the task could not be started")
+            start(name)
+
+        with patch.object(self.tasks, "start", side_effect=fail_once):
+            self.assertIn("could not be started. Rolled back to", self.run_once())
+        self.assertEqual((self.answer("library", "/text"), self.state["mode"], self.alerts), ("one", "on", []))
+        self.assertTrue({"failed", "issue"}.isdisjoint(self.state))
+        self.state["disturbed"]["until"] = 0
+        self.assertIn("Took " + target[:7], self.run_once())
+        self.assertEqual(self.answer("library", "/text"), "two")
+
+    def test_a_windows_error_after_a_database_change_is_finished_by_the_next_try(self):
+        self.switched_over()
+        target = self.commit({"wording.py": TABLES % "new" + WORDING % ("two", True)})
+        self.state["approved"] = [hold.key for hold in go_live.make_plan(self.site(), self.state).held]
+        with patch.object(go_live.Site, "confirm", side_effect=go_live.Disturbance("Task Scheduler did not answer")):
+            self.assertIn("was not rolled back", self.run_once())
+        self.assertEqual((self.site().pin, self.state["verified"], "failed" in self.state), (target, self.first, False))
+        self.state["disturbed"]["until"] = 0
+        self.assertIn("Took " + target[:7], self.run_once())
+        self.assertEqual(self.answer("library", "/text"), "two")
+
+    def test_repeated_windows_errors_wait_longer_and_raise_one_card(self):
+        waits = []
+        for _ in range(12):
+            go_live.try_again_later(self.state, "odd")
+            waits.append(round(self.state["disturbed"]["until"] - time.time()))
+        self.assertEqual((waits[:3], waits[-1], len(self.alerts)), ([600, 1200, 2400], go_live.WAIT_ALERT_SECONDS, 1))
+
+    def test_a_server_that_is_silent_during_a_page_deploy_does_not_blame_the_page(self):
+        self.switched_over()
+        self.commit({"babel/frontend/src/main.tsx": "two\n"})
+        with patch.object(go_live.Site, "served", return_value=""):
+            self.assertIn("WAITING: the babel page was not served", self.run_once())
+        self.state["disturbed"]["until"] = 0
+        self.assertIn("deployed the babel page", self.run_once())
 
     def test_a_rollback_tries_every_service(self):
         self.switched_over()
