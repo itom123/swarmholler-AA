@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import re
 import subprocess
 import sys
 import time
@@ -11,18 +12,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORED_PARTS = {"__pycache__", "node_modules", ".venv"}
-SPLIT = {"test_webapp": 3, "test_auto_sync": 3, "test_go_live": 8, "test_issues": 3}
+SPLIT = {"test_webapp": 3, "test_auto_sync": 3, "test_go_live": 16, "test_issues": 3}
 SECONDS = {
-    "test_webapp": 44.0,
-    "test_zlib_live": 16.0,
+    "test_go_live": 340.0,
+    "test_auto_sync": 84.0,
+    "test_issues": 42.0,
+    "test_webapp": 30.0,
+    "test_zlib_live": 24.0,
+    "test_zlib_accounts": 14.0,
     "test_zlib_accounts_ui": 13.0,
-    "test_scimag_fetch": 12.0,
-    "test_retrieval": 12.0,
-    "test_zlib_accounts": 11.0,
-    "test_auto_sync": 48.0,
-    "test_go_live": 200.0,
-    "test_issues": 45.0,
-    "test_babel_studio": 5.0,
+    "test_retrieval": 11.0,
+    "test_owner_only": 7.0,
+    "test_scimag_fetch": 6.0,
+    "test_babel_studio": 4.0,
+    "test_babel_files": 4.0,
     "test_babel_worker": 3.0,
 }
 
@@ -70,29 +73,39 @@ def snapshot() -> set[str]:
 def run_shard(names: list[str]) -> tuple[int, float, str]:
     started = time.monotonic()
     proc = subprocess.run(
-        [sys.executable, "-B", "-m", "unittest", *names],
+        [sys.executable, "-B", "-m", "unittest", "--durations", "0", *names],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     return proc.returncode, time.monotonic() - started, proc.stdout.decode("utf-8", "replace")
+
+
+def slowest(output: str, count: int = 5) -> str:
+    seconds: dict[str, float] = {}
+    for value, module in re.findall(r"^([\d.]+)s\s+\w+ \((\w+)\.", output, re.M):
+        seconds[module] = seconds.get(module, 0.0) + float(value)
+    ranked = sorted(seconds.items(), key=lambda item: -item[1])[:count]
+    return ", ".join("%s %.0fs" % item for item in ranked if item[1] >= 1)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the Python test suite in independent shards")
     parser.add_argument("--shards", type=int, default=6)
     parser.add_argument("--shard", type=int)
+    parser.add_argument("--processes", type=int, default=1, help="with --shard: run it as this many parallel processes")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    groups = shards(args.shards)
+    processes = 1 if args.shard is None else args.processes
+    groups = shards(args.shards * processes)
     if {name.split(".")[0] for group in groups for name in group} != set(modules()):
         raise SystemExit("shards do not cover every test module")
-    selected = groups if args.shard is None else [groups[args.shard]]
+    selected = groups if args.shard is None else groups[args.shard::args.shards]
     before = snapshot()
     failed = False
     with ThreadPoolExecutor(max_workers=len(selected)) as pool:
         for index, (code, seconds, output) in enumerate(pool.map(run_shard, selected)):
             label = args.shard if args.shard is not None else index
-            verdict = next((line for line in reversed(output.splitlines()) if line.startswith(("OK", "FAILED"))), "no result")
-            print("shard %s: exit %d in %.0fs: %s" % (label, code, seconds, verdict))
+            verdict = next((line for line in reversed(output.splitlines()) if line.startswith(("OK", "FAILED ("))), "no result")
+            print("shard %s: exit %d in %.0fs: %s; slowest: %s" % (label, code, seconds, verdict, slowest(output) or "none"))
             if code:
                 failed = True
                 print(output)

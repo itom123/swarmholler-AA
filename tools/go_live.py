@@ -582,7 +582,7 @@ class Site:
             self.tasks.start(name)
         if not ended:
             raise Disturbance("%s did not stop in time" % service.name)
-        if not wait_until(lambda: gave_up() or not self.unhealthy(service, commit, since), START_SECONDS) or gave_up():
+        if not wait_until(lambda: gave_up() or bool(new_run()) and not self.unhealthy(service, commit, since), START_SECONDS) or gave_up():
             raise Failure(self.unhealthy(service, commit, since) or "%s started too slowly" % service.name)
         return since
 
