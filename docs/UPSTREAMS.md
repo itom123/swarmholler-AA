@@ -5,7 +5,7 @@ Audit date: 2026-12-21 (UTC). Machine-readable state: [upstreams.lock.json](../u
 | Upstream | Licence | How it is used | Version / pin at audit | Upstream state at audit |
 |---|---|---|---|---|
 | [heartleo/zlib](https://github.com/heartleo/zlib) | MIT | External CLI, not vendored. `zlib_live.py` runs `zlib version`, `profile --json`, `doctor --json`, `search --json`, `download --json --no-embed`. | Installed `v0.0.18` via winget (`heartleo.zlib`) | Latest release `v0.0.18` (published 2026-12-20T11:58:30Z). `main` at `fb692d64b1c671bf70df57b83d3e4d9161f798e7` (2026-12-21), one unreleased commit ahead: `feat(search): support article search by DOI`. |
-| [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) | MIT | Vendored React/WebGL controls, unmodified, in two identical copies: `live-ui/src/components/liquid-glass/` and `babel/frontend/src/components/liquid-glass/` (40 files each). | Version `3.4.26`, commit `eb79ea775ff7f099145a2731c4468dc756337fbf`, directory tree `f1b4abf107391be99d7f13779335d2ecc3b1b0ea` | `main` is still `eb79ea7` (2026-12-15T21:38:09Z). All 40 vendored files in both copies match the pinned tree after LF normalisation; both `liquid-glass.LICENSE` copies are byte-identical to upstream `LICENSE` after LF normalisation. |
+| [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) | MIT | Vendored React/WebGL controls, with local changes (see below), in two copies: `live-ui/src/components/liquid-glass/` and `babel/frontend/src/components/liquid-glass/` (40 files each). | Version `3.4.26`, commit `eb79ea775ff7f099145a2731c4468dc756337fbf`, directory tree `f1b4abf107391be99d7f13779335d2ecc3b1b0ea` | `main` is still `eb79ea7` (2026-12-15T21:38:09Z). All 40 vendored files in both copies match the pinned tree after LF normalisation; both `liquid-glass.LICENSE` copies are byte-identical to upstream `LICENSE` after LF normalisation. |
 
 ## One command to check drift
 
@@ -72,7 +72,21 @@ Do not install an unreleased `main` build on the live host. If `tools/check_upst
 
 ## bilalgursen/liquid-glass — sync runbook
 
-Both frontends embed the kit. `live-ui/src/components/liquid-glass/` serves the direct page at `http://127.0.0.1:8743/` and `babel/frontend/src/components/liquid-glass/` serves The Library of Babel at `https://library.a-v-a-n-t-g-a-r-d-e.com/`. They must stay identical. The kit directory is copied unmodified; local styling lives outside it.
+Both frontends embed the kit. `live-ui/src/components/liquid-glass/` serves the direct page at `http://127.0.0.1:8743/` and `babel/frontend/src/components/liquid-glass/` serves The Library of Babel at `https://library.a-v-a-n-t-g-a-r-d-e.com/`. They must stay identical. The kit directory is a copy of upstream with the local change below. Local styling lives outside it.
+
+### Local changes
+
+Make no other change in the kit directory.
+
+The Babel copy of `engine.ts` also differs from upstream. That change is for glass on frozen bars, from 22 December 2026. It is not in the patch below, and the drift check still reports it.
+
+| File | Change | Reason |
+| --- | --- | --- |
+| `glass-popup.tsx` | For a `stretch` popup, the two canvases meet at the outline of the control's glass, not at its rectangle. The control's canvas draws no shadow while the popup's canvas draws. `morph` and `grow` popups work as upstream wrote them. | With the rectangle, a square box showed around the control while the popup opened or closed, most clearly in the light theme. |
+
+The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.json` records the blob of the changed file in `local_changes`. `tools/check_upstreams.py` and `test_vendored_kit.py` expect that blob, so they report a copy that lost the change.
+
+### Sync steps
 
 1. See whether upstream moved:
 
@@ -103,6 +117,15 @@ Both frontends embed the kit. `live-ui/src/components/liquid-glass/` serves the 
    }
    Write-Output "new commit=$new tree=$tree"
    ```
+
+   Then apply the local change again:
+
+   ```powershell
+   git apply docs\patches\liquid-glass-popup-seam.patch
+   git hash-object babel\frontend\src\components\liquid-glass\glass-popup.tsx
+   ```
+
+   Put the second result in `local_changes`. If the patch does not apply, upstream changed this code. Open and close a dropdown in the light theme, then make the patch again or remove it.
 
 4. Rebuild and verify both pages:
 

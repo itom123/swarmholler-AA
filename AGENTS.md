@@ -9,6 +9,6 @@
 - **Never put a book on GitHub**, not even as a test fixture. That covers whole books, extracts and catalogue data. Book storage stays outside this checkout; tests generate their own made-up files. The sync, the issue worker and CI refuse book formats, archives and any binary that is not an image or font.
 - **Tests:** `.venv\Scripts\python.exe tools\run_tests.py`. They must pass from a clean clone: no real databases, and nothing written into the repository.
 - **Frontends:** `npm run typecheck` and a live build in `live-ui/` and `babel/frontend/`. `index.html` and `babel/frontend/dist-live/` are the served pages: change them only through a deploy.
-- **Vendored code** in `components/liquid-glass/` stays identical to upstream.
+- **Vendored code** in `components/liquid-glass/` stays identical to upstream, except the changes that `docs/UPSTREAMS.md` lists.
 - **To hand off a problem** instead of fixing it: `python tools/issues.py new --title "…"` with the body on standard input. It is fixed through a pull request.
 - `docs/AUTO_SYNC.md` explains the sync, CI and the issue pipeline.

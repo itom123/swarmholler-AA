@@ -42,8 +42,8 @@ SOFTWARE.
 - Upstream: <https://github.com/bilalgursen/liquid-glass>
 - Licence: MIT
 - Copyright (c) 2026 Bilal Abdullah Gürşen
-- Use here: **vendored source, unmodified.** The glass controls in the live search page and in The Library of Babel come from this kit. Version `3.4.26`, pinned to upstream commit `eb79ea775ff7f099145a2731c4468dc756337fbf` (directory tree `f1b4abf107391be99d7f13779335d2ecc3b1b0ea`).
-- Vendored copies (40 files each, identical content):
+- Use here: **vendored source, with local changes** (`docs/UPSTREAMS.md`). The glass controls in the live search page and in The Library of Babel come from this kit. Version `3.4.26`, pinned to upstream commit `eb79ea775ff7f099145a2731c4468dc756337fbf` (directory tree `f1b4abf107391be99d7f13779335d2ecc3b1b0ea`).
+- Vendored copies (40 files each):
   - `live-ui/src/components/liquid-glass/` with licence at `live-ui/src/components/liquid-glass.LICENSE`
   - `babel/frontend/src/components/liquid-glass/` with licence at `babel/frontend/src/components/liquid-glass.LICENSE`
 - `live-ui/src/app.css`, `babel/frontend/src/live-z.css` and the surrounding app shells are this project's own integration code layered on the kit.
