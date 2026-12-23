@@ -57,6 +57,12 @@ class OwnerOnlyTests(unittest.TestCase):
         self.assertEqual(self.tool.owner_paths(paths), paths)
         self.assertEqual(self.tool.owner_paths(["webapp.py", "test_webapp.py", "babel/frontend/src/App.tsx"]), [])
 
+    def test_a_new_commit_cancels_the_old_request_and_a_cancelled_run_cannot_pass(self):
+        workflow = (Path(__file__).resolve().parent / ".github/workflows/owner-approval.yml").read_text(encoding="utf-8")
+        self.assertIn("group: owner-approval-${{ github.event.pull_request.number || github.sha }}", workflow)
+        self.assertIn("cancel-in-progress: true", workflow)
+        self.assertIn("  owner-approval:\n    if: always()\n", workflow)
+
     def test_ordinary_changes_need_nobody(self):
         self.assertEqual(self.reasons({"app.py": "x = 2\n", "pool.py": SCHEMA + "LIMIT = 2\n", "docs/a.md": "ALTER TABLE x\n"}), [])
         self.assertEqual(self.reasons({"app.py": "x = 'create a table view of the results'\n"}), [])
