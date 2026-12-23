@@ -20,7 +20,7 @@ SECONDS = {
     "test_retrieval": 12.0,
     "test_zlib_accounts": 11.0,
     "test_auto_sync": 48.0,
-    "test_go_live": 340.0,
+    "test_go_live": 200.0,
     "test_issues": 45.0,
     "test_babel_studio": 5.0,
     "test_babel_worker": 3.0,

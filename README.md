@@ -95,6 +95,7 @@ So merged does not always mean live. That gap is intended; don't close it by han
 - `WAITING` is normal: files are still being edited or CI is running.
 - `REVIEW` or `PAUSED` that doesn't clear needs a person. [AUTO_SYNC.md](docs/AUTO_SYNC.md) explains the cases.
 - An issue labelled `needs-owner` has stopped, and its comments say why.
+- An issue named `Going live fails for …` comes from the go-live tool. The previous version is back, and the fixing agent works on it.
 
 ## Never publish
 

@@ -19,7 +19,7 @@ Services do not run from the live folder. They run from a release folder beside 
 | `pin.json` | The commit every service starts from |
 | `pages/` | The pages being served, their backups and `deployments.md` |
 | `tools/` | The installed copy of the tool and `launch_service.py` |
-| `state.json`, `go-live.log`, `launch.log` | Mode, last result and history |
+| `state.json`, `go-live.log`, `launch.log` | Mode, last result, last issue and history |
 
 Each scheduled task starts `launch_service.py`, which starts the pinned copy. A crash, a reboot or a watchdog start therefore loads the same tested code, whatever is being edited in the live folder.
 
@@ -54,9 +54,19 @@ A scheduled task runs the tool every 2 minutes.
 
 The pages are built without the previous built page in the folder. Tailwind scans that file when it is there and adds styles nothing uses, so a page built in the live folder can be slightly larger than the same page built here.
 
-**When something fails**, the previous commit or page comes back and one desktop card says why. That includes errors of Windows itself, such as a Task Scheduler command that hangs. Services that had not moved to the failed version are not restarted.
+**When something fails**, the previous commit or page comes back and one desktop card says why. Services that had not moved to the failed version are not restarted.
 
 **The fix goes live by itself.** The failed commit is not tried again. The next tested commit that changes the part that failed is, together with everything merged in between. Until then nothing else goes live. A commit that leaves that part as it was would only fail the same way.
+
+**The fixing agent gets an issue.** A failed version opens a [GitHub issue](AUTO_SYNC.md), so the fix can start without anyone at the PC. Its pull request goes through CI and merges like any other, then goes live here.
+
+- **The issue is public.** It contains the part that failed, its exit code, the failed and the last good commit, and the names of the repository files that changed between them. The error text stays in `go-live.log`, because it can contain paths and data of this PC.
+- While an issue about the same part is open, no second one is opened.
+- Without a connection to GitHub, the tool tries again for 24 hours. If the issue still cannot be opened, you get a card.
+- No issue is opened for an error of the PC, or when going back fails too. If the version that worked before fails as well, the cause is probably the PC.
+- The agent cannot see the error text or run the service. If it does not find the cause, it labels the issue `needs-owner`, and you get a card.
+
+**Errors of the PC do not count against a version.** Examples are a Task Scheduler command that hangs, a service that does not stop, or a file that is locked. The previous version comes back if something had already changed, and the tool tries the same version again after 10 minutes. The wait doubles each time, up to 6 hours. The third error in a row raises a card.
 
 The tool stops completely, until you run `--mode on`, after three failed versions in a row or when going back fails too. `--mode on` also tries a failed commit again, for example when the PC was only too slow.
 
@@ -123,7 +133,7 @@ To return to the live folder completely, run the installer with `-Remove`. It wa
 |---|---|
 | `Current` | The newest tested version is live |
 | `Took … live` | Went live, with the services restarted and pages deployed |
-| `WAITING` | Ready, but something is in progress |
+| `WAITING` | Ready, but something is in progress, or the PC had an error and the next try is planned |
 | `HELD` | Waits for the owner's approval |
 | `REVIEW` | A task no longer uses the launcher, a release copy was edited, or the history of `main` was rewritten; 3 in a row raise a card |
 | `FAILED` | The previous version is back; waiting for a commit that changes the part named |

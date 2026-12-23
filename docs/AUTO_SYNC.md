@@ -76,7 +76,7 @@ The agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5
 
 ## Issues that fix themselves
 
-**File one:** tell the `issue-reporter` agent, run `tools\issues.py new`, or open an "Agent task" on GitHub. The tool refuses text that contains credentials, email addresses or IP addresses, because the repository is public.
+**File one:** tell the `issue-reporter` agent, run `tools\issues.py new`, or open an "Agent task" on GitHub. The tool refuses text that contains credentials, email addresses or IP addresses, because the repository is public. The go-live tool also files one when a tested version [fails to go live](GOING_LIVE.md#what-a-run-does).
 
 **What happens:** the same rule also runs at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored.
 
