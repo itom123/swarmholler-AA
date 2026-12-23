@@ -114,6 +114,12 @@ class FakeTasks:
         if process:
             process.kill()
             process.wait()
+        if service == "worker":
+            self.finish_interrupted_write()
+
+    def finish_interrupted_write(self):
+        with contextlib.closing(sqlite3.connect(self.home.parent / "live/babel/data/user-library.sqlite3")) as conn:
+            conn.execute("SELECT count(*) FROM worker_heartbeats").fetchone()
 
     def state(self, name):
         service = self.service(name)
