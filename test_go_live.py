@@ -157,8 +157,10 @@ class GoLiveTests(unittest.TestCase):
         self.enterContext(patch.object(go_live.base, "ci_state", side_effect=lambda sha: self.ci.get(sha, "pending")))
         self.enterContext(patch.object(go_live.base, "alert", side_effect=lambda key, text: self.alerts.append(text)))
         self.enterContext(patch.object(go_live.Site, "build", self.fake_build))
-        self.github = {}
+        self.github, self.issues = {}, []
         self.enterContext(patch.object(go_live.base, "gh", side_effect=self.fake_github))
+        self.enterContext(patch.object(go_live.issues, "gh", side_effect=self.fake_issues))
+        self.wake = self.enterContext(patch.object(go_live.issues, "wake_worker"))
         self.built = {}
         self.first = self.commit({
             ".gitattributes": "* text=auto eol=lf\n",
@@ -225,6 +227,16 @@ class GoLiveTests(unittest.TestCase):
         self.assertEqual(command, "api")
         path = address.split("?")[0].removeprefix("repos/%s/" % go_live.base.REPO_SLUG)
         return json.dumps(self.github.get(path, [] if path.endswith(("/pulls", "/approvals")) else {"check_runs": [], "workflow_runs": []}))
+
+    def fake_issues(self, *args, stdin=None, timeout=60):
+        if args[:2] == ("issue", "create"):
+            number = len(self.issues) + 1
+            labels = [args[at + 1] for at, word in enumerate(args) if word == "--label"]
+            url = "https://github.com/%s/issues/%d" % (go_live.base.REPO_SLUG, number)
+            self.issues.append({"number": number, "title": args[args.index("--title") + 1], "body": stdin, "labels": labels, "url": url})
+            return url
+        self.assertIn(args[:2], (("issue", "list"), ("label", "list"), ("label", "create")))
+        return json.dumps(self.issues if args[0] == "issue" else [])
 
     def owner_approves(self, sha):
         head = "head-of-" + sha
@@ -420,12 +432,86 @@ class GoLiveTests(unittest.TestCase):
         self.state = go_live.launcher.read_json(self.home / "state.json")
         self.assertIn("Took", self.run_once())
 
+    def test_a_failed_version_opens_one_issue_without_the_error_text(self):
+        self.switched_over()
+        (self.live / "babel/secrets.env").write_text("BABEL_SECRET=made-up-secret-value\n")
+        crash = "raise SystemExit('made-up-secret-value in C:/private/folder')\n"
+        bad = self.commit({"babel/mail_connector.py": crash, "babel/server_text.py": WORDING % ("babel two", True)})
+        go_live.launcher.write_json(self.home / "state.json", self.state)
+        with patch.object(go_live, "START_SECONDS", 60):
+            self.assertEqual([self.call(), self.call()], [0, 0])
+        issue, = self.issues
+        self.assertEqual((issue["title"], issue["labels"]), ("Going live fails for mail", ["bug", go_live.issues.QUEUE]))
+        for expected in (bad, self.first, "| mail | 1 |", "- `babel/mail_connector.py`", "- `babel/server_text.py`"):
+            self.assertIn(expected, issue["body"])
+        for private in ("made-up", "private", str(self.root), "stopped again"):
+            self.assertNotIn(private, issue["body"])
+        self.wake.assert_called_once()
+        state = go_live.launcher.read_json(self.home / "state.json")
+        self.assertNotIn("issue", state)
+        self.assertEqual(state["issueResult"], "Filed: " + issue["url"])
+        self.assertIn("Last issue: Filed: " + issue["url"], go_live.status(self.site(), state))
+
+    def test_a_failed_page_opens_an_issue_with_its_own_files_only(self):
+        self.switched_over()
+        self.commit({"live-ui/src/main.tsx": "broken\n", "babel/frontend/src/main.tsx": "two\n", "docs.md": "text\n"})
+        self.assertIn("FAILED: the build broke", self.run_once())
+        self.assertIn("Filed", go_live.file_issue(self.state))
+        self.assertEqual(self.issues[0]["title"], "Going live fails for library page")
+        self.assertIn("| library page | none |", self.issues[0]["body"])
+        self.assertIn("`live-ui/src/main.tsx`", self.issues[0]["body"])
+        self.assertNotRegex(self.issues[0]["body"], "frontend|docs.md|the build broke")
+
+    def test_a_second_failure_of_the_same_part_adds_no_issue_while_one_is_open(self):
+        self.switched_over()
+        for text in ("two", "three"):
+            self.commit({"wording.py": WORDING % (text, False)})
+            self.assertIn("FAILED", self.run_once())
+            result = go_live.file_issue(self.state)
+        self.assertIn("Already open", result)
+        self.assertEqual(len(self.issues), 1)
+
+    def test_an_issue_waits_for_github_and_is_dropped_once_a_fix_is_live(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", False)})
+        self.run_once()
+        with patch.object(go_live.issues, "gh", side_effect=RuntimeError("no network")):
+            self.assertIn("tries again", go_live.file_issue(self.state))
+            self.assertIn("issue", self.state)
+            cards = len(self.alerts)
+            late = {**self.state, "issue": {**self.state["issue"], "until": 0}}
+            self.assertIn("no network", go_live.file_issue(late))
+        self.assertEqual((len(self.alerts), "issue" in late), (cards + 1, False))
+        self.commit({"wording.py": WORDING % ("three", True)})
+        self.assertIn("Took", self.run_once())
+        self.assertNotIn("issue", self.state)
+
+    def test_an_issue_with_private_text_is_refused_and_raises_a_card(self):
+        state = {"issue": {"title": "Going live fails for mail", "body": "Write to someone@example.com about this failure", "until": time.time() + 60}}
+        self.assertIn("email address", go_live.file_issue(state))
+        self.assertEqual((self.issues, len(self.alerts), "issue" in state), ([], 1, False))
+
+    def test_a_run_keeps_its_lock_until_everything_is_written(self):
+        self.switched_over()
+        go_live.launcher.write_json(self.home / "state.json", self.state)
+        self.commit({"wording.py": WORDING % ("two", False)})
+        seen = []
+
+        def look(*args):
+            seen.append((go_live.launcher.hold_lock(self.home / "go-live.lock"), go_live.launcher.read_json(self.home / "state.json").get("failed", {}).get("parts")))
+            return "Filed: here"
+
+        with patch.object(go_live.issues, "new_issue", side_effect=look):
+            self.call()
+        self.assertEqual(seen, [(None, ["library"])])
+
     def test_a_failed_rollback_stops_the_tool(self):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True)})
         with patch.object(go_live.Site, "confirm", side_effect=go_live.Failure("odd")):
             self.assertIn("STOPPED: odd. Rolling back to", self.run_once())
         self.assertEqual(self.state["mode"], "stopped")
+        self.assertNotIn("issue", self.state)
 
     def test_a_broken_build_waits_for_its_page_to_change(self):
         self.switched_over()
@@ -673,7 +759,8 @@ class GoLiveTests(unittest.TestCase):
         self.assertNotEqual(newer, self.first)
 
     def call(self, *args):
-        return go_live.main(["--live", str(self.live), "--home", str(self.home), *args])
+        with patch.object(go_live, "Tasks", return_value=self.tasks):
+            return go_live.main(["--live", str(self.live), "--home", str(self.home), *args])
 
     def test_a_server_that_does_not_answer_counts_as_busy(self):
         self.switched_over()

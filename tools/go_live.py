@@ -25,12 +25,13 @@ from typing import Any, Callable, Iterator
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_sync as base
 import deploy_ui
+import issues
 import launch_service as launcher
 import owner_only
 
 HERE = Path(__file__).resolve().parent.parent
 MODES = ("off", "dry-run", "on")
-TOOL_FILES = ("tools/go_live.py", "tools/launch_service.py", "tools/auto_sync.py", "tools/deploy_ui.py", "tools/owner_only.py")
+TOOL_FILES = ("tools/go_live.py", "tools/launch_service.py", "tools/auto_sync.py", "tools/deploy_ui.py", "tools/issues.py", "tools/owner_only.py")
 LOOK_BACK = 20
 KEEP_RELEASES = 3
 STOP_SECONDS = 45
@@ -44,6 +45,8 @@ FAILED_LIMIT = 3
 BACKUP_RETRY_SECONDS = 3600
 BACKUP_SPARE_BYTES = 1 << 30
 UNPROVEN_SECONDS = 3600
+ISSUE_RETRY_SECONDS = 24 * 3600
+ISSUE_FILES = 40
 APPROVAL_WORKFLOW = ".github/workflows/owner-approval.yml"
 APPROVAL_ENVIRONMENT = "owner-approval"
 TASK_SECONDS = 60
@@ -669,6 +672,7 @@ class Plan:
     files: list[str] = field(default_factory=list)
     trying: list[str] = field(default_factory=list)
     stuck: bool = False
+    exits: dict[str, int] = field(default_factory=dict)
 
     @property
     def empty(self) -> bool:
@@ -754,6 +758,37 @@ def roll_back(site: Site, plan: Plan, services: list[Service], cause: Exception)
     return "%s. Rolled back to %s" % (cause, short(plan.origin))
 
 
+def exit_codes(site: Site, plan: Plan) -> dict[str, int]:
+    records = {s.name: site.run_record(s) for s in SERVICES if s.name in plan.trying}
+    return {
+        name: record["exit"] for name, record in records.items()
+        if record.get("commit") == plan.target and record.get("ended") and isinstance(record.get("exit"), int)
+    }
+
+
+def issue_about(site: Site, plan: Plan) -> dict[str, Any]:
+    before, after = site.tree(plan.origin), site.tree(plan.target)
+    apps = tuple(page.app + "/" for page in PAGES if page.name + " page" in plan.trying)
+    files = {path for name in plan.trying for path in plan.affected.get(name, [])}
+    files |= {path for path in before.keys() | after.keys() if path.startswith(apps) and before.get(path) != after.get(path)}
+    listed = sorted(files)
+    lines = [
+        "The go-live tool could not take `%s` live, although CI passed on it. The last good version is `%s`." % (plan.target, plan.origin),
+        "", "| Part that failed | Exit code |", "|---|---|",
+        *("| %s | %s |" % (name, plan.exits.get(name, "none")) for name in plan.trying),
+    ]
+    if listed:
+        lines += ["", "Files of these parts that changed between the two versions:", "", *("- `%s`" % path for path in listed[:ISSUE_FILES])]
+        lines += ["- and %d more" % (len(listed) - ISSUE_FILES)] if len(listed) > ISSUE_FILES else []
+    lines += [
+        "", "The error text stays on the workstation, because this repository is public.",
+        "", "Find what stops these parts on a Windows workstation while CI passes. A service must start, answer its health check "
+        "within %d seconds and keep running. A page must build and pass its checks. Correct the cause and add a test. "
+        "If the code is not the cause, change nothing and say so." % START_SECONDS,
+    ]
+    return {"title": "Going live fails for %s" % ", ".join(plan.trying), "body": "\n".join(lines), "until": time.time() + ISSUE_RETRY_SECONDS}
+
+
 def back_up_first(site: Site, state: dict[str, Any], plan: Plan) -> str:
     try:
         folder = site.back_up(plan.target, plan.files)
@@ -798,9 +833,11 @@ def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool 
             plan.trying = [service.name for service in services]
             site.confirm(started, plan.target)
         except Exception as exc:
+            plan.exits = exit_codes(site, plan)
             raise Failure(roll_back(site, plan, services, exc)) from exc
         state["verified"] = plan.target
         state.pop("failed", None)
+        state.pop("issue", None)
         done.append("Took %s live" % short(plan.target))
         if services:
             done.append("restarted " + ", ".join(s.name for s in services))
@@ -924,6 +961,7 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
         state.pop("pages", None)
         state.pop("verified", None)
         state.pop("failed", None)
+        state.pop("issue", None)
         state["mode"] = "dry-run"
         for page in PAGES:
             copy = site.home / "pages" / page.name / "index.html"
@@ -999,6 +1037,19 @@ def count_trouble(state: dict[str, Any], result: str) -> None:
         tell(state, "trouble-%s-%s" % (base.utc_now()[:10], about), "Nothing goes live until this is solved.\n" + result)
 
 
+def file_issue(state: dict[str, Any]) -> str:
+    waiting = state["issue"]
+    try:
+        line = issues.new_issue(waiting["title"], waiting["body"], "bug", True)
+    except (Exception, SystemExit) as exc:
+        line = "No issue '%s': %s" % (waiting["title"], str(exc)[:300])
+        if not isinstance(exc, SystemExit) and time.time() < waiting["until"]:
+            return line + " (tries again)"
+        tell(state, "issue-%d" % waiting["until"], "The fixing agent does not know about a failed version.\n" + line)
+    state.pop("issue")
+    return line
+
+
 def take_lock(home: Path, seconds: float):
     deadline = time.monotonic() + seconds
     lock = launcher.hold_lock(home / "go-live.lock")
@@ -1050,6 +1101,8 @@ def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False)
             state["failed"] = {"commit": plan.target, "parts": plan.trying, "reason": str(exc), "count": count}
             result, advice = "FAILED", "The next tested version that changes %s goes live by itself." % ", ".join(plan.trying)
         tell(state, "failed-%s-%d" % (short(plan.target), int(time.time())), "%s\n%s" % (exc, advice))
+        if plan.trying and not plan.stuck:
+            state["issue"] = issue_about(site, plan)
         return "%s: %s" % (result, exc), lines
     state.pop("waitingSince", None)
     return result, lines
@@ -1070,6 +1123,7 @@ def status(site: Site, state: dict[str, Any]) -> list[str]:
         record = site.run_record(service)
         running = site.installed and site.running(service)
         lines.append("  %s: %s %s" % (service.name, "running" if running else "not running", short(str(record.get("commit") or ""))))
+    lines += ["Last issue: " + state["issueResult"]] if state.get("issueResult") else []
     return lines + [str(line) for line in state.get("report") or []]
 
 
@@ -1130,41 +1184,47 @@ def main(argv: list[str] | None = None) -> int:
         print("already running")
         return int(asked)
     code, lines = 0, []
-    try:
+    with lock:
         state = launcher.read_json(state_path)
-        if args.mode:
-            state["mode"] = args.mode
-            state.pop("reason", None)
-            state.pop("failed", None)
-            result = "Mode: " + args.mode
-        elif args.approve:
-            held = make_plan(site, state).held
-            state["approved"] = [*(state.get("approved") or []), *(hold.key for hold in held)][-200:]
-            result = "Approved: " + (", ".join(hold.path for hold in held) or "nothing is held")
-        elif args.prepare:
-            result = "\n".join(prepare(site, state))
-        elif args.wait_idle:
-            result = "\n".join(wait_idle(site, args.wait_minutes))
-        elif args.switch_over:
-            result = "\n".join(switch_over(site, state, args.wait_minutes))
-        elif args.hand_back:
-            result = "\n".join(hand_back(site, args.wait_minutes, args.even_if_busy))
-            state["mode"] = "off"
-            state.pop("verified", None)
-        else:
-            result, lines = scheduled_run(site, state, args.even_if_busy)
-    except base.Pause as exc:
-        result = "%s: %s" % ("REVIEW" if isinstance(exc, base.Review) else "PAUSED", exc)
-    except Exception as exc:
-        result, code = "ERROR: %s: %s" % (type(exc).__name__, str(exc)[:600]), 1
-    finally:
-        lock.close()
-    if not asked:
-        count_trouble(state, result)
-    if [result, lines] != [state.get("result"), state.get("report")]:
-        log(site, " | ".join([result, *lines]))
-    state.update(checkedUTC=base.utc_now(), result=result, report=lines)
-    launcher.write_json(state_path, state)
+        try:
+            if args.mode:
+                state["mode"] = args.mode
+                state.pop("reason", None)
+                state.pop("failed", None)
+                state.pop("issue", None)
+                result = "Mode: " + args.mode
+            elif args.approve:
+                held = make_plan(site, state).held
+                state["approved"] = [*(state.get("approved") or []), *(hold.key for hold in held)][-200:]
+                result = "Approved: " + (", ".join(hold.path for hold in held) or "nothing is held")
+            elif args.prepare:
+                result = "\n".join(prepare(site, state))
+            elif args.wait_idle:
+                result = "\n".join(wait_idle(site, args.wait_minutes))
+            elif args.switch_over:
+                result = "\n".join(switch_over(site, state, args.wait_minutes))
+            elif args.hand_back:
+                result = "\n".join(hand_back(site, args.wait_minutes, args.even_if_busy))
+                state["mode"] = "off"
+                state.pop("verified", None)
+            else:
+                result, lines = scheduled_run(site, state, args.even_if_busy)
+        except base.Pause as exc:
+            result = "%s: %s" % ("REVIEW" if isinstance(exc, base.Review) else "PAUSED", exc)
+        except Exception as exc:
+            result, code = "ERROR: %s: %s" % (type(exc).__name__, str(exc)[:600]), 1
+        if not asked:
+            count_trouble(state, result)
+        if [result, lines] != [state.get("result"), state.get("report")]:
+            log(site, " | ".join([result, *lines]))
+        state.update(checkedUTC=base.utc_now(), result=result, report=lines)
+        launcher.write_json(state_path, state)
+        if state.get("issue") and not asked:
+            filed = file_issue(state)
+            if filed != state.get("issueResult"):
+                log(site, filed)
+            state["issueResult"] = filed
+            launcher.write_json(state_path, state)
     print("\n".join([result, *lines]))
     return code
 

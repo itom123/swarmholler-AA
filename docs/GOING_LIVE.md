@@ -19,7 +19,7 @@ Services do not run from the live folder. They run from a release folder beside 
 | `pin.json` | The commit every service starts from |
 | `pages/` | The pages being served, their backups and `deployments.md` |
 | `tools/` | The installed copy of the tool and `launch_service.py` |
-| `state.json`, `go-live.log`, `launch.log` | Mode, last result and history |
+| `state.json`, `go-live.log`, `launch.log` | Mode, last result, last issue and history |
 
 Each scheduled task starts `launch_service.py`, which starts the pinned copy. A crash, a reboot or a watchdog start therefore loads the same tested code, whatever is being edited in the live folder.
 
@@ -57,6 +57,14 @@ The pages are built without the previous built page in the folder. Tailwind scan
 **When something fails**, the previous commit or page comes back and one desktop card says why. That includes errors of Windows itself, such as a Task Scheduler command that hangs. Services that had not moved to the failed version are not restarted.
 
 **The fix goes live by itself.** The failed commit is not tried again. The next tested commit that changes the part that failed is, together with everything merged in between. Until then nothing else goes live. A commit that leaves that part as it was would only fail the same way.
+
+**The fixing agent gets an issue.** A failed version opens a [GitHub issue](AUTO_SYNC.md), so the fix can start without anyone at the PC. Its pull request goes through CI and merges like any other, then goes live here.
+
+- **The issue is public.** It contains the part that failed, its exit code, the failed and the last good commit, and the names of the repository files that changed between them. The error text stays in `go-live.log`, because it can contain paths and data of this PC.
+- While an issue about the same part is open, no second one is opened.
+- Without a connection to GitHub, the tool tries again for 24 hours. If the issue still cannot be opened, you get a card.
+- No issue is opened when going back fails too. The version that worked before fails then as well, so the cause is probably the PC.
+- The agent cannot see the error text or run the service. If it does not find the cause, it labels the issue `needs-owner`, and you get a card.
 
 The tool stops completely, until you run `--mode on`, after three failed versions in a row or when going back fails too. `--mode on` also tries a failed commit again, for example when the PC was only too slow.
 
