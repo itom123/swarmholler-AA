@@ -28,10 +28,11 @@ import deploy_ui
 import issues
 import launch_service as launcher
 import owner_only
+import tool_guard
 
 HERE = Path(__file__).resolve().parent.parent
 MODES = ("off", "dry-run", "on")
-TOOL_FILES = ("tools/go_live.py", "tools/launch_service.py", "tools/auto_sync.py", "tools/deploy_ui.py", "tools/issues.py", "tools/owner_only.py")
+TOOL_FILES = ("tools/go_live.py", "tools/launch_service.py", "tools/auto_sync.py", "tools/deploy_ui.py", "tools/issues.py", "tools/owner_only.py", "tools/tool_guard.py")
 LOOK_BACK = 20
 KEEP_RELEASES = 3
 STOP_SECONDS = 45
@@ -831,6 +832,8 @@ def carry_out(site: Site, state: dict[str, Any], plan: Plan, even_if_busy: bool 
     failed = state.get("backupFailed") or {}
     if failed.get("commit") == plan.target and time.time() < failed["until"]:
         raise base.Pause(failed["reason"])
+    if services and launcher.read_json(site.home / "tool.json").get("launcher"):
+        raise base.Pause("%s is ready; waiting until the new service launcher has started a job" % short(plan.target))
     hold_while(lambda: site.busy(names, answers))
     site.export(plan.target)
     built = {}
@@ -960,8 +963,9 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
         if blockers:
             raise Failure("not ready to switch:\n  " + "\n  ".join(blockers))
     release = site.export(target)
-    for name in TOOL_FILES:
-        copy = site.home / name
+    copies = [(name, site.home / name) for name in TOOL_FILES]
+    copies += [("tools/" + name, site.home / "guard" / name) for name in tool_guard.GUARD_FILES]
+    for name, copy in copies:
         copy.parent.mkdir(parents=True, exist_ok=True)
         staged = copy.with_name(copy.name + ".new")
         shutil.copyfile(release / name, staged)
@@ -970,10 +974,11 @@ def prepare(site: Site, state: dict[str, Any]) -> list[str]:
     settings = site.live / "babel" / ".env"
     babel_port = re.search(r"^BABEL_BIND_PORT=(\d+)", settings.read_text(encoding="utf-8"), re.M)
     site.config = {
-        **site.config, "live": str(site.live),
+        **site.config, "live": str(site.live), "toolCommit": target, "installer": tool_guard.installer_id(release),
         "library_url": "http://127.0.0.1:%s" % (port.group(1) if port else site.config.get("library_url", ":8743").rsplit(":", 1)[1]),
         "babel_url": "http://127.0.0.1:%s" % (babel_port.group(1) if babel_port else "8750"),
     }
+    (site.home / "tool.json").unlink(missing_ok=True)
     launcher.write_json(site.home / "config.json", site.config)
     lines = ["Installed the tool from main %s in %s" % (short(target), site.home)]
     if first:
@@ -1156,6 +1161,8 @@ def status(site: Site, state: dict[str, Any]) -> list[str]:
         running = site.installed and site.running(service)
         lines.append("  %s: %s %s" % (service.name, "running" if running else "not running", short(str(record.get("commit") or ""))))
     lines += ["Last issue: " + state["issueResult"]] if state.get("issueResult") else []
+    tool = launcher.read_json(site.home / "tool.json")
+    lines += ["Tool: " + tool["result"]] if tool.get("result") else []
     return lines + [str(line) for line in state.get("report") or []]
 
 

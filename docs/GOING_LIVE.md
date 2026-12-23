@@ -18,7 +18,8 @@ Services do not run from the live folder. They run from a release folder beside 
 | `releases/<commit>/` | Code of one `main` commit that passed CI |
 | `pin.json` | The commit every service starts from |
 | `pages/` | The pages being served, their backups and `deployments.md` |
-| `tools/` | The installed copy of the tool and `launch_service.py` |
+| `tools/` | The tool from the last installation and `launch_service.py` |
+| `guard/`, `versions/`, `tool.json` | The guard, newer versions of the tool, and which one is in use |
 | `state.json`, `go-live.log`, `launch.log` | Mode, last result, last issue and history |
 
 Each scheduled task starts `launch_service.py`, which starts the pinned copy. A crash, a reboot or a watchdog start therefore loads the same tested code, whatever is being edited in the live folder.
@@ -100,7 +101,22 @@ Until then the change is held with one notice, and so is every later commit.
 
 **A version with an approved database change is not rolled back**, because old code may not understand the new tables. If it fails, the services stay on it until a fix is merged.
 
-The tool, the launcher and the installer never update themselves. Run the installer again to take in a new version; it does not restart anything. If an installation was interrupted, run it with `-Remove` first, then install again.
+## How the tool updates itself
+
+The scheduled task starts `guard/tool_guard.py` in the release folder. The guard starts the go-live tool. When a version that is live contains a newer tool, the guard does these steps:
+
+1. **Check.** It copies the new tool to `versions/<id>/` and starts it with `--dry-run`. This changes nothing.
+2. **Trial.** It starts the new tool for one real run. If that run is good, the new tool stays in use.
+3. **Go back.** If the check or the trial fails, the guard starts the old tool, then the new tool again. Only if the old tool works and the new one fails twice does the guard refuse the new one. The old tool stays in use, you get a notice, and the fixing agent gets an issue without the error text.
+
+- If the old tool fails too, the cause is the PC, for example no network. The guard refuses nothing and tries again later.
+- A tool that was good and then has five errors in a row is compared with the previous one in the same way.
+- A refused version is not tried again. The next change to the tool is.
+- The guard updates the tool only while the mode is `on`.
+
+**The service launcher** (`tools/launch_service.py`) updates in the same way, after the tool. The guard first starts a made-up service with it in a temporary folder. Then it replaces the launcher, and no service is restarted until the new launcher has started a real job. The Reading Room sync does that every 10 minutes. If nothing starts within 25 minutes, the old launcher comes back.
+
+**The installer, the scheduled tasks and the guard do not update themselves.** The guard has its own copies of the files that it needs, so a faulty tool cannot stop it. If one of them changes, you get one notice. Run the installer again then; it does not restart anything. If an installation was interrupted, run it with `-Remove` first, then install again.
 
 ## Install, switch and go back
 

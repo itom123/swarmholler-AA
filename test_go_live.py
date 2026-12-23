@@ -832,7 +832,12 @@ class GoLiveTests(unittest.TestCase):
     def test_installing_again_updates_the_tool_but_not_the_running_version(self):
         self.switched_over()
         newer = self.commit({"tools/go_live.py": (ROOT / "tools/go_live.py").read_text(encoding="utf-8") + "\nNEWER = 1\n", "wording.py": WORDING % ("two", True)})
+        launch_service.write_json(self.home / "tool.json", {"current": {"id": "older", "commit": self.first}})
         go_live.prepare(self.site(), self.state)
+        guard = go_live.tool_guard.Guard(self.home)
+        self.assertEqual(guard.current, {"id": "", "commit": newer})
+        self.assertEqual(guard.config["installer"], go_live.tool_guard.installer_id(self.home / "releases" / newer))
+        self.assertEqual({p.name for p in (self.home / "guard").iterdir()}, set(go_live.tool_guard.GUARD_FILES))
         self.assertIn("NEWER = 1", (self.home / "tools/go_live.py").read_text(encoding="utf-8"))
         self.assertEqual((self.site().pin, self.state["mode"]), (self.first, "on"))
         self.assertNotEqual(newer, self.first)
@@ -840,6 +845,15 @@ class GoLiveTests(unittest.TestCase):
     def call(self, *args):
         with patch.object(go_live, "Tasks", return_value=self.tasks):
             return go_live.main(["--live", str(self.live), "--home", str(self.home), *args])
+
+    def test_services_are_not_restarted_while_a_new_launcher_is_unproven(self):
+        self.switched_over()
+        self.commit({"wording.py": WORDING % ("two", True)})
+        launch_service.write_json(self.home / "tool.json", {"launcher": {"since": time.time()}})
+        self.assertIn("waiting until the new service launcher has started a job", self.run_once())
+        self.assertEqual(self.tasks.log, [])
+        launch_service.write_json(self.home / "tool.json", {"launcher": None})
+        self.assertIn("restarted library", self.run_once())
 
     def test_a_server_that_does_not_answer_counts_as_busy(self):
         self.switched_over()
