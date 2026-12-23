@@ -111,6 +111,19 @@ class LiquidGlassControlsTests(unittest.TestCase):
         self.assertNotIn("<button", toolbar)
         self.assertIn("flex-wrap: nowrap;", css)
 
+    def test_menu_triggers_do_not_wrap_a_glass_button(self):
+        for root in (FRONTEND, ROOT / "live-ui" / "src"):
+            for path in root.rglob("*.tsx"):
+                if "liquid-glass" in path.parts:
+                    continue
+                with self.subTest(path=path.name):
+                    source = path.read_text(encoding="utf-8")
+                    self.assertIsNone(re.search(r"<Glass\w*Trigger asChild[^>]*>\s*<GlassButton\b", source))
+
+    def test_focused_page_container_draws_no_outline(self):
+        css = (FRONTEND / "app" / "shell.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.route-page:focus \{\s*outline: none;\s*\}")
+
     def test_see_through_fills_behind_glass_are_layers_not_background_colours(self):
         for path, selectors in SEE_THROUGH_SURFACES.items():
             css = (ROOT / path).read_text(encoding="utf-8")
