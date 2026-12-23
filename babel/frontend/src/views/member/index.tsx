@@ -13,6 +13,9 @@ import { ExternalIcon, CopyIcon, DownloadIcon, FileIcon, TrayIcon } from '@/ui/i
 import { MB, memberFill } from '@/copy/member'
 import { NotFound } from '@/views/access'
 import { useFileDrop } from '@/library/file-drop'
+import { usePaged } from '@/library/paging'
+import { ItemFinder, useItemFinder } from '@/ui/ItemFinder'
+import { ListPager } from '@/ui/ListPager'
 import './member.css'
 
 const DRAFT_KEY = '__babel_member_upload_file__'
@@ -149,13 +152,16 @@ export function ProfileHome() {
   const [filter, setFilter] = useState<'all' | Visibility>('all')
   const [passwordOpen, setPasswordOpen] = useState(false)
   const mine = useMemo(() => items.filter((item) => item.deletedAt === null && item.ownerId === viewer?.id), [items, viewer?.id])
-  const shown = mine.filter((item) => filter === 'all' || item.visibility === filter)
+  const shown = useMemo(() => mine.filter((item) => filter === 'all' || item.visibility === filter), [mine, filter])
+  const finder = useItemFinder(shown, { resetKey: filter })
+  const { paged } = finder
   useEffect(() => { if (route.query.get('focus') === 'uploads') document.getElementById('uploads')?.scrollIntoView({ block: 'start' }) }, [route.query])
   if (!viewer) return null
   return <div className="mb-page"><PageHead label={MB.profile.eyebrow} title={<>{memberFill(MB.profile.greeting, { greeting: greeting(), name: viewer.displayName })} <Avatar name={viewer.displayName} size={44} /></>} lead={MB.profile.addQuestion} />
     <Panel title={MB.profile.addHeading} className="mb-add-panel"><div className="mb-upload-actions"><GlassActionButton material="tinted" className="mb-primary-action" onAction={() => { navigate('/me/upload?kind=book'); return Promise.resolve() }}>{MB.profile.uploadBook}</GlassActionButton><GlassActionButton material="tinted" className="mb-primary-action" onAction={() => { navigate('/me/upload?kind=journal'); return Promise.resolve() }}>{MB.profile.uploadJournal}</GlassActionButton></div><UploadDrop kind="book" maxMiB={settings.maxFileMiB} onFile={(file) => { handoff = { file }; navigate('/me/upload?kind=book') }} /></Panel>
     <Panel id="uploads" title={MB.profile.myUploads} actions={<GlassTabs aria-label={MB.profile.uploadFilter} value={filter} onValueChange={setFilter} options={[{ value: 'all', label: MB.profile.all }, { value: 'public', label: MB.profile.public }, { value: 'private', label: MB.profile.private }]} size="sm" />} className="mb-uploads-panel">
-      {shown.length ? <div className="mb-item-list">{shown.map((item) => <UploadCard key={item.id} item={item} online={worker.online} />)}</div> : <Empty icon={<TrayIcon className="size-6" />} title={MB.profile.emptyTitle}>{MB.profile.emptyText}</Empty>}
+      {mine.length > 0 && <ItemFinder finder={finder} label="Search my uploads" />}
+      {paged.total ? <div data-paged=""><div className="mb-item-list">{paged.items.map((item) => <UploadCard key={item.id} item={item} online={worker.online} />)}</div><ListPager page={paged.page} pages={paged.pages} step={paged.step} label="Upload pages" className="paged__foot" /></div> : <Empty icon={<TrayIcon className="size-6" />} title={shown.length ? 'No uploads match' : MB.profile.emptyTitle}>{shown.length ? 'Try fewer words or clear the filters.' : MB.profile.emptyText}</Empty>}
     </Panel>
     <Panel title={MB.profile.accountTitle} className="mb-account-panel"><div className="mb-account-head"><Avatar name={viewer.displayName} size={44} /><div><strong>{viewer.displayName}</strong><p>{MB.profile.usernamePrefix}{viewer.username}</p><p className="mb-account-email">{viewer.email}</p></div></div><Facts rows={[[MB.profile.memberSince, formatDate(viewer.createdAt)], [MB.profile.storageLabel, memberFill(MB.profile.storageUsed, { used: formatSize(usedBytes({ users: [viewer], items, viewerId: viewer.id } as never, viewer.id)), quota: `${settings.quotaGiB}\u00a0GB` })]]} /><div className="mb-account-controls"><Switch checked={viewer.showOnPublic} onChange={(checked) => actions.updateProfile({ showOnPublic: checked })} label={MB.profile.publicName} description={MB.profile.publicNameHint} color="#0a6cff" /><div className="mb-account-actions"><GlassButton onClick={() => setPasswordOpen(true)}>{MB.profile.changePassword}</GlassButton><GlassButton onClick={() => { actions.signOut(); navigate('/'); toast(MB.toast.signedOut) }}>{MB.profile.signOut}</GlassButton></div></div></Panel>
     <PasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
@@ -259,9 +265,10 @@ export function ItemPage({ id }: { id: string }) {
 export function PublicShelf({ handle }: { handle: string }) {
   const state = useStore((s) => s)
   const user = state.users.find((candidate) => candidate.username.toLowerCase() === handle.toLowerCase())
+  const items = user ? state.items.filter((item) => item.ownerId === user.id && item.visibility === 'public' && item.deletedAt === null) : []
+  const shelf = usePaged(items, handle)
   if (!user || user.status === 'suspended' || !user.showOnPublic) return <NotFoundFallback />
-  const items = state.items.filter((item) => item.ownerId === user.id && item.visibility === 'public' && item.deletedAt === null)
-  return <div className="mb-page"><PageHead label={MB.shelf.eyebrow} title={<>{user.displayName} <Avatar name={user.displayName} size={44} /></>} lead={`${MB.profile.memberSince} ${formatMonth(user.createdAt)}`} /><Panel title={MB.shelf.itemsTitle} className="mb-shelf-panel">{items.length ? <div className="mb-shelf-grid">{items.map((item) => <A className="mb-shelf-card" key={item.id} to={`/item/${item.id}`}><Monogram title={item.meta.title} hue={item.coverHue} size={78} /><div><h3>{item.meta.title}</h3><p>{item.meta.authors.join(', ') || MB.item.member}</p><div><Chip>{KIND_LABEL[item.kind] ?? item.kind}</Chip>{item.meta.year && <Chip>{item.meta.year}</Chip>}</div></div></A>)}</div> : <Empty title={MB.shelf.emptyTitle}>{MB.shelf.emptyText}</Empty>}</Panel></div>
+  return <div className="mb-page"><PageHead label={MB.shelf.eyebrow} title={<>{user.displayName} <Avatar name={user.displayName} size={44} /></>} lead={`${MB.profile.memberSince} ${formatMonth(user.createdAt)}`} /><Panel title={MB.shelf.itemsTitle} className="mb-shelf-panel">{items.length ? <div data-paged=""><div className="mb-shelf-grid">{shelf.items.map((item) => <A className="mb-shelf-card" key={item.id} to={`/item/${item.id}`}><Monogram title={item.meta.title} hue={item.coverHue} size={78} /><div><h3>{item.meta.title}</h3><p>{item.meta.authors.join(', ') || MB.item.member}</p><div><Chip>{KIND_LABEL[item.kind] ?? item.kind}</Chip>{item.meta.year && <Chip>{item.meta.year}</Chip>}</div></div></A>)}</div><ListPager page={shelf.page} pages={shelf.pages} step={shelf.step} label="Shelf pages" className="paged__foot" /></div> : <Empty title={MB.shelf.emptyTitle}>{MB.shelf.emptyText}</Empty>}</Panel></div>
 }
 
 function PasswordDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {

@@ -924,6 +924,7 @@ class ApiError(Exception):
 class Handler(BaseHTTPRequestHandler):
     server_version = "BabelLibrary/1.0"
     protocol_version = "HTTP/1.1"
+    _body_unread = 0
 
     def log_message(self, fmt, *args):
         try:
@@ -960,6 +961,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
 
+    def begin_body(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        self._body_unread = max(length, 0)
+        if length < 0:
+            self.close_connection = True
+
+    def receive_body(self, size: int) -> bytes:
+        data = self.rfile.read(size)
+        self._body_unread -= len(data)
+        return data
+
+    def discard_unread_body(self):
+        if self._body_unread > MAX_JSON:
+            self.close_connection = True
+            return
+        try:
+            while self._body_unread > 0:
+                if not self.receive_body(min(64 * 1024, self._body_unread)):
+                    self.close_connection = True
+                    return
+        except OSError:
+            self.close_connection = True
+
     def read_body(self, limit: int = MAX_JSON) -> bytes:
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -967,7 +994,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_request", "Invalid request length.")
         if length < 0 or length > limit:
             raise ApiError(413, "invalid_request", "Request body is too large.")
-        data = self.rfile.read(length) if length else b""
+        data = self.receive_body(length) if length else b""
         return data
 
     def read_json(self) -> dict:
@@ -1059,6 +1086,7 @@ class Handler(BaseHTTPRequestHandler):
     @ACTIVITY.counted
     def dispatch(self, method: str):
         self._csrf_set = None
+        self.begin_body()
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         query = {k: v[-1] for k, v in urllib.parse.parse_qs(parsed.query, keep_blank_values=True).items()}
@@ -1087,6 +1115,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error_json(ApiError(500, "internal_error", "Something went wrong. Please try again."))
             except Exception:
                 pass
+        finally:
+            self.discard_unread_body()
 
     def send_health(self):
         conn = db()
@@ -1176,7 +1206,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
         length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length) if length else None
+        body = self.receive_body(length) if length else None
         if path == "/api/admin/live" or path.startswith("/api/admin/live/"):
             raise ApiError(403, "forbidden", "This area is for the librarian only.")
         if method not in ("GET", "HEAD", "OPTIONS"):
@@ -1517,7 +1547,7 @@ class Handler(BaseHTTPRequestHandler):
                 with tmp.open("wb") as out:
                     remaining = length
                     while remaining > 0:
-                        chunk = self.rfile.read(min(1024 * 1024, remaining))
+                        chunk = self.receive_body(min(1024 * 1024, remaining))
                         if not chunk:
                             break
                         out.write(chunk); h.update(chunk); received += len(chunk); remaining -= len(chunk)

@@ -241,3 +241,12 @@ Phone over `http://<LAN address>:8743/` (plain HTTP, not a secure context):
   optional gzip); there is no page-path parameter. `test_webapp.py` does not reference the deployed page,
   so tests do not depend on it. `tools/deploy_ui.py` always targets the root file unless `--target` is
   given for a temporary test directory.
+
+## 10. Liquid Glass in page styles
+
+The vendored kit stays identical to upstream, so both front ends follow two rules in their own styles.
+
+- **Paint see-through fills behind glass as a layer.** The kit takes the first ancestor with a `background-color` as the surface under the glass and ignores its alpha. A 4% blue row hover reads as solid blue, so the button turns dark and stays dark until something makes it redraw. On any box that holds a glass control, write `background: linear-gradient(var(--chip), var(--chip))`, not `background: var(--chip)`. The kit skips gradients when it picks the surface and still draws them behind the glass.
+- **Give tinted glass a colour.** `material="tinted"` takes its colour from the button's own background. Without one, no glass is drawn and only the label shows. Use the default clear material, or add a `bg-…` class.
+
+`test_babel_frontend_controls.py` checks both.
