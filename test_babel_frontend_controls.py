@@ -18,7 +18,7 @@ class FaviconTests(unittest.TestCase):
         icon = ET.parse(FRONTEND / "favicon.svg").getroot()
         self.assertEqual(icon.get("viewBox"), "0 0 64 64")
         fills = {path.get("fill") for path in icon.findall("{*}path")}
-        self.assertTrue({"#CB1B45", "#000000"} <= fills)
+        self.assertTrue({"#CB1B45", "#CB4042"} <= fills)
 
 
 class ResultCardControlsTests(unittest.TestCase):
