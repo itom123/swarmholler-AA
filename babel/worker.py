@@ -493,7 +493,9 @@ def main():
         sys.exit(_extract_child(sys.argv[2], sys.argv[3]))
     from logsetup import setup as setup_logs
     setup_logs("worker")
-    server.load_env_file(); server.init_db()
+    server.load_env_file()
+    lock = server.claim_service("worker")
+    server.init_db()
     conn = server.db()
     print(f"{VERSION} {WORKER_ID} polling {server.DB_PATH}", flush=True)
     last_reclaim = 0.0

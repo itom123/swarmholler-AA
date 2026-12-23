@@ -1,0 +1,142 @@
+# Going live
+
+`tools/go_live.py` takes tested commits on `main` into the running services and pages. It is **off until the owner installs it and switches it on**. Until then, services restart and pages deploy by hand, as described in [OPERATIONS.md](OPERATIONS.md) and [UI.md](UI.md).
+
+```powershell
+.venv\Scripts\python.exe tools\go_live.py --status
+.venv\Scripts\python.exe tools\go_live.py --dry-run
+```
+
+Both only read. `--dry-run --build` also builds the pages in a temporary folder and compares them with the pages being served.
+
+## Where things run from
+
+Services do not run from the live folder. They run from a release folder beside it, `swarmholler-release`:
+
+| Path | Contents |
+|---|---|
+| `releases/<commit>/` | Code of one `main` commit that passed CI |
+| `pin.json` | The commit every service starts from |
+| `pages/` | The pages being served, their backups and `deployments.md` |
+| `tools/` | The installed copy of the tool and `launch_service.py` |
+| `state.json`, `go-live.log`, `launch.log` | Mode, last result and history |
+
+Each scheduled task starts `launch_service.py`, which starts the pinned copy. A crash, a reboot or a watchdog start therefore loads the same tested code, whatever is being edited in the live folder.
+
+**Data stays in the live folder** and is never copied: databases, `babel/data`, `babel/.env`, `babel/secrets.env`, downloads, manifests, logs and `.venv`. The launcher passes the folder in `SWARMHOLLER_DATA_ROOT`, which `data_home.py` reads. Without the variable, code uses its own folder, so command-line tools and clones work as before.
+
+A second set of databases cannot appear unnoticed:
+
+- The launcher refuses to start a service when the real databases or settings are missing. It never creates them.
+- A release copy without `SWARMHOLLER_DATA_ROOT` stops with an error.
+- Each service holds a lock, so two copies cannot run together.
+- Data that appears inside a release copy counts as a failed start.
+
+## What a run does
+
+A scheduled task runs the tool every 2 minutes.
+
+1. **Choose.** The newest commit on `main` with a green `ci` check and nothing in it that needs the owner.
+2. **Build.** Changed pages are built from that commit outside the live folder, on four cores at low priority, and checked. If a build fails, nothing else happens.
+3. **Wait.** Until the services to restart have nothing in progress, checked twice. A stuck job elsewhere does not matter:
+
+   | Restarted | Waits for |
+   |---|---|
+   | Library | downloads, open requests to the Library and to Babel, which calls the Library |
+   | Babel | uploads, open requests to Babel |
+   | Worker | enrichment jobs |
+   | Mail connector | unsent mail |
+
+   The installer and `-Remove` wait for all of it. A server that does not answer counts as busy. Nothing is built while something is in progress. After 6 hours of waiting you get a card.
+4. **Restart.** Only services that load a changed file. The list comes from their imports and the files they name.
+5. **Check.** The Library and Babel must answer their health checks with the new commit and serve their page. The worker must send a heartbeat. All of them must keep running for another 20 seconds. A service that exits during its start fails at once; one that is only slow gets 150 seconds.
+6. **Deploy pages.** Backup, one-step replacement, then the served page must equal the build.
+
+The pages are built without the previous built page in the folder. Tailwind scans that file when it is there and adds styles nothing uses, so a page built in the live folder can be slightly larger than the same page built here.
+
+**When something fails**, the previous commit or page comes back and one desktop card says why. That includes errors of Windows itself, such as a Task Scheduler command that hangs. Services that had not moved to the failed version are not restarted.
+
+**The fix goes live by itself.** The failed commit is not tried again. The next tested commit that changes the part that failed is, together with everything merged in between. Until then nothing else goes live. A commit that leaves that part as it was would only fail the same way.
+
+The tool stops completely, until you run `--mode on`, after three failed versions in a row or when going back fails too. `--mode on` also tries a failed commit again, for example when the PC was only too slow.
+
+`Babel Reading Room Sync` is not a permanent service. It uses the new commit at its next run and has no health check here.
+
+## What waits for the owner
+
+| Change | What it needs |
+|---|---|
+| `babel/schema.sql`, or a function that creates or changes tables | Your approval on GitHub. The tool then backs up the database and continues by itself |
+| `package.json`, `package-lock.json` and `vite.config.ts` of both pages | Your approval on GitHub |
+| `sg_worker.py`, `requirements.txt` and `babel/requirements.txt` | Manual work, then `--approve` at the PC |
+
+Until then the change is held with one desktop card, and so is every later commit.
+
+**What counts as your approval on GitHub.** GitHub must have a record that your account approved the `owner-approval` environment for the last commit of the merged pull request, and its `hold` job must have passed. A green `owner-approval` check is not enough: it is also green when nothing was held. Every commit behind the change needs this proof. These have none and stay held:
+
+- a commit that came from the live folder
+- a table change that the [owner approval](AUTO_SYNC.md#owner-approval) check did not list, so you never saw it
+- table code of an index file, because the tool does not know which database to back up
+
+**The backup** goes to `backups/<time>-<commit>/` in the release folder, right before the switch. It is checked for damage and compared with the original, table by table. If it fails, the change does not go live, you get a card, and the tool tries again every hour. Backups are never restored or deleted by the tool. The one of the account database contains the stored logins, like the original.
+
+**Why the last group stays manual.** The remote worker is deployed to another machine. Python packages are shared by the running services and cannot be rolled back with a commit. Do that work first, then:
+
+```powershell
+.venv\Scripts\python.exe tools\go_live.py --approve
+```
+
+**A version with an approved database change is not rolled back**, because old code may not understand the new tables. If it fails, the services stay on it until a fix is merged.
+
+The tool, the launcher and the installer never update themselves. Run the installer again to take in a new version; it does not restart anything. If an installation was interrupted, run it with `-Remove` first, then install again.
+
+## Install, switch and go back
+
+The installer needs an elevated PowerShell, because the service tasks belong to an administrator.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ops\windows\install-go-live.ps1
+```
+
+| Step | Effect | Way back |
+|---|---|---|
+| Check | Stops unless every service file in the live folder equals `main` | Nothing changed |
+| Wait | Stops if something is still in progress after 30 minutes | Nothing changed |
+| Create the release folder | Copies code and the pages being served | Delete the folder |
+| Move five tasks to the launcher | Definitions and permissions are saved in `saved-tasks.json` first | Restored automatically if a later step fails; only services that had moved are restarted |
+| Restart the four services once, when idle | They now run from the release folder | Same |
+| Add the task `Swarmholler AA - go live` | Starts in dry run | `-Remove` |
+
+Read the dry run with `--status`, then switch it on:
+
+```powershell
+.venv\Scripts\python.exe tools\go_live.py --mode on
+```
+
+`--mode off` stops all automatic restarts and deploys from the next run. The services keep running from the release folder.
+
+To return to the live folder completely, run the installer with `-Remove`. It waits for a run in progress and for idle services, restores the saved tasks and restarts the services. The pages being served are copied to the live folder, with a backup of the pages there. No data has to move back. From then on, services load whatever is in the live folder again.
+
+## Results
+
+| Result | Meaning |
+|---|---|
+| `Current` | The newest tested version is live |
+| `Took … live` | Went live, with the services restarted and pages deployed |
+| `WAITING` | Ready, but something is in progress |
+| `HELD` | Waits for the owner's approval |
+| `REVIEW` | A task no longer uses the launcher, a release copy was edited, or the history of `main` was rewritten; 3 in a row raise a card |
+| `FAILED` | The previous version is back; waiting for a commit that changes the part named |
+| `STOPPED` | Three failures in a row, or going back failed; `--mode on` starts it again |
+| `ERROR`, `PAUSED` | The run itself failed, for example without a network. The next run tries again; 15 in a row raise a card |
+
+`--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt work.
+
+## Limits
+
+- After a reboot nothing new goes live until the owner logs on. The services start without that, on the last good version. The scheduled run needs the GitHub login from the Windows credential store, and the sync that fetches `main` needs a logged-on user too. Windows gives a task without a logged-on user no access to network resources or encrypted files.
+- A page of a disabled service is deployed once the service is enabled and running again.
+- Nothing here watches a service after it went live. The three permanent Babel tasks start again within 2 minutes; the Library task only starts at boot.
+- A job that starts between the last idle check and the restart can be interrupted.
+- The page check compares bytes. It does not open the page in a browser.
+- The tracked `index.html` and `babel/frontend/dist-live/index.html` are the pages of a fresh clone. Going live does not update them.

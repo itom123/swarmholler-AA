@@ -2,15 +2,15 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from pathlib import Path
 
 import aa_dois
+from data_home import data_root
 import federation
 import mirror_manifests
 import native_aa
 import scimag
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 _COUNT_CACHE = {}
 _SHARD_CACHE = {}
 

@@ -36,7 +36,7 @@ If CI gives no result within an hour, that counts as a problem. The same problem
 | `WAITING: …` | normal: edits in progress or CI running |
 | `REVIEW: …` | a refused file, a conflict or red CI. The fixing agent repairs red CI; the rest needs a person |
 
-The sync does not restart services. Python changes take effect after the restart described in [OPERATIONS.md](OPERATIONS.md). The served pages change only through a deploy.
+The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.md) describes the tool that does, once the owner has switched it on.
 
 **Resolving a conflict:** edit the live file so it contains both changes, let it commit, then run `git merge origin/main` in the live checkout and resolve what is left.
 

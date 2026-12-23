@@ -3,8 +3,9 @@ from functools import lru_cache
 from pathlib import Path
 
 import archive_map
+from data_home import data_root
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 INVENTORY = ROOT / "aa-index/torrents.json"
 
 

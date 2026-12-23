@@ -18,6 +18,8 @@ This is the operator runbook for the Windows workstation service and the remote 
 
 ## Before restarting the service
 
+**With the go-live tool installed**, a restart by hand starts the pinned release, not the live folder, and new code goes live through [GOING_LIVE.md](GOING_LIVE.md). The steps below are for a restart by hand.
+
 Python changes load only when the process restarts. A restart fails jobs that were already running; queued jobs that never started are requeued.
 
 Check the live queue read-only before a restart (do not rely on one browser's `GET /api/jobs`):
@@ -34,9 +36,12 @@ Wait until no `downloading`, `verifying`, `converting`, or `resolving` rows rema
 
 ```powershell
 Stop-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
+Start-Sleep 5
 Start-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
 Get-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)' | Select-Object State
 ```
+
+Keep the pause. A new process that starts before the old one has let go of its port exits, and Task Scheduler does not try again.
 
 This works from the owner's normal account, without an administrator window. The service is back within a few seconds; confirm with `http://127.0.0.1:8743/api/info`.
 
@@ -84,7 +89,7 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 
 ## Sync, CI and issue automation
 
-Edits in this checkout are committed and published automatically, `main` follows when CI passes, and merged pull requests come back into this checkout. Python changes still need the restart above. Details: [AUTO_SYNC.md](AUTO_SYNC.md).
+Edits in this checkout are committed and published automatically, `main` follows when CI passes, and merged pull requests come back into this checkout. Restarts and page deploys follow through the go-live tool once it is switched on. Details: [AUTO_SYNC.md](AUTO_SYNC.md) and [GOING_LIVE.md](GOING_LIVE.md).
 
 ## "Did you mean" spelling suggestions
 

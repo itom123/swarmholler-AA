@@ -29,7 +29,15 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(ROOT / "data"))).resolve()
+if str(ROOT.parent) not in sys.path:
+    sys.path.append(str(ROOT.parent))
+
+import instance_lock  # noqa: E402
+from data_home import data_root  # noqa: E402
+from request_activity import RequestActivity  # noqa: E402
+
+HOME = data_root() / "babel"
+DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(HOME / "data"))).resolve()
 DB_PATH = DATA_DIR / "user-library.sqlite3"
 VAULT = DATA_DIR / "vault"
 UPLOADS = VAULT / "uploads"
@@ -37,7 +45,9 @@ READING_ROOM_ROOT = Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Read
 BACKUPS = DATA_DIR / "backups"
 MAIL_PREVIEW = DATA_DIR / "mail-preview"
 SCHEMA_PATH = ROOT / "schema.sql"
-DIST = ROOT / "frontend" / "dist-live" / "index.html"
+DIST = Path(os.environ.get("BABEL_PAGE") or ROOT / "frontend" / "dist-live" / "index.html")
+ACTIVITY = RequestActivity()
+SERVICE_LOCK_WAIT_SECONDS = 20
 LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
 PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
 MAIL_FROM = os.environ.get("BABEL_MAIL_FROM", "The Library of Babel <noreply@a-v-a-n-t-g-a-r-d-e.com>")
@@ -206,7 +216,7 @@ def token_raw(nbytes: int = 32) -> str:
 
 def load_env_file() -> None:
     for name in (".env", ".env.local", "secrets.env"):
-        p = ROOT / name
+        p = HOME / name
         if not p.is_file():
             continue
         for line in p.read_text(encoding="utf-8").splitlines():
@@ -230,7 +240,7 @@ def db() -> sqlite3.Connection:
 
 def init_db() -> None:
     global DATA_DIR, DB_PATH, VAULT, UPLOADS, READING_ROOM_ROOT, BACKUPS, MAIL_PREVIEW, PUBLIC_ORIGIN, MAIL_FROM, MAIL_REPLY_TO, ADMIN_EMAIL
-    DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(ROOT / "data"))).resolve()
+    DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(HOME / "data"))).resolve()
     DB_PATH = DATA_DIR / "user-library.sqlite3"
     VAULT = DATA_DIR / "vault"
     UPLOADS = VAULT / "uploads"
@@ -1030,11 +1040,14 @@ class Handler(BaseHTTPRequestHandler):
         if not cookie or not header or not hmac.compare_digest(cookie, header):
             raise ApiError(403, "forbidden", "Your session token was missing or out of date. Refresh and try again.")
 
+    def is_direct_local(self) -> bool:
+        edge_marker = self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For")
+        return not edge_marker and str(self.client_address[0]) in ("127.0.0.1", "::1")
+
     def require_turnstile(self, body: dict):
         if not turnstile_site_key():
             return
-        edge_marker = self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For")
-        if not edge_marker and str(self.client_address[0]) in ("127.0.0.1", "::1"):
+        if self.is_direct_local():
             return
         remote = (self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
         if not verify_turnstile(str(body.get("turnstile_token", "")), remote):
@@ -1075,6 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self.dispatch("DELETE")
 
+    @ACTIVITY.counted
     def dispatch(self, method: str):
         self._csrf_set = None
         self.begin_body()
@@ -1082,6 +1096,9 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = {k: v[-1] for k, v in urllib.parse.parse_qs(parsed.query, keep_blank_values=True).items()}
         try:
+            if path == "/api/v2/health" and method == "GET" and self.is_direct_local():
+                self.send_health()
+                return
             if path.startswith("/api/v2/"):
                 self.require_csrf()
                 self.handle_api(method, path[len("/api/v2"):], query)
@@ -1105,6 +1122,14 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         finally:
             self.discard_unread_body()
+
+    def send_health(self):
+        conn = db()
+        try:
+            conn.execute("SELECT id FROM users LIMIT 1").fetchone()
+        finally:
+            conn.close()
+        self.send_json(200, {"ok": True, "release": os.environ.get("SWARMHOLLER_RELEASE", ""), "active": ACTIVITY.others()})
 
     def serve_static(self, path: str):
         if path == "/favicon.ico":
@@ -2035,16 +2060,42 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk); remaining -= len(chunk)
 
 
+def claim_service(name: str):
+    folder = Path(os.environ.get("BABEL_DATA_DIR", str(HOME / "data"))).resolve()
+    deadline = time.monotonic() + SERVICE_LOCK_WAIT_SECONDS
+    while True:
+        try:
+            return instance_lock.acquire(folder / f"{name}.service.lock")
+        except instance_lock.InstanceRunning as exc:
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"Another Babel {name} is already running (PID {exc.pid or 'unknown'}).") from exc
+            time.sleep(0.25)
+
+
+class LibraryServer(ThreadingHTTPServer):
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def run_server():
     from logsetup import setup as setup_logs
     setup_logs("server")
-    load_env_file(); init_db()
+    load_env_file()
+    lock = claim_service("server")
+    init_db()
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))
-    ThreadingHTTPServer.allow_reuse_address = True
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd = LibraryServer((host, port), Handler)
     print(f"The Library of Babel listening on {host}:{port}", flush=True)
-    httpd.serve_forever()
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
+        instance_lock.release(lock)
 
 
 if __name__ == "__main__":

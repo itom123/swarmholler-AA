@@ -5,13 +5,16 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 
@@ -181,6 +184,47 @@ class BabelLiveIntegration(unittest.TestCase):
 
     def audit_rows(self, action):
         return self.conn.execute("SELECT actor_user_id,target_id,detail_json FROM audit_log WHERE action=?", (action,)).fetchall()
+
+    def wait_active(self, wanted):
+        deadline = time.monotonic() + 10
+        while self.req("GET", "/api/v2/health")[1]["active"] != wanted:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
+    def test_00_health_answers_only_direct_local_requests(self):
+        with patch.dict(os.environ, {"SWARMHOLLER_RELEASE": "abc"}):
+            self.wait_active(0)
+            self.assertEqual(self.req("GET", "/api/v2/health"), (200, {"ok": True, "release": "abc", "active": 0}))
+        status, _ = self.req("GET", "/api/v2/health", headers={"CF-Connecting-IP": "192.0.2.1"})
+        self.assertEqual(status, 404)
+
+    def test_00_an_unfinished_upload_counts_as_active(self):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as upload:
+            token = "synthetic-csrf-token-upload-1234567890"
+            upload.sendall((
+                "POST /api/v2/items/upload?kind=book&filename=a.txt HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n"
+                f"X-CSRF-Token: {token}\r\nCookie: babel_session={self.tokens[2]}; babel_csrf={token}\r\n\r\npart"
+            ).encode())
+            self.wait_active(1)
+        self.wait_active(0)
+
+    def test_00_a_second_server_cannot_share_the_port_or_the_data(self):
+        with self.mod.LibraryServer(("127.0.0.1", 0), self.mod.Handler) as first:
+            with self.assertRaises(OSError):
+                self.mod.LibraryServer(first.server_address, self.mod.Handler)
+        lock = self.mod.claim_service("server")
+        try:
+            with patch.object(self.mod, "SERVICE_LOCK_WAIT_SECONDS", 0), self.assertRaisesRegex(SystemExit, "already running"):
+                self.mod.claim_service("server")
+        finally:
+            self.mod.instance_lock.release(lock)
+
+    def test_00_a_new_server_waits_for_the_old_one_to_end(self):
+        lock = self.mod.claim_service("server")
+        ending = threading.Timer(0.6, self.mod.instance_lock.release, (lock,))
+        ending.start()
+        self.addCleanup(ending.join)
+        self.mod.instance_lock.release(self.mod.claim_service("server"))
 
     def test_01_visitor_has_no_live_access(self):
         status, data = self.req("GET", "/api/live/status")

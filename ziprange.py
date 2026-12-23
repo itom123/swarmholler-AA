@@ -12,9 +12,10 @@ import zlib
 from contextlib import closing
 from pathlib import Path
 
+from data_home import data_root
 import sg_tunnel
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 DEFAULT_CACHE = ROOT / "zip_cache.db"
 TAIL_BYTES = 128 * 1024
 MAX_EXTRA_GUESS = 4096

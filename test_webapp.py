@@ -92,6 +92,16 @@ class WebAppTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_health_names_the_release_and_counts_open_requests(self):
+        webapp.ACTIVITY._change(1)
+        try:
+            with patch.dict(os.environ, {"SWARMHOLLER_RELEASE": "abc"}):
+                health = json.loads(self.request("GET", "/api/health")[2])
+        finally:
+            webapp.ACTIVITY._change(-1)
+        self.assertEqual((health["ok"], health["release"]), (True, "abc"))
+        self.assertGreaterEqual(health["active"], 1)
+
     def get_job(self, job_id):
         status, _, raw = self.request("GET", f"/api/jobs/{job_id}")
         self.assertEqual(status, 200)

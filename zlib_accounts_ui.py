@@ -10,13 +10,13 @@ import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from data_home import data_root
 import zlib_accounts
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 DEFAULT_PORT = 8765
 MAX_BODY = 256 * 1024
 ALIAS_FROM_PATH = re.compile(r"^/api/accounts/([a-z0-9][a-z0-9_-]{0,31})(?:/([a-z-]+))?$")

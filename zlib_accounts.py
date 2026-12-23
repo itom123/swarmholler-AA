@@ -17,7 +17,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-ROOT = Path(__file__).resolve().parent
+from data_home import data_root
+
+ROOT = data_root()
 ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 MIN_BLOCK_ENV = "SWARMHOLLER_ZLIB_MIN_BLOCK"

@@ -2,11 +2,11 @@ import importlib
 import re
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
-from pathlib import Path
 
 import aa_dois
+from data_home import data_root
 
-ROOT = Path(__file__).resolve().parent
+ROOT = data_root()
 LOCAL = {
     "native": "native_aa",
     "books": "swarmholler",
