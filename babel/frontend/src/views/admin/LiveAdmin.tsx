@@ -283,7 +283,7 @@ export function LiveAdminPage() {
             <span className="librarian-muted">Applies to every member without a custom limit. Manage individual allowances in Admin &rarr; Members.</span>
           </div>
           <input type="number" min={0} max={1000} step={1} value={defaultLimitDraft} onChange={(e) => setDefaultLimitDraft(e.target.value)} aria-label="Default daily live downloads per member" />
-          <GlassButton size="sm" material="tinted" disabled={busy} onClick={() => void saveDefaultLimit()}>Save default</GlassButton>
+          <GlassButton size="sm" disabled={busy} onClick={() => void saveDefaultLimit()}>Save default</GlassButton>
         </div>
         {!downloadsOn && searchOn && <p className="librarian-muted" style={{ marginTop: 10 }}>New live downloads are disabled. Queued live jobs will not start. A running live download may finish unless you cancel it.</p>}
       </Panel>
@@ -303,7 +303,7 @@ export function LiveAdminPage() {
           <label className="live-accounts-field live-accounts-field--alias"><span>Alias <em>optional</em></span><input value={addAlias} onChange={(e) => setAddAlias(e.target.value)} placeholder="auto acctNN" maxLength={32} spellCheck={false} autoCapitalize="off" /></label>
           <label className="live-accounts-field live-accounts-field--email"><span>Email address</span><input type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="name@example.com" autoComplete="off" spellCheck={false} /></label>
           <label className="live-accounts-field live-accounts-field--password"><span>Password</span><span className="live-accounts-pw"><input type={showPassword ? 'text' : 'password'} value={addPassword} onChange={(e) => setAddPassword(e.target.value)} placeholder="Account password" autoComplete="new-password" /><button type="button" className="live-accounts-eye" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} title={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button></span></label>
-          <GlassButton size="md" material="tinted" className="live-accounts-submit" disabled={accountsBusy} onClick={() => void addAccount()}>{accountsBusy ? 'Working...' : 'Add & sign in'}</GlassButton>
+          <GlassButton size="md" material="tinted" className="live-accounts-submit bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" disabled={accountsBusy} onClick={() => void addAccount()}>{accountsBusy ? 'Working...' : 'Add & sign in'}</GlassButton>
         </div>
 
         <details className="live-accounts-bulk" open={bulkOpen} onToggle={(e) => setBulkOpen((e.currentTarget as HTMLDetailsElement).open)}>
@@ -318,8 +318,8 @@ export function LiveAdminPage() {
         <div className="live-accounts-toolbar">
           <div><strong>{enabled} enabled</strong><span className="librarian-muted"> · {available} ready · {blocked} blocked · {exhausted} empty{pool?.signed_out ? ` · ${pool.signed_out} signed out` : ''}</span></div>
           <div className="librarian-table-actions">
-            <button type="button" className="live-account-action" disabled={accountsBusy || !enabled} onClick={() => void accountAction('probe-all')}>Probe all</button>
-            <button type="button" className="live-account-action" disabled={accountsBusy || !enabled} onClick={() => void accountAction('reset-all')}>Reset all</button>
+            <GlassButton size="sm" disabled={accountsBusy || !enabled} onClick={() => void accountAction('probe-all')}>Probe all</GlassButton>
+            <GlassButton size="sm" disabled={accountsBusy || !enabled} onClick={() => void accountAction('reset-all')}>Reset all</GlassButton>
           </div>
         </div>
 
@@ -351,10 +351,10 @@ export function LiveAdminPage() {
                       <td><span className="librarian-table-secondary live-accounts-activity" title={String(account.last_error || '')}>{activity}</span></td>
                       <td>
                         <div className="librarian-table-actions live-accounts-actions">
-                          <button type="button" className="live-account-action" disabled={accountsBusy} onClick={() => void accountAction('probe', alias)}>Probe</button>
-                          <button type="button" className="live-account-action" disabled={accountsBusy} onClick={() => void accountAction('reset', alias)}>Reset</button>
-                          {hasStoredPassword(account) && <button type="button" className="live-account-action" disabled={accountsBusy} onClick={() => void accountAction('relogin', alias)}>Re-login</button>}
-                          <button type="button" className="live-account-action live-account-action--remove" disabled={accountsBusy} onClick={() => setRemoveAlias(alias)}>Remove</button>
+                          <GlassButton size="sm" disabled={accountsBusy} onClick={() => void accountAction('probe', alias)}>Probe</GlassButton>
+                          <GlassButton size="sm" disabled={accountsBusy} onClick={() => void accountAction('reset', alias)}>Reset</GlassButton>
+                          {hasStoredPassword(account) && <GlassButton size="sm" disabled={accountsBusy} onClick={() => void accountAction('relogin', alias)}>Re-login</GlassButton>}
+                          <GlassButton size="sm" disabled={accountsBusy} onClick={() => setRemoveAlias(alias)}>Remove</GlassButton>
                         </div>
                       </td>
                     </tr>
@@ -385,7 +385,7 @@ export function LiveAdminPage() {
 
       <Panel title="Actions">
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <GlassButton size="md" material="tinted" disabled={busy} onClick={() => void check()}>{busy ? 'Checking live source...' : 'Check live source now'}</GlassButton>
+          <GlassButton size="md" disabled={busy} onClick={() => void check()}>{busy ? 'Checking live source...' : 'Check live source now'}</GlassButton>
           <GlassButton size="md" material="tinted" className="bg-[#fde7ea] text-[#8f1f30]" disabled={busy} onClick={() => setClearOpen(true)}>Clear live metadata cache</GlassButton>
         </div>
         <p className="librarian-muted" style={{ marginTop: 10 }}>Diagnostics show classified events only. Account passwords are never shown; raw member queries are not shown.</p>

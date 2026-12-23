@@ -4,8 +4,8 @@
 .mb-phead-avatar { margin-left: 10px; vertical-align: middle; }
 .mb-upload-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .mb-primary-action { background: var(--ink); color: var(--page); }
-.mb-drop { display: grid; place-items: center; gap: 8px; margin-top: 18px; padding: 28px 18px; border: 1.5px dashed var(--line-strong); border-radius: 22px; background: var(--card); text-align: center; transition: border-color .15s ease, background-color .15s ease; }
-.mb-drop:hover, .mb-drop:focus-within, .mb-drop[data-active='true'] { border-color: var(--accent); background: var(--accent-soft); }
+.mb-drop { display: grid; place-items: center; gap: 8px; margin-top: 18px; padding: 28px 18px; border: 1.5px dashed var(--line-strong); border-radius: 22px; background: linear-gradient(var(--card), var(--card)); text-align: center; transition: border-color .15s ease, background-color .15s ease; }
+.mb-drop:hover, .mb-drop:focus-within, .mb-drop[data-active='true'] { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--accent-soft)); }
 .mb-drop--error { border-color: var(--crit); }
 .mb-drop-icon { width: 28px; height: 28px; color: var(--ink-2); }
 .mb-drop strong { font-size: 16px; font-weight: 600; }
@@ -33,7 +33,7 @@
 .mb-item-tools { display: flex; align-items: center; gap: 8px; }
 .mb-item-tools > div:first-child { min-width: 112px; }
 .mb-item-tools .mb-more { box-sizing: border-box; width: 44px; height: 44px; min-width: 44px; padding: 0; gap: 0; flex: none; border-radius: 999px; letter-spacing: 0.06em; }
-.mb-worker { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.mb-worker { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(var(--card), var(--card)); }
 .mb-worker--compact { margin-top: 7px; padding: 0; border: 0; background: transparent; }
 .mb-worker-detail { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
 .mb-account-head { display: flex; align-items: center; gap: 12px; }
@@ -58,7 +58,7 @@
 .mb-inline-field > :first-child { min-width: 0; flex: 1; }
 .mb-suggestion-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin: 7px 4px 0 0; padding: 6px 9px; border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; text-align: left; overflow-wrap: anywhere; }
 .mb-suggestion-chip span { font-weight: 650; white-space: nowrap; }
-.mb-suggestion-list { margin-top: 18px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); border-radius: 18px; background: var(--accent-soft); }
+.mb-suggestion-list { margin-top: 18px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); border-radius: 18px; background: linear-gradient(var(--accent-soft), var(--accent-soft)); }
 .mb-suggestion-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; font-weight: 650; }
 .mb-suggestion-heading .glass-button { margin-left: auto; }
 .mb-suggestion-source { color: var(--accent-ink); font-size: 12px; font-weight: 500; }
@@ -74,7 +74,7 @@
 .mb-visibility legend { padding: 0 5px; font-size: 13px; font-weight: 650; }
 .mb-visibility label { display: flex; align-items: flex-start; gap: 9px; min-height: 44px; padding: 6px 0; cursor: pointer; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
 .mb-visibility input { margin-top: 3px; accent-color: var(--accent); }
-.mb-file-pill { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.mb-file-pill { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(var(--card), var(--card)); }
 .mb-file-pill > svg { width: 21px; height: 21px; flex: none; color: var(--ink-2); }
 .mb-file-pill > span { display: grid; min-width: 0; flex: 1; }
 .mb-file-pill strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
