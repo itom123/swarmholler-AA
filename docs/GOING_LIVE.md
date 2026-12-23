@@ -66,16 +66,16 @@ The tool stops completely, until you run `--mode on`, after three failed version
 
 | Change | What it needs |
 |---|---|
-| `babel/schema.sql`, or a function that creates or changes tables | Your approval on GitHub. The tool then backs up the database and continues by itself |
-| `package.json`, `package-lock.json` and `vite.config.ts` of both pages | Your approval on GitHub |
+| `babel/schema.sql`, or a function that creates or changes tables | An approval on GitHub, which an agent gives. The tool then backs up the database and continues by itself |
+| `package.json`, `package-lock.json` and `vite.config.ts` of both pages | An approval on GitHub, which an agent gives |
 | `sg_worker.py`, `requirements.txt` and `babel/requirements.txt` | Manual work, then `--approve` at the PC |
 
 Until then the change is held with one desktop card, and so is every later commit.
 
-**What counts as your approval on GitHub.** GitHub must have a record that your account approved the `owner-approval` environment for the last commit of the merged pull request, and its `hold` job must have passed. A green `owner-approval` check is not enough: it is also green when nothing was held. Every commit behind the change needs this proof. These have none and stay held:
+**What counts as an approval on GitHub.** GitHub must have a record that your account, which agents also use, approved the `owner-approval` environment for the last commit of the merged pull request, and its `hold` job must have passed. A green `owner-approval` check is not enough: it is also green when nothing was held. Every commit behind the change needs this proof. These have none and stay held:
 
 - a commit that came from the live folder
-- a table change that the [owner approval](AUTO_SYNC.md#owner-approval) check did not list, so you never saw it
+- a table change that the [owner approval](AUTO_SYNC.md#owner-approval) check did not list, so nothing approved it
 - table code of an index file, because the tool does not know which database to back up
 
 **The backup** goes to `backups/<time>-<commit>/` in the release folder, right before the switch. It is checked for damage and compared with the original, table by table. If it fails, the change does not go live, you get a card, and the tool tries again every hour. Backups are never restored or deleted by the tool. The one of the account database contains the stored logins, like the original.

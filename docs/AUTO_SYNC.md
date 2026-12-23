@@ -46,12 +46,13 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 
 ## Owner approval
 
-`.github/workflows/owner-approval.yml` adds the second required check, `owner-approval`. For a pull request it runs `tools/owner_only.py`, which looks for two things: paths on the `OWNER_ONLY` list, and changed database definitions in `.sql` files or in SQL strings in Python (tests excluded). If it finds neither, the check passes in seconds. Otherwise it comments on the pull request and waits for the owner.
+`.github/workflows/owner-approval.yml` adds the second required check, `owner-approval`. For a pull request it runs `tools/owner_only.py`, which looks for two things: paths on the `OWNER_ONLY` list, and changed database definitions in `.sql` files or in SQL strings in Python (tests excluded). If it finds neither, the check passes in seconds. Otherwise it comments on the pull request and waits for an approval.
 
-- **Approve:** open the run from the comment, choose Review deployments, then Approve. Nothing is deployed. If auto-merge is on, the pull request then merges by itself. A new commit needs a new approval.
+- **Agents approve, not the owner.** The owner decided this on 23 December 2026, because there were too many approvals to do by hand. `python tools\issues.py approve <number>` approves with the GitHub login of this PC. It refuses drafts, forks, other accounts, other base branches and pull requests with the label `needs-owner`. The fixing agent approves a pull request that still waits after CI passes. A new commit needs a new approval.
+- **To stop a merge,** convert the pull request to a draft.
 - **The rules come from `main`**, so a pull request cannot shorten the list for itself. The workflow file does come from the pull request: GitHub blocks `pull_request_target`, which would avoid that, in public repositories. Look closely at any pull request that changes `owner-approval.yml`.
 - **The live folder is not held.** The check always passes on the live branch, because edits there are already in use.
-- **Limit:** agents on this PC use the owner's GitHub login, so GitHub cannot tell them apart. The check stops habit and accident, not an agent that ignores the rule.
+- **Limit:** the check does not stop a bad change from an agent. It records which changes are sensitive, and [going live](GOING_LIVE.md#what-waits-for-the-owner) needs that record. Agents use the owner's GitHub login, so GitHub shows each approval as the owner's.
 
 ## Pull requests that repair themselves
 
@@ -64,7 +65,7 @@ The agent-autoloop rule `swarmholler issues` runs `tools\issues.py work` every 5
 |---|---|
 | CI failed | Repeats the failed jobs once, then commits a repair to the same branch |
 | Conflicts with `main` | Merges `main` into the branch and resolves the conflict |
-| Both checks passed, but not set to merge | Turns on auto-merge. One that still waits for your approval is left alone |
+| CI passed, but it waits for an approval or is not set to merge | Approves it and turns on auto-merge |
 
 3. **Queued issues**, described below.
 
@@ -90,7 +91,7 @@ Limits:
 
 - The agent works in its own clone. It can read and edit there, but cannot run commands or read other files. Its code runs first on GitHub's runners.
 - Up to 3 rounds per issue, counting repairs. Up to 5 USD per round.
-- A change that needs owner approval is never merged automatically. Approve it as above, then merge it.
+- A change that needs an approval merges like any other. The agent approves it after CI passes.
 
 **Retry a stopped issue:** remove `needs-owner`.
 

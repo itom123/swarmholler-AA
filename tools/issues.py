@@ -15,7 +15,6 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_sync as base
-import owner_only
 
 REPO = base.REPO_SLUG
 OWNER = base.GITHUB_LOGIN
@@ -41,6 +40,7 @@ MAX_ROUNDS = 3
 GRACE_SECONDS = 15 * 60
 CI_WORKFLOW = "ci.yml"
 APPROVAL_CHECK = "owner-approval"
+APPROVAL_WORKFLOW = ".github/workflows/owner-approval.yml"
 REPAIR_BRANCHES = {base.MAIN_BRANCH: "agent/repair-main", base.LIVE_BRANCH: "agent/repair-live"}
 DIFF_CHARS = 40000
 LOG_CHARS = 20000
@@ -178,12 +178,52 @@ def approved(sha: str) -> bool:
     return any(row["app"]["slug"] == "github-actions" and row["conclusion"] == "success" for row in rows)
 
 
+def pending_approval(sha: str) -> tuple[str, list[int]] | None:
+    runs = json.loads(gh("api", "repos/%s/actions/runs?head_sha=%s&status=waiting" % (REPO, sha)))["workflow_runs"]
+    for run in runs:
+        if run["path"] != APPROVAL_WORKFLOW:
+            continue
+        path = "repos/%s/actions/runs/%d/pending_deployments" % (REPO, run["id"])
+        ids = [
+            row["environment"]["id"] for row in json.loads(gh("api", path))
+            if row["environment"]["name"] == APPROVAL_CHECK and row["current_user_can_approve"]
+        ]
+        if ids:
+            return path, ids
+    return None
+
+
+def approve(sha: str) -> bool:
+    pending = pending_approval(sha)
+    if pending:
+        body = {"environment_ids": pending[1], "state": "approved", "comment": "An agent approved this for the owner."}
+        gh("api", "-X", "POST", pending[0], "--input", "-", stdin=json.dumps(body))
+    return pending is not None
+
+
+def approve_pull(number: int, attempts: int = 30) -> str:
+    pull = json.loads(gh("pr", "view", str(number), "-R", REPO, "--json",
+                         "headRefName,headRefOid,baseRefName,author,labels,isCrossRepository,isDraft"))
+    if not owner_pr(pull):
+        raise SystemExit(
+            "Not approved: PR #%d must be a ready pull request into main, from a branch of this repository, "
+            "opened by the owner, without the %s label." % (number, HELD))
+    for _ in range(attempts):
+        if approve(pull["headRefOid"]):
+            return "Approved PR #%d." % number
+        if approved(pull["headRefOid"]):
+            return "PR #%d already passed the %s check." % (number, APPROVAL_CHECK)
+        time.sleep(4)
+    raise SystemExit("PR #%d: the %s check is not ready. Run this command again." % (number, APPROVAL_CHECK))
+
+
 def situation(pull: dict[str, Any], ci: str) -> str | None:
     if pull["mergeable"] == "CONFLICTING":
         return "conflict"
     if ci == "failure":
         return "failure"
-    if ci == "success" and not pull["autoMergeRequest"] and approved(pull["headRefOid"]):
+    sha = pull["headRefOid"]
+    if ci == "success" and (pending_approval(sha) or not pull["autoMergeRequest"] and approved(sha)):
         return "unmerged"
     return None
 
@@ -344,12 +384,9 @@ def fix_issue(issue: dict[str, Any], rounds: int, extra: str = "") -> tuple[str,
         return "Issue #%d: blocked by the safety check" % number, hold(
             "issue", number, "The change was not published: " + ", ".join(problems[:6] or ["private data in the summary"]))
     publish(branch, "%s (#%d)" % (issue["title"][:100], number))
-    protected = owner_only.reasons("origin/main", "HEAD", CLONE)
     pull = open_pull(branch, "%s (#%d)" % (issue["title"][:200], number), "Fixes #%d\n\n%s" % (number, summary[:6000]))
     gh("issue", "edit", str(number), "-R", REPO, "--add-label", IN_PR, "--remove-label", WORKING)
     line = "Issue #%d: PR #%s, round %d, $%.2f" % (number, pull, rounds, cost)
-    if protected:
-        return line, hold("pr", int(pull), "CI runs, but only you can merge this. It changes: " + ", ".join(protected[:8]))
     set_to_merge(pull, branch, git("rev-parse", "HEAD"))
     return line + ", merges when CI is green", None
 
@@ -471,10 +508,6 @@ def repair(pull: dict[str, Any], rounds: int, trouble: str) -> tuple[str, dict[s
             raise
         return "PR #%d: the branch changed meanwhile, repair dropped" % number, None
     line = "PR #%d: %s, round %d, $%.2f" % (number, "conflict resolved" if trouble == "conflict" else "repaired", rounds, cost)
-    protected = owner_only.reasons("origin/main", "HEAD", CLONE) if issue_key(pull) else []
-    if protected:
-        gh("pr", "merge", str(number), "-R", REPO, "--disable-auto")
-        return line, hold("pr", number, "Only you can merge this. It changes: " + ", ".join(protected[:8]))
     return line, None
 
 
@@ -492,12 +525,7 @@ def repair_branch(name: str, sha: str) -> tuple[str, dict[str, str] | None]:
     publish(branch, "Fix failing CI on %s" % label)
     pull = open_pull(branch, "Fix failing CI on %s" % label, "CI failed on %s at %s.\n\n%s" % (label, sha[:7], summary[:6000]))
     set_to_merge(pull, branch, git("rev-parse", "HEAD"))
-    line = "%s: PR #%s, $%.2f" % (label, pull, cost)
-    protected = owner_only.reasons("origin/main", "HEAD", CLONE)
-    if protected:
-        return line, {**card, "text": "PR #%s fixes it and waits for your approval. It changes: %s\nhttps://github.com/%s/pull/%s" % (
-            pull, ", ".join(protected[:8]), REPO, pull)}
-    return line, None
+    return "%s: PR #%s, $%.2f" % (label, pull, cost), None
 
 
 def branch_step(state: dict[str, Any], pulls: list[dict[str, Any]]) -> tuple[bool, tuple[str, dict[str, str] | None] | None]:
@@ -536,8 +564,10 @@ def pull_step(state: dict[str, Any], pull: dict[str, Any], ci: str, main_red: bo
         seen["reran"] = True
         return "PR #%d failed CI: %s" % (number, rerun(sha)), None
     if step == "merge":
-        set_to_merge(number, pull["headRefName"], sha)
-        return "PR #%d is green and set to merge" % number, None
+        done = "approved and set to merge" if approve(sha) else "set to merge"
+        if not pull["autoMergeRequest"]:
+            set_to_merge(number, pull["headRefName"], sha)
+        return "PR #%d is green and %s" % (number, done), None
     if step == "hold":
         result = "PR #%d: stopped after %d rounds" % (number, count), hold("pr", number, "CI still fails or conflicts after %d rounds." % count)
     else:
@@ -627,7 +657,12 @@ def main(argv: list[str] | None = None) -> int:
     new.add_argument("--kind", choices=sorted(KINDS), default="bug")
     new.add_argument("--no-fix", action="store_true", help="file it without queueing it for the fixing agent")
     commands.add_parser("work", help="advance the queue by one step")
+    approval = commands.add_parser("approve", help="approve a pull request of the owner that waits at the owner-approval check")
+    approval.add_argument("number", type=int)
     args = parser.parse_args(argv)
+    if args.command == "approve":
+        print(approve_pull(args.number))
+        return 0
     if args.command == "new":
         body = args.body if args.body is not None else sys.stdin.buffer.read().decode("utf-8")
         print(new_issue(args.title, body, args.kind, not args.no_fix))
