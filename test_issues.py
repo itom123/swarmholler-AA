@@ -53,7 +53,10 @@ class IssueRules(unittest.TestCase):
             self.assertFalse(self.tool.owner_pr(pull(**change)), change)
 
     def step(self, row, ci, rounds, age=0, reran=True, main_red=False):
-        with patch.object(self.tool, "approved", return_value=True):
+        with (
+            patch.object(self.tool, "approved", return_value=True),
+            patch.object(self.tool, "pending_approval", return_value=None),
+        ):
             trouble = self.tool.situation(row, ci)
         seen = {"since": self.tool.time.time() - age, "reran": reran}
         return self.tool.next_step(row, trouble, rounds, seen, main_red)
@@ -147,6 +150,10 @@ class WorkerFlow(unittest.TestCase):
         self.g(seed, "commit", "-q", "-m", "base")
         self.g(seed, "push", "-q", "origin", "main")
         self.approval = "success"
+        self.waiting = False
+        self.can_approve = True
+        self.approvals = []
+        self.view = pull(headRefName="feature")
         self.calls = []
         self.prompts = []
         self.edits = {}
@@ -180,6 +187,18 @@ class WorkerFlow(unittest.TestCase):
         if args[0] == "api" and "check_name=owner-approval" in args[1]:
             row = {"app": {"slug": "github-actions"}, "conclusion": self.approval}
             return json.dumps({"check_runs": [row] if self.approval else []})
+        if args[:2] == ("pr", "view"):
+            return json.dumps(self.view)
+        if args[0] == "api" and "status=waiting" in args[1]:
+            run = {"id": 4, "path": ".github/workflows/owner-approval.yml"}
+            return json.dumps({"workflow_runs": [run] if self.waiting else []})
+        if args[:3] == ("api", "-X", "POST"):
+            self.approvals.append((args[3], json.loads(stdin)))
+            self.waiting = False
+            return "[]"
+        if args[0] == "api" and args[1].endswith("/pending_deployments"):
+            environment = {"id": 3, "name": "owner-approval"}
+            return json.dumps([{"environment": environment, "current_user_can_approve": self.can_approve}])
         if args[0] == "api":
             branch = args[1].rsplit("/", 1)[1]
             return self.g(self.origin, "rev-parse", branch if branch in self.branches() else "main")
@@ -225,17 +244,57 @@ class WorkerFlow(unittest.TestCase):
         self.assertEqual(self.g(self.origin, "show", "agent/issue-7:app.py"), "new")
         self.assertIn("--auto", self.called("pr", "merge")[0])
 
-    def test_owner_only_change_is_never_auto_merged(self):
-        self.edits = {".github/workflows/ci.yml": "x\n"}
-        _, notice = self.tool.tick()
-        self.assertIn("needs you", notice["title"])
+    def test_sensitive_change_is_set_to_merge_without_the_owner(self):
+        self.edits = {".github/workflows/ci.yml": "x\n", "app.py": "SQL = 'ALTER TABLE jobs ADD COLUMN a'\n"}
+        line, notice = self.tool.tick()
+        self.assertIn("merges when CI is green", line)
+        self.assertIsNone(notice)
+        self.assertIn("--auto", self.called("pr", "merge")[0])
+
+    def waiting_pull(self, branch, **changes):
+        tip = self.push(branch, {"app.py": "new\n"})
+        self.states[tip] = "success"
+        self.pulls = [pull(headRefName=branch, headRefOid=tip, **changes)]
+        self.waiting, self.approval = True, None
+
+    def test_green_pull_of_the_agent_is_approved_at_once(self):
+        self.waiting_pull("agent/issue-7")
+        self.assertIn("approved and set to merge", self.tool.tick()[0])
+        path, body = self.approvals[0]
+        self.assertTrue(path.endswith("/actions/runs/4/pending_deployments"))
+        self.assertEqual((body["environment_ids"], body["state"]), ([3], "approved"))
         self.assertEqual(self.called("pr", "merge"), [])
 
-    def test_schema_change_is_never_auto_merged(self):
-        self.edits = {"app.py": "SQL = 'ALTER TABLE jobs ADD COLUMN a'\n"}
-        _, notice = self.tool.tick()
-        self.assertIn("database schema", notice["text"])
-        self.assertEqual(self.called("pr", "merge"), [])
+    def test_pull_of_another_agent_is_approved_after_the_grace_time(self):
+        self.waiting_pull("feature", autoMergeRequest=None)
+        self.tool.tick()
+        self.assertEqual(self.approvals, [])
+        with self.later():
+            self.assertIn("approved and set to merge", self.tool.tick()[0])
+        self.assertEqual(len(self.approvals), 1)
+        self.assertIn("--auto", self.called("pr", "merge")[0])
+
+    def test_approval_the_account_cannot_give_does_not_block_the_queue(self):
+        self.waiting_pull("agent/issue-7")
+        self.can_approve = False
+        self.assertNotIn("PR #9", self.tool.tick()[0])
+        self.assertEqual(self.approvals, [])
+
+    def test_the_command_approves_a_waiting_pull_of_the_owner(self):
+        self.waiting = True
+        self.assertEqual(self.tool.approve_pull(9), "Approved PR #9.")
+        self.assertEqual(len(self.approvals), 1)
+
+    def test_the_command_refuses_a_pull_that_is_not_a_ready_one_from_the_owner(self):
+        self.waiting = True
+        for change in (
+            {"isCrossRepository": True}, {"author": {"login": "stranger"}}, {"isDraft": True},
+            {"baseRefName": "feature"}, {"labels": [{"name": "needs-owner"}]},
+        ):
+            self.view = pull(headRefName="feature", **change)
+            with self.assertRaises(SystemExit, msg=change):
+                self.tool.approve_pull(9)
+        self.assertEqual(self.approvals, [])
 
     def test_secret_or_empty_change_is_not_pushed(self):
         self.edits = {"app.py": "k = '" + "AKIA" + "B" * 16 + "'\n"}

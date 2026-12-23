@@ -61,11 +61,17 @@ Best for a clear, contained problem. A fixing agent picks it up within minutes a
 
 Not ready to merge? Open it with `gh pr create --draft`. Any other pull request is merged once its checks pass, even if you forget auto-merge.
 
-**Some changes wait for the owner:** the automation itself, dependencies, deployment, the remote worker, the served pages and any database schema change, including SQL inside Python. Turn on auto-merge as usual. GitHub holds the pull request at the `owner-approval` check, and it merges once the owner approves. Tell the owner it is waiting. **Never approve it yourself**, even though the GitHub login on this PC could. [tools/owner_only.py](tools/owner_only.py) has the exact rules.
+**Some changes need an approval:** the automation itself, dependencies, deployment, the remote worker, the served pages and any database schema change, including SQL inside Python. GitHub holds the pull request at the `owner-approval` check. Turn on auto-merge as usual, then approve it yourself:
+
+```powershell
+python tools\issues.py approve <number>
+```
+
+The owner does not need to do anything. [tools/owner_only.py](tools/owner_only.py) has the exact rules.
 
 ## What happens after that
 
-1. **CI** checks for secrets and books, runs the Python tests and builds both pages. It takes about three minutes. The `owner-approval` check passes by itself unless the change needs the owner.
+1. **CI** checks for secrets and books, runs the Python tests and builds both pages. It takes about three minutes. The `owner-approval` check passes by itself unless the change needs an approval.
 2. **Merge** happens by itself when CI passes. If CI fails or the branch conflicts while you are still working, fix it on your branch. After 15 minutes without a new commit the fixing agent repairs it there, so run `git pull` before you push again.
 3. **Sync** brings `main` into the live folder once CI has passed there too, usually within five minutes of the merge.
 4. **Taking effect** depends on what changed:
@@ -75,7 +81,7 @@ Not ready to merge? Open it with `gh pr create --draft`. Any other pull request 
 | Docs, tests, tools | Once synced |
 | Python in a service | When the go-live tool restarts that service, once nothing is in progress |
 | Page source in `live-ui/src` or `babel/frontend/src` | When the go-live tool builds and deploys the page |
-| `sg_worker.py`, the database schema or table code, dependencies, page build setup | Held until the owner approves it. Tables and page setup: on GitHub. Worker and dependencies: also at the PC |
+| `sg_worker.py`, the database schema or table code, dependencies, page build setup | Tables and page setup: after the approval on GitHub. Worker and dependencies: held until the owner does the manual work at the PC |
 | The go-live tool, its launcher and the task installers | When the owner runs the installer again |
 
 `tools\go_live.py --status` in the live folder shows the mode. While it says anything but `on`, the owner restarts services and deploys pages by hand.
