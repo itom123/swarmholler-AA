@@ -38,11 +38,14 @@
         "live-ui/src/components/liquid-glass.LICENSE",
         "babel/frontend/src/components/liquid-glass.LICENSE"
       ],
+      "local_changes": {
+        "glass-popup.tsx": "846a93bd8c4b75ec4f2081d6bbdf155aa5dd8d4d"
+      },
       "watch": {
         "main_commit": "eb79ea775ff7f099145a2731c4468dc756337fbf",
         "main_commit_date": "2026-12-15T21:38:09Z"
       },
-      "sync_policy": "Re-vendor only on a reviewed upstream commit. Copy src/components/liquid-glass/ and LICENSE into both copies, rebuild both frontends, run tools/check_upstreams.py, then update pinned_commit/pinned_tree/watch."
+      "sync_policy": "Re-vendor only on a reviewed upstream commit. Copy src/components/liquid-glass/ and LICENSE into both copies, apply docs/patches/liquid-glass-popup-seam.patch, record the new blob in local_changes, rebuild both frontends, run tools/check_upstreams.py, then update pinned_commit/pinned_tree/watch."
     }
   }
 }

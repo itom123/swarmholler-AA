@@ -102,6 +102,7 @@ def verify_vendor(lock: dict[str, Any], fetch: Callable[[str], Any]) -> dict[str
         (node["sha"] for node in tree["tree"] if node["type"] == "blob" and node["path"] == "LICENSE"), None
     )
     result: dict[str, Any] = {"ok": True, "copies": [], "upstream_files": len(blobs)}
+    expected = {**blobs, **entry.get("local_changes", {})}
     if not blobs or license_sha is None:
         return {"ok": False, "error": "pinned tree has no glass files or LICENSE", "copies": [], "upstream_files": len(blobs)}
     for rel_dir in entry["paths"]:
@@ -112,7 +113,7 @@ def verify_vendor(lock: dict[str, Any], fetch: Callable[[str], Any]) -> dict[str
         } if base.is_dir() else {}
         missing = sorted(set(blobs) - set(local))
         extra = sorted(set(local) - set(blobs))
-        changed = sorted(name for name in (set(blobs) & set(local)) if git_blob_sha(local[name].read_bytes()) != blobs[name])
+        changed = sorted(name for name in (set(blobs) & set(local)) if git_blob_sha(local[name].read_bytes()) != expected[name])
         copy = {"path": rel_dir, "local_files": len(local), "missing": missing, "extra": extra, "changed": changed, "license_ok": False}
         lic = base.parent / "liquid-glass.LICENSE"
         copy["license_ok"] = lic.is_file() and git_blob_sha(lic.read_bytes()) == license_sha

@@ -1,0 +1,90 @@
+diff --git a/babel/frontend/src/components/liquid-glass/glass-popup.tsx b/babel/frontend/src/components/liquid-glass/glass-popup.tsx
+index 488dabd..846a93b 100644
+--- a/babel/frontend/src/components/liquid-glass/glass-popup.tsx
++++ b/babel/frontend/src/components/liquid-glass/glass-popup.tsx
+@@ -1329,15 +1329,15 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+         // each half drawn where they meet (this canvas is scaled with its swollen control, so its
+         // edge seldom lies on whole pixels), and the page showed through between them as a dark line.
+         const o = SEAM_OVERLAP
+-        write(
+-          canvas,
+-          'clip-path',
+-          s.c && panelDrawn && !s.parted
+-            ? `inset(${s.seam.top - box.T - o}px ${box.L + box.W - s.seam.right - o}px ${box.T + box.H - s.seam.bottom - o}px ${s.seam.left - box.L - o}px)`
+-            : '',
+-        )
++        const shared = !!s.c && panelDrawn && !s.parted
++        const outlined = shared && !s.grow && !s.morph
++        const { cx, cy, hx, hy } = s.body
++        const pill = `inset(${cy - hy - box.T - o}px ${box.L + box.W - cx - hx - o}px ${box.T + box.H - cy - hy - o}px ${cx - hx - box.L - o}px round ${Math.min(hx, hy) + o}px)`
++        const rect = `inset(${s.seam.top - box.T - o}px ${box.L + box.W - s.seam.right - o}px ${box.T + box.H - s.seam.bottom - o}px ${s.seam.left - box.L - o}px)`
++        write(canvas, 'clip-path', shared ? (outlined ? pill : rect) : '')
+         return {
+           ...lensFor(box, s, page, dirty, s.grow ? s.card : 0),
++          ...(outlined ? { shadow: 0 } : {}),
+           // What the control's rim mirrors while it is clear glass: the page around it. (Painted in its own fill it mirrors nothing, and neither does the surface: it is unlit.)
+           reflection: mirrorOf(box, a.height),
+           blob: s.parted ? undefined : s.blob,
+@@ -1535,10 +1535,14 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+         const T = Math.floor(Math.min(a.top, c.top) - PAD - Math.max(carried, 0))
+         const box = { L, T, W: Math.ceil(Math.max(a.right, c.right) + PAD - L), H: Math.ceil(Math.max(a.bottom, c.bottom) + PAD_BOTTOM + Math.max(-carried, 0) - T) }
+         // Everything but the trigger's box, which its own canvas draws beneath the label.
+-        const x0 = s.seam.left - L
+-        const y0 = s.seam.top - T
++        const hole = s.grow ? s.seam : { left: s.body.cx - s.body.hx, top: s.body.cy - s.body.hy, right: s.body.cx + s.body.hx, bottom: s.body.cy + s.body.hy }
++        const x0 = hole.left - L
++        const y0 = hole.top - T
++        const x1 = hole.right - L
++        const y1 = hole.bottom - T
++        const r = s.grow ? 0 : Math.min(s.body.hx, s.body.hy)
+         // (A morphing surface lies over the control and draws it too: nothing is cut out.)
+-        write(canvas, 'clip-path', s.parted || s.morph ? '' : `path(evenodd,"M0 0H${box.W}V${box.H}H0Z M${x0} ${y0}H${s.seam.right - L}V${s.seam.bottom - T}H${x0}Z")`)
++        write(canvas, 'clip-path', s.parted || s.morph ? '' : `path(evenodd,"M0 0H${box.W}V${box.H}H0Z M${x0 + r} ${y0}H${x1 - r}A${r} ${r} 0 0 1 ${x1} ${y0 + r}V${y1 - r}A${r} ${r} 0 0 1 ${x1 - r} ${y1}H${x0 + r}A${r} ${r} 0 0 1 ${x0} ${y1 - r}V${y0 + r}A${r} ${r} 0 0 1 ${x0 + r} ${y0}Z")`)
+         // The surface's drop shadow is CSS, the card's own from the start: it follows the surface
+         // as it swells out of the control.
+         if (cardShadow && s.blob) {
+diff --git a/live-ui/src/components/liquid-glass/glass-popup.tsx b/live-ui/src/components/liquid-glass/glass-popup.tsx
+index 488dabd..846a93b 100644
+--- a/live-ui/src/components/liquid-glass/glass-popup.tsx
++++ b/live-ui/src/components/liquid-glass/glass-popup.tsx
+@@ -1329,15 +1329,15 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+         // each half drawn where they meet (this canvas is scaled with its swollen control, so its
+         // edge seldom lies on whole pixels), and the page showed through between them as a dark line.
+         const o = SEAM_OVERLAP
+-        write(
+-          canvas,
+-          'clip-path',
+-          s.c && panelDrawn && !s.parted
+-            ? `inset(${s.seam.top - box.T - o}px ${box.L + box.W - s.seam.right - o}px ${box.T + box.H - s.seam.bottom - o}px ${s.seam.left - box.L - o}px)`
+-            : '',
+-        )
++        const shared = !!s.c && panelDrawn && !s.parted
++        const outlined = shared && !s.grow && !s.morph
++        const { cx, cy, hx, hy } = s.body
++        const pill = `inset(${cy - hy - box.T - o}px ${box.L + box.W - cx - hx - o}px ${box.T + box.H - cy - hy - o}px ${cx - hx - box.L - o}px round ${Math.min(hx, hy) + o}px)`
++        const rect = `inset(${s.seam.top - box.T - o}px ${box.L + box.W - s.seam.right - o}px ${box.T + box.H - s.seam.bottom - o}px ${s.seam.left - box.L - o}px)`
++        write(canvas, 'clip-path', shared ? (outlined ? pill : rect) : '')
+         return {
+           ...lensFor(box, s, page, dirty, s.grow ? s.card : 0),
++          ...(outlined ? { shadow: 0 } : {}),
+           // What the control's rim mirrors while it is clear glass: the page around it. (Painted in its own fill it mirrors nothing, and neither does the surface: it is unlit.)
+           reflection: mirrorOf(box, a.height),
+           blob: s.parted ? undefined : s.blob,
+@@ -1535,10 +1535,14 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+         const T = Math.floor(Math.min(a.top, c.top) - PAD - Math.max(carried, 0))
+         const box = { L, T, W: Math.ceil(Math.max(a.right, c.right) + PAD - L), H: Math.ceil(Math.max(a.bottom, c.bottom) + PAD_BOTTOM + Math.max(-carried, 0) - T) }
+         // Everything but the trigger's box, which its own canvas draws beneath the label.
+-        const x0 = s.seam.left - L
+-        const y0 = s.seam.top - T
++        const hole = s.grow ? s.seam : { left: s.body.cx - s.body.hx, top: s.body.cy - s.body.hy, right: s.body.cx + s.body.hx, bottom: s.body.cy + s.body.hy }
++        const x0 = hole.left - L
++        const y0 = hole.top - T
++        const x1 = hole.right - L
++        const y1 = hole.bottom - T
++        const r = s.grow ? 0 : Math.min(s.body.hx, s.body.hy)
+         // (A morphing surface lies over the control and draws it too: nothing is cut out.)
+-        write(canvas, 'clip-path', s.parted || s.morph ? '' : `path(evenodd,"M0 0H${box.W}V${box.H}H0Z M${x0} ${y0}H${s.seam.right - L}V${s.seam.bottom - T}H${x0}Z")`)
++        write(canvas, 'clip-path', s.parted || s.morph ? '' : `path(evenodd,"M0 0H${box.W}V${box.H}H0Z M${x0 + r} ${y0}H${x1 - r}A${r} ${r} 0 0 1 ${x1} ${y0 + r}V${y1 - r}A${r} ${r} 0 0 1 ${x1 - r} ${y1}H${x0 + r}A${r} ${r} 0 0 1 ${x0} ${y1 - r}V${y0 + r}A${r} ${r} 0 0 1 ${x0 + r} ${y0}Z")`)
+         // The surface's drop shadow is CSS, the card's own from the start: it follows the surface
+         // as it swells out of the control.
+         if (cardShadow && s.blob) {
