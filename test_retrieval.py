@@ -112,7 +112,9 @@ class Retrieval(unittest.TestCase):
                 "--seed-time=1",
                 "--dir=" + str(self.seed),
                 str(self.path),
-            ]
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         ) as proc:
             try:
                 self.assertTrue(self.tracker.ready.wait(8))
@@ -142,7 +144,9 @@ class Retrieval(unittest.TestCase):
                 "--seed-time=1",
                 "--dir=" + str(self.seed),
                 str(self.path),
-            ]
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         ) as proc:
             try:
                 self.assertTrue(self.tracker.ready.wait(8))
@@ -175,7 +179,9 @@ class Retrieval(unittest.TestCase):
                 "aria2c", "--no-conf", "--disable-ipv6=true", "--enable-dht=false",
                 "--enable-dht6=false", "--enable-peer-exchange=false", "--interface=127.0.0.1",
                 "--check-integrity=true", "--seed-time=1", "--dir=" + str(self.seed), str(self.path),
-            ]
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         ) as proc:
             try:
                 self.assertTrue(self.tracker.ready.wait(8))

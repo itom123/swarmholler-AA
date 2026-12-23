@@ -14,16 +14,18 @@ ROOT = Path(__file__).resolve().parent.parent
 IGNORED_PARTS = {"__pycache__", "node_modules", ".venv"}
 SPLIT = {"test_webapp": 3, "test_auto_sync": 3, "test_go_live": 16, "test_issues": 3}
 SECONDS = {
-    "test_webapp": 44.0,
-    "test_zlib_live": 16.0,
+    "test_go_live": 340.0,
+    "test_auto_sync": 84.0,
+    "test_issues": 42.0,
+    "test_webapp": 30.0,
+    "test_zlib_live": 24.0,
+    "test_zlib_accounts": 14.0,
     "test_zlib_accounts_ui": 13.0,
-    "test_scimag_fetch": 12.0,
-    "test_retrieval": 12.0,
-    "test_zlib_accounts": 11.0,
-    "test_auto_sync": 48.0,
-    "test_go_live": 240.0,
-    "test_issues": 45.0,
-    "test_babel_studio": 5.0,
+    "test_retrieval": 11.0,
+    "test_owner_only": 7.0,
+    "test_scimag_fetch": 6.0,
+    "test_babel_studio": 4.0,
+    "test_babel_files": 4.0,
     "test_babel_worker": 3.0,
 }
 
