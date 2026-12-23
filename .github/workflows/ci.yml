@@ -46,7 +46,7 @@ jobs:
             requirements.txt
             babel/requirements.txt
       - run: python -m pip install --disable-pip-version-check -r requirements.txt -r babel/requirements.txt
-      - run: python tools/run_tests.py --shards 4 --shard ${{ matrix.shard }}
+      - run: python tools/run_tests.py --shards 4 --processes 2 --shard ${{ matrix.shard }}
 
   frontend:
     runs-on: ubuntu-latest
