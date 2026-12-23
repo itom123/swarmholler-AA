@@ -8,6 +8,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: owner-approval-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   inspect:
     if: github.event_name == 'pull_request'
