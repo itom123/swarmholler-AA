@@ -388,6 +388,38 @@ class GoLiveTests(unittest.TestCase):
         self.jobs("ALTER TABLE jobs RENAME TO gone")
         self.assertIn("downloads could not be read", self.run_once())
 
+    def leave_an_interrupted_write(self, name):
+        source = self.live / name
+        files = (source, source.with_name(source.name + "-journal"))
+        with contextlib.closing(sqlite3.connect(source)) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS filler (text TEXT)")
+            conn.commit()
+            conn.execute("PRAGMA cache_size=1")
+            conn.executemany("INSERT INTO filler VALUES (?)", [("x" * 1000,)] * 200)
+            interrupted = [path.read_bytes() for path in files]
+        for path, data in zip(files, interrupted):
+            path.write_bytes(data)
+        with contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as conn:
+            with self.assertRaisesRegex(sqlite3.OperationalError, "readonly database"):
+                conn.execute("SELECT count(*) FROM filler")
+
+    def test_a_write_that_a_killed_service_left_behind_does_not_count_as_busy(self):
+        name = "babel/data/user-library.sqlite3"
+        self.leave_an_interrupted_write(name)
+        self.assertEqual(self.site().busy(), [])
+        self.assertEqual(go_live.rows(self.live / name, "SELECT count(*) FROM filler"), [(0,)])
+
+    def test_a_write_that_a_killed_service_left_behind_does_not_stop_the_backup(self):
+        name, target = "babel/data/user-library.sqlite3", self.root / "copy.db"
+        self.leave_an_interrupted_write(name)
+        go_live.copy_database(self.live / name, target)
+        self.assertEqual(go_live.rows(target, "SELECT count(*) FROM filler"), [(0,)])
+
+    def test_reading_a_missing_database_does_not_create_it(self):
+        missing = self.live / "missing.db"
+        self.assertRaises(sqlite3.OperationalError, go_live.rows, missing, "SELECT 1")
+        self.assertFalse(missing.exists())
+
     def test_a_long_wait_raises_one_card_and_the_owner_can_skip_it(self):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True)})

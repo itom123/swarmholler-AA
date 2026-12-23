@@ -245,7 +245,7 @@ def fetch_json(url: str) -> dict[str, Any]:
 
 
 def rows(path: Path, query: str, values: tuple = ()) -> list[tuple]:
-    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=5)) as conn:
         return conn.execute(query, values).fetchall()
 
 
@@ -262,7 +262,7 @@ def contents(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def copy_database(source: Path, target: Path) -> None:
     with (
-        contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10)) as old,
+        contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=rw", uri=True, timeout=10)) as old,
         contextlib.closing(sqlite3.connect(target)) as new,
     ):
         old.execute("BEGIN")
