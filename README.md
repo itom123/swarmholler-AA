@@ -123,7 +123,6 @@ The sync and CI block known book formats and common secrets. They can't recognis
 ## Read next
 
 - [AGENTS.md](AGENTS.md): coding rules. Read it before you write code.
-- [PSTACK.md](docs/PSTACK.md): the pstack plugin wiring for Claude Code agents, the model rule, and the update steps.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): how the parts fit together.
 - [AUTO_SYNC.md](docs/AUTO_SYNC.md): sync, CI and the issue pipeline in detail.
 - [GOING_LIVE.md](docs/GOING_LIVE.md): how merged changes reach the running services.
