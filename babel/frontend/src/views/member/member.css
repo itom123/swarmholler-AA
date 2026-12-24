@@ -67,7 +67,7 @@
 .mb-suggestion-list p { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; }
 .mb-kind-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
 .mb-kind-label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
-.mb-upload-panel .mb-detail-layout { margin-top: 22px; padding-top: 24px; border-top: 1px solid var(--line); }
+.mb-kind-row + .mb-detail-layout { margin-top: 22px; padding-top: 24px; border-top: 1px solid var(--line); }
 .mb-detail-layout { display: grid; gap: 22px; }
 .mb-cover-preview { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .mb-cover-file { display: grid; gap: 2px; margin: 0; max-width: 150px; text-align: center; font-size: 12px; line-height: 1.35; color: var(--ink-3); overflow-wrap: anywhere; }

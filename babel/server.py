@@ -1640,8 +1640,15 @@ class Handler(BaseHTTPRequestHandler):
                     s = "" if val is None else str(val).strip()
                     maxlen = 100000 if camel in ("abstract", "description") else 1000
                     sets.append(f"{col}=?"); vals.append(s[:maxlen] if s else None)
-            if "kind" in body and body["kind"] in ALL_ITEM_KINDS and row["metadata_state"] in ("draft", "queued", "failed"):
-                sets.append("kind=?"); vals.append(body["kind"])
+            kind = body.get("kind")
+            if kind in ALL_ITEM_KINDS and kind != row["kind"]:
+                swap = kind in ALLOWED_EXT and row["kind"] in ALLOWED_EXT
+                if swap:
+                    stored = conn.execute("SELECT extension FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
+                    if stored and stored["extension"] not in ALLOWED_EXT[kind]:
+                        raise ApiError(400, "invalid_request", f"This file type cannot be saved as a {kind}.")
+                if swap or row["metadata_state"] in ("draft", "queued", "failed"):
+                    sets.append("kind=?"); vals.append(kind)
             if "visibility" in body and body["visibility"] in ("private", "public"):
                 vis = body["visibility"]
                 if vis != row["visibility"]:
