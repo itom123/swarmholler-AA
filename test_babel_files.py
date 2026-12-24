@@ -117,6 +117,45 @@ class FileActionTests(unittest.TestCase):
             _, _, headers = self.req("GET", path)
             self.assertTrue(headers["content-disposition"].startswith("attachment;"), path)
 
+    def upload(self, kind, filename, data, uid=MEMBER):
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=20)
+        headers = {"Cookie": f"babel_session={self.tokens[uid]}; babel_csrf={TOKEN}", "X-CSRF-Token": TOKEN, "Connection": "close"}
+        connection.request("POST", f"/api/v2/items/upload?kind={kind}&filename={filename}", data, headers)
+        response = connection.getresponse()
+        payload = json.loads(response.read())
+        connection.close()
+        return response.status, payload
+
+    def set_quota(self, size):
+        self.addCleanup(self.conn.commit)
+        self.addCleanup(self.conn.execute, "DELETE FROM settings WHERE key='user_quota_bytes'")
+        self.conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('user_quota_bytes',?)", (str(size),))
+        self.conn.commit()
+
+    def test_book_and_journal_uploads_keep_their_kind(self):
+        for kind in ("book", "journal"):
+            with self.subTest(kind=kind):
+                status, payload = self.upload(kind, f"{kind}.pdf", b"%PDF-1.4 made-up " + kind.encode())
+                self.assertEqual((status, payload["item"]["kind"]), (201, kind))
+                self.assertTrue(payload["item"]["file"]["countsTowardQuota"])
+
+    def test_reading_room_files_do_not_use_the_upload_allowance(self):
+        room_id, _ = self.make_item(owner=ADMIN, room=True)
+        self.conn.execute("UPDATE item_files SET size_bytes=? WHERE item_id=?", (10**12, room_id))
+        self.set_quota(10**6)
+        status, payload = self.upload("journal", "article.pdf", b"%PDF-1.4 made-up allowance", ADMIN)
+        self.assertEqual((status, payload["item"]["kind"]), (201, "journal"))
+        _, me, _ = self.req("GET", "/me", uid=ADMIN)
+        self.assertLess(me["usage"]["bytes"], me["usage"]["quota"])
+        _, room, _ = self.req("GET", f"/items/{room_id}", uid=ADMIN)
+        self.assertFalse(room["item"]["file"]["countsTowardQuota"])
+
+    def test_uploads_over_the_allowance_are_still_refused(self):
+        self.make_item(owner=OTHER)
+        self.set_quota(10)
+        status, payload = self.upload("journal", "large.pdf", b"%PDF-1.4 made-up and over", OTHER)
+        self.assertEqual((status, payload["error"]), (413, "quota"))
+
     def test_permanent_delete_needs_the_trash_and_removes_the_upload(self):
         item_id, path = self.make_item()
         status, _, _ = self.req("DELETE", f"/items/{item_id}?permanent=1")
@@ -180,6 +219,30 @@ console.log(JSON.stringify([
             self.skipTest("Node.js cannot run TypeScript")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout), ["03DEC 04:05", "03DEC26", "03DEC26", "DEC26", "—", "—", "now", "5m", "3h", "3d"])
+
+
+class UploadRefusalTests(unittest.TestCase):
+    SCRIPT = """
+const { uploadRefusal } = await import(process.argv[1])
+console.log(JSON.stringify([
+  { error: 'quota' }, { error: 'duplicate' }, { error: 'too_large' }, { error: 'bad_type' },
+  { error: { code: 'quota_exceeded' } }, { error: { code: 'file_too_large' } }, { error: { code: 'unsupported_type' } }, null,
+].map((reply) => uploadRefusal(reply) ?? null)))
+"""
+
+    def test_the_page_reads_the_reason_for_a_refused_upload(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is not installed")
+        module = (ROOT / "babel" / "frontend" / "src" / "library" / "upload-refusal.ts").as_uri()
+        done = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types", "--input-type=module", "-e", self.SCRIPT, module],
+            capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+        if "bad option" in done.stderr:
+            self.skipTest("Node.js cannot run TypeScript")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), ["quota", "duplicate", "too_large", "bad_type", "quota", "too_large", "bad_type", None])
 
 
 if __name__ == "__main__":
