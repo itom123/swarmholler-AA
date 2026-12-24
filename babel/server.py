@@ -686,6 +686,16 @@ def removed_by_other(user, row) -> bool:
     return user["role"] != "admin" and row["deleted_by"] not in (None, user["id"])
 
 
+UPLOAD_KEY_PREFIX = "uploads/"
+
+
+def uploaded_bytes(conn: sqlite3.Connection, owner_id: int) -> int:
+    return conn.execute(
+        "SELECT COALESCE(SUM(f.size_bytes),0) FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.deleted_at IS NULL AND f.storage_key LIKE ?",
+        (owner_id, UPLOAD_KEY_PREFIX + "%"),
+    ).fetchone()[0]
+
+
 def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) -> dict:
     meta = {}
     for camel, (col, typ) in META_FIELDS.items():
@@ -703,7 +713,7 @@ def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) ->
             val = "" if val is None else str(val)
         meta[camel] = val
     frow = conn.execute("SELECT * FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
-    file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None}
+    file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None, "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
     jobrow = conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (row["id"],)).fetchone()
     if jobrow:
         st = jobrow["status"]
@@ -1479,7 +1489,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if method == "GET" and path == "/me":
             u = self.require_user(conn)
-            used = conn.execute("SELECT COALESCE(SUM(f.size_bytes),0) FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.deleted_at IS NULL", (u["id"],)).fetchone()[0]
+            used = uploaded_bytes(conn, u["id"])
             count = conn.execute("SELECT COUNT(*) FROM items WHERE owner_id=? AND deleted_at IS NULL", (u["id"],)).fetchone()[0]
             self.send_json(200, {"user": row_user(u), "usage": {"bytes": used, "quota": setting(conn, "user_quota_bytes", 20 * GiB)}, "item_count": count})
             return
@@ -1538,7 +1548,7 @@ class Handler(BaseHTTPRequestHandler):
             if length > max_bytes:
                 self.close_connection = True
                 self.send_json(413, {"error": {"code": "file_too_large", "message": "That file is larger than the limit."}, "ok": False, "error": "too_large"}); return
-            used = conn.execute("SELECT COALESCE(SUM(f.size_bytes),0) FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.deleted_at IS NULL", (u["id"],)).fetchone()[0]
+            used = uploaded_bytes(conn, u["id"])
             quota = int(setting(conn, "user_quota_bytes", 20 * GiB) or 20 * GiB)
             if used + length > quota:
                 self.close_connection = True

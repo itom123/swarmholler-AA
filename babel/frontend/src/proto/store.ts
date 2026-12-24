@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { uploadRefusal } from '@/library/upload-refusal'
 
 export type Role = 'member' | 'admin'
 export type Viewer = 'visitor' | Role
@@ -80,6 +81,7 @@ export type ItemFile = {
   mime: string
   size: number
   sha256: string
+  countsTowardQuota?: boolean
   pages: number | null
 }
 
@@ -381,7 +383,7 @@ export function shownOwner(s: State, item: Item): string {
   return u && u.showOnPublic ? u.displayName : 'A member'
 }
 export function usedBytes(s: State, userId: number): number {
-  return liveItems(s).filter((i) => i.ownerId === userId).reduce((n, i) => n + i.file.size, 0)
+  return liveItems(s).filter((i) => i.ownerId === userId && i.file.countsTowardQuota !== false).reduce((n, i) => n + i.file.size, 0)
 }
 export function searchPublic(s: State, q: string): Item[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
@@ -514,6 +516,7 @@ export const actions = {
     const ext = extOf(input.file.name)
     if (!FORMATS[input.kind].includes(ext)) return { ok: false, error: 'bad_type' }
     if (input.file.size > state.settings.maxFileMiB * MiB) return { ok: false, error: 'too_large' }
+    if (state.viewerId !== null && usedBytes(state, state.viewerId) + input.file.size > state.settings.quotaGiB * GiB) return { ok: false, error: 'quota' }
     const raw = input.file.raw ?? new Blob([`Synthetic prototype sample: ${input.file.name}`], { type: 'text/plain' })
     const token = readCookie('babel_csrf') || csrfToken
     const qs = new URLSearchParams({ kind: input.kind, filename: input.file.name, visibility: input.visibility ?? 'private' })
@@ -529,11 +532,11 @@ export const actions = {
       xhr.onload = () => {
         let data: any = null; try { data = JSON.parse(xhr.responseText) } catch { data = null }
         if (xhr.status >= 200 && xhr.status < 300 && data?.item) { onProgress?.(100); void refreshState(); resolve({ ok: true, item: data.item as Item }); return }
-        const code = data?.error?.code
-        if (xhr.status === 413 && code === 'file_too_large') return resolve({ ok: false, error: 'too_large' })
-        if (xhr.status === 413 && code === 'quota_exceeded') return resolve({ ok: false, error: 'quota' })
-        if (xhr.status === 409 && code === 'duplicate') return resolve({ ok: false, error: 'duplicate', existingId: data.existingId ?? data.existing_id })
-        if (xhr.status === 415) return resolve({ ok: false, error: 'bad_type' })
+        const code = uploadRefusal(data)
+        if (code === 'too_large') return resolve({ ok: false, error: 'too_large' })
+        if (code === 'quota') return resolve({ ok: false, error: 'quota' })
+        if (code === 'duplicate') return resolve({ ok: false, error: 'duplicate', existingId: data.existingId ?? data.existing_id })
+        if (code === 'bad_type' || xhr.status === 415) return resolve({ ok: false, error: 'bad_type' })
         resolve({ ok: false, error: 'network' })
       }
       xhr.send(raw)
