@@ -139,6 +139,24 @@ class FileActionTests(unittest.TestCase):
                 self.assertEqual((status, payload["item"]["kind"]), (201, kind))
                 self.assertTrue(payload["item"]["file"]["countsTowardQuota"])
 
+    def test_an_uploaded_file_can_switch_between_book_and_journal(self):
+        item_id, _ = self.make_item("pdf", "application/pdf")
+        for state in ("queued", "enriching", "review", "ready"):
+            for kind in ("journal", "book"):
+                with self.subTest(state=state, kind=kind):
+                    self.conn.execute("UPDATE items SET metadata_state=? WHERE id=?", (state, item_id))
+                    self.conn.commit()
+                    status, payload, _ = self.req("PATCH", f"/items/{item_id}", body={"kind": kind})
+                    self.assertEqual((status, payload["item"]["kind"]), (200, kind))
+        self.assertEqual(self.req("PATCH", f"/items/{item_id}", uid=OTHER, body={"kind": "journal"})[0], 404)
+        self.req("PATCH", f"/items/{item_id}", body={"kind": "image"})
+        self.assertEqual(self.row(item_id)["kind"], "book")
+
+    def test_a_book_only_format_cannot_become_a_journal(self):
+        item_id, _ = self.make_item("txt")
+        self.assertEqual(self.req("PATCH", f"/items/{item_id}", body={"kind": "journal"})[0], 400)
+        self.assertEqual(self.row(item_id)["kind"], "book")
+
     def test_reading_room_files_do_not_use_the_upload_allowance(self):
         room_id, _ = self.make_item(owner=ADMIN, room=True)
         self.conn.execute("UPDATE item_files SET size_bytes=? WHERE item_id=?", (10**12, room_id))
