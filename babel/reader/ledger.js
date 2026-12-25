@@ -1,0 +1,48 @@
+import { host } from './realm.js'
+
+const START = 'library.reading.'
+const END = `@${host.account}`
+const NOTED = `library.noted${END}`
+const SETTLED = `library.settled${END}`
+const entries = new Map()
+
+export const NOTHING = { revision: 0, book: null, tag: null, pages: {} }
+
+const nameOf = (id) => `${START}${id}${END}`
+
+export function entryOf(id) {
+  if (!entries.has(id)) {
+    try { entries.set(id, JSON.parse(localStorage.getItem(nameOf(id)))) } catch { return null }
+  }
+  return entries.get(id)
+}
+
+export function write(id, entry) {
+  entries.set(id, entry)
+  try {
+    if (entry) localStorage.setItem(nameOf(id), JSON.stringify(entry))
+    else localStorage.removeItem(nameOf(id))
+  } catch { unsettle() }
+}
+
+export const change = (id, patch) => write(id, { ...NOTHING, ...entryOf(id), ...patch })
+
+export function noted() {
+  const names = Array.from({ length: localStorage.length }, (_, k) => localStorage.key(k))
+  const stored = names.filter((name) => name.startsWith(START) && name.endsWith(END)).map((name) => name.slice(START.length, -END.length))
+  return [...new Set([...stored, ...entries.keys()])].filter(entryOf)
+}
+
+export function unsettle() {
+  try { localStorage.setItem(NOTED, crypto.randomUUID()) } catch { localStorage.removeItem(SETTLED) }
+}
+
+export const isSettledNow = () => localStorage.getItem(NOTED) === localStorage.getItem(SETTLED)
+
+export async function settleWith(check) {
+  const at = localStorage.getItem(NOTED) ?? ''
+  if (!await check()) return false
+  localStorage.setItem(NOTED, localStorage.getItem(NOTED) ?? at)
+  localStorage.setItem(SETTLED, at)
+  return isSettledNow()
+}

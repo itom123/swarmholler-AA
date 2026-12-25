@@ -28,6 +28,8 @@ export class Source {
     this.blob = blob
     this.pieces = new Map()
     this.count = Math.ceil(size / PIECE)
+    this.refused = new Promise((_done, refuse) => { this.refuse = refuse })
+    this.refused.catch(() => {})
   }
 
   fetched(first, last, priority) {

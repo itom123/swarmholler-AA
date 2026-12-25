@@ -23,7 +23,9 @@ class Pieces extends engine.PDFDataRangeTransport {
       const bytes = await this.source.read(begin, end)
       if (!this.over) this.onDataRange(begin, bytes)
     } catch (failure) {
-      if (!this.over) console.warn('book', failure.message)
+      if (this.over) return
+      console.warn('book', failure.message)
+      this.source.refuse(failure)
     }
   }
 

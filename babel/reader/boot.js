@@ -55,13 +55,15 @@ async function start() {
         Object.defineProperty(window, 'folio', { value: made })
         if (!ownWall()) made.theme = host.theme
         const draw = made.initRenderer.bind(made)
-        made.initRenderer = () => { try { draw() } catch (failure) { failed(failure); throw failure } }
+        made.initRenderer = () => { try { draw() } catch (failure) { failed(Object.assign(failure, { unable: true })); throw failure } }
         arrange = made.loadLibrary.bind(made)
         made.loadLibrary = async (...how) => {
           await Promise.race([pulled.then(() => { late = false }), wait(PULL_MS)])
-          await books.relabel()
-          await arrange(...how)
-          done(made)
+          try {
+            await books.relabel()
+            await arrange(...how)
+            done(made)
+          } catch (failure) { failed(failure) }
         }
       },
     })
@@ -93,6 +95,7 @@ async function start() {
     show,
     theme: (name) => follow(app, name),
     flush: async () => { app.saveNow(); return place.flush() },
+    leave: async () => { app.saveNow(); return place.leave() },
   }
 }
 

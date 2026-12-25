@@ -1,7 +1,7 @@
 import * as engine from '../js/store.js?engine'
 import * as files from './files.js'
 import { ticketOf } from './pdf.js'
-import { bookOf, gone, know, note, noteMarks } from './place.js'
+import { begin, bookOf, dropFileWith, gone, know, note, noteMarks } from './place.js'
 import { host } from './realm.js'
 import { Source } from './source.js'
 
@@ -25,11 +25,7 @@ function settleHere(id, there) {
 export const ready = files.ids().then((ids) => { ids.forEach((id) => here.add(id)); settleHere('', false) }, () => {})
 export const sourceOf = (id) => sources.get(id)
 
-export async function listBooks() {
-  const list = await engine.listBooks()
-  know(list)
-  return list
-}
+export const listBooks = async () => know(await engine.listBooks())
 
 export function putBook(book) {
   note(book)
@@ -48,7 +44,7 @@ export async function receive(arrival, job) {
 
 export async function addBook(book, file, cover, made) {
   guest.dress(book)
-  note(book)
+  begin(book)
   if (guest.source) sources.set(book.id, guest.source)
   else sources.delete(book.id)
   const whole = made ? file : guest.blob
@@ -111,5 +107,7 @@ export async function deleteBook(id) {
   settleHere(id, false)
   return engine.deleteBook(id)
 }
+
+dropFileWith(forgetFile)
 
 export const persist = async () => (navigator.userAgentData ? engine.persist() : false)

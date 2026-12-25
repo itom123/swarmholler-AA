@@ -334,6 +334,12 @@ class ShelfTests(unittest.TestCase):
             self.assertEqual(self.keep(item_id, marks={"tag": "t", "data": base64.b64encode(b"123456789").decode()})[0], 413)
         self.assertEqual(self.req("GET", f"/{item_id}")[0], 404)
 
+    def test_a_name_with_half_a_letter_is_kept_without_it(self):
+        path = f"/{self.item()}"
+        status, _ = self.req("PUT", path, body={"base": 0, "book": {"spread": 2, "shelfName": "Thesis \ud83d"}})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.req("GET", path)[1]["book"], {"spread": 2, "shelfName": "Thesis ?"})
+
     def test_deleting_an_item_for_good_clears_it_from_every_shelf(self):
         item_id = self.item()
         self.keep(item_id)
@@ -361,8 +367,10 @@ class BridgeTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js is not installed")
-        done = subprocess.run([node, "--no-warnings", "--test", "test_reader_bridge.mjs"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for name in ("test_reader_bridge.mjs", "test_reader_sync.mjs"):
+            with self.subTest(name=name):
+                done = subprocess.run([node, "--no-warnings", "--test", name], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=120)
+                self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-2000:])
 
 
 if __name__ == "__main__":

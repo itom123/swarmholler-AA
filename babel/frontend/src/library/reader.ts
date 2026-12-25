@@ -16,7 +16,7 @@ type Engine = {
   putAway(): void
   show(on: boolean): void
   theme(name: Theme): void
-  flush(): Promise<boolean>
+  leave(): Promise<boolean>
 }
 
 type Host = {
@@ -24,7 +24,7 @@ type Host = {
   theme: Theme
   item(id: string): Guest | null
   connect(engine: Engine): void
-  failed(error: Error): void
+  failed(error: Error & { unable?: boolean }): void
   opened(id: string | null): void
   choose(id: string): void
   leave(): void
@@ -53,7 +53,9 @@ export type ReaderView = {
 const READABLE = new Set(['pdf', 'epub', 'txt'])
 const IN_PIECES = 6e6
 const RIGHT_TO_LEFT = /^(?:ar|arabic|he|hebrew|fa|persian|farsi|ur|urdu|yi|yiddish)\b/i
+const START_MS = 45_000
 const LAST_MS = 2500
+const WAKE_MS = 5000
 const REST_MS = 10 * 60_000
 const SHUT: ReaderView = { address: null, ready: false, failed: false, arriving: null, share: 0, trouble: null, count: null, drawn: false }
 
@@ -65,6 +67,7 @@ let place: { shown: boolean; item: Item | null } = { shown: false, item: null }
 let able: boolean | null = null
 let account: number | null = null
 let resting = 0
+let starting = 0
 let ahead: { id: string; answer: Promise<Response> } | null = null
 const listeners = new Set<() => void>()
 const origins = new Map<string, DOMRect>()
@@ -144,12 +147,13 @@ function hostFor(account: number): Host {
       return item ? guestOf(item) : null
     },
     connect: (made) => {
+      clearTimeout(starting)
       engine = made
       set({ ready: true })
       engine.theme(themeNow())
       go(place)
     },
-    failed: () => set({ failed: true, arriving: null }),
+    failed: ({ unable }) => (unable ? set({ failed: true, arriving: null }) : didNotStart()),
     opened: (id) => {
       isOpen(id)
       if (!place.shown || (place.item?.id ?? null) === id || !id && view.arriving) return
@@ -171,8 +175,14 @@ function hostFor(account: number): Host {
   }
 }
 
+function didNotStart() {
+  putReaderDown()
+  set({ trouble: 'lost' })
+}
+
 function putReaderDown() {
   clearTimeout(resting)
+  clearTimeout(starting)
   trip?.abort()
   engine = trip = openId = account = null
   delete window.libraryReader
@@ -192,7 +202,8 @@ export function startReader() {
   if (view.address) return
   account = viewerId
   window.libraryReader = hostFor(viewerId)
-  set({ address })
+  starting = window.setTimeout(didNotStart, START_MS)
+  set({ address, trouble: null })
 }
 
 new MutationObserver(() => engine?.theme(themeNow())).observe(document.documentElement, { attributeFilter: ['data-theme'] })
@@ -240,7 +251,10 @@ export function go(next: { shown: boolean; item: Item | null }) {
   )
 }
 
-export const tryAgain = () => go(place)
+export function tryAgain() {
+  startReader()
+  go(place)
+}
 
 export function noteCover(id: string) {
   const cover = document.querySelector(`[data-cover="${CSS.escape(id)}"]`)
@@ -258,18 +272,38 @@ export function openBook(item: Item) {
   navigate(readPath(item))
 }
 
-function allSent(account: number): boolean {
-  try {
-    const ledger: Record<string, { dirty?: boolean; over?: boolean }> = JSON.parse(localStorage.getItem(`library.reading@${account}`) ?? '{}')
-    return !Object.values(ledger).some((entry) => entry.dirty || entry.over)
-  } catch { return false }
+function hasEverything(account: number): boolean {
+  const at = (name: string) => localStorage.getItem(`library.${name}@${account}`)
+  return at('noted') === at('settled')
+}
+
+function awake(): Promise<Engine | null> {
+  startReader()
+  return new Promise((done) => {
+    const look = () => {
+      if (!engine && view.address) return
+      clearTimeout(timer)
+      listeners.delete(look)
+      done(engine)
+    }
+    const timer = window.setTimeout(() => { listeners.delete(look); done(null) }, WAKE_MS)
+    listeners.add(look)
+    look()
+  })
+}
+
+async function sentEverything(viewerId: number): Promise<boolean> {
+  if (!engine && hasEverything(viewerId)) return true
+  const reader = await awake()
+  if (!reader) return false
+  const late = new Promise<boolean>((done) => { setTimeout(done, LAST_MS, false) })
+  return Promise.race([reader.leave().catch(() => false), late])
 }
 
 export async function endReading() {
   const { viewerId } = current()
   if (viewerId === null) return
-  if (engine) await Promise.race([engine.flush().catch(() => false), new Promise((late) => setTimeout(late, LAST_MS))])
-  const safe = allSent(viewerId)
+  const safe = await sentEverything(viewerId)
   place = { shown: false, item: null }
   putReaderDown()
   if (!safe) return

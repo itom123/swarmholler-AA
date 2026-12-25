@@ -8,6 +8,7 @@ import { turnAround } from '../js/turned.js'
 import { drawable, rehearse } from './graphics.js'
 import { ticketOf } from './pdf.js'
 import * as place from './place.js'
+import { plain, sameFile } from './merge.js'
 import { hold, host, isShown, wait } from './realm.js'
 import { download, Source } from './source.js'
 import * as store from './store.js'
@@ -17,6 +18,7 @@ const PACE = 1.9
 const KEEP_AFTER_MS = 2500
 const NEWS_MS = 700
 const FRESH_MS = 30_000
+const PHASE_MS = 120
 const STYLE = 'folio.type.v1'
 const GOLD = '#d9ab5f'
 const IVORY = '#efebe2'
@@ -31,6 +33,7 @@ let shutBook = null
 let trip = null
 let coming = null
 let heardAt = 0
+const heardOf = new Map()
 let line = Promise.resolve()
 let shelfDrawn = false
 let endRehearsal = () => {}
@@ -45,8 +48,13 @@ const nameOf = (item) => (item.name.toLowerCase().endsWith(`.${item.ext}`) ? ite
 
 const sizeOf = (page) => { const { width, height } = page.getViewport({ scale: 1 }); return [width, height] }
 
-async function bringInPieces(item, before) {
+function bringInPieces(item, before, signal) {
   const source = new Source({ url: store.addressOf(item.id), size: item.size })
+  signal?.addEventListener('abort', () => source.refuse(signal.reason))
+  return Promise.race([takeInPieces(item, before, source), source.refused])
+}
+
+async function takeInPieces(item, before, source) {
   const doc = await openPdf(ticketOf(item.id, source))
   try {
     const first = await doc.getPage(1)
@@ -78,7 +86,10 @@ function dye(book, item) {
 function dress(book, item, before) {
   Object.assign(book, { id: item.id, title: item.title, author: item.author })
   if (!before) return dye(book, item)
-  if (place.alike(before, book)) return void Object.assign(book, place.kept(before), { title: item.title, author: item.author })
+  if (sameFile(before, book)) {
+    for (const key of Object.keys(book)) if (!(key in before) && key !== 'outline') delete book[key]
+    return void Object.assign(book, plain(before), { title: item.title, author: item.author })
+  }
   for (const key of ACROSS) if (key in before) book[key] = before[key]
   dye(book, item)
   const share = (before.spread ?? 0) / leavesOf(before.pages, fromOf(before))
@@ -97,7 +108,7 @@ async function inStyle(choice, job) {
 
 async function bring(item, step, signal) {
   const before = place.bookOf(item.id)
-  if (item.ext === 'pdf' && item.size > READ_IN_PIECES) return bringInPieces(item, before)
+  if (item.ext === 'pdf' && item.size > READ_IN_PIECES) return bringInPieces(item, before, signal)
   const load = item.ext === 'pdf' ? 0.9 : 0.6
   const blob = await download(store.addressOf(item.id), item.size, (share) => step(share * load), { signal, ahead: item.ahead })
   const about = { title: item.title, author: item.author, sure: true, rtl: item.rtl }
@@ -164,9 +175,11 @@ async function unfold(entry, { alone = false, ...how } = {}) {
   }
 }
 
+const soon = (job) => Promise.race([job.catch(() => {}), wait(NEWS_MS)])
+
 async function news(id) {
-  if (Date.now() - heardAt < FRESH_MS) return
-  await Promise.race([place.refresh(id).then(() => { heardAt = Date.now() }, () => {}), wait(NEWS_MS)])
+  if (Date.now() - Math.max(heardAt, heardOf.get(id) ?? 0) < FRESH_MS) return
+  await soon(place.refresh(id).then(() => { heardOf.set(id, Date.now()) }))
 }
 
 export function heard() {
@@ -182,7 +195,7 @@ export async function read(item, { step = () => {}, signal } = {}) {
     if (store.isHere(item.id)) await news(item.id)
     if (!store.isHere(item.id)) await queued(() => { signal?.throwIfAborted(); return bring(item, step, signal) })
     signal?.throwIfAborted()
-    await place.bringMarks(item.id).catch(() => {})
+    await soon(place.bringMarks(item.id))
     signal?.throwIfAborted()
     const entry = await stand(item.id)
     signal?.throwIfAborted()
@@ -201,7 +214,7 @@ async function fetchThenOpen(entry, how) {
   say(0)
   try {
     await queued(() => bring(item, say, trip.signal))
-    await place.bringMarks(id).catch(() => {})
+    await soon(place.bringMarks(id))
     app.ui.hideToast()
     if (app.reader.isOpen || !isShown()) return
     const book = await stand(id)
@@ -249,16 +262,37 @@ export async function relabel() {
   }
 }
 
+async function show(id, { moved, inked }) {
+  const { reader } = app
+  const isHere = () => reader.isOpen && reader.meta.id === id
+  while (isHere() && reader.phase === 'opening') await wait(PHASE_MS)
+  if (!isHere() || reader.phase !== 'reading') return
+  const { meta } = reader
+  if (fromOf(meta) !== reader.d.from || meta.pages !== reader.d.pages) reader.relaid(fromOf(meta), meta.pages)
+  reader.syncFlags()
+  if (inked) {
+    reader.ink.saveNow()
+    await reader.reloadMarks()
+  }
+  if (!moved || !isHere() || reader.phase !== 'reading') return
+  reader.finger = reader.jumpLanded = null
+  reader.syncFinger()
+  reader.goToSpread(meta.spread ?? 0, meta.side ?? 0)
+}
+
+async function adopt(id, { text, turned }) {
+  const { reader } = app
+  const { turned: now } = reader.isOpen && reader.meta.id === id ? reader.meta : place.bookOf(id)
+  if (text) await app.resetText(id, { ...text.choice, style: text.style })
+  else if (!turned !== !now) await app.turnBook(id)
+}
+
 export async function catchUp() {
   const { reader } = app
-  if (!reader.isOpen || reader.phase !== 'reading') return
-  const { meta } = reader
-  const { spread } = meta
-  const flags = String(meta.bookmarks)
-  if (!await place.refresh(meta.id).catch(() => false) || !reader.isOpen || reader.meta !== meta) return
-  await place.bringMarks(meta.id).then(() => reader.reloadMarks(), () => {})
-  if (String(meta.bookmarks) !== flags) reader.syncFlags()
-  if (meta.spread !== spread) reader.jumpTo(meta.spread)
+  if (reader.isOpen) return void place.refresh(reader.meta.id).catch(() => {})
+  if (Date.now() - heardAt < FRESH_MS) return
+  heardAt = Date.now()
+  if (await place.pull().catch(() => false) && !reader.isOpen) await app.loadLibrary()
 }
 
 function linkToLibrary(meta) {
@@ -275,8 +309,12 @@ export function connect(folio) {
   const { reader, ui } = app
   openBook = reader.open.bind(reader)
   shutBook = reader.close.bind(reader)
-  place.watchOpen((id) => reader.isOpen && reader.meta.id === id)
-  place.dropFileWith(store.forgetFile)
+  const isOpen = (id) => reader.isOpen && reader.meta.id === id
+  place.inHand({
+    isOpen, show, adopt,
+    isBusy: () => reader.isOpen,
+    save: (id) => { if (isOpen(id)) reader.saveNow() },
+  })
 
   reader.open = (entry, how) => {
     if (!store.isHere(entry.meta.id)) return void fetchThenOpen(entry, how)

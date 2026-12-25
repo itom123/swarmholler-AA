@@ -55,15 +55,15 @@ function Cover({ item, className = '', ref }: { item: Item; className?: string; 
 function Shelf({ view }: { view: ReaderView }) {
   const [last] = useState(lastRead)
   useTitle(READER.shelf)
-  if (!view.failed && view.count !== 0) {
+  if (!view.failed && !view.trouble && view.count !== 0) {
     return <div className="reader__arrival" data-gone={view.drawn || undefined} role="status" aria-label={READER.shelf}>{last && <Cover item={last} className="reader__cover--shelf" />}</div>
   }
   return (
     <div className="reader__note">
       <Empty
         icon={<BooksIcon className="size-6" />}
-        title={view.failed ? READER.failed : READER.empty}
-        action={!view.failed && <GlassButton size="lg" material="tinted" className={INK} onClick={() => navigate('/')}>{READER.find}</GlassButton>}
+        title={view.failed ? READER.failed : view.trouble ? READER.shelfLost : READER.empty}
+        action={!view.failed && <GlassButton size="lg" material="tinted" className={INK} onClick={view.trouble ? tryAgain : () => navigate('/')}>{view.trouble ? READER.again : READER.find}</GlassButton>}
       />
     </div>
   )

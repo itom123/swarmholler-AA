@@ -70,11 +70,12 @@ def save(conn: sqlite3.Connection, user, item_id: str, body: dict, stamp: str) -
     base = body.get("base", 0)
     if not isinstance(kept, dict) or type(base) is not int:
         raise Refused(400, "invalid_request", "Expected a book.")
-    text = json.dumps(kept, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > BOOK_BYTES:
+    data = json.dumps(kept, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+    if len(data) > BOOK_BYTES:
         raise Refused(413, "too_large", "There is too much to keep about this book.")
+    text = data.decode("utf-8")
     with_marks = "marks" in body
-    tag, data = _marks(body.get("marks"))
+    tag, marks = _marks(body.get("marks"))
     _may_read(conn, user, item_id)
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -88,7 +89,7 @@ def save(conn: sqlite3.Connection, user, item_id: str, body: dict, stamp: str) -
         else:
             conn.execute("INSERT INTO reading_shelf(user_id,item_id,revision,book,updated_at) VALUES(?,?,?,?,?)", (user["id"], item_id, revision, text, stamp))
         if with_marks:
-            conn.execute("UPDATE reading_shelf SET marks=?, marks_tag=? WHERE user_id=? AND item_id=?", (data, tag, user["id"], item_id))
+            conn.execute("UPDATE reading_shelf SET marks=?, marks_tag=? WHERE user_id=? AND item_id=?", (marks, tag, user["id"], item_id))
         conn.commit()
     except BaseException:
         conn.rollback()

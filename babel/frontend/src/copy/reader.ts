@@ -6,6 +6,7 @@ export const READER = {
   find: 'Find a book',
   arriving: (title: string) => `Opening ${title}`,
   lost: 'The book did not arrive',
+  shelfLost: 'Your books did not arrive',
   unreadable: 'This book cannot be opened here',
   failed: 'The reader cannot run in this browser',
   again: 'Try again',
