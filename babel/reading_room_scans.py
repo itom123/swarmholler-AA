@@ -19,7 +19,7 @@ import reading_room
 import server
 
 MAX_ATTEMPTS = 3
-PAUSE_SECONDS = 900
+PAUSE_SECONDS = 300
 CROWDED_GPU_MIB = 700
 SURE = 0.6
 SAME_TITLE = 0.5

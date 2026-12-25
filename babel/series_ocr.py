@@ -266,6 +266,8 @@ def repair_series_metadata(conn, root: Path | str, prompt_version: str, dry_run:
         if len(pool) > max_samples:
             step = len(pool) / max_samples
             pool = [pool[int(index * step)] for index in range(max_samples)]
+        if not dry_run:
+            conn.commit()
         evidence: dict[str, dict] = {}
         for row in pool:
             path = _path_for(root_path, row["relative_path"])

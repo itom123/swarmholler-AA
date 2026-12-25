@@ -86,6 +86,7 @@ def setup(name: str) -> logging.Logger:
         root.addHandler(echo)
     root.setLevel(logging.INFO)
 
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     log = logging.getLogger(name)
     sys.stdout = _StreamToLog(logging.getLogger(f"{name}.stdout"), logging.INFO)  # type: ignore[assignment]
     sys.stderr = _StreamToLog(logging.getLogger(f"{name}.stderr"), logging.WARNING)  # type: ignore[assignment]

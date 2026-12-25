@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import os
+import re
+import time
+import unicodedata
+from difflib import SequenceMatcher
+from urllib.parse import quote
+
+import httpx
+
+import metadata_quality
+
+NEEDED = ("title", "authors", "year", "publisher")
+EDITION = ("year", "publisher")
+WITNESSES = 2
+JUDGED_BY = {"title": "title", "authors": "authors", "year": "year", "isbn": "identifiers"}
+SAME_TITLE = 0.9
+FOUND_CONFIDENCE = 0.85
+BOOK_TYPES = {"book", "monograph", "edited-book", "reference-book"}
+AGENT = "library-cataloguer/1.0"
+PAUSES = (0, 2, 6)
+_COMMON = {"press", "books", "book", "publishing", "publishers", "publisher", "university", "verlag", "editions", "the", "and", "company", "group", "inc", "ltd"}
+_ROMAN = {"m": 1000, "d": 500, "c": 100, "l": 50, "x": 10, "v": 5, "i": 1}
+
+
+class Unreachable(Exception):
+    pass
+
+
+def folded(value) -> str:
+    text = unicodedata.normalize("NFKD", str(value or "")).lower().replace("&", " and ")
+    return " ".join(re.findall(r"\w+", "".join(mark for mark in text if not unicodedata.combining(mark))))
+
+
+def words(value) -> set[str]:
+    return set(folded(value).split())
+
+
+def valid_isbn(value: str) -> bool:
+    if re.fullmatch(r"97[89]\d{10}", value):
+        return sum(int(digit) * (3 if index % 2 else 1) for index, digit in enumerate(value)) % 10 == 0
+    if re.fullmatch(r"\d{9}[\dX]", value):
+        return sum((10 if digit == "X" else int(digit)) * (10 - index) for index, digit in enumerate(value)) % 11 == 0
+    return False
+
+
+def printed_isbns(text: str) -> list[str]:
+    found: list[str] = []
+    for match in re.finditer(r"(?<![\dA-Z])(?:97[89][\s‐-―-]?)?\d(?:[\s‐-―-]?\d){8}[\s‐-―-]?[\dX](?![\dA-Z])", text.upper()):
+        value = re.sub(r"[^\dX]", "", match.group())
+        if valid_isbn(value) and value not in found:
+            found.append(value)
+    return found
+
+
+def roman_years(text: str) -> set[int]:
+    years = set()
+    for token in re.findall(r"\bm[mdclxvi. ]{2,20}\b", text.lower()):
+        values = [_ROMAN[mark] for mark in token if mark in _ROMAN]
+        years.add(sum(-value if value < following else value for value, following in zip(values, [*values[1:], 0])))
+    return years
+
+
+def year_is_printed(year: int, text: str) -> bool:
+    return bool(re.search(rf"(?<!\d){year}(?!\d)", text)) or year in roman_years(text)
+
+
+def check_against_book(payload: dict, text: str, imprint_text: str) -> dict:
+    fixed, confidence = dict(payload), dict(payload.get("confidence") or {})
+    on_paper = printed_isbns(text)
+    isbn = str(fixed.get("isbn") or "").upper()
+    if isbn not in on_paper:
+        own = printed_isbns(imprint_text) or (on_paper if len(on_paper) == 1 else [])
+        fixed["isbn"] = own[0] if own else None
+        if fixed["isbn"]:
+            confidence["identifiers"] = max(FOUND_CONFIDENCE, confidence.get("identifiers") or 0)
+    if fixed.get("year") and not year_is_printed(int(fixed["year"]), text):
+        fixed["year"] = None
+        confidence["year"] = 0.2
+    fixed["confidence"] = confidence
+    return fixed
+
+
+def missing(payload: dict) -> list[str]:
+    return [field for field in NEEDED if not payload.get(field)]
+
+
+def ask(url: str, **params):
+    for pause in PAUSES:
+        time.sleep(pause)
+        try:
+            answer = httpx.get(url, params=params, headers={"User-Agent": AGENT}, follow_redirects=True,
+                               timeout=float(os.environ.get("BABEL_CATALOGUE_TIMEOUT_SECONDS", "20")))
+        except httpx.TransportError:
+            continue
+        if answer.status_code == 200:
+            return answer.json()
+        if answer.status_code != 429 and answer.status_code < 500:
+            return None
+    raise Unreachable(url.split("/")[2])
+
+
+def first_year(value) -> int | None:
+    found = re.search(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)", str(value or ""))
+    return int(found.group()) if found else None
+
+
+def best_isbn(values) -> str | None:
+    clean = [re.sub(r"[^\dX]", "", str(value).upper()) for value in values or []]
+    good = [value for value in clean if valid_isbn(value)]
+    return next((value for value in good if len(value) == 13), good[0] if good else None)
+
+
+def record(source: str, title, subtitle, authors, year, publisher, isbn) -> dict:
+    return {"source": source, "title": str(title or "").strip(), "subtitle": str(subtitle or "").strip() or None,
+            "authors": [re.sub(r"\s+", " ", str(name)).strip() for name in authors if str(name or "").strip()], "year": year,
+            "publisher": str(publisher or "").strip() or None, "isbn": isbn}
+
+
+def crossref_record(entry: dict) -> dict:
+    people = entry.get("author") or entry.get("editor") or []
+    names = [" ".join(part for part in (person.get("given"), person.get("family")) if part) for person in people if isinstance(person, dict)]
+    dates = next((entry[key]["date-parts"][0] for key in ("published-print", "published", "issued") if (entry.get(key) or {}).get("date-parts")), [None])
+    return record("crossref", (entry.get("title") or [""])[0], (entry.get("subtitle") or [None])[0], names, dates[0] if dates else None, entry.get("publisher"), best_isbn(entry.get("ISBN")))
+
+
+def crossref_books(**params) -> list[dict]:
+    answer = ask(os.environ.get("BABEL_CROSSREF_URL", "https://api.crossref.org/works"), **params) or {}
+    return [crossref_record(entry) for entry in answer.get("message", {}).get("items", []) if entry.get("type") in BOOK_TYPES]
+
+
+def open_library() -> str:
+    return os.environ.get("BABEL_OPEN_LIBRARY_URL", "https://openlibrary.org").rstrip("/")
+
+
+def by_isbn(isbn: str) -> list[dict]:
+    found = []
+    entry = (ask(f"{open_library()}/api/books", bibkeys=f"ISBN:{isbn}", format="json", jscmd="data") or {}).get(f"ISBN:{isbn}")
+    if entry:
+        found.append(record("open library", entry.get("title"), entry.get("subtitle"), [person.get("name") for person in entry.get("authors") or []],
+                            first_year(entry.get("publish_date")), next((house.get("name") for house in entry.get("publishers") or []), None), isbn))
+    return found + [{**entry, "isbn": isbn} for entry in crossref_books(filter=f"isbn:{isbn}", rows=3)]
+
+
+def by_title(title: str, authors: list[str]) -> list[dict]:
+    found = []
+    query = {"title": title, "limit": 4, "fields": "key,title,subtitle,author_name"}
+    if authors:
+        query["author"] = authors[0]
+    for work in (ask(f"{open_library()}/search.json", **query) or {}).get("docs", []):
+        names = work.get("author_name") or []
+        if not same_work({"title": title, "authors": authors}, record("", work.get("title"), work.get("subtitle"), names, None, None, None)):
+            continue
+        editions = ask(f"{open_library()}{quote(work['key'])}/editions.json", limit=50) or {}
+        for edition in editions.get("entries", []):
+            found.append(record("open library", edition.get("title") or work.get("title"), edition.get("subtitle"), names, first_year(edition.get("publish_date")),
+                                next(iter(edition.get("publishers") or []), None), best_isbn([*(edition.get("isbn_13") or []), *(edition.get("isbn_10") or [])])))
+    kinds = ",".join(f"type:{kind}" for kind in sorted(BOOK_TYPES))
+    found += crossref_books(**{"query.bibliographic": " ".join([title, *authors[:1]]), "filter": kinds, "rows": 5})
+    return found
+
+
+def surnames(names) -> set[str]:
+    return {folded(name.split(",")[0]).split()[-1] for name in map(str, names or []) if folded(name.split(",")[0])}
+
+
+def same_title(known: dict, other: dict) -> bool:
+    ours = {folded(known.get("title")), folded(f"{known.get('title') or ''} {known.get('subtitle') or ''}")} - {""}
+    theirs = {folded(other.get("title")), folded(f"{other.get('title') or ''} {other.get('subtitle') or ''}")} - {""}
+    return any(SequenceMatcher(None, one, two).ratio() >= SAME_TITLE for one in ours for two in theirs)
+
+
+def same_work(known: dict, other: dict) -> bool:
+    if known.get("authors") and other.get("authors") and not surnames(known["authors"]) & surnames(other["authors"]):
+        return False
+    return same_title(known, other)
+
+
+def same_house(one, two) -> bool:
+    ours, theirs = words(one) - _COMMON, words(two) - _COMMON
+    return bool(ours & theirs) if ours and theirs else folded(one) == folded(two)
+
+
+def same_edition(known: dict, other: dict) -> bool:
+    if known.get("year") and other.get("year") != known["year"]:
+        return False
+    return not known.get("publisher") or bool(other.get("publisher")) and same_house(known["publisher"], other["publisher"])
+
+
+def agreed(field: str, values: list):
+    if field == "publisher":
+        return values[0] if all(same_house(values[0], value) for value in values) else None
+    distinct = {" ".join(sorted(surnames(value))) if isinstance(value, list) else folded(value) for value in values}
+    return values[0] if len(distinct) == 1 else None
+
+
+def fill(payload: dict, records: list[dict], gaps: list[str], exact: bool) -> tuple[dict, dict[str, str]]:
+    fixed, sources = dict(payload), {}
+    for field in gaps:
+        if fixed.get(field):
+            continue
+        useful = [entry for entry in records if entry.get(field) and (field not in EDITION or same_edition(payload, entry))]
+        if not exact and field in EDITION and len({entry["source"] for entry in useful}) < WITNESSES:
+            continue
+        value = agreed(field, [entry[field] for entry in useful]) if useful else None
+        if value:
+            fixed[field] = value
+            sources[field] = useful[0]["source"]
+            if field == "title" and useful[0].get("subtitle") and not fixed.get("subtitle"):
+                fixed["subtitle"] = useful[0]["subtitle"]
+    return fixed, sources
+
+
+def complete(payload: dict, last_try: bool = True) -> tuple[dict, dict[str, str]]:
+    gaps = missing(payload)
+    if not gaps or os.environ.get("BABEL_CATALOGUES_ENABLED", "1").lower() in ("0", "false", "no"):
+        return payload, {}
+    fixed, sources = payload, {}
+    try:
+        if fixed.get("isbn"):
+            records = [entry for entry in by_isbn(fixed["isbn"]) if not fixed.get("title") or same_title(fixed, entry)]
+            fixed, sources = fill(fixed, records, gaps, exact=True)
+        if missing(fixed) and fixed.get("title"):
+            records = [entry for entry in by_title(fixed["title"], fixed.get("authors") or []) if same_work(fixed, entry)]
+            fixed, more = fill(fixed, records, missing(fixed), exact=False)
+            sources = {**sources, **more}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    except Unreachable:
+        if last_try or not missing(fixed):
+            return fixed, sources
+        raise
+    if sources:
+        confidence = dict(fixed.get("confidence") or {})
+        for field in sources:
+            judged = JUDGED_BY.get(field)
+            if judged:
+                confidence[judged] = max(FOUND_CONFIDENCE, confidence.get(judged) or 0)
+        settled = {"no_publication_year_printed", "filename_hint_year_unverified"} if fixed.get("year") else set()
+        fixed = {**fixed, "confidence": confidence, "warnings": [code for code in metadata_quality.clean_warnings(fixed.get("warnings")) if code not in settled]}
+    return fixed, sources

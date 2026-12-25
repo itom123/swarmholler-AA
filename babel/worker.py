@@ -8,6 +8,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -19,24 +20,32 @@ from pathlib import Path
 import httpx
 import jsonschema
 
+import catalogue
 import chicago_style
+import details
 import metadata_quality
+import ocr_engine
 import ocr_queue
 import reading_room_scans
 import scholarly_lookup
+from imprint import imprint
 import server
 
 server.load_env_file()
-VERSION = "babel-worker 0.6.0"
+VERSION = "babel-worker 0.7.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
-PROMPT_VERSION = "metadata-v3"
+PROMPT_VERSION = "metadata-v4"
 PULSE_SECONDS = 5.0
 ORPHAN_SECONDS = 90
 EXTRACT_TIMEOUT = float(os.environ.get("BABEL_WORKER_EXTRACT_TIMEOUT", "90"))
 PDF_SCAN_PAGES = 30
 PDF_TEXT_PAGES = 15
+BACK_PAGES = 4
+EPUB_TEXT_PARTS = 25
+CONVERTED = ("mobi", "azw3", "djvu")
+CONVERT_TIMEOUT = 240.0
 TEXT_CHARS = 60000
 MOST_LANES = 4
 RETRY_SECONDS = (60, 300)
@@ -122,8 +131,14 @@ def extract_pdf(path: Path):
             total += len(txt)
         if len(chunks) >= PDF_TEXT_PAGES or total >= TEXT_CHARS:
             break
+    back = []
+    for i in range(max(PDF_SCAN_PAGES, pages - BACK_PAGES), pages):
+        try:
+            back.append(reader.pages[i].extract_text() or "")
+        except Exception:
+            continue
     text = clean_document_text("\n\n".join(chunks))
-    return {"title": title or None, "authors": authors[:20], "page_count": pages, "text": text, "text_chars": len(text), "language": None, "year": None}
+    return {"title": title or None, "authors": authors[:20], "page_count": pages, "imprint": imprint([*chunks, *back]), "text": text, "text_chars": len(text), "language": None, "year": None}
 
 
 def extract_epub(path: Path):
@@ -137,23 +152,27 @@ def extract_epub(path: Path):
         except Exception:
             return []
     titles = meta("title"); creators = meta("creator"); langs = meta("language"); dates = meta("date")
-    texts = []
-    for item in list(book.get_items())[:25]:
+    texts, parts = [], []
+    for item in book.get_items():
         if item.get_type() == 9 or str(item.file_name).lower().endswith((".html", ".xhtml", ".htm")):
             try:
                 soup = BeautifulSoup(item.get_content(), "html.parser")
                 t = soup.get_text("\n", strip=True)
-                if t: texts.append(t)
+                if t: parts.append(t)
             except Exception:
                 pass
+    for t in parts[:EPUB_TEXT_PARTS]:
+        texts.append(t)
         if sum(len(t) for t in texts) > 90000:
             break
+    packed = [f"{label}: {value}" for label, name in (("Publisher", "publisher"), ("Identifier", "identifier"), ("Date", "date")) for value in meta(name)]
+    printed = "\n\n".join(part for part in (imprint(parts), "File package data, less reliable than a printed line:\n" + "\n".join(packed) if packed else "") if part)
     year = None
     for d in dates:
         m = re.search(r"(1[0-9]{3}|20[0-9]{2}|2100)", d)
         if m: year = int(m.group(1)); break
     text = clean_document_text("\n\n".join(texts))
-    return {"title": titles[0] if titles else None, "authors": creators[:20], "page_count": None, "text": text, "text_chars": len(text), "language": langs[0] if langs else None, "year": year}
+    return {"title": titles[0] if titles else None, "authors": creators[:20], "page_count": None, "imprint": printed, "text": text, "text_chars": len(text), "language": langs[0] if langs else None, "year": year}
 
 
 def extract_txt(path: Path):
@@ -187,17 +206,33 @@ def extract_fb2(path: Path):
     return {"title": g("book-title"), "authors": authors, "page_count": None, "text": body[:200000], "text_chars": len(body), "language": g("lang"), "year": g("date")}
 
 
+def extract_converted(path: Path, ext: str):
+    import ebook_convert
+    program = ebook_convert.converter_path()
+    if not program:
+        raise ValueError("unsupported_format")
+    with tempfile.TemporaryDirectory(prefix="babel-convert-", ignore_cleanup_errors=True) as folder:
+        target = Path(folder) / "book.epub"
+        environment = {**ocr_engine.bare_environment(), "CALIBRE_CONFIG_DIRECTORY": folder}
+        try:
+            subprocess.run([program, str(path), str(target)], env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=CONVERT_TIMEOUT - 20, check=True, creationflags=ocr_engine.hidden())
+        except subprocess.SubprocessError:
+            raise ValueError("no_text_layer" if ext == "djvu" else "extract_empty") from None
+        return extract_epub(target)
+
+
 def local_extract(path: Path, ext: str):
     if ext == "pdf": return extract_pdf(path)
     if ext == "epub": return extract_epub(path)
     if ext == "txt": return extract_txt(path)
     if ext == "fb2": return extract_fb2(path)
-    if ext in ("mobi", "azw3"): raise ValueError("unsupported_format")
-    if ext == "djvu": raise ValueError("no_text_layer")
+    if ext in CONVERTED: return extract_converted(path, ext)
     raise ValueError("unsupported_format")
 
 
-def extract_isolated(path: Path, ext: str, timeout: float = EXTRACT_TIMEOUT) -> dict:
+def extract_isolated(path: Path, ext: str, timeout: float | None = None) -> dict:
+    timeout = timeout or (CONVERT_TIMEOUT if ext in CONVERTED else EXTRACT_TIMEOUT)
     exe = Path(sys.executable)
     console = exe.with_name("python.exe")
     if exe.name.lower() == "pythonw.exe" and console.is_file():
@@ -384,11 +419,13 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     base = os.environ["BABEL_LLM_BASE_URL"].rstrip("/")
     key = os.environ["BABEL_LLM_API_KEY"]
     max_chars = int(os.environ.get("BABEL_LLM_MAX_INPUT_CHARS", "60000"))
-    full_text = clean_document_text(extracted.get("text") or "")
+    raw_text = extracted.get("text") or ""
+    imprint_text = clean_document_text(extracted.get("imprint") or imprint(raw_text.split("\f")))
+    full_text = clean_document_text(raw_text)
     text = truncate_document_text(full_text, max_chars)
     prompt = system_prompt()
     prompt += "\n\nReturn one JSON object with exactly these keys: " + ", ".join(SCHEMA["properties"].keys()) + ". All are required; use null or [] when unknown.\n"
-    user = json.dumps({"member_selected_kind": kind, "filename_hint": filename, "local_candidates": {"title": extracted.get("title"), "authors": extracted.get("authors") or [], "language": extracted.get("language"), "year": extracted.get("year"), "page_count": extracted.get("page_count")}, "document_text": "<<<UNTRUSTED_DOCUMENT_TEXT>>>\n" + text + "\n<<<END_UNTRUSTED_DOCUMENT_TEXT>>>"}, ensure_ascii=False)
+    user = json.dumps({"member_selected_kind": kind, "filename_hint": filename, "local_candidates": {"title": extracted.get("title"), "authors": extracted.get("authors") or [], "language": extracted.get("language"), "year": extracted.get("year"), "page_count": extracted.get("page_count")}, "imprint_text": "<<<UNTRUSTED_DOCUMENT_TEXT>>>\n" + imprint_text + "\n<<<END_UNTRUSTED_DOCUMENT_TEXT>>>", "document_text": "<<<UNTRUSTED_DOCUMENT_TEXT>>>\n" + text + "\n<<<END_UNTRUSTED_DOCUMENT_TEXT>>>"}, ensure_ascii=False)
     payload = {
         "model": MODEL_LABEL,
         "temperature": float(os.environ.get("BABEL_LLM_TEMPERATURE", "0.1")),
@@ -481,7 +518,7 @@ def retry_later(conn, job, item_id: str) -> bool:
     return True
 
 
-def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, model: str | None, status: str, page_count=None):
+def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, model: str | None, status: str, page_count=None, sources: dict | None = None):
     payload = chicago_style.apply(payload)
     payload = metadata_quality.normalise_kind_fields(payload, payload.get("detected_kind") or "book")
     conf = payload.get("confidence") or {}
@@ -490,6 +527,8 @@ def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, mode
     state = "ready" if status == "succeeded" else ("review" if status == "needs_review" else "failed")
     conn.execute("UPDATE enrichment_jobs SET status=?, progress=100, phase='extract', finished_at=?, last_heartbeat_at=?, last_error_code=NULL, last_error_text=NULL, model=?, prompt_version=? WHERE id=?", (status, now, now, model, PROMPT_VERSION, job_id))
     conn.execute("UPDATE items SET metadata_state=?, updated_at=? WHERE id=?", (state, now, item_id))
+    if status == "succeeded":
+        details.use(conn, item_id, payload, sources or {})
     ocr_queue.clear(conn, item_id)
     if page_count is not None:
         conn.execute("UPDATE item_files SET page_count=? WHERE item_id=?", (page_count, item_id))
@@ -540,7 +579,7 @@ def _run_job(conn, job, item, f, path: Path):
             ocr_queue.park(conn, job_id, item_id)
             return
         if scan and len(scan["text"]) > len(extracted["text"]):
-            extracted = {**extracted, "text": clean_document_text(scan["text"])}
+            extracted = {**extracted, "imprint": imprint(scan["text"].split("\f")), "text": clean_document_text(scan["text"])}
             warnings.append("text_from_scan")
         elif scan and scan["status"] == "failed":
             warnings.append("scan_not_read")
@@ -548,7 +587,7 @@ def _run_job(conn, job, item, f, path: Path):
     if len(text) < 20 and "extract_timeout" not in warnings:
         warnings.append("no_extractable_text")
     _progress(conn, job_id, 45)
-    payload = None; source = "local"; model = None; status = "needs_review"
+    payload = None; source = "local"; model = None; status = "needs_review"; sources = {}
     if llm_enabled(conn) and len(text) >= 20:
         _progress(conn, job_id, 60, "enrich")
         try:
@@ -579,8 +618,22 @@ def _run_job(conn, job, item, f, path: Path):
     if warnings:
         payload["warnings"] = metadata_quality.clean_warnings([*(payload.get("warnings") or []), *warnings])
     if source == "model":
-        status = metadata_quality.job_status(payload, item["kind"], source)
-    finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"))
+        kind = details.right_kind(item, f["extension"], payload)
+        if kind != item["kind"]:
+            payload["warnings"] = [code for code in payload.get("warnings") or [] if code != "kind_conflict"]
+        if kind == "book":
+            _progress(conn, job_id, 85, "enrich")
+            on_paper = clean_document_text(extracted.get("imprint") or "")
+            payload = catalogue.check_against_book(payload, f"{on_paper}\n{text}", on_paper)
+            try:
+                payload, sources = catalogue.complete(payload, last_try=job["attempts"] + 1 >= job["max_attempts"])
+            except catalogue.Unreachable:
+                if retry_later(conn, job, item_id):
+                    return
+        status = metadata_quality.job_status(payload, kind, source)
+        if kind != item["kind"] and status == "succeeded":
+            conn.execute("UPDATE items SET kind=? WHERE id=? AND kind=?", (kind, item_id, item["kind"]))
+    finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"), sources)
     conn.commit()
 
 
