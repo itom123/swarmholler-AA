@@ -146,6 +146,14 @@ def by_isbn(isbn: str) -> list[dict]:
     return found + [{**entry, "isbn": isbn} for entry in crossref_books(filter=f"isbn:{isbn}", rows=3)]
 
 
+def book_by_printed_isbn(text: str, imprint_text: str) -> dict | None:
+    for isbn in printed_isbns(imprint_text)[:3]:
+        for entry in by_isbn(isbn):
+            if len(folded(entry["title"])) >= 4 and folded(entry["title"]) in folded(text) and entry["authors"]:
+                return entry
+    return None
+
+
 def by_title(title: str, authors: list[str]) -> list[dict]:
     found = []
     query = {"title": title, "limit": 4, "fields": "key,title,subtitle,author_name"}

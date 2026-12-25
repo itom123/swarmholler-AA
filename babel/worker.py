@@ -34,7 +34,7 @@ from watchdog import Watchdog
 import server
 
 server.load_env_file()
-VERSION = "babel-worker 0.9.0"
+VERSION = "babel-worker 0.10.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
@@ -46,6 +46,7 @@ PDF_SCAN_PAGES = 30
 PDF_TEXT_PAGES = 15
 BACK_PAGES = 4
 LAST_PAGES = 3
+FIRST_PAGES_CHARS = 8000
 EPUB_TEXT_PARTS = 25
 CONVERTED = ("mobi", "azw3", "djvu")
 CONVERT_TIMEOUT = 240.0
@@ -53,6 +54,7 @@ TEXT_CHARS = 60000
 MOST_LANES = 4
 RETRY_SECONDS = (60, 300)
 PASSING_TROUBLE = ("llm_timeout", "llm_rate_limited", "llm_unavailable")
+UNOPENED = {"title": None, "authors": [], "page_count": PDF_SCAN_PAGES, "unopened": True, "text": "", "text_chars": 0, "language": None, "year": None}
 OCR = False
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 
@@ -424,6 +426,25 @@ def build_local_suggestion(kind: str, extracted: dict, model_used: bool) -> dict
     return payload
 
 
+def without_model(kind: str, extracted: dict) -> tuple[dict, dict[str, str]] | None:
+    own = clean_document_text(extracted.get("imprint") or "")
+    text = f"{extracted.get('text') or ''}\n{own}"
+    try:
+        article = scholarly_lookup.article_by_printed_doi(text[:FIRST_PAGES_CHARS])
+        book = None if article else catalogue.book_by_printed_isbn(text, own)
+    except Exception:
+        return None
+    found = article or book
+    if not found:
+        return None
+    payload = build_local_suggestion("journal" if article else "book", extracted, False)
+    payload.update({field: found[field] for field in payload if field not in ("confidence", "warnings") and found.get(field)})
+    payload["confidence"].update({"kind": 0.9, "title": 0.95, "authors": 0.9, "year": 0.9 if payload["year"] else 0.2, "identifiers": 0.95})
+    payload["warnings"] = ["model_declined_details_from_catalogue"]
+    source = "crossref" if article else book["source"]
+    return repair_model_output(payload, kind), {field: source for field in details.FIELDS if found.get(field)}
+
+
 def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     base = os.environ["BABEL_LLM_BASE_URL"].rstrip("/")
     key = os.environ["BABEL_LLM_API_KEY"]
@@ -463,6 +484,8 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     if resp.status_code >= 500: raise RuntimeError("llm_unavailable")
     if resp.status_code >= 400: raise RuntimeError("llm_unavailable")
     data = resp.json()
+    if data["choices"][0].get("finish_reason") == "content_filter":
+        raise RuntimeError("content_filtered")
     content = (data["choices"][0]["message"].get("content") or "").strip()
     if not content:
         raise RuntimeError("model_output_invalid")
@@ -584,6 +607,11 @@ def _run_job(conn, job, item, f, path: Path):
         code = str(e)
         if code not in ("unsupported_format", "no_text_layer", "extract_empty"):
             code = "extract_empty"
+        scan = ocr_queue.entry(conn, item_id)
+        unread = not scan or scan["status"] in ("queued", "running") or scan["text"].strip()
+        extracted = dict(UNOPENED) if OCR and f["extension"] == "pdf" and code == "extract_empty" and unread else None
+    if extracted is None:
+        ocr_queue.clear(conn, item_id)
         now = server.now_iso()
         conn.execute("UPDATE enrichment_jobs SET status='failed', progress=100, finished_at=?, last_error_code=?, last_error_text=? WHERE id=?", (now, code, {"no_text_layer": "This file has no readable text. You can add details manually.", "unsupported_format": "This file type could not be read automatically."}.get(code, "This file has no readable text."), job_id))
         conn.execute("UPDATE items SET metadata_state='failed', updated_at=? WHERE id=?", (now, item_id)); conn.commit(); return
@@ -597,6 +625,8 @@ def _run_job(conn, job, item, f, path: Path):
             warnings.append("text_from_scan")
         elif scan and scan["status"] == "failed":
             warnings.append("scan_not_read")
+    if extracted.get("unopened"):
+        extracted = {**extracted, "page_count": None}
     text = (extracted.get("text") or "").strip()
     if len(text) < 20 and "extract_timeout" not in warnings:
         warnings.append("no_extractable_text")
@@ -611,13 +641,16 @@ def _run_job(conn, job, item, f, path: Path):
         except RuntimeError as e:
             code = str(e)
             payload = None; status = "needs_review"
-            warnings.append(code if code in ("llm_rate_limited", "llm_unavailable", "llm_auth", "model_output_invalid") else "model_output_invalid")
+            warnings.append(code if code in ("llm_rate_limited", "llm_unavailable", "llm_auth", "model_output_invalid", "content_filtered") else "model_output_invalid")
         except Exception:
             payload = None; status = "needs_review"
             warnings.append("model_output_invalid")
     if payload is None:
         if warnings and warnings[-1] in PASSING_TROUBLE and retry_later(conn, job, item_id):
             return
+        if "content_filtered" in warnings and (found := without_model(item["kind"], {**extracted, "text": text})):
+            payload, sources = found
+    if payload is None:
         payload = build_local_suggestion(item["kind"], extracted, False)
         if not payload.get("title"):
             payload["title"] = title_from_filename(f["original_filename"])
@@ -631,7 +664,7 @@ def _run_job(conn, job, item, f, path: Path):
         status = "needs_review"
     if warnings:
         payload["warnings"] = metadata_quality.clean_warnings([*(payload.get("warnings") or []), *warnings])
-    if source == "model":
+    if source == "model" or sources:
         kind = details.right_kind(item, f["extension"], payload)
         if kind != item["kind"]:
             payload["warnings"] = [code for code in payload.get("warnings") or [] if code != "kind_conflict"]
@@ -640,11 +673,12 @@ def _run_job(conn, job, item, f, path: Path):
             on_paper = clean_document_text(extracted.get("imprint") or "")
             payload = catalogue.check_against_book(payload, f"{on_paper}\n{text}", on_paper)
             try:
-                payload, sources = catalogue.complete(payload, last_try=job["attempts"] + 1 >= job["max_attempts"], filename=f["original_filename"])
+                payload, more = catalogue.complete(payload, last_try=job["attempts"] + 1 >= job["max_attempts"], filename=f["original_filename"])
+                sources = {**sources, **more}
             except catalogue.Unreachable:
                 if retry_later(conn, job, item_id):
                     return
-        status = metadata_quality.job_status(payload, kind, source)
+        status = metadata_quality.job_status(payload, kind, "model")
         if kind != item["kind"] and status == "succeeded":
             conn.execute("UPDATE items SET kind=? WHERE id=? AND kind=?", (kind, item_id, item["kind"]))
     finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"), sources)

@@ -111,6 +111,10 @@ No step needs a person unless the last one says so.
 6. **Complete.** `catalogue.py` looks for a title, author, year, publisher or ISBN only when the book does not give it. The ISBN must belong to the edition of the same year and publisher. A year in the file name can choose the edition if the publisher is known or is also in the file name, and an ISBN in the file name if a catalogue has it for the same work. It asks Open Library and Crossref, first by ISBN, then by title and author. For articles, `scholarly_lookup.py` asks Crossref by DOI, then by title.
 7. **Use.** `details.py` writes the details into the entry. It fills empty fields and replaces a title that came from the file name. It moves an article that was added as a book to the journals, and the other way round. A file name that has no word in common with the title becomes `Author - Title`; the old name stays searchable.
 
+**Books that the model refuses.** DeepSeek does not answer about some political subjects, for example the protests of 1989 or the Cultural Revolution. The worker then uses no model: it takes the printed DOI or ISBN and reads the details from Crossref or Open Library. The title of the record must be printed in the book. Without a printed number the entry waits under Needs review.
+
+A PDF that the first reader cannot open goes to the scan reader, which accepts more damaged files.
+
 What a person typed is never replaced. The entry stays private until its owner publishes it.
 
 An entry waits as **Needs review** only if the model is not sure of the title or the kind, if it reports two possible works, or if the file or the model service cannot be read.

@@ -144,6 +144,19 @@ def _registered_article(doi: str) -> dict | None:
     return record if isinstance(record, dict) else None
 
 
+_DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"<>]+", re.I)
+
+
+def article_by_printed_doi(text: str) -> dict | None:
+    for found in _DOI.findall(text)[:3]:
+        record = _registered_article(found.rstrip(".,;)]"))
+        title = html.unescape(str(_first((record or {}).get("title")) or "")).strip()
+        if record and record.get("type") in _JOURNAL_TYPES and len(_norm(title)) >= 8 and _norm(title) in _norm(text):
+            subtitle = html.unescape(str(_first(record.get("subtitle")) or "")).strip() or None
+            return merge_crossref({"title": title, "subtitle": subtitle, "authors": [], "confidence": {}, "warnings": []}, record)
+    return None
+
+
 def _tidy_numbers(payload: dict) -> dict:
     fixed = dict(payload)
     for field in ("volume", "issue"):
