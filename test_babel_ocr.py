@@ -366,6 +366,45 @@ class InstallTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows job objects")
+class StartTests(unittest.TestCase):
+    def start(self, script):
+        home = Path(tempfile.mkdtemp(dir=_TMP))
+        real, seen = subprocess.Popen, []
+
+        def stand_in(command, **options):
+            seen.append(command)
+            port = command[command.index("--port") + 1]
+            return real([sys._base_executable, "-c", script, port, str(len(seen))], **{**options, "cwd": home})
+
+        engine = ocr_engine.Engine(home)
+        self.addCleanup(engine.stop)
+        with mock.patch.object(ocr_engine, "install", return_value=home), mock.patch.object(ocr_engine, "free_gpu_mib", return_value=9000), \
+                mock.patch.object(ocr_engine, "START_SECONDS", 4), mock.patch.object(ocr_engine.subprocess, "Popen", stand_in), contextlib.redirect_stdout(io.StringIO()) as said:
+            try:
+                engine.start()
+            finally:
+                self.started, self.said, self.home = len(seen), said.getvalue(), home
+        return engine
+
+    def test_an_engine_that_hangs_is_started_again(self):
+        engine = self.start(
+            "import http.server,sys,time\n"
+            "if sys.argv[2]=='1': print('stuck',flush=True); time.sleep(60)\n"
+            "class Reply(http.server.BaseHTTPRequestHandler):\n"
+            "    def do_GET(self):\n"
+            "        self.send_response(200); self.end_headers(); self.wfile.write(b'{\"media_marker\":\"<m>\"}')\n"
+            "http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),Reply).serve_forever()\n")
+        self.assertEqual((self.started, engine.marker, engine.running), (2, "<m>", True))
+        self.assertIn("stuck", (self.home / "engine-failed.log").read_text())
+
+    def test_an_engine_that_never_starts_is_given_up(self):
+        with self.assertRaises(ocr_engine.Unavailable):
+            self.start("raise SystemExit(3)")
+        self.assertEqual(self.started, ocr_engine.STARTS)
+        self.assertIn("exit 3", self.said)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows job objects")
 class LeftoverTests(unittest.TestCase):
     def test_the_engine_ends_when_the_worker_is_killed(self):
         script = (

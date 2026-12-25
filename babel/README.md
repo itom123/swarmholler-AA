@@ -133,7 +133,7 @@ A PDF with fewer than 50 characters of text per page is a scan. The worker reads
 
 **The prompt must be exact.** The chat endpoint of `llama.cpp` puts a line break between the image and the instruction. The model then invents a first sentence. `read_page` therefore uses `/completion` and starts the answer with `<|det|>`. Without that start, the 4-bit file returned nothing for 4 of the 14 pages.
 
-A scan takes 15 to 35 seconds. The engine gets 5 minutes to load, because the first start after other disk work can take more than 90 seconds. It stops after one minute without work, and Windows ends it if the worker dies.
+A scan takes 15 to 35 seconds. The engine loads in 4 to 10 seconds. If it is not ready after 60 seconds, it is started again, 3 times at most; `data/ocr/engine-failed.log` then has the output of the last failed start. It stops after one minute without work, and Windows ends it if the worker dies.
 
 ### Scans in the Reading Room
 
@@ -148,7 +148,7 @@ A detail is stored only if the model is sure of it and if it is printed in the t
 
 The stored details are also in `items.extra.scan_details`. With them, a later refresh of the file names keeps the details, and all of them can be removed again.
 
-The entries stay public and ready during the pass. They are not in `enrichment_jobs`, because the go-live tool waits for that queue. If the graphics card, the model service or the folder is not available, the pass waits 15 minutes and loses no attempt. `GET /api/v2/admin/worker` shows the progress in `reading_room_scans`.
+The entries stay public and ready during the pass. They are not in `enrichment_jobs`, because the go-live tool waits for that queue. If the graphics card, the model service or the folder is not available, the pass waits 5 minutes and loses no attempt. `GET /api/v2/admin/worker` shows the progress in `reading_room_scans`.
 
 ### Queues
 

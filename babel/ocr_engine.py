@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import ctypes
 import hashlib
 import os
@@ -27,7 +28,8 @@ BACK_PAGES = 3
 PAGE_BREAK = "\n\f\n"
 ENOUGH_CHARS = 20000
 RENDER_SECONDS = 120
-START_SECONDS = 300
+START_SECONDS = 60
+STARTS = 3
 PAGE_SECONDS = 90
 PAGE_TOKENS = 3000
 CONTEXT_TOKENS = 8192
@@ -206,8 +208,12 @@ class Engine:
         return self.process is not None and self.process.poll() is None
 
     def start(self) -> None:
-        if self.running:
-            return
+        for _ in range(STARTS):
+            if self.running or self.become_ready():
+                return
+        raise Unavailable("the engine did not become ready")
+
+    def become_ready(self) -> bool:
         self.stop()
         place = install(self.home)
         free = free_gpu_mib()
@@ -217,9 +223,11 @@ class Engine:
         command = [str(place / "engine" / "llama-server.exe"), "-m", str(place / "unlimited-ocr-Q4_K_M.gguf"),
                    "--mmproj", str(place / "mmproj-unlimited-ocr-bf16.gguf"), "--host", "127.0.0.1", "--port", str(port),
                    "-ngl", "99", "-c", str(CONTEXT_TOKENS), "-np", "1", "-t", "2", "--no-warmup", "--no-ui", "--special"]
+        started = time.monotonic()
         try:
-            self.process = subprocess.Popen(command, cwd=place, env={**bare_environment(), "LLAMA_API_KEY": key}, stdin=subprocess.DEVNULL,
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=hidden())
+            with (self.home / "engine.log").open("wb") as log:
+                self.process = subprocess.Popen(command, cwd=place, env={**bare_environment(), "LLAMA_API_KEY": key}, stdin=subprocess.DEVNULL,
+                                                stdout=log, stderr=log, creationflags=hidden())
             self.job = end_with_this_process(self.process)
         except OSError as exc:
             self.stop()
@@ -231,12 +239,16 @@ class Engine:
                 answer = self.client.get("/props", timeout=5)
                 if answer.status_code == 200:
                     self.marker = answer.json()["media_marker"]
-                    return
+                    return True
             except httpx.TransportError:
                 pass
             time.sleep(1)
+        exit_code = self.process.poll()
         self.stop()
-        raise Unavailable("the engine did not become ready")
+        with contextlib.suppress(OSError):
+            shutil.copyfile(self.home / "engine.log", self.home / "engine-failed.log")
+        print(f"the engine was not ready after {time.monotonic() - started:.0f}s: exit {exit_code}, {free_gpu_mib()} MiB free", flush=True)
+        return False
 
     def stop(self) -> None:
         if self.client:
