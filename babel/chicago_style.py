@@ -223,6 +223,6 @@ def apply(payload: dict) -> dict:
     result["authors"] = style_authors(result.get("authors"))
     result["publisher"] = style_publisher(result.get("publisher"))
     if result.get("journal_name"):
-        journal, _ = style_title(result.get("journal_name"), None, language)
-        result["journal_name"] = journal
+        parts = style_title(result.get("journal_name"), None, language)
+        result["journal_name"] = ": ".join(part for part in parts if part)
     return result

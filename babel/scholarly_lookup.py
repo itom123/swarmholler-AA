@@ -60,6 +60,27 @@ def _first(value):
     return value
 
 
+def _is_short_form(printed: str, registered: str) -> bool:
+    ours, theirs = _norm(printed).split(), _norm(registered).split()
+    if not ours or not theirs or len(" ".join(ours)) >= len(" ".join(theirs)):
+        return False
+    if len(ours) == 1 and ours[0] == "".join(word[0] for word in theirs if word not in ("of", "the", "and", "for", "in")):
+        return True
+    place = 0
+    for word in ours:
+        while place < len(theirs) and not theirs[place].startswith(word):
+            place += 1
+        if place == len(theirs):
+            return False
+        place += 1
+    return True
+
+
+def _same_year(payload: dict, record: dict) -> bool:
+    known, found = payload.get("year"), _record_year(record)
+    return not known or not found or abs(int(known) - found) <= 1
+
+
 def merge_crossref(payload: dict, record: dict, item_kind: str = "journal") -> dict:
     fixed = dict(payload)
     if item_kind != "journal" or record.get("type") not in _JOURNAL_TYPES:
@@ -67,8 +88,9 @@ def merge_crossref(payload: dict, record: dict, item_kind: str = "journal") -> d
     before = {field: fixed.get(field) for field in (
         "title", "authors", "year", "journal_name", "issn", "volume", "issue", "pages", "doi",
     )}
-    if not fixed.get("journal_name"):
-        fixed["journal_name"] = _first(record.get("container-title"))
+    registered_name = re.sub(r"\s+", " ", html.unescape(str(_first(record.get("container-title")) or ""))).strip()
+    if registered_name and (not fixed.get("journal_name") or _is_short_form(fixed["journal_name"], registered_name)):
+        fixed["journal_name"] = registered_name
     if not fixed.get("issn"):
         issn = re.sub(r"[^0-9Xx]", "", str(_first(record.get("ISSN")) or "")).upper()
         if len(issn) == 8:
@@ -125,8 +147,6 @@ def _registered_article(doi: str) -> dict | None:
 def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
     if item_kind != "journal" or os.environ.get("BABEL_CROSSREF_ENABLED", "1").lower() in ("0", "false", "no"):
         return payload
-    if payload.get("journal_name") and payload.get("year") and (payload.get("doi") or payload.get("issn")):
-        return payload
     if payload.get("doi"):
         registered = _registered_article(str(payload["doi"]))
         if registered and (not payload.get("title") or max((_title_score(payload, str(name)) for name in registered.get("title") or [""]), default=0.0) >= 0.8):
@@ -157,6 +177,6 @@ def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
             score -= 0.15
         if score > best_score:
             best, best_score = record, score
-    if best is not None and best_score >= 0.86:
+    if best is not None and best_score >= 0.86 and _same_year(payload, best):
         return merge_crossref(payload, best, item_kind)
     return payload

@@ -170,6 +170,33 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual([(entry["source"], entry["year"], entry["publisher"], entry["authors"]) for entry in records],
                          [("open library", 1968, "Invented Press", ["Ada Writer"]), ("crossref", 1968, "Invented Press", ["Ada Writer"])])
 
+    def article(self, printed, registered="Journal of Invention: Conference Series", **changes):
+        record = {"type": "journal-article", "title": ["Made-Up Findings"], "container-title": [registered], "issued": {"date-parts": [[2002]]}, "volume": "4", "issue": "9", "page": "10-20", "DOI": "10.1/x"}
+        payload = answer(detected_kind="journal", title="Made-Up Findings", year=2002, journal_name=printed, publisher=None, isbn=None, **changes)
+        with mock.patch.object(catalogue, "ask", return_value={"message": {"items": [record]}}):
+            return scholarly_lookup.enrich_with_crossref(payload, "journal")
+
+    def test_a_journal_name_keeps_the_part_after_the_colon(self):
+        import chicago_style
+        self.assertEqual(chicago_style.apply({"title": "x", "journal_name": "Journal of Invention: Conference Series"})["journal_name"], "Journal of Invention: Conference Series")
+
+    def test_a_short_journal_name_becomes_the_registered_one(self):
+        for printed in ("Journal of Invention", "J. Invention", "JICS", None):
+            self.assertEqual(self.article(printed)["journal_name"], "Journal of Invention: Conference Series", printed)
+        self.assertEqual(self.article("Annals of Gardens")["journal_name"], "Annals of Gardens")
+        self.assertEqual(self.article(None, "Gardens &amp; Sheds")["journal_name"], "Gardens & Sheds")
+
+    def test_missing_issue_pages_and_doi_are_looked_up_although_the_journal_is_known(self):
+        fixed = self.article("Journal of Invention: Conference Series", issn="1234-5678")
+        self.assertEqual((fixed["volume"], fixed["issue"], fixed["pages"], fixed["doi"]), ("4", "9", "10-20", "10.1/x"))
+
+    def test_an_article_of_another_year_is_not_used(self):
+        self.assertIsNone(self.article(None, **{"doi": None})["issn"])
+        record = {"type": "journal-article", "title": ["Made-Up Findings"], "container-title": ["Other"], "issued": {"date-parts": [[1980]]}}
+        with mock.patch.object(catalogue, "ask", return_value={"message": {"items": [record]}}):
+            fixed = scholarly_lookup.enrich_with_crossref(answer(detected_kind="journal", title="Made-Up Findings", year=2002), "journal")
+        self.assertIsNone(fixed["journal_name"])
+
     def test_a_printed_doi_is_looked_up_directly(self):
         article = {"type": "journal-article", "title": ["Made-Up Findings"], "container-title": ["Invented Journal"], "issued": {"date-parts": [[2002]]}}
         with mock.patch.object(scholarly_lookup, "_registered_article", return_value=article):
