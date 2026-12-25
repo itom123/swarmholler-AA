@@ -13,6 +13,7 @@ import metadata_quality
 
 NEEDED = ("title", "authors", "year", "publisher")
 EDITION = ("year", "publisher")
+OF_THIS_BOOK = ("authors", *EDITION)
 WITNESSES = 2
 FIRST_ISBN_YEAR = 1967
 RESELLER_ISBN = re.compile(r"978(?:0585|1306|1299|128[0-3])")
@@ -225,7 +226,7 @@ def fill(payload: dict, records: list[dict], gaps: list[str], exact: bool) -> tu
     for field in gaps:
         if fixed.get(field):
             continue
-        useful = [entry for entry in records if entry.get(field) and (field not in EDITION or same_edition(payload, entry))]
+        useful = [entry for entry in records if entry.get(field) and (field not in OF_THIS_BOOK or same_edition(payload, entry))]
         if not exact and field in EDITION and len({entry["source"] for entry in useful}) < WITNESSES:
             continue
         value = agreed(field, [entry[field] for entry in useful]) if useful else None

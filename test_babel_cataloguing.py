@@ -137,6 +137,11 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual((fixed["isbn"], fixed["year"], sources["isbn"]), ("9780306406157", 1988, "file name"))
         self.assertIsNone(self.named(blank, "Garden -- 9780306406157.pdf", by_isbn=[edition(title="Unrelated Handbook of Plumbing")])[0]["isbn"])
 
+    def test_the_author_of_another_book_with_the_same_title_is_not_used(self):
+        catalogue_of_a_show = answer(authors=[], year=2024, publisher="Raven House")
+        self.assertEqual(self.named(catalogue_of_a_show, "", by_title=[edition(1959, "Invented Press")])[0]["authors"], [])
+        self.assertEqual(self.named(catalogue_of_a_show, "", by_title=[edition(2024, "Raven House")])[0]["authors"], ["Ada Writer"])
+
     def test_a_complete_book_is_not_looked_up(self):
         fixed, sources, called = self.complete(answer())
         self.assertEqual((fixed, sources, called), (answer(), {}, (False, False)))
