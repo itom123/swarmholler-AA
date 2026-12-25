@@ -7,6 +7,7 @@ const { authorsOf, citationOf } = await from('citation')
 const { currentSection, lensAt, pickSection, railStart, releasePick, seeSection } = await from('section-spy')
 const { addressOf, hasTerms, termsOf } = await from('search-address')
 const { createPageCache } = await from('page-cache')
+const { languageName, plainTitle, shortAuthors, typeName } = await from('names')
 const { createJobPoll } = await from('jobs')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
@@ -36,6 +37,27 @@ test('a new page also takes the answer of an older server', () => {
   const full = { items: [], settings: { days: 1 } }
   assert.equal(applyAnswer(known, { state: full, csrf_token: 'made-up' }), full)
   assert.equal(applyAnswer(known, {}), known)
+})
+
+test('languages have one written form, whatever the source calls them', () => {
+  for (const [from, to] of [['en', 'English'], ['english', 'English'], ['rus', 'Russian'], ['pt-BR', 'Brazilian Portuguese'], ['en; fr', 'English, French'], ['Old Norse', 'Old Norse'], ['qq', 'QQ'], ['other', ''], ['', '']]) assert.equal(languageName(from), to)
+})
+
+test('a type shows only if it tells the reader something', () => {
+  for (const [from, to] of [['journal_article', 'Journal article'], ['book_fiction', 'Fiction'], ['book_unknown', ''], ['book', ''], ['other', ''], ['', '']]) assert.equal(typeName(from), to)
+})
+
+test('titles lose page tags and keep their signs', () => {
+  assert.equal(plainTitle('Growth of <i>E. coli</i> in H<sub>2</sub>O<p>)'), 'Growth of E. coli in H2O)')
+  assert.equal(plainTitle('When a <b and c> d<br/>holds'), 'When a <b and c> d holds')
+  assert.equal(plainTitle('<span class="x">Notes</span>'), 'Notes')
+})
+
+test('a long author list keeps the first names and the one that was asked for', () => {
+  const line = 'Ada One; Ben Two; Cy Three; Dee Four; Eve Five; Flo Six'
+  assert.equal(shortAuthors(line, ['five']), 'Ada One; Ben Two; Cy Three; Eve Five; et al.')
+  assert.equal(shortAuthors(line, []), 'Ada One; Ben Two; Cy Three; et al.')
+  assert.equal(shortAuthors('One, Ada; Two, Ben', ['ben']), 'One, Ada; Two, Ben')
 })
 
 test('a refresh asked for during another one runs after it, once', async () => {

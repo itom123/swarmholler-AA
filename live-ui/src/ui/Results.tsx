@@ -2,6 +2,7 @@ import { forwardRef, useMemo, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
 import { copyWithToast } from '@/library/clipboard'
 import { T, fill, pad } from '@/library/copy'
+import { shortAuthors } from '@/library/names'
 import type { Action, LibraryRecord, Source } from '@/library/types'
 import type { ActState, Library } from '@/library/useLibrary'
 import { usePaged } from '@/library/paging'
@@ -190,6 +191,7 @@ export function RecordCard({
     if (external) window.open(href, '_blank', 'noopener')
     else window.location.assign(href)
   }
+  const authors = rec.authors.join(' · ')
   const [first, ...others] = rec.actions
   const run = (a: Action) => (a.kind === 'open' ? open(a.href) : onQueue(rec, a))
   const entries: MenuEntry[] = [
@@ -205,10 +207,10 @@ export function RecordCard({
       <span className="rec__n">{pad(n, width)}</span>
       <div className="rec__body">
         <h4 className="rec__title"><Hit text={rec.title} words={words} /></h4>
-        {rec.authors.length > 0 && <p className="rec__by"><Hit text={rec.authors.join(' · ')} words={words} /></p>}
+        {authors && <p className="rec__by" title={authors}><Hit text={shortAuthors(authors, words)} words={words} /></p>}
         <ul className="chips">
           {rec.format && <li className="chip chip--format">{rec.format}</li>}
-          {rec.type && rec.type !== 'book' && <li className="chip">{rec.type}</li>}
+          {rec.type && <li className="chip">{rec.type}</li>}
           {rec.year && <li className="chip">{rec.year}</li>}
           {rec.language && <li className="chip">{rec.language}</li>}
           <li className="chip chip--source">{(rec.sources ?? [rec.source]).join(' + ')}</li>

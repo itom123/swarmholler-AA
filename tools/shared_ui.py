@@ -26,6 +26,7 @@ SHARED = (
     "src/library/live-api.ts",
     "src/library/live-copy.ts",
     "src/library/live-types.ts",
+    "src/library/names.ts",
     "src/library/page-cache.ts",
     "src/library/page-size.ts",
     "src/library/paging.ts",

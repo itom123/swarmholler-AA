@@ -194,6 +194,17 @@ class LibrarySyncTests(unittest.TestCase):
         self.assertEqual(list(after["changes"]), ["settings"])
         self.assertEqual(after["changes"]["settings"]["inviteDays"], 2)
 
+    def test_a_heartbeat_is_news_only_when_the_worker_stops(self):
+        beat = "INSERT INTO worker_heartbeats(worker_id,version,model_label,last_seen,state) VALUES('made-up','1','made-up-model',?,?) ON CONFLICT(worker_id) DO UPDATE SET last_seen=excluded.last_seen, state=excluded.state"
+        self.change(beat, self.mod.iso_after(seconds=-9), "idle")
+        cursor = self.state()["cursor"]
+        self.change(beat, self.mod.iso_after(seconds=-3), "idle")
+        self.assertIsNone(self.state(since=cursor))
+        self.change(beat, self.mod.iso_after(seconds=-2), "offline")
+        worker = self.state(since=cursor)["changes"]["worker"]
+        self.assertFalse(worker["online"])
+        self.assertGreater(worker["lastHeartbeat"], 0)
+
     def test_the_admin_reads_a_message_as_it_was_sent_without_its_link(self):
         details = {"display_name": "Reader One", "invitation_url": "https://library.invalid/register?token=secret-link", "expiry_hours": 168, "expires_at": "2026-12-31T10:00:00Z"}
         number, _ = self.mod.enqueue_mail(self.conn, "waitlist_approved", "reader.one@example.invalid", details)

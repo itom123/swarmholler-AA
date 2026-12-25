@@ -1,5 +1,6 @@
 import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
+import { languageName, plainTitle } from './names.ts'
 import type { LiveApi, LiveBook, LiveError, LiveErrorCode, LiveNotice, LiveRow, LiveSearchResult, LiveStatus } from './live-types'
 
 const ZLIVE_ID = /^[0-9]{1,12}:[0-9a-f]{4,64}$/
@@ -58,7 +59,7 @@ async function request(path: string, init?: RequestInit, timeoutMs = 35000): Pro
 function bookFrom(raw: unknown): LiveBook | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
-  const id = text(r.id); const title = compact(r.title)
+  const id = text(r.id); const title = plainTitle(text(r.title))
   if (!ZLIVE_ID.test(id) || !title) return null
   const authors = Array.isArray(r.authors) ? r.authors.map(text).filter(Boolean) : text(r.authors) ? [text(r.authors)] : []
   const size = num(r.size_bytes ?? r.size)
@@ -67,7 +68,7 @@ function bookFrom(raw: unknown): LiveBook | null {
     id, title, authors,
     publisher: text(r.publisher) || null,
     year: year == null ? null : Math.trunc(year),
-    language: text(r.language ?? r.lang) || null,
+    language: languageName(text(r.language ?? r.lang)) || null,
     extension: text(r.extension ?? r.ext ?? r.format).replace(/^\./, '').toUpperCase() || null,
     size_bytes: size,
     size_text: text(r.size_text) || (size == null ? null : `${(size / 1048576).toFixed(1)} MB`),

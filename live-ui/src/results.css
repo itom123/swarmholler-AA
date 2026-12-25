@@ -71,7 +71,7 @@
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
   grid-template-areas: 'n body' '. side';
-  gap: 12px 10px;
+  gap: 0 10px;
   padding: 16px;
   border: 1px solid var(--card-line);
   border-radius: var(--radius-card);
@@ -126,6 +126,13 @@
   grid-area: side;
   align-items: center;
   gap: 8px;
+  margin-top: 12px;
+}
+
+@media (min-width: 768px) {
+  .rec__side {
+    margin-top: 0;
+  }
 }
 
 .rec__side:empty {
@@ -164,7 +171,11 @@
 }
 
 .rec__by {
+  display: -webkit-box;
   margin: 2px 0 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--ink-2);
   font: 400 14px/1.45 var(--font-sans);
 }

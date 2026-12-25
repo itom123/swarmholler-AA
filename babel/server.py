@@ -820,7 +820,7 @@ def worker_health(conn: sqlite3.Connection) -> dict:
             last = ms(row["last_seen"]) or 0
         except Exception:
             pass
-    return {"online": online, "lastHeartbeat": last, "model": (row["model_label"] if row else None) or os.environ.get("BABEL_LLM_MODEL", "deepseek-v4.1"), "version": (row["version"] if row else None) or "babel-worker 0.1.0"}
+    return {"online": online, "lastHeartbeat": 0 if online else last, "model": (row["model_label"] if row else None) or os.environ.get("BABEL_LLM_MODEL", "deepseek-v4.1"), "version": (row["version"] if row else None) or "babel-worker 0.1.0"}
 
 
 def backups_list() -> list[dict]:
