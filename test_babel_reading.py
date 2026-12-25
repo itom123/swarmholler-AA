@@ -41,6 +41,26 @@ ENGINE = {
     "assets/catalogue/list.txt": "not wanted",
     "sw.js": "not wanted",
 }
+SHELF_OF_ITEMS = """
+DROP TRIGGER reading_goes_with_the_last_item;
+DROP TRIGGER reading_follows_a_new_file;
+DROP TABLE reading_shelf;
+DROP TABLE reading_names;
+CREATE TABLE reading_shelf (
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id    TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  form       TEXT NOT NULL DEFAULT 'book' CHECK (form IN ('book', 'pages')),
+  revision   INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  removed    INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
+  book       TEXT NOT NULL CHECK (json_valid(book) AND json_type(book) = 'object'),
+  marks      BLOB,
+  marks_tag  TEXT CHECK (marks_tag IS NULL OR length(marks_tag) BETWEEN 1 AND 64),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, item_id, form)
+);
+CREATE INDEX reading_shelf_item ON reading_shelf(item_id);
+"""
+WITHOUT_FORMS = SHELF_OF_ITEMS.replace("  form       TEXT NOT NULL DEFAULT 'book' CHECK (form IN ('book', 'pages')),\n", "").replace("item_id, form)", "item_id)")
 
 
 def load(name: str, path: Path):
@@ -226,6 +246,15 @@ class EngineTests(unittest.TestCase):
         self.assertIsNone(reader.answer("anything/", {}))
 
 
+class Breakable(sqlite3.Connection):
+    breaks_at = None
+
+    def execute(self, sql, *values):
+        if self.breaks_at and sql.startswith(self.breaks_at):
+            raise KeyboardInterrupt
+        return super().execute(sql, *values)
+
+
 class ShelfTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -234,8 +263,7 @@ class ShelfTests(unittest.TestCase):
         cls.env.start()
         cls.mod = load("babel_server_reading_test", ROOT / "babel" / "server.py")
         cls.mod.init_db()
-        cls.conn = sqlite3.connect(cls.mod.DB_PATH, timeout=10)
-        cls.conn.row_factory = sqlite3.Row
+        cls.conn = cls.mod.db()
         cls.tokens = {}
         for uid, name, role in ((MEMBER, "member_synth", "member"), (OTHER, "other_synth", "member"), (ADMIN, "admin_synth", "admin")):
             cls.conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(?,?,?,?,'fake-secret',?,'active')", (uid, name, f"{name}@example.invalid", name, role))
@@ -249,14 +277,61 @@ class ShelfTests(unittest.TestCase):
         cls.conn.close()
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        cls.mod.library_feed().close()
         cls.env.stop()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def item(self, owner=MEMBER, visibility="private"):
+    def item(self, owner=MEMBER, visibility="private", words=None):
         item_id = str(uuid.uuid4())
-        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility) VALUES(?,?,'book','Synthetic','[]',?)", (item_id, owner, visibility))
-        self.conn.commit()
+        words = (words or f"Made-up words of {item_id}").encode()
+        key = f"uploads/{item_id}/original.txt"
+        (self.mod.VAULT / key).parent.mkdir(parents=True)
+        (self.mod.VAULT / key).write_bytes(words)
+        sha256 = hashlib.sha256(words).hexdigest()
+        if owner != ADMIN:
+            sys.modules["reading_shelf"].keep_name(self.conn, owner, sha256)
+        published = "2026-12-24T10:00:00Z" if visibility == "public" else None
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility,published_at) VALUES(?,?,'book','Synthetic','[]',?,?)", (item_id, owner, visibility, published))
+        self.change(
+            "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,'words.txt','txt','text/plain',?,?)",
+            str(uuid.uuid4()), item_id, key, len(words), sha256,
+        )
         return item_id
+
+    def change(self, sql, *values):
+        self.conn.execute(sql, values)
+        self.conn.commit()
+
+    def show(self, item_id, visibility):
+        self.assertEqual(self.req("PATCH", f"/{item_id}", ADMIN, {"visibility": visibility}, prefix="/api/v2/items")[0], 200)
+
+    def trash(self, item_id, uid=MEMBER):
+        self.assertEqual(self.req("DELETE", f"/{item_id}", uid, prefix="/api/v2/items")[0], 200)
+
+    def restore(self, item_id, uid=MEMBER):
+        self.assertEqual(self.req("POST", f"/{item_id}/restore", uid, {}, prefix="/api/v2/items")[0], 200)
+
+    def purge(self, item_id, uid=MEMBER):
+        self.trash(item_id, uid)
+        self.trash(f"{item_id}?permanent=1", uid)
+
+    def words(self, name, uid=MEMBER):
+        status, answer = self.req("GET", f"/{name}/download", uid, prefix="/api/v2/items")
+        return answer.decode() if status == 200 else status
+
+    def shelf(self, uid=MEMBER):
+        return {entry["id"]: entry["book"].get("spread") for entry in self.req("GET", "", uid)[1]["books"]}
+
+    def place(self, name, uid=MEMBER):
+        status, answer = self.req("GET", f"/{name}", uid)
+        return answer["book"].get("spread") if status == 200 else answer["error"]["code"]
+
+    def names(self, words, uid=MEMBER):
+        return [row[0] for row in self.conn.execute("SELECT book_id FROM reading_names WHERE user_id=? AND sha256=?", (uid, hashlib.sha256(words.encode()).hexdigest()))]
+
+    def kept(self, words):
+        sha256 = hashlib.sha256(words.encode()).hexdigest()
+        return tuple({row[0] for row in self.conn.execute(f"SELECT user_id FROM {table} WHERE sha256=?", (sha256,))} for table in ("reading_names", "reading_shelf"))
 
     def req(self, method, path, uid=MEMBER, body=None, account=None, prefix="/api/v2/reading"):
         connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=20)
@@ -331,28 +406,193 @@ class ShelfTests(unittest.TestCase):
             self.keep(item_id + ending)
         self.assertEqual(self.req("DELETE", f"/{item_id}?since=60000"), (200, {"ok": True, "removed": False}))
         self.assertEqual([entry["removed"] for entry in self.req("GET", f"?item={item_id}")[1]["books"]], [False, False])
-        self.conn.execute("UPDATE reading_shelf SET updated_at='2026-12-25T10:00:00.000Z' WHERE item_id=?", (item_id,))
-        self.conn.commit()
+        self.change("UPDATE reading_shelf SET updated_at='2026-12-25T10:00:00.000Z' WHERE sha256=(SELECT sha256 FROM item_files WHERE item_id=?)", item_id)
         self.assertEqual(self.req("DELETE", f"/{item_id}?since=60000"), (200, {"ok": True, "removed": True}))
         self.assertEqual([entry["removed"] for entry in self.req("GET", f"?item={item_id}")[1]["books"]], [True, True])
 
-    def test_records_from_before_the_forms_stay(self):
-        shelf = sys.modules["reading_shelf"]
+    def database_of_items(self, shape):
         schema = (ROOT / "babel" / "schema.sql").read_text(encoding="utf-8")
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", factory=Breakable)
         self.addCleanup(conn.close)
         conn.row_factory = sqlite3.Row
-        conn.executescript(schema.replace("  form       TEXT NOT NULL DEFAULT 'book' CHECK (form IN ('book', 'pages')),\n", "").replace("PRIMARY KEY (user_id, item_id, form)", "PRIMARY KEY (user_id, item_id)"))
-        self.assertNotIn("form", [row["name"] for row in conn.execute("PRAGMA table_info(reading_shelf)")])
-        conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'one','one@example.invalid','One','x','member','active')")
-        conn.execute("INSERT INTO items(id,owner_id,kind) VALUES('item-one',1,'book')")
-        conn.execute("INSERT INTO reading_shelf(user_id,item_id,revision,book,marks,marks_tag,updated_at) VALUES(1,'item-one',4,'{\"spread\":9}',x'0102','t','2026-12-25T10:00:00+00:00')")
+        conn.executescript(schema + shape)
+        for uid in (1, 2):
+            conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(?,?,?,'One','x','member','active')", (uid, f"one{uid}", f"one{uid}@example.invalid"))
+        for item_id, letter in (("item-one", "a"), ("item-two", "b"), ("item-twin", "b"), ("item-bare", None)):
+            conn.execute("INSERT INTO items(id,owner_id,kind) VALUES(?,1,'book')", (item_id,))
+            if letter:
+                conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,'a.txt','txt','text/plain',1,?)", (item_id, item_id, item_id, letter * 64))
         conn.commit()
-        for _ in range(2):
-            shelf.add_forms(conn, schema)
-            conn.executescript(schema)
-        self.assertEqual([tuple(row) for row in conn.execute("SELECT item_id, form, revision, removed, book, marks, marks_tag FROM reading_shelf")], [("item-one", "book", 4, 0, '{"spread":9}', b"\x01\x02", "t")])
-        self.assertEqual([row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'reading_shelf%' ORDER BY name")], ["reading_shelf", "reading_shelf_item"])
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn, schema
+
+    def keep_old(self, conn, item_id, spread, day, uid=1, removed=0, **form):
+        values = {"user_id": uid, "item_id": item_id, "revision": 4, "removed": removed, "book": json.dumps({"spread": spread}), "marks": b"\x01\x02", "marks_tag": "t", "updated_at": f"2026-12-{day}T10:00:00+00:00", **form}
+        conn.execute(f"INSERT INTO reading_shelf({','.join(values)}) VALUES({','.join('?' * len(values))})", tuple(values.values()))
+        conn.commit()
+
+    def start(self, conn, schema):
+        sys.modules["reading_shelf"].move_to_files(conn, schema)
+        conn.executescript(schema)
+
+    def rows(self, conn):
+        found = conn.execute("SELECT n.book_id, r.user_id, r.sha256, r.form, r.revision, r.removed, r.book, r.marks, r.marks_tag FROM reading_shelf r JOIN reading_names n USING (user_id, sha256) ORDER BY 1, 2, 3, 4")
+        return [(row["book_id"], row["user_id"], row["sha256"][0], row["form"], json.loads(row["book"])["spread"], *tuple(row)[4:6], *tuple(row)[7:]) for row in found]
+
+    def test_records_of_items_become_records_of_files(self):
+        kept = lambda name, uid, letter, form, spread: (name, uid, letter, form, spread, 4, 0, b"\x01\x02", "t")
+        for label, shape, forms in (("one form", WITHOUT_FORMS, ({},)), ("two forms", SHELF_OF_ITEMS, ({"form": "book"}, {"form": "pages"}))):
+            with self.subTest(shape=label):
+                conn, schema = self.database_of_items(shape)
+                for number, form in enumerate(forms):
+                    self.keep_old(conn, "item-one", 9 + number, 25, **form)
+                    self.keep_old(conn, "item-one", 5 + number, 24, uid=2, **form)
+                for _ in range(3):
+                    self.start(conn, schema)
+                names = ("book", "pages")[: len(forms)]
+                self.assertEqual(self.rows(conn), [kept("item-one", uid, "a", form, spread + number) for uid, spread in ((1, 9), (2, 5)) for number, form in enumerate(names)])
+                self.assertEqual([row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'reading\\_s%' ESCAPE '\\'")], ["reading_shelf"])
+                self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_two_records_of_one_file_become_the_later_one(self):
+        conn, schema = self.database_of_items(SHELF_OF_ITEMS)
+        self.keep_old(conn, "item-two", 3, 20)
+        self.keep_old(conn, "item-twin", 7, 22)
+        self.keep_old(conn, "item-two", 4, 21, form="pages")
+        self.keep_old(conn, "item-two", 0, 24, uid=2, removed=1)
+        self.keep_old(conn, "item-twin", 6, 23, uid=2)
+        self.start(conn, schema)
+        self.assertEqual([row[:5] for row in self.rows(conn)], [("item-twin", 1, "b", "book", 7), ("item-twin", 1, "b", "pages", 4), ("item-twin", 2, "b", "book", 6)])
+
+    def test_records_without_a_reader_or_a_file_do_not_stop_the_start(self):
+        for label, shape in (("one form", WITHOUT_FORMS), ("two forms", SHELF_OF_ITEMS)):
+            with self.subTest(shape=label):
+                conn, schema = self.database_of_items(shape)
+                conn.execute("PRAGMA foreign_keys=OFF")
+                self.keep_old(conn, "item-one", 9, 25)
+                for item_id, uid in (("item-one", 77), ("item-gone", 1), ("item-bare", 1), ("item-two", 2)):
+                    self.keep_old(conn, item_id, 1, 24, uid=uid)
+                conn.execute("DELETE FROM items WHERE id='item-two'")
+                conn.commit()
+                conn.execute("PRAGMA foreign_keys=ON")
+                self.start(conn, schema)
+                self.assertEqual([row[:5] for row in self.rows(conn)], [("item-one", 1, "a", "book", 9)])
+
+    def test_a_move_that_breaks_off_leaves_the_old_records_for_the_next_start(self):
+        for moment in ("ALTER", "CREATE", "INSERT OR IGNORE INTO reading_names", "INSERT OR IGNORE INTO reading_shelf", "DROP"):
+            with self.subTest(moment=moment):
+                conn, schema = self.database_of_items(SHELF_OF_ITEMS)
+                self.keep_old(conn, "item-one", 9, 25)
+                conn.breaks_at = moment
+                with self.assertRaises(KeyboardInterrupt):
+                    self.start(conn, schema)
+                conn.breaks_at = None
+                self.assertEqual(conn.execute("SELECT item_id, book FROM reading_shelf").fetchone()[:], ("item-one", '{"spread": 9}'))
+                self.start(conn, schema)
+                self.assertEqual([row[:5] for row in self.rows(conn)], [("item-one", 1, "a", "book", 9)])
+
+    def test_notes_of_a_device_that_was_away_reach_the_own_copy(self):
+        for later in ("public", "private", "deleted"):
+            with self.subTest(public_book=later):
+                shared = self.item(OTHER, "public", f"One book, {later} later")
+                own = self.item(words=f"One book, {later} later")
+                self.assertEqual(self.keep(shared), (200, {"ok": True, "revision": 1}))
+                if later == "private":
+                    self.show(shared, "private")
+                if later == "deleted":
+                    self.purge(shared, OTHER)
+                notes = {"tag": "n", "data": base64.b64encode(b"notes from the train").decode()}
+                status, answer = self.keep(shared, marks=notes)
+                self.assertEqual((status, answer["record"]["id"], answer["record"]["revision"]), (409, shared, 1))
+                self.assertEqual(self.keep(shared, 1, marks=notes), (200, {"ok": True, "revision": 2}))
+                self.assertEqual((self.shelf()[shared], own in self.shelf()), (2, False))
+                self.assertEqual(self.words(shared), f"One book, {later} later")
+                for name in (shared, own):
+                    record = self.req("GET", f"/{name}")[1]
+                    self.assertEqual((record["id"], record["revision"], record["marks"]), (name, 2, notes["data"]))
+
+    def test_notes_find_the_file_when_their_own_item_is_out_of_sight(self):
+        first, second = self.item(OTHER, "public", "Two of them"), self.item(ADMIN, "public", "Two of them")
+        self.show(first, "private")
+        self.assertEqual((self.keep(first), self.place(second), self.words(first)), ((200, {"ok": True, "revision": 1}), 1, "Two of them"))
+        own = self.item(words="Made public later")
+        self.trash(own)
+        shared = self.item(OTHER, "public", "Made public later")
+        self.assertEqual((self.keep(own), self.place(shared), self.words(own)), ((200, {"ok": True, "revision": 1}), 1, "Made public later"))
+        self.assertEqual((self.req("DELETE", f"/{own}")[0], self.req("GET", f"/{shared}")[1]["removed"]), (200, True))
+
+    def test_the_place_stays_while_copies_come_and_go(self):
+        shared = self.item(OTHER, "public", "Copies come and go")
+        self.keep(shared)
+        own = self.item(words="Copies come and go")
+        for step, change in enumerate((lambda: None, lambda: self.trash(own), lambda: self.restore(own), lambda: self.show(shared, "private"), lambda: self.show(shared, "public"), lambda: self.purge(own))):
+            with self.subTest(step=step):
+                change()
+                self.assertEqual((self.place(shared), self.shelf().get(shared), self.words(shared)), (1, 1, "Copies come and go"))
+
+    def test_a_hidden_book_has_its_place_when_it_is_back(self):
+        shared = self.item(OTHER, "public", "Hidden for a while")
+        self.keep(shared)
+        own = self.item(words="Hidden for a while")
+        self.show(shared, "private")
+        self.trash(own)
+        self.assertEqual((self.place(shared), self.place(own), shared in self.shelf(), self.words(shared), self.words(own)), ("no_item", "no_item", False, 404, 404))
+        self.restore(own)
+        self.assertEqual((self.place(shared), self.shelf().get(shared), self.words(own)), (1, 1, "Hidden for a while"))
+
+    def test_a_book_that_was_read_before_has_its_place_when_it_is_uploaded(self):
+        shared = self.item(OTHER, "public", "Read before")
+        self.keep(shared)
+        self.show(shared, "private")
+        self.assertEqual(self.place(shared), "no_item")
+        own = self.item(words="Read before")
+        self.assertEqual((self.place(shared), self.place(own), self.shelf().get(shared)), (1, 1, 1))
+
+    def test_the_name_is_the_first_one_that_the_reader_could_know(self):
+        shelf = sys.modules["reading_shelf"]
+        self.item(OTHER, "private", "Known to one")
+        self.item(words="Known to one")
+        self.assertEqual(self.names("Known to one"), [])
+        first, second = (self.item(owner, "public", "Known to all") for owner in (ADMIN, OTHER))
+        self.change("UPDATE items SET created_at='2026-12-01T00:00:00Z' WHERE id=?", second)
+        self.item(words="Known to all")
+        self.assertEqual(self.names("Known to all"), [second])
+        for item_id in (first, second):
+            self.purge(item_id, ADMIN)
+        shelf.keep_name(self.conn, MEMBER, hashlib.sha256(b"Known to all").hexdigest())
+        self.assertEqual(self.names("Known to all"), [second])
+        before = self.item(words="Known from the trash")
+        self.trash(before)
+        again = self.item(words="Known from the trash")
+        self.assertEqual((self.names("Known from the trash"), self.keep(before), self.place(again)), ([before], (200, {"ok": True, "revision": 1}), 1))
+
+    def test_two_members_with_the_same_file_do_not_meet(self):
+        mine, theirs = self.item(words="Two of us"), self.item(OTHER, words="Two of us")
+        self.keep(mine)
+        self.keep(theirs, uid=OTHER)
+        self.keep(theirs, 1, uid=OTHER)
+        self.assertEqual((self.place(mine), self.place(theirs, OTHER)), (1, 2))
+        self.assertEqual([self.keep(theirs)[1]["error"]["code"], self.place(theirs), self.words(theirs), theirs in self.shelf()], ["no_item", "no_item", 404, False])
+        self.assertEqual(self.req("DELETE", f"/{theirs}")[0], 200)
+        self.assertEqual((self.place(mine), self.place(theirs, OTHER)), (1, 2))
+        self.purge(theirs, OTHER)
+        self.assertEqual((self.place(mine), self.kept("Two of us")), (1, ({MEMBER}, {MEMBER})))
+
+    def test_a_removal_reaches_the_file_under_each_of_its_names(self):
+        shared = self.item(OTHER, "public", "Taken off")
+        own = self.item(words="Taken off")
+        for name in (own, shared):
+            for ending in ("", ".pages"):
+                self.assertEqual(self.keep(shared + ending, self.req("GET", f"/{shared}{ending}")[1].get("revision", 0))[0], 200)
+            self.assertEqual(self.req("DELETE", f"/{name}"), (200, {"ok": True, "removed": True}))
+            self.assertEqual([entry["removed"] for entry in self.req("GET", f"?item={shared}")[1]["books"]], [True, True])
+        self.keep(shared, 4)
+        self.show(shared, "private")
+        self.trash(own)
+        self.assertEqual(self.req("DELETE", f"/{shared}")[0], 200)
+        self.restore(own)
+        self.assertTrue(self.req("GET", f"/{shared}")[1]["removed"])
+        self.assertEqual(self.req("DELETE", f"/{uuid.uuid4()}"), (200, {"ok": True, "removed": True}))
 
     def test_books_that_the_reader_may_not_see_are_refused_with_their_own_code(self):
         private, public = self.item(ADMIN), self.item(ADMIN, "public")
@@ -394,13 +634,114 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.req("GET", path)[1]["book"], {"spread": 2, "shelfName": "Thesis ?"})
 
-    def test_deleting_an_item_for_good_clears_it_from_every_shelf(self):
-        item_id = self.item()
+    def test_deleting_the_last_item_for_good_clears_the_file_from_every_shelf(self):
+        shared = self.item(OTHER, "public", "The last one")
+        for uid in (MEMBER, OTHER, ADMIN):
+            self.keep(shared, uid=uid)
+        self.show(shared, "private")
+        self.assertEqual(self.kept("The last one"), ({MEMBER, OTHER, ADMIN},) * 2)
+        self.purge(shared, OTHER)
+        self.assertEqual(self.kept("The last one"), (set(), set()))
+
+    def test_deleting_an_item_for_good_leaves_no_trace_of_an_item_that_the_reader_cannot_see(self):
+        shared = self.item(OTHER, "public", "No trace")
+        twin = self.item(ADMIN, words="No trace")
+        self.keep(shared)
+        self.show(shared, "private")
+        self.purge(self.item(ADMIN, words="No trace"), ADMIN)
+        self.assertEqual(self.kept("No trace"), ({MEMBER}, {MEMBER}))
+        self.show(shared, "public")
+        self.assertEqual(self.place(shared), 1)
+        self.show(shared, "private")
+        self.purge(shared, OTHER)
+        self.assertEqual(self.kept("No trace"), (set(), set()))
+        own = self.item(words="No trace")
+        self.assertEqual(self.place(own), "not_found")
+        self.purge(twin, ADMIN)
+
+    def test_who_deletes_the_own_copy_for_good_keeps_the_place_only_in_a_public_book(self):
+        for visibility, left in (("public", {MEMBER}), ("private", set())):
+            with self.subTest(other_item=visibility):
+                shared = self.item(OTHER, "public", f"Own copy and a {visibility} one")
+                own = self.item(words=f"Own copy and a {visibility} one")
+                self.keep(shared)
+                self.show(shared, visibility)
+                self.purge(own)
+                self.assertEqual(self.kept(f"Own copy and a {visibility} one"), (left, left))
+
+    def test_an_own_item_in_the_trash_keeps_the_place(self):
+        shared = self.item(OTHER, "public", "Waits in the trash")
+        own = self.item(words="Waits in the trash")
+        self.keep(shared)
+        self.trash(own)
+        self.purge(shared, OTHER)
+        self.assertEqual((self.place(shared), self.kept("Waits in the trash")), ("no_item", ({MEMBER}, {MEMBER})))
+        self.restore(own)
+        self.assertEqual(self.place(shared), 1)
+
+    def test_the_time_limit_of_the_trash_clears_the_shelf_too(self):
+        item_id = self.item(words="Expired")
         self.keep(item_id)
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.execute("DELETE FROM items WHERE id=?", (item_id,))
-        self.conn.commit()
-        self.assertEqual(self.conn.execute("SELECT count(*) FROM reading_shelf WHERE item_id=?", (item_id,)).fetchone()[0], 0)
+        self.trash(item_id)
+        self.change("UPDATE items SET purge_after='2026-12-01T00:00:00Z' WHERE id=?", item_id)
+        admin = load("babel_admin_cli_reading_test", ROOT / "babel" / "admin_cli.py")
+        with mock.patch.object(admin, "server", self.mod), mock.patch("builtins.print"):
+            admin.purge_expired(None)
+        self.assertEqual(self.kept("Expired"), (set(), set()))
+
+    def replace_file(self, item_id, words):
+        (self.mod.VAULT / f"uploads/{item_id}/original.txt").write_text(words, encoding="utf-8")
+        self.change("UPDATE item_files SET sha256=?, size_bytes=? WHERE item_id=?", hashlib.sha256(words.encode()).hexdigest(), len(words), item_id)
+
+    def test_the_place_goes_with_an_item_that_gets_a_new_file(self):
+        shared = self.item(ADMIN, "public", "First print")
+        notes = {"tag": "n", "data": base64.b64encode(b"notes").decode()}
+        self.keep(shared, marks=notes)
+        self.keep(f"{shared}.pages")
+        self.replace_file(shared, "Second print")
+        self.assertEqual((self.place(shared), self.place(f"{shared}.pages"), self.req("GET", f"/{shared}")[1]["marks"]), (1, 1, notes["data"]))
+        self.assertEqual((self.kept("First print"), self.kept("Second print")), ((set(), set()), ({MEMBER}, {MEMBER})))
+
+    def test_an_own_copy_keeps_the_place_when_the_public_book_gets_a_new_file(self):
+        shared = self.item(ADMIN, "public", "First edition")
+        own = self.item(words="First edition")
+        self.keep(shared)
+        before = self.shelf()
+        self.replace_file(shared, "Second edition")
+        [name] = self.shelf().keys() - before.keys()
+        self.assertEqual(str(uuid.UUID(name, version=4)), name)
+        self.assertEqual([(self.place(one), self.words(one)) for one in (own, name, shared)], [(1, "First edition"), (1, "First edition"), ("not_found", "Second edition")])
+        self.assertEqual([self.keep(name, 1)[0], self.keep(shared)[0]], [200, 200])
+        self.purge(shared, ADMIN)
+        self.assertEqual((self.place(own), self.shelf()[name]), (2, 2))
+
+    def test_a_new_file_that_the_reader_knows_already_joins_the_two_books(self):
+        shared, other = self.item(ADMIN, "public", "Third edition"), self.item(ADMIN, "public", "Fourth edition")
+        self.keep(shared)
+        self.keep(other)
+        self.replace_file(shared, "Fourth edition")
+        self.assertEqual([name for name in (shared, other) if name in self.shelf()], [other])
+        status, answer = self.keep(shared)
+        self.assertEqual((status, answer["record"]["id"], answer["record"]["revision"]), (409, shared, 1))
+        self.assertEqual(self.keep(shared, 1), (200, {"ok": True, "revision": 2}))
+        self.assertEqual(self.place(other), 2)
+        self.replace_file(other, "Fifth edition")
+        self.assertEqual((self.place(shared), self.keep(other), self.words(other)), (2, (200, {"ok": True, "revision": 1}), "Fifth edition"))
+        own = self.item(words="Third edition")
+        self.assertEqual(self.place(own), 1)
+        for item_id, words in ((own, "Third edition"), (shared, "Fourth edition"), (other, "Fifth edition")):
+            [name] = self.names(words)
+            self.assertEqual((self.words(name), self.words(item_id)), (words, words))
+
+    def test_an_older_name_gives_the_original_pages_too(self):
+        shared = self.item(OTHER, "public", "Pages of a name")
+        self.item(words="Pages of a name")
+        self.change("UPDATE item_files SET extension='epub', original_filename='words.epub' WHERE sha256=?", hashlib.sha256(b"Pages of a name").hexdigest())
+        self.purge(shared, OTHER)
+        for method, path, status in (("GET", "pages", 200), ("POST", "pages", 200), ("GET", "pages.pdf", 404)):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.req(method, f"/{shared}/{path}", body={} if method == "POST" else None, prefix="/api/v2/items")[0], status)
+        self.assertEqual(self.req("GET", f"/{shared}/pages", ADMIN, prefix="/api/v2/items")[0], 404)
 
     def test_the_reader_is_for_members_and_named_in_the_settings(self):
         def answer(address, headers):

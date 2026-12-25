@@ -331,7 +331,7 @@ def init_db() -> None:
                 """
             )
         schema = SCHEMA_PATH.read_text(encoding="utf-8")
-        reading_shelf.add_forms(conn, schema)
+        reading_shelf.move_to_files(conn, schema)
         conn.executescript(schema)
         conn.commit()
         _add_scan_mark(conn)
@@ -2279,11 +2279,7 @@ class Handler(BaseHTTPRequestHandler):
             self.log_message("purge left a file behind for item %s: %s", row["id"], type(error).__name__)
 
     def readable_file(self, conn: sqlite3.Connection, item_id: str) -> sqlite3.Row:
-        u = self.require_user(conn)
-        row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
-        if not row or row["deleted_at"] is not None or (row["owner_id"] != u["id"] and u["role"] != "admin" and row["visibility"] != "public"):
-            raise ApiError(404, "not_found", "Nothing here.")
-        f = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
+        f = reading_shelf.file_named(conn, self.require_user(conn), item_id)
         if not f:
             raise ApiError(404, "not_found", "Nothing here.")
         return f
