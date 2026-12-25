@@ -91,6 +91,24 @@
   }
 }
 
+@media (max-width: 419px) {
+  .gh:has([data-tabs='4']) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .gh:has([data-tabs='4']) .gh__brand {
+    display: none;
+  }
+
+  .gh:has([data-tabs='4']) .gh__nav {
+    grid-column: 1;
+  }
+
+  .gh:has([data-tabs='4']) .gh__end {
+    grid-column: 2;
+  }
+}
+
 .stats,
 .pair {
   display: grid;

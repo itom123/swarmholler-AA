@@ -181,7 +181,7 @@ function Header({ route, place, addresses }: { route: Route; place: Place; addre
       </A>
 
       {viewer && (
-        <nav className="gh__nav" aria-label={S.navA11y} data-glass-host="">
+        <nav className="gh__nav" aria-label={S.navA11y} data-tabs={tabs.length} data-glass-host="">
           <GlassLayer swell={false} />
           <LensTabs label={S.navA11y} value={place} tabs={tabs} className="lens-tabs--places" />
         </nav>
