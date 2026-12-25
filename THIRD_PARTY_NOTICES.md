@@ -46,7 +46,7 @@ SOFTWARE.
 - Vendored copies (40 files each):
   - `live-ui/src/components/liquid-glass/` with licence at `live-ui/src/components/liquid-glass.LICENSE`
   - `babel/frontend/src/components/liquid-glass/` with licence at `babel/frontend/src/components/liquid-glass.LICENSE`
-- `live-ui/src/app.css`, `babel/frontend/src/live-z.css` and the surrounding app shells are this project's own integration code layered on the kit.
+- `live-ui/src/app.css`, `babel/frontend/src/results.css` and the surrounding app shells are this project's own integration code layered on the kit.
 - Update rule: re-vendor only from a reviewed upstream commit, replace both copies plus both licence files, rebuild both frontends, and update the pin. `python tools/check_upstreams.py` compares every vendored file against the pinned GitHub tree and reports upstream `main` drift.
 
 ```text
