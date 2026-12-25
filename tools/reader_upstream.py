@@ -51,9 +51,13 @@ RISK = {reason: re.compile(pattern) for reason, pattern in RISKS.items()}
 WORD = re.compile(r"[A-Za-z_$][\w$]*(?:-[\w$]+)*")
 TAG = re.compile(r"""<(button|input|select|textarea|a|summary)\b((?:[^<>"'`]|"[^"]*"|'[^']*'|\$\{[^}]*\})*)>?""", re.S)
 SELECTED = re.compile(r"""[#.]([A-Za-z][\w-]*)|\[(data-[\w-]+)(?:=["']([\w-]+)["'])?\]""")
-TAKEN = re.compile(r"""^import\s*\{([^}]*)\}\s*from\s*['"]\.\./(js/[\w./-]+?)(?:\?engine)?['"]""", re.M)
-MEMBER = re.compile(r"(?<![\w.$])(?:app|made|reader|ui|shelf|stage|titles|renderer|palette)((?:\??\.[A-Za-z_]\w*)+)")
-OUR_OWN = {"data-alone", "data-held", "data-ours"}
+TAKEN = re.compile(r"""^import\s*(?:\{([^}]*)\}|\*\s*as\s+(\w+))\s*from\s*['"](?:\.\.)?/((?:js|vendor)/[\w./-]+?)(?:\?engine)?['"]""", re.M)
+LOADED = re.compile(r"""\b(?:fetch|import)\(\s*['"](?:\.\.)?/((?:js|vendor|assets)/[\w./-]+?)(?:\?engine)?['"]""")
+ASKED = re.compile(r"""\bgetElementById\(\s*['"]([\w-]+)['"]|\bquerySelector(?:All)?\(\s*(['"`])(.*?)\2""")
+OBJECTS = "app|made|reader|ui|shelf|stage|titles|renderer|palette"
+MEMBER = re.compile(rf"(?<![\w.$])(?:{OBJECTS})((?:\??\.[A-Za-z_]\w*)+)")
+APART = re.compile(rf"\{{([\w\s,:=]*)\}}\s*=\s*(?:{OBJECTS})\b")
+OUR_OWN = {"data-alone", "data-forms", "data-held", "data-ours"}
 
 
 class Pin(NamedTuple):
@@ -137,6 +141,10 @@ def names_in(selectors: str) -> set[str]:
     return {name for match in SELECTED.finditer(selectors) for name in match.groups() if name and match[2] not in OUR_OWN}
 
 
+def listed(names: str) -> list[str]:
+    return [name for part in names.split(",") if (name := re.split(r"\s+as\s+|[:=]", part)[0].strip())]
+
+
 def allowed(ours: Path) -> tuple[list[str], list[str]]:
     source = read(ours / "parts.js")
     places = re.search(r"PARTS = \[(.*?)\]", source, re.S)
@@ -154,19 +162,29 @@ def needed(ours: Path) -> set[str]:
         if slimmer == look:
             break
         look = slimmer
-    members = {name for path in ours.glob("*.js") for match in MEMBER.finditer(read(path)) for name in re.findall(r"\w+", match[1])}
-    return {*places, *names_in("\n".join(controls)), *names_in(look), *members}
+    source = "\n".join(read(path) for path in ours.glob("*.js"))
+    members = {name for match in MEMBER.finditer(source) for name in re.findall(r"\w+", match[1])}
+    members |= {name for match in APART.finditer(source) for name in listed(match[1])}
+    asked = [f"#{match[1]}" if match[1] else match[3] for match in ASKED.finditer(source)]
+    return {*places, *names_in("\n".join([*controls, *asked])), *names_in(look), *members}
+
+
+def taken(source: str) -> Iterator[tuple[str, list[str]]]:
+    for names, whole, path in TAKEN.findall(source):
+        yield path, re.findall(rf"(?<![\w.$]){whole}\.(\w+)", source) if whole else listed(names)
+    for path in LOADED.findall(source):
+        yield path, []
 
 
 def missing(folder: Path, ours: Path) -> list[str]:
-    there = words(folder)
-    gone = sorted(needed(ours) - there)
-    for path in sorted(ours.glob("*.js")):
-        for match in TAKEN.finditer(read(path)):
-            source = folder / match[2]
-            here = set(WORD.findall(read(source))) if source.is_file() else set()
-            wanted = (part.split(" as ")[0].strip() for part in match[1].split(","))
-            gone += [f"{name} in {match[2]}" for name in wanted if name and name not in here]
+    gone = sorted(needed(ours) - words(folder))
+    for path in sorted([*ours.glob("*.js"), *(ours.parent / "press").glob("*.js")]):
+        for name, wanted in taken(read(path)):
+            if not (folder / name).is_file():
+                gone.append(name)
+                continue
+            here = set(WORD.findall(read(folder / name)))
+            gone += [f"{one} in {name}" for one in wanted if one not in here]
     return list(dict.fromkeys(gone))
 
 

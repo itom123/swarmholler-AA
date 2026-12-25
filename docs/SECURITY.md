@@ -55,6 +55,18 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Each request for the shelf names its account. The server refuses it if another member is signed in.
 - The database shows which books a member reads. [READER.md](READER.md) has the details.
 
+## Original pages in the Library of Babel
+
+An EPUB is a set of web pages from a stranger. The server draws them to print the [original pages](READER.md#original-pages) of a book. It also lets the reading engine set the book, to compare the text. Both occur only in a closed Chrome (`babel/closed_browser.py`):
+
+- **It reaches nothing.** Our code answers each request from the one book or from the files of the engine, or refuses it. Chrome cannot find the address of any server, and WebRTC is blocked. No port is open, because a pipe controls it. `test_babel_pages.py` prints a made-up book that asks a server on the same PC for pictures, styles, fonts and frames. The test fails if one request arrives.
+- **It knows nothing.** Each start has a new profile, which is deleted at the end. The process does not receive the settings or keys of the worker.
+- **Scripts of a book do not run.** They are switched off, and the content policy allows only the pictures, styles and fonts of the book.
+- **The engine's code runs on the server only here,** never in Node or in a process of the library. It can load only its own files and the one book. It returns only text: the words and the names of the pictures. If this answer is wrong, a book is printed without need or stays a text.
+- **Limits:** 50,000 files and 4 GB for one book, 64 MB for one of its pages, 70 MB for one answer. The comparison ends after 5 minutes, the print after 20 minutes. One book at a time, with low priority, in a process that ends with the worker. XML entities are not followed. A locked (DRM) book is refused.
+- **The PDF** has the access rule of its item. Its links lead to pages of the book, or to `http`, `https` and `mailto` addresses.
+- **The risk that stays** is a flaw in Chrome itself. Its sandbox is on. It is the browser that is installed on the PC, so keep that one up to date.
+
 ## Z-Library live lookup
 
 - The CLI runs with fixed argument arrays (`shell=False`, no stdin); queries starting with `-` and malformed book ids are refused before any process starts.

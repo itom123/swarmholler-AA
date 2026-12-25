@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import sys
 import tempfile
 import unittest
@@ -173,6 +174,20 @@ class CheckTests(unittest.TestCase):
         })
         self.assertEqual(findings.lost, ["close", "stand", "open in js/book.js"])
 
+    def test_names_are_found_however_our_files_take_them(self):
+        write(self.ours, {"more.js": "\n".join((
+            "import * as engine from '../js/store.js?engine'", "engine.kept(engine.put)", "import('../js/late.js')", "const { first, width: w } = app",
+            "document.getElementById('bar')", "document.querySelector('#desk [data-room=\"now\"] [data-forms]')",
+        ))})
+        self.assertEqual(upstream.missing(self.old, self.ours), ["data-room", "desk", "now", "width", "put in js/store.js", "js/late.js"])
+
+    def test_what_the_server_takes_to_look_at_a_book_is_missed(self):
+        write(self.home, {"press/story.js": "import { readEpub } from '/js/type/epub.js'\nfetch('/assets/type/list.txt')\nfetch(`/book/${1}`)\n"})
+        self.assertEqual(self.compare({}).lost, ["js/type/epub.js", "assets/type/list.txt"])
+        there = {"js/type/epub.js": "export const readEpub = 1\n", "assets/type/list.txt": "a"}
+        self.assertEqual(self.compare(there).lost, [])
+        self.assertEqual(self.compare({**there, "js/type/epub.js": "export const openEpub = 1\n"}).lost, ["readEpub in js/type/epub.js"])
+
     def test_the_files_must_equal_the_commit(self):
         tree = [{"path": name, "sha": blob(text), "type": "blob"} for name, text in ENGINE.items()] + [{"path": "js", "sha": "0", "type": "tree"}, {"path": "sw.js", "sha": "0", "type": "blob"}]
         self.assertEqual(upstream.altered(self.old, tree), [])
@@ -201,8 +216,20 @@ class ContractTests(unittest.TestCase):
         places, controls = upstream.allowed(ours)
         self.assertIn("panel", places)
         self.assertIn("#rb-close", [control.strip() for control in controls])
-        self.assertLessEqual({"rb-close", "setPlank", "openBookById", "this-book"}, upstream.needed(ours))
-        self.assertFalse({"data-held", "data-ours", "fff", "55"} & upstream.needed(ours))
+        self.assertLessEqual({"rb-close", "setPlank", "openBookById", "this-book", "data-pane", "leaves"}, upstream.needed(ours))
+        self.assertFalse({"data-forms", "data-held", "data-ours", "fff", "55"} & upstream.needed(ours))
+
+    def test_each_file_of_the_engine_that_we_name_is_watched(self):
+        watched = {}
+        for path in (*(ROOT / "babel" / "reader").glob("*.js"), *(ROOT / "babel" / "press").glob("*.js")):
+            source = upstream.read(path)
+            files = dict(upstream.taken(source))
+            self.assertEqual(set(re.findall(r"""['"`](?:\.\.)?/((?:js|vendor|assets)/[^'"`?]+)""", source)), set(files), path.name)
+            watched |= files
+        self.assertIn("js/main.js", watched)
+        self.assertIn("assets/type/scenes.txt", watched)
+        self.assertEqual(watched["js/type/epub.js"], ["readEpub"])
+        self.assertIn("getDocument", watched["vendor/pdfjs/pdf.min.mjs"])
 
 
 if __name__ == "__main__":

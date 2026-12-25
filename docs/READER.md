@@ -2,7 +2,7 @@
 
 One click on **Read** opens a PDF, an EPUB or a text file inside The Library of Babel. The tab **Reading** shows the books that the member opened. The engine is [Folio](https://github.com/proclus381/folio). The library adds the one click, the account and its own look.
 
-The browser does the work: it draws the pages and sets EPUB and text files as books. The server sends files and keeps one small record for each book.
+The browser does the work: it draws the pages and sets EPUB and text files as books. The server sends files and keeps a small record for each book. It also prints the few EPUB files that lose content in new type: their [original pages](#original-pages).
 
 ## Licence of the engine
 
@@ -11,7 +11,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 - Folio's files are not in this repository. Do not add them, and do not add extracts or patches of them.
 - `babel/reader/` contains only files that we wrote. `test_babel_reading.py` fails if another file is there.
 - The server downloads one fixed version and gives it to signed-in members only.
-- `BABEL_READER=0` in `babel/.env` switches the reader off. **Read** then opens a PDF in a new tab, as before.
+- `BABEL_READER=0` in `babel/.env` switches the reader and the original pages off. **Read** then opens a PDF in a new tab, as before.
 
 If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -20,12 +20,15 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | Part | Task |
 | --- | --- |
 | `babel/reader_engine.py` | Downloads Folio at one commit into `babel/data/reader/`, compares it with a checksum, builds the reader page, and serves the files at `/reader/<version>/` |
-| `babel/reading_shelf.py` | The record of each book for each member: `GET`, `PUT` and `DELETE /api/v2/reading/<item>` |
+| `babel/reading_shelf.py` | The record of each book for each member: `GET`, `PUT` and `DELETE /api/v2/reading/<item>`. The record of the original pages has the address `<item>.pages` |
+| `babel/original_pages.py`, `pages_lane.py` | The state of the [original pages](#original-pages) of each EPUB file, and the lane of the worker that prints them |
+| `babel/epub_source.py` | Reads an EPUB file and decides if it needs its original pages |
+| `babel/epub_print.py`, `press/` | Prints an EPUB. Our two scripts for the closed Chrome |
+| `babel/closed_browser.py` | A Chrome that [reaches nothing outside](SECURITY.md#original-pages-in-the-library-of-babel) |
 | `babel/reader/` | Our modules inside the reader page |
 | `babel/frontend/src/library/reader.ts`, `ui/Reader.tsx` | The controller and the view in the library page |
-
 | `tools/reader_upstream.py`, `tools/issues.py` | Bring [newer versions of Folio](#newer-versions-of-folio) |
-| `tools/reader_check.py`, `tools/reader_check.mjs` | The CI check: read made-up books in Chrome |
+| `tools/reader_check.py`, `reader_check.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
 
 | Module in `babel/reader/` | Task |
 | --- | --- |
@@ -35,6 +38,10 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `place.js` | Decides when a book is sent to the account and taken from it |
 | `account.js`, `ledger.js`, `merge.js` | Talk to the account, keep what it had last, and join two versions of a book |
 | `books.js` | Brings a book, dresses it and opens it |
+| `forms.js` | The names of the [two forms of a book](#two-forms-of-a-book) |
+| `print.js` | Asks the server for the original pages and follows the print |
+| `change.js` | The control **Text / Original pages**, and the change of form |
+| `passage.js` | Finds the words of a page in the other form |
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `parts.js` | The list of controls that a member may see |
@@ -46,11 +53,62 @@ Folio's own files do not change. An import map replaces two of its modules, `js/
 
 1. The pointer on **Read** starts the reader in a hidden frame.
 2. The click shows the cover at once. It flies from its place on the page to the middle.
-3. A PDF of more than 6 MB opens from its first pieces. The rest follows while the member reads, and no piece comes twice. Other files arrive in full first, and the page asks for them while the reader starts. The browser sets an EPUB or a text as a book.
+3. A PDF of more than 6 MB opens from its first pieces. The rest follows while the member reads, and no piece comes twice. Other files arrive in full first, and the page asks for them while the reader starts. The browser sets an EPUB or a text as a book. An EPUB that needs its [original pages](#original-pages) arrives as a PDF.
 4. The title, the author and the cloth colour come from the library, not from the file.
 5. The book opens at the last place, without the shelf behind it.
 
 The second time, the book is already in the browser and opens at once.
+
+## Original pages
+
+Folio sets an EPUB in new type. Most books lose nothing, but formulas, pictures in tables and fixed pages do not survive this. The server prints such a book once, in the layout of its publisher, as one PDF. The reader opens it like any other PDF. The download stays the EPUB.
+
+**One of these signs is sufficient** (`epub_source.py`):
+
+- The file says that its pages have a fixed layout.
+- At least 3 formulas (`math`).
+- At least 5 different pictures in the cells of tables.
+- More than 60 pictures, with fewer than 45 words for each.
+- At least 3 `pre` blocks, or 20 `code` parts with program signs.
+- Folio leaves out at least 3 different pictures that stand inside sentences.
+- Folio leaves out more than 3% of the words.
+- Folio cannot set the book.
+
+For the last three, the server lets Folio set the book and compares the result with the file. Folio's code runs on the server only for this, in a closed Chrome.
+
+On 25 December 2026 the library had 388 EPUB files. 14 of them needed their original pages. All 14 were printed, each in 4 to 30 seconds.
+
+**The print:**
+
+- Text flows on pages of 6 × 9 inches. A page with a fixed layout keeps its size. In a book of pictures, the pages have the shape of the pictures.
+- The book keeps its own typefaces. A table or a formula that is too wide becomes smaller, so the paper does not cut it.
+- In a book of text the cover comes first, also if no page of the file shows it. The list of contents and the links work.
+- One print is sufficient for all members, and for all items with the same file.
+
+[babel/README.md](../babel/README.md#original-pages) has the order of the work, its limits and its settings.
+
+**The form that opens:**
+
+1. The form in use. This is the form with a place, a bookmark or a note. If both forms have one, the later place decides.
+2. If no form is in use: the original pages for a book that needs them, and the text for all others.
+
+**The print never keeps a member from the book:**
+
+- The server did not look at the file yet: it looks at this file first, while the browser fetches the text. The book opens at most one second later than the text alone.
+- The server prints: the cover shows the progress and one button, **Read as text**. The print goes on if the member uses it.
+- There is no print, because the server has no Chrome, the file is locked, or three attempts failed: the book opens as text.
+
+## Two forms of a book
+
+For Folio, the text and the original pages are two books: `<item>` and `<item>.pages`. Bookmarks and notes belong to the pages of one layout, and the other layout has other pages. Thus the browser, the account and the rules for [two devices](#two-devices) treat each form as a book of its own. No note has to be converted, so no note can get lost.
+
+For the member it is one book:
+
+- **The shelf shows it once,** in the form that was read last.
+- **"Aa" changes the form.** Each EPUB has the control **Text / Original pages** there. If the pages of a book are not printed yet, the server prints them now, and the control shows the progress.
+- **The place goes along.** The other form opens at the same words. If they are not found in 4 seconds, it opens at the same share of the book. The way back leads to the exact place if nobody turned a page.
+- **Bookmarks and notes stay** with the form in which they were made. They are there again when this form opens.
+- **The binding, the paper and the shelf** are the same for both forms.
 
 ## What is kept where
 
@@ -61,6 +119,7 @@ The second time, the book is already in the browser and opens at once.
 | Highlights and handwriting | Yes | Yes, up to 6 MB for each book |
 | Light, wall and tools | Yes | No |
 
+- Each of the [two forms of a book](#two-forms-of-a-book) has its own file, place, bookmarks and notes.
 - The databases have the account number in their name, for example `folio-library@7`. A second account in the same browser has its own shelf.
 - **Signing out removes the books from the browser.** This occurs only if the account has everything. The reader compares each book and its notes with the account first. If something is missing there, the books stay until the next sign-in.
 - The record goes to the account 20 seconds after a page turn, 4 seconds after a note, and when the member leaves the book.
@@ -72,16 +131,17 @@ Each browser keeps the record that the account had last (`ledger.js`). It compar
 
 - **Only one side changed it:** that change stays. This applies to the place, each bookmark, the shelf, the binding and each page of notes.
 - **Both sides changed it:** the later change stays. Bookmarks of both stay. If both wrote on the same page, the page gets the notes of both.
-- **To open a book is not to read it.** The place has its own time (`placeAt`). The first three pages of a book that is new in a browser do not count, because the place of the account can come later than the book.
-- **Another type:** pages have other numbers after a change of type. A closed book is then typeset again at its next opening. An open book, or one with notes that were not sent, is typeset at once with the type of the account, and its notes move with their words.
-- **Removed books:** a book that was removed on one device leaves the other, unless it is open there or was read there later. A removal without a connection is repeated.
+- **To open a book is not to read it.** The place has its own time (`placeAt`), and only a real move changes it. Pages that are set again do not count as a move. A change of form does: the book then goes on in that form on all devices. The first three pages of a book that is new in a browser do not count, because the place of the account can come later than the book.
+- **Another type:** pages have other numbers after a change of type. A closed book is then typeset again at its next opening. An open book, or one with notes that were not sent, is typeset at once with the type of the account, and its notes move with their words. The later place stays, also if the types are different.
+- **Removed books:** a removal takes both forms of a book from all devices. The time of the decision counts, not the time of its arrival. A removal without a connection is repeated later, with the time of the decision. A device keeps both forms if one of them is open there, or was read or marked after that time. It then sends them to the account again. On all other devices, nothing of the book stays in the browser: work on it that is under way ends first and cannot bring it back.
+- **One job at a time** works on a book in a browser (`alone` in `place.js`): its arrival, its opening, another type, another form, news from the account, its removal. So no job writes over the result of another one.
 - **The account went back** (a restored backup): each browser sends its books again.
 
 Each record has a revision. The server refuses a record that does not follow the revision it has (409), and sends its own record with the answer. Each request names its account, so a tab of another member cannot write.
 
 A book leaves the browser without a removal only if the server says `no_item`. A 404 of an older server, or an empty answer, removes nothing.
 
-`test_reader_sync.mjs` simulates three devices with lost connections and closed tabs. At the end, all of them must have the same book, and no note may be missing. To try other random stories: `SEEDS=1000-2000 node --test test_reader_sync.mjs`.
+`test_reader_sync.mjs` simulates three devices with lost connections and closed tabs. It does so for a PDF, for a text whose type changes, for a book in two forms, and for one that is removed now and then. At the end, all devices must have the same book, and no note may be missing. To try other random stories: `SEEDS=1000-2000 node --test test_reader_sync.mjs`.
 
 ## Our look comes first
 
@@ -113,7 +173,8 @@ The floor and the wall behind the shelf use one program that Windows compiles ag
 - The files come from one commit. The checksum covers all of them. A file that does not match is not installed.
 - The content policy of the reader lets it talk to the library only. It cannot send a book to another server. Folio's catalogue of other libraries is thus switched off.
 - Members only: without a session, `/reader/` answers 401.
-- An EPUB becomes typeset pages. Its scripts do not run.
+- An EPUB becomes typeset pages or a PDF. Its scripts do not run, not in the browser and not on the server.
+- On the server, the pages of an EPUB are drawn, and the code of Folio runs, only in a [closed Chrome](SECURITY.md#original-pages-in-the-library-of-babel).
 
 ## Newer versions of Folio
 
@@ -122,8 +183,8 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 1. It looks at Folio four times a day. A version must have rested for a day, because Folio often corrects a version within hours. If Folio changes each day for a week, the newest version that is one day old comes.
 2. It downloads the version and compares each file with the commit.
 3. It compares the code with the version in use, and refuses code that wants more than a reader needs: the page around the reader, cookies, the library's own addresses, other connections, text that runs as code. A bundled library must be an official release (npm). Other licence terms also stop a version.
-4. It opens a pull request that changes `COMMIT` and `CONTENT` in `babel/reader_engine.py`, and nothing else. The text lists what is new in Folio and which new controls stay hidden.
-5. CI reads three made-up books in Chrome with the new version. One click must open them, the place and a highlight must reach the account and a second browser, and our look must stand.
+4. It opens a pull request that changes `COMMIT` and `CONTENT` in `babel/reader_engine.py`, and nothing else. The text lists what is new in Folio, which new controls stay hidden, and which names our files use that Folio no longer has.
+5. CI reads four made-up books in Chrome with the new version: a PDF, an EPUB, a text, and an EPUB with formulas that needs its original pages. One click must open them, the place and a highlight must reach the account and a second browser, and our look must stand.
 6. If CI passes, the pull request merges and [goes live](GOING_LIVE.md). The files are on the server before that, so members do not wait. The version before stays there for 14 days.
 
 | If | Then |
@@ -133,11 +194,22 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 | A version is refused | The reader stays on its version. An issue with the label `needs-owner` gives the reason. |
 | Nothing came for 30 days although Folio is newer | One notice |
 
+**What a newer version can break:**
+
+| Folio changes | Then | Found by |
+| --- | --- | --- |
+| A name that our files use: an export, a method, an element or a file | A part of the reader does not work | `missing` in `tools/reader_upstream.py`. `reader_check.py` stops with the list of names |
+| `readEpub` or `setScenes`, or what they return | The server cannot compare a book with its text, and prints each new EPUB file | "the engine shows which EPUB needs its original pages": the plain EPUB must stay a text |
+| How it measures the view or reads the words of a page (`measureView`, `setRest`, `pagePx`, `text.words`, `readPage`) | Small letters or cut print on a phone, or a change of form that loses the place | "the print of a PDF fills an upright phone" and the same for the EPUB and the original pages. "the control for the type changes to the original pages, at the same words" |
+| How it lays a book down and opens it again (`hold`, `reopen`, `finishClose`), or its window for the type | No change of form | The same check of the control. "a mark stays with the form in which it was made" |
+| How it lists the books of the shelf (`listBooks`, `metas`) | A book with two forms is there twice | "the shelf shows such a book once" |
+| Its styles | Another look | The checks of our look. One of them adds styles that insist |
+
 **Rules for a repair:**
 
 - Change our files only. Never copy a file or a part of Folio into the repository.
 - Keep our look and our way to use the reader. Do not remove a line of `skin.css`, a control of `parts.js` or a check to make a version pass. If Folio gave a control another name, use the new name.
-- If Folio changed what our modules use (`folio.reader`, `folio.shelf`, `folio.ui`, the exports of `js/store.js` and `js/leaves.js`), change our module.
+- If Folio changed what our modules use (`folio.reader`, `folio.shelf`, `folio.ui`, the exports of `js/store.js`, `js/leaves.js` and `js/type/epub.js`), change our module.
 
 **By hand:** `python tools/issues.py engine` takes the newest version now, without the waiting time. After an agent read the reason and found it harmless, `python tools/issues.py engine --accept <commit>` takes a refused version. To stop a version, convert its pull request to a draft. While the draft is open, no other version comes.
 
@@ -148,6 +220,8 @@ The version is in the address, so browsers take the new files at once. An open t
 ## Limits
 
 - MOBI, AZW3, FB2 and DjVu files have no **Read** button.
+- Original pages have the type of their publisher. The "Aa" window cannot make it larger.
+- The server looks at each EPUB file once. A newer Folio or another limit does not change the answer for a file that it knows. A member can still change the form of the book.
 - The reader needs WebGL 2 and import maps (Chrome, Edge and Firefox of 2023 or later, Safari 16.4 or later). Other browsers keep the old behaviour.
 - If a newer Folio sets texts in another way, marks in a text that was set by the old version can be in the wrong place on a second device.
 - Two tabs of one browser with the same book are two devices for the account.
