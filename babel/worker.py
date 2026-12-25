@@ -26,6 +26,7 @@ import details
 import metadata_quality
 import ocr_engine
 import ocr_queue
+import page_range
 import reading_room_scans
 import scholarly_lookup
 from imprint import imprint
@@ -33,7 +34,7 @@ from watchdog import Watchdog
 import server
 
 server.load_env_file()
-VERSION = "babel-worker 0.8.0"
+VERSION = "babel-worker 0.9.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
@@ -44,6 +45,7 @@ EXTRACT_TIMEOUT = float(os.environ.get("BABEL_WORKER_EXTRACT_TIMEOUT", "90"))
 PDF_SCAN_PAGES = 30
 PDF_TEXT_PAGES = 15
 BACK_PAGES = 4
+LAST_PAGES = 3
 EPUB_TEXT_PARTS = 25
 CONVERTED = ("mobi", "azw3", "djvu")
 CONVERT_TIMEOUT = 240.0
@@ -138,8 +140,14 @@ def extract_pdf(path: Path):
             back.append(reader.pages[i].extract_text() or "")
         except Exception:
             continue
+    last_pages = []
+    for i in range(max(0, pages - LAST_PAGES), pages):
+        try:
+            last_pages.append(page_range.edge(reader.pages[i].extract_text() or ""))
+        except Exception:
+            last_pages.append(page_range.edge(""))
     text = clean_document_text("\n\n".join(chunks))
-    return {"title": title or None, "authors": authors[:20], "page_count": pages, "imprint": imprint([*chunks, *back]), "text": text, "text_chars": len(text), "language": None, "year": None}
+    return {"title": title or None, "authors": authors[:20], "page_count": pages, "last_pages": last_pages, "imprint": imprint([*chunks, *back]), "text": text, "text_chars": len(text), "language": None, "year": None}
 
 
 def extract_epub(path: Path):
@@ -463,7 +471,12 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     for k in ("title","subtitle","language","publisher","isbn","journal_name","issn","volume","issue","pages","doi","abstract","description"):
         if result.get(k) == "": result[k] = None
     if result.get("year") in ("", 0): result["year"] = None
+    cut = result.get("pages") if page_range.is_cut_short(result.get("pages"), extracted.get("page_count"), full_text) else None
+    if cut:
+        result["pages"] = None
     result = scholarly_lookup.enrich_with_crossref(result, result.get("detected_kind") or kind)
+    if cut and not result.get("pages"):
+        result["pages"] = page_range.from_last_page(page_range.ends(cut)[0], extracted["page_count"], extracted.get("last_pages") or [])
     jsonschema.validate(result, SCHEMA)
     return result
 
