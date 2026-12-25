@@ -17,7 +17,7 @@ import chicago_style
 ROOT = Path(__file__).resolve().parent
 DEFAULT_READING_ROOM_ROOT = Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Reading Room"))
 MANIFEST_RELATIVE = Path("00_Manifests") / "asset_manifest.csv"
-PARSER_VERSION = "reading-room-filename-v2"
+PARSER_VERSION = "reading-room-filename-v3"
 
 BOOK_EXTENSIONS = {"pdf", "epub", "mobi", "azw3", "fb2", "djvu", "txt"}
 IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "tif", "tiff", "gif", "webp", "heic", "svg"}
@@ -78,6 +78,9 @@ _TITLE_WORDS = {
 }
 _ROLE_SUFFIX = re.compile(r"\((?:eds?\.?|editors?|trans\.?|translators?|comp\.?)\)\s*$", re.I)
 _YEAR = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2}|2100)(?!\d)")
+_MONTH_OR_RANGE = re.compile(
+    r"(?i)\b(?:january|february|march|april|may|june|july|august|september|october|november|december|to|through|until|from)\b[^a-z]*$"
+)
 _AUTHOR_PAREN = re.compile(r"\s*\(([^()]{2,80})\)\s*$")
 _NUMBER_PREFIX = re.compile(r"^\s*(?:\d{1,3}|[IVXLC]{1,6})[.)]\s+", re.I)
 _BAD_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -284,7 +287,11 @@ def extract_title_authors(relative_path: str, collection: str, original_filename
         if match:
             candidate = match.group(1).strip()
             low = candidate.casefold()
-            if not re.search(r"\b(ed|eds|vol|vols|edition|updated|final|copy|draft|scan|pdf|epub|part|vol\.?)\b", low) and not _YEAR.search(candidate):
+            if (
+                looks_like_author_prefix(candidate)
+                and not re.search(r"\b(ed|eds|vol|vols|edition|updated|final|copy|draft|scan|pdf|epub|part|vol\.?)\b", low)
+                and not _YEAR.search(candidate)
+            ):
                 parsed = parse_people(candidate)
                 if parsed:
                     authors = parsed
@@ -310,6 +317,22 @@ def title_from_relative_path(relative_path: str) -> str:
     return clean_display_text(strip_extension(Path(relative_path).name))
 
 
+def publication_year_from_name(value: str) -> int | None:
+    text = clean_source_title(strip_extension(Path(value).name))
+    match = re.search(r"(?<!\d)(1[5-9]\d{2}|20\d{2}|2100)\s*[\)\]]?\s*$", text)
+    if not match:
+        return None
+    before = text[: match.start()].rstrip()
+    bracketed = before.endswith(("(", "[")) or match.group(0).rstrip().endswith((")", "]"))
+    if not bracketed and _MONTH_OR_RANGE.search(before):
+        return None
+    try:
+        year = int(match.group(1))
+    except ValueError:
+        return None
+    return year if 1000 <= year <= 2100 else None
+
+
 def analyze_asset(relative_path: str, collection: str, original_filename: str, extension: str) -> dict[str, Any]:
     ext = str(extension or Path(relative_path).suffix.lstrip(".")).lower()
     kind = kind_for_extension(ext)
@@ -319,10 +342,7 @@ def analyze_asset(relative_path: str, collection: str, original_filename: str, e
     if ": " in raw_title:
         raw_title, raw_subtitle = split_title_subtitle(raw_title)
     authors = parsed["authors"]
-    year_match = _YEAR.search(Path(relative_path).stem)
-    year = int(year_match.group(1)) if year_match else None
-    if year is not None and not (1000 <= year <= 2100):
-        year = None
+    year = publication_year_from_name(Path(relative_path).name or original_filename)
     if year is not None:
         raw_title = re.sub(rf"\s*[\(\[]\s*{year}\s*[\)\]]\s*$", "", raw_title).strip(" ._-")
     keywords: list[str] = []
@@ -864,7 +884,7 @@ def _unchanged_since_import(row, old: dict) -> bool:
     return raw_same or styled_same
 
 
-def refresh_derived_metadata(conn, dry_run: bool = False) -> dict[str, int]:
+def refresh_derived_metadata(conn, dry_run: bool = False, root: Path | str | None = None) -> dict[str, int]:
     stats = {"seen": 0, "updated": 0, "unchanged": 0, "skipped_edited": 0}
     rows = conn.execute(
         """
@@ -931,13 +951,25 @@ def refresh_derived_metadata(conn, dry_run: bool = False) -> dict[str, int]:
         )
         conn.execute("UPDATE reading_room_assets SET updated_at=? WHERE asset_id=?", (stamp, row["asset_id"]))
         stats["updated"] += 1
-    if stats["updated"] and not dry_run:
+    try:
+        from series_ocr import repair_series_metadata
+        room_root = Path(root) if root is not None else Path(os.environ.get("BABEL_READING_ROOM_ROOT", str(DEFAULT_READING_ROOM_ROOT)))
+        series = repair_series_metadata(conn, room_root, PARSER_VERSION, dry_run=dry_run)
+        stats["series_groups_seen"] = int(series.get("groups_seen", 0))
+        stats["series_groups_detected"] = int(series.get("series_groups", 0))
+        stats["series_updated"] = int(series.get("updated", 0))
+        stats["series_unchanged"] = int(series.get("unchanged", 0))
+        stats["series_skipped_edited"] = int(series.get("skipped_edited", 0))
+        stats["series_missing_files"] = int(series.get("missing_files", 0))
+    except Exception:
+        stats["series_error"] = 1
+    if (stats["updated"] or stats.get("series_updated")) and not dry_run:
         conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
     return stats
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Import the Reading Room manifest into The Library of Babel without reading book contents.")
+    parser = argparse.ArgumentParser(description="Import the Reading Room manifest and refresh filename, OCR series and FTS metadata.")
     parser.add_argument("--root", default=str(DEFAULT_READING_ROOM_ROOT))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--dry-run", action="store_true")
