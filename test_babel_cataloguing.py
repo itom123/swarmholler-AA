@@ -271,7 +271,7 @@ class UploadTests(unittest.TestCase):
         self.conn.execute("INSERT OR IGNORE INTO users(id,username,email,display_name,password_hash) VALUES(1,'member','m@example.invalid','Member','x')")
         self.conn.commit()
 
-    def upload(self, filename="x7k2q.pdf", kind="book", title=None, model=None, extracted=None):
+    def upload(self, filename="x7k2q.pdf", kind="book", title=None, model=None, extracted=None, call=None):
         item, now, extension = str(uuid.uuid4()), server.now_iso(), filename.rsplit(".", 1)[-1]
         key = f"uploads/{item}/original.{extension}"
         (server.VAULT / key).parent.mkdir(parents=True)
@@ -280,11 +280,14 @@ class UploadTests(unittest.TestCase):
         self.conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,?,?,'application/octet-stream',7,?)", (str(uuid.uuid4()), item, key, filename, extension, hashlib.sha256(item.encode()).hexdigest()))
         self.conn.execute("INSERT INTO enrichment_jobs(item_id,available_at,created_at) VALUES(?,'2000-01-01T00:00:00.000Z',?)", (item, now))
         self.conn.commit()
-        found = {"title": None, "authors": [], "page_count": 9, "imprint": IMPRINT, "text": "The Made-Up Garden by Ada Writer. " * 40, "language": None, "year": None, **(extracted or {})}
-        with mock.patch.object(worker, "extract_isolated", return_value=found), mock.patch.object(worker, "llm_enabled", return_value=True), \
-                mock.patch.object(worker, "call_model", return_value=model or answer()), mock.patch.object(catalogue, "ask", return_value=None):
-            worker.process_job(self.conn, worker.claim_job(self.conn))
+        self.finish(extracted, model, call)
         return item
+
+    def finish(self, extracted=None, model=None, call=None):
+        found = extracted if isinstance(extracted, Exception) else {"title": None, "authors": [], "page_count": 9, "imprint": IMPRINT, "text": "The Made-Up Garden by Ada Writer. " * 40, "language": None, "year": None, **(extracted or {})}
+        with mock.patch.object(worker, "extract_isolated", side_effect=[found]), mock.patch.object(worker, "llm_enabled", return_value=True), \
+                mock.patch.object(worker, "call_model", side_effect=call or (lambda *args: model or answer())), mock.patch.object(catalogue, "ask", return_value=None):
+            worker.process_job(self.conn, worker.claim_job(self.conn))
 
     def row(self, item):
         return self.conn.execute("SELECT i.*, f.original_filename, s.accepted_at FROM items i JOIN item_files f ON f.item_id=i.id JOIN enrichment_suggestions s ON s.item_id=i.id WHERE i.id=?", (item,)).fetchone()
@@ -321,6 +324,48 @@ class UploadTests(unittest.TestCase):
         doubtful = answer(warnings=["multiple_candidates"])
         row = self.row(self.upload(model=doubtful))
         self.assertEqual((row["title"], row["metadata_state"], row["accepted_at"]), ("X7k2q", "review", None))
+
+    def refused(self, record, text, own=IMPRINT):
+        found = {"title": None, "authors": [], "page_count": 9, "imprint": own, "text": text, "language": None, "year": None}
+        reply = mock.Mock(status_code=200)
+        reply.json.return_value = {"choices": [{"finish_reason": "content_filter", "message": {"content": ""}}]}
+        real = worker.call_model
+        settings = {"BABEL_LLM_BASE_URL": "http://model.invalid", "BABEL_LLM_API_KEY": "made-up"}
+        with mock.patch.dict(os.environ, settings), mock.patch.object(worker.httpx.Client, "post", return_value=reply), mock.patch.object(catalogue, "by_isbn", return_value=[record] if record.get("source") else []), \
+                mock.patch.object(scholarly_lookup, "_registered_article", return_value=None if record.get("source") else record):
+            return self.row(self.upload(extracted=found, call=real))
+
+    def test_a_book_that_the_model_refuses_is_found_by_its_printed_isbn(self):
+        row = self.refused(edition(), "THE MADE-UP GARDEN\nAda Writer\n" + "A refused subject. " * 60)
+        self.assertEqual((row["title"], json.loads(row["authors"]), row["year"], row["publisher"], row["isbn"], row["metadata_state"]), ("The Made-Up Garden", ["Ada Writer"], 1968, "Invented Press", "9780306406157", "ready"))
+        self.assertEqual(json.loads(row["extra"])["details_from"]["title"], "open library")
+
+    def test_an_article_that_the_model_refuses_is_found_by_its_printed_doi(self):
+        record = {"type": "journal-article", "title": ["Made-Up Findings"], "container-title": ["Invented Journal"], "issued": {"date-parts": [[2002]]}, "author": [{"given": "Ada", "family": "Writer"}], "volume": "4", "issue": "2", "page": "1-9", "DOI": "10.1234/x"}
+        row = self.refused(record, "Made-Up Findings\nAda Writer\nhttps://doi.org/10.1234/x\n" + "A refused subject. " * 60, "")
+        self.assertEqual((row["kind"], row["title"], row["journal_name"], row["pages"], row["metadata_state"]), ("journal", "Made-Up Findings", "Invented Journal", "1-9", "ready"))
+
+    def test_a_refused_book_with_an_isbn_of_another_work_waits_for_a_person(self):
+        row = self.refused(edition(title="Unrelated Handbook of Plumbing"), "THE MADE-UP GARDEN\n" + "A refused subject. " * 60)
+        self.assertEqual((row["metadata_state"], row["accepted_at"]), ("review", None))
+
+    def test_a_pdf_that_the_first_reader_cannot_open_goes_to_the_scan_reader(self):
+        with mock.patch.object(worker, "OCR", True):
+            item = self.upload(extracted=ValueError("extract_empty"))
+            self.assertEqual(self.conn.execute("SELECT status FROM ocr_jobs WHERE item_id=?", (item,)).fetchone()[0], "queued")
+            for text, state in (("The Made-Up Garden by Ada Writer. " * 40, "ready"),):
+                ocr_queue.settle(self.conn, item, "done", text=text)
+                self.conn.execute("UPDATE enrichment_jobs SET available_at='2000-01-01T00:00:00.000Z' WHERE item_id=?", (item,))
+                self.conn.commit()
+                self.finish(ValueError("extract_empty"))
+                self.assertEqual(self.row(item)["metadata_state"], state)
+            lost = self.upload(extracted=ValueError("extract_empty"))
+            ocr_queue.settle(self.conn, lost, "failed")
+            self.conn.execute("UPDATE enrichment_jobs SET available_at='2000-01-01T00:00:00.000Z' WHERE item_id=?", (lost,))
+            self.conn.commit()
+            self.finish(ValueError("extract_empty"))
+        self.assertEqual(self.conn.execute("SELECT metadata_state FROM items WHERE id=?", (lost,)).fetchone()[0], "failed")
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM ocr_jobs WHERE item_id=?", (lost,)).fetchone())
 
     def test_unreadable_letters_count_as_a_scan(self):
         broken = {"page_count": 3, "text": "(cid:12)(cid:7)~#0193 " * 200}
