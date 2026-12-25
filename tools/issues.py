@@ -665,6 +665,7 @@ def take_engine(memory: dict[str, Any], commit: str, accepted: bool) -> tuple[st
 
         for home in (engines, base.ROOT / ENGINE_FOLDER):
             upstream.engine.install(home, copy, new.commit, new.content)
+        upstream.engine.clear(engines, before)
     path.write_text(upstream.repin(source, new), encoding="utf-8", newline="\n")
     git("add", "--", upstream.PIN_FILE)
     title = "Take Folio %s into the reader" % commit[:7]

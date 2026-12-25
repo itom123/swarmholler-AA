@@ -482,6 +482,10 @@ class WorkerFlow(unittest.TestCase):
         self.assertEqual(self.called("pr", "create"), [])
         with self.later(upstream.CHECK_SECONDS):
             self.assertIn("no queued issue", self.tool.tick()[0])
+        self.tool.prepare("earlier", "origin/main")
+        old = self.tool.CLONE / "babel" / "data" / "reader" / ("0" * 12)
+        old.mkdir(parents=True)
+        os.utime(old, (0, 0))
         with self.later(upstream.REST_SECONDS + upstream.CHECK_SECONDS + 60):
             line, notice = self.tool.tick()
         self.assertIn("PR #9 takes Folio bbbbbbb", line)
@@ -493,6 +497,7 @@ class WorkerFlow(unittest.TestCase):
         ready = live / "babel" / "data" / "reader" / ("b" * 12)
         self.assertEqual((ready / "js" / "main.js").read_text(encoding="utf-8"), "export const shelf = 2\n")
         self.assertIn("--auto", self.called("pr", "merge")[0])
+        self.assertFalse(old.exists())
 
     def test_folio_is_not_asked_again_while_its_pull_request_is_open(self):
         self.reader()
