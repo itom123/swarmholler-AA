@@ -1,262 +1,118 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
-import { AsciiGlitch } from '@/ui/AsciiGlitch'
 import { A, navigate, safeNext, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
-import { actions, getState, KIND_LABEL, searchPublic, useStore, type Item } from '@/proto/store'
 import { AC } from '@/copy/access'
-import { fill } from '@/library/copy'
-import { Monogram, Notice, Narrow, PageHead, Panel, TextArea, TextField } from '@/ui/kit'
+import { actions, useStore, type InviteCheck } from '@/proto/store'
+import { EyeIcon, EyeOffIcon } from '@/ui/icons'
+import { Notice, PageHead, Panel, TextArea, TextField, useTitle } from '@/ui/kit'
+import { INK } from '@/ui/tones'
 import './access.css'
 
-const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+type Problems = Record<string, string | null>
+type Turnstile = { render: (at: HTMLElement, options: Record<string, unknown>) => string; remove?: (id: string) => void }
 
-function PasswordMeter({ value }: { value: string }) {
-  const score = value.length >= 12 ? (/[A-Z]/.test(value) ? 3 : 2) : value.length >= 8 ? 1 : 0
-  const label = score >= 2 ? AC.reset.strengthGood : score === 1 ? AC.reset.strengthNearly : AC.reset.strengthShort
-  return (
-    <div className="ac-strength" aria-live="polite">
-      <div className="ac-strength__head">
-        <span>{AC.reset.strengthLabel}</span>
-        <span>{label}</span>
-      </div>
-      <div className="ac-strength__bars" aria-hidden>
-        {[0, 1, 2, 3].map((n) => <span key={n} className="ac-strength__bar" data-on={n < score ? 'true' : undefined} />)}
-      </div>
-      <p className="fld__hint">{AC.reset.strengthHint}</p>
-    </div>
-  )
+const turnstileOf = () => (window as unknown as { turnstile?: Turnstile }).turnstile
+const isEmail = (value: string) => /^\S+@\S+\.\S+$/.test(value.trim())
+const isUsername = (value: string) => /^[a-z0-9_]{3,32}$/i.test(value.trim())
+const weakOrMismatched = (password: string, confirm: string): Problems =>
+  password.length < 12 ? { password: AC.errors.weak } : password !== confirm ? { confirm: AC.errors.mismatch } : {}
+
+function useForm() {
+  const [problems, setProblems] = useState<Problems>({})
+  const refuse = (found: Problems): never => {
+    setProblems(found)
+    throw new Error('refused')
+  }
+  const check = (found: Problems) => {
+    if (Object.values(found).some(Boolean)) refuse(found)
+    setProblems({})
+  }
+  return { problems, check, refuse, field: (name: string, set: (value: string) => void) => (value: string) => { set(value); setProblems((before) => ({ ...before, [name]: null })) } }
 }
 
-function PasswordEnd({ visible, onToggle, show, hide }: { visible: boolean; onToggle: () => void; show: string; hide: string }) {
-  return (
-    <GlassButton type="button" size="sm" material="clear" className="ac-password-toggle" onClick={onToggle} aria-label={visible ? hide : show}>
-      {visible ? hide : show}
-    </GlassButton>
-  )
-}
-
-function TurnstileWidget({ onToken }: { onToken: (token: string | null) => void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const siteKey = useStore((s) => (s as unknown as { turnstileSiteKey?: string | null }).turnstileSiteKey ?? null)
+function useTurnstile() {
+  const siteKey = useStore((s) => s.turnstileSiteKey ?? null)
+  const place = useRef<HTMLDivElement>(null)
+  const token = useRef<string | null>(null)
+  const [round, setRound] = useState(0)
   useEffect(() => {
     if (!siteKey) return
-    let alive = true
-    let widgetId: string | number | null = null
+    let id: string | undefined
+    let here = true
+    const set = (next: string | null) => { token.current = next }
     const render = () => {
-      if (!alive || !ref.current) return
-      const turnstile = (window as unknown as { turnstile?: { render: (el: HTMLElement, opts: Record<string, unknown>) => string | number; remove?: (id: string | number) => void } }).turnstile
-      if (!turnstile) return
-      widgetId = turnstile.render(ref.current, {
+      if (!here || !place.current) return
+      id = turnstileOf()?.render(place.current, {
         sitekey: siteKey,
-        theme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
-        callback: (token: string) => onToken(token),
-        'expired-callback': () => onToken(null),
-        'error-callback': () => onToken(null),
+        theme: document.documentElement.getAttribute('data-theme'),
+        callback: set,
+        'expired-callback': () => set(null),
+        'error-callback': () => set(null),
       })
     }
-    const w = window as unknown as { turnstile?: { render: unknown } }
-    if (w.turnstile) render()
+    if (turnstileOf()) render()
     else {
-      let script = document.querySelector('script[data-babel-turnstile]') as HTMLScriptElement | null
-      if (!script) {
-        script = document.createElement('script')
-        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
-        script.async = true
-        script.defer = true
-        script.setAttribute('data-babel-turnstile', '')
-        document.head.appendChild(script)
-      }
+      const script = document.querySelector<HTMLScriptElement>('script[data-babel-turnstile]') ?? document.head.appendChild(Object.assign(document.createElement('script'), { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', async: true }))
+      script.dataset.babelTurnstile = ''
       script.addEventListener('load', render, { once: true })
     }
     return () => {
-      alive = false
-      if (widgetId !== null) { try { w.turnstile?.render; (window as any).turnstile?.remove?.(widgetId) } catch { } }
+      here = false
+      set(null)
+      if (id !== undefined) turnstileOf()?.remove?.(id)
     }
-  }, [siteKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!siteKey) return null
-  return <div className="ac-turnstile-live"><div ref={ref} /><p className="fld__hint">Protected by Cloudflare Turnstile.</p></div>
+  }, [siteKey, round])
+  return { token, again: () => setRound((n) => n + 1), widget: siteKey && <div key={round} ref={place} className="access__check" /> }
 }
 
-function AccessFrame({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`ac-screen ${className}`}>{children}</div>
+function Access({ title, byline, children }: { title: string; byline?: ReactNode; children?: ReactNode }) {
+  return <div className="access"><PageHead title={title} byline={byline} />{children}</div>
+}
+
+function AccessForm({ children }: { children: ReactNode }) {
+  return <Panel><form className="access__form" noValidate onSubmit={(event) => event.preventDefault()}>{children}</form></Panel>
+}
+
+function Submit({ label, pending, done, onAction }: { label: string; pending: string; done: string; onAction: () => Promise<void> }) {
+  return <GlassActionButton type="submit" size="lg" material="tinted" className={INK} pendingLabel={pending} successLabel={done} errorLabel={AC.tryAgain} onAction={onAction}>{label}</GlassActionButton>
+}
+
+function Go({ to, children }: { to: string; children: string }) {
+  return <GlassButton size="lg" material="tinted" className={INK} onClick={() => navigate(to)}>{children}</GlassButton>
+}
+
+type PasswordProps = { label?: string; name: string; value: string; onChange: (value: string) => void; fresh?: boolean; error?: string | null }
+
+function PasswordField({ label = AC.password, name, value, onChange, fresh, error }: PasswordProps) {
+  const [visible, setVisible] = useState(false)
+  const toggle = visible ? AC.hidePassword : AC.showPassword
+  return (
+    <TextField
+      label={label}
+      name={name}
+      type={visible ? 'text' : 'password'}
+      value={value}
+      onChange={onChange}
+      autoComplete={fresh ? 'new-password' : 'current-password'}
+      placeholder={fresh ? AC.passwordRule : undefined}
+      error={error}
+      end={<button type="button" className="field-clear access__eye" aria-label={toggle} title={toggle} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <EyeOffIcon /> : <EyeIcon />}</button>}
+    />
+  )
 }
 
 export function VisitorHome() {
+  useTitle(undefined)
   return (
-    <AccessFrame className="ac-home">
-      <PageHead label={AC.home.label} title={AC.home.title} lead={AC.home.lead} />
-      <div className="ac-home-prompts">
-        <Panel className="ac-prompt" title={AC.home.inviteTitle}>
-          <p>{AC.home.inviteText}</p>
-          <A className="ac-prompt-link" to="/waitlist">{AC.home.inviteAction}</A>
-        </Panel>
-        <Panel className="ac-prompt" title={AC.home.memberTitle}>
-          <p>{AC.home.memberText}</p>
-          <A className="ac-prompt-link" to="/login">{AC.home.memberAction}</A>
-        </Panel>
+    <div className="hero">
+      <h1 className="hero__name">{AC.name}</h1>
+      <div className="hero__actions">
+        <Go to="/login">{AC.signIn}</Go>
+        <GlassButton size="lg" onClick={() => navigate('/waitlist')}>{AC.request}</GlassButton>
       </div>
-    </AccessFrame>
-  )
-}
-
-function PublicResult({ item }: { item: Item }) {
-  const authors = item.meta.authors.length ? item.meta.authors.join(' · ') : AC.home.unknownAuthor
-  const format = item.file.ext ? item.file.ext.toUpperCase() : AC.home.formatLabel
-  return (
-    <li className="ac-result">
-      <span className="ac-result__cover">
-        <Monogram title={item.meta.title} hue={item.coverHue} size={40} />
-      </span>
-      <div className="ac-result__body">
-        <div className="ac-result__topline">
-          <span className="chip ac-result__kind">{KIND_LABEL[item.kind] ?? item.kind}</span>
-          <span className="ac-result__format">{format}</span>
-        </div>
-        <A className="ac-result__title" to={`/item/${item.id}`}>{item.meta.title}</A>
-        <p className="ac-result__by">{authors}</p>
-        <div className="ac-result__meta">
-          {item.meta.year !== null && <span>{item.meta.year}</span>}
-          <span>{item.meta.language || AC.home.languageUnknown}</span>
-          {item.meta.journalName && <span>{item.meta.journalName}</span>}
-        </div>
-      </div>
-    </li>
-  )
-}
-
-type WaitState = 'form' | 'received' | 'verification' | 'ratelimited'
-type WaitErrors = Partial<Record<'displayName' | 'email' | 'desiredUsername' | 'consent', string>>
-
-export function Waitlist() {
-  const route = useRoute()
-  const [displayName, setDisplayName] = useState('')
-  const [email, setEmail] = useState('')
-  const [desiredUsername, setDesiredUsername] = useState('')
-  const [note, setNote] = useState('')
-  const [consent, setConsent] = useState(false)
-  const [honeypot, setHoneypot] = useState('')
-  const [errors, setErrors] = useState<WaitErrors>({})
-  const [formError, setFormError] = useState<string | null>(null)
-  const [state, setState] = useState<WaitState>('form')
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const [turnstileRound, setTurnstileRound] = useState(0)
-
-  function validate() {
-    const next: WaitErrors = {}
-    if (!displayName.trim()) next.displayName = AC.waitlist.displayNameRequired
-    else if (displayName.trim().length < 2) next.displayName = AC.waitlist.displayNameShort
-    if (!email.trim()) next.email = AC.waitlist.emailRequired
-    else if (!/^\S+@\S+\.\S+$/.test(email.trim())) next.email = AC.waitlist.emailInvalid
-    if (!desiredUsername.trim()) next.desiredUsername = AC.waitlist.usernameRequired
-    else if (!/^[a-z0-9_]{3,32}$/i.test(desiredUsername.trim())) next.desiredUsername = AC.waitlist.usernameInvalid
-    if (!consent) next.consent = AC.waitlist.consentRequired
-    setErrors(next)
-    if (Object.keys(next).length) {
-      setFormError(AC.waitlist.formError)
-      return false
-    }
-    setFormError(null)
-    return true
-  }
-
-  async function submit() {
-    if (!validate()) throw new Error('validation')
-    if (honeypot) {
-      setState('received')
-      return
-    }
-    if (route.query.get('demo') === 'ratelimited') {
-      setState('ratelimited')
-      setFormError(AC.waitlist.rateLimited)
-      throw new Error('rate-limited')
-    }
-    let result: { verificationSent: boolean }
-    try {
-      result = await actions.submitWaitlist({ displayName, email, desiredUsername, note, turnstile_token: turnstileToken })
-    } catch (caught) {
-      setFormError((caught as Error).message || AC.waitlist.formError)
-      setTurnstileToken(null)
-      setTurnstileRound((n) => n + 1)
-      throw caught
-    }
-    setState(result.verificationSent ? 'verification' : 'received')
-  }
-
-  if (state === 'received' || state === 'verification') {
-    const title = state === 'verification' ? AC.waitlist.verificationTitle : AC.waitlist.receivedTitle
-    const text = state === 'verification' ? AC.waitlist.verificationText : fill(AC.waitlist.receivedText, { email: email.trim() })
-    return (
-      <AccessFrame>
-        <Narrow>
-          <PageHead label={AC.waitlist.label} title={title} lead={text} />
-          <Panel className="ac-confirm-panel">
-            <div className="ac-confirm-mark" aria-hidden>{AC.waitlist.confirmationMark}</div>
-            <A className="ac-prompt-link" to="/">{AC.waitlist.back}</A>
-          </Panel>
-        </Narrow>
-      </AccessFrame>
-    )
-  }
-
-  return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.waitlist.label} title={AC.waitlist.title} lead={AC.waitlist.lead} />
-        <Panel className="ac-form-panel">
-          <form className="ac-form" noValidate onSubmit={(event: FormEvent) => { event.preventDefault(); void submit() }}>
-            {formError && <Notice tone="crit" title={formError}>{AC.waitlist.formError}</Notice>}
-            <TextField label={AC.waitlist.displayName} name="display-name" value={displayName} onChange={(value) => { setDisplayName(value); setErrors((old) => ({ ...old, displayName: undefined })) }} error={errors.displayName} required autoComplete="name" />
-            <TextField label={AC.waitlist.email} name="email" value={email} onChange={(value) => { setEmail(value); setErrors((old) => ({ ...old, email: undefined })) }} error={errors.email} required type="email" autoComplete="email" />
-            <TextField label={AC.waitlist.desiredUsername} name="desired-username" value={desiredUsername} onChange={(value) => { setDesiredUsername(value); setErrors((old) => ({ ...old, desiredUsername: undefined })) }} error={errors.desiredUsername} required autoComplete="username" />
-            <TextArea label={AC.waitlist.note} name="note" value={note} onChange={setNote} optional hint={AC.waitlist.noteHint} rows={3} maxLength={400} />
-            <div className={errors.consent ? 'ac-consent ac-consent--error' : 'ac-consent'}>
-              <Checkbox checked={consent} onChange={(checked) => { setConsent(checked); setErrors((old) => ({ ...old, consent: undefined })) }} label={AC.waitlist.consent} description={AC.waitlist.consentHint} />
-              {errors.consent && <p className="fld__error" role="alert">{errors.consent}</p>}
-            </div>
-            <TurnstileWidget key={turnstileRound} onToken={setTurnstileToken} />
-            <label className="ac-honeypot" aria-hidden>
-              <span>{AC.waitlist.honeypotLabel}</span>
-              <input tabIndex={-1} autoComplete="off" value={honeypot} onChange={(event) => setHoneypot(event.target.value)} />
-            </label>
-            <div className="ac-form-actions">
-              <GlassActionButton type="submit" size="lg" material="tinted" className="ac-primary-action" pendingLabel={AC.waitlist.sending} successLabel={AC.waitlist.sent} errorLabel={AC.waitlist.request} onAction={submit}>
-                {AC.waitlist.request}
-              </GlassActionButton>
-              <A className="quiet-link" to="/login">{AC.waitlist.alreadyApproved}</A>
-            </div>
-          </form>
-        </Panel>
-      </Narrow>
-    </AccessFrame>
-  )
-}
-
-export function WaitlistStatus({ token }: { token: string }) {
-  const route = useRoute()
-  const realToken = route.query.get('token') ?? token
-  const isVerify = token === 'verify' || (typeof location !== 'undefined' && location.pathname.replace(/\/+$/, '').endsWith('/verify'))
-  const [result, setResult] = useState<{ confirmed: boolean } | null>(null)
-  useEffect(() => {
-    let alive = true
-    const url = isVerify ? `/api/v2/waitlist/verify?token=${encodeURIComponent(realToken)}` : `/api/v2/waitlist/status?token=${encodeURIComponent(realToken)}`
-    fetch(url, { credentials: 'same-origin', cache: 'no-store' })
-      .then(async (res) => { const data = await res.json().catch(() => ({})); if (alive) setResult({ confirmed: isVerify && res.ok && !!data.verified }) })
-      .catch(() => { if (alive) setResult({ confirmed: false }) })
-    return () => { alive = false }
-  }, [isVerify, realToken])
-  const confirmed = result ? result.confirmed : isVerify
-  return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.status.label} title={confirmed ? AC.status.confirmedTitle : AC.status.waitingTitle} lead={confirmed ? AC.status.confirmedText : AC.status.waitingText} />
-        <Panel className="ac-confirm-panel">
-          <A className="ac-prompt-link" to="/">{AC.status.back}</A>
-          <A className="quiet-link" to="/login">{AC.status.signIn}</A>
-        </Panel>
-      </Narrow>
-    </AccessFrame>
+    </div>
   )
 }
 
@@ -264,261 +120,210 @@ export function Login() {
   const route = useRoute()
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
-  const [visible, setVisible] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const [turnstileRound, setTurnstileRound] = useState(0)
+  const { problems, check, refuse, field } = useForm()
+  const { token, again, widget } = useTurnstile()
 
-  async function submit() {
-    if (!identifier.trim() || !password) {
-      setError(AC.login.required)
-      throw new Error('validation')
-    }
-    setError(null)
-    const result = await actions.signIn(identifier, password, turnstileToken)
+  const submit = async () => {
+    check({ identifier: identifier.trim() ? null : AC.errors.identifier, password: password ? null : AC.errors.password })
+    const result = await actions.signIn(identifier, password, token.current)
     if (!result.ok) {
-      setError(result.error && /verification/i.test(result.error) ? result.error : AC.login.invalid)
-      setTurnstileToken(null)
-      setTurnstileRound((n) => n + 1)
-      throw new Error('credentials')
+      again()
+      return refuse({ password: result.error && /verification|offline/i.test(result.error) ? result.error : AC.login.invalid })
     }
-    const fallback = result.role === 'admin' ? '/admin' : '/me'
-    navigate(safeNext(route.query.get('next'), fallback), { replace: true })
+    navigate(safeNext(route.query.get('next'), '/'), { replace: true })
   }
 
   return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.login.label} title={AC.login.title} lead={AC.login.lead} />
-        {route.query.get('reason') === 'expired' && <Notice tone="info" title={AC.login.expired} />}
-        <Panel className="ac-form-panel">
-          <form className="ac-form" noValidate onSubmit={(event: FormEvent) => { event.preventDefault(); void submit() }}>
-            {error && <Notice tone="crit" title={error} />}
-            <TextField label={AC.login.identifier} name="identifier" value={identifier} onChange={setIdentifier} placeholder={AC.login.identifierPlaceholder} autoComplete="username" required />
-            <TextField label={AC.login.password} name="password" value={password} onChange={setPassword} type={visible ? 'text' : 'password'} autoComplete="current-password" required end={<PasswordEnd visible={visible} onToggle={() => setVisible((v) => !v)} show={AC.login.show} hide={AC.login.hide} />} />
-            <div className="ac-form-links"><A className="quiet-link" to="/forgot-password">{AC.login.forgot}</A></div>
-            <TurnstileWidget key={turnstileRound} onToken={setTurnstileToken} />
-            <div className="ac-form-actions">
-              <GlassActionButton type="submit" size="lg" material="tinted" className="ac-primary-action" pendingLabel={AC.login.signingIn} successLabel={AC.login.signedIn} errorLabel={AC.login.tryAgain} onAction={submit}>
-                {AC.login.signIn}
-              </GlassActionButton>
-            </div>
-            <div className="ac-join-line"><span>{AC.login.newHere}</span><A className="quiet-link" to="/waitlist">{AC.login.requestInvite}</A></div>
-            {import.meta.env.MODE !== 'live' && <><p className="ac-prototype-hint">{AC.login.prototypeHint}</p><p className="ac-prototype-hint">{AC.login.suspendedHint}</p></>}
-          </form>
-        </Panel>
-      </Narrow>
-    </AccessFrame>
+    <Access title={AC.signIn}>
+      {route.query.get('reason') === 'expired' && <Notice tone="info">{AC.login.ended}</Notice>}
+      <AccessForm>
+        <TextField label={AC.identifier} name="identifier" value={identifier} onChange={field('identifier', setIdentifier)} autoComplete="username" error={problems.identifier} />
+        <PasswordField name="password" value={password} onChange={field('password', setPassword)} error={problems.password} />
+        {widget}
+        <div className="access__end">
+          <A className="quiet-link" to="/forgot-password">{AC.login.forgot}</A>
+          <Submit label={AC.signIn} pending={AC.login.signingIn} done={AC.login.signedIn} onAction={submit} />
+        </div>
+      </AccessForm>
+    </Access>
   )
+}
+
+export function Waitlist() {
+  const [displayName, setDisplayName] = useState('')
+  const [email, setEmail] = useState('')
+  const [desiredUsername, setDesiredUsername] = useState('')
+  const [note, setNote] = useState('')
+  const [consent, setConsent] = useState(false)
+  const [website, setWebsite] = useState('')
+  const [sent, setSent] = useState<'received' | 'verification' | null>(null)
+  const { problems, check, refuse, field } = useForm()
+  const { token, again, widget } = useTurnstile()
+
+  const submit = async () => {
+    check({
+      name: displayName.trim().length > 1 ? null : AC.errors.name,
+      email: isEmail(email) ? null : AC.errors.email,
+      username: isUsername(desiredUsername) ? null : AC.errors.username,
+      consent: consent ? null : AC.errors.consent,
+    })
+    if (website) return setSent('received')
+    try {
+      const { verificationSent } = await actions.submitWaitlist({ displayName, email, desiredUsername, note, turnstile_token: token.current })
+      setSent(verificationSent ? 'verification' : 'received')
+    } catch (failure) {
+      again()
+      refuse({ form: (failure as Error).message || AC.errors.failed })
+    }
+  }
+
+  if (sent) return <Access title={sent === 'received' ? AC.waitlist.received : AC.waitlist.checkInbox} byline={sent === 'received' ? AC.waitlist.receivedText(email.trim()) : AC.waitlist.checkInboxText} />
+  return (
+    <Access title={AC.request}>
+      <AccessForm>
+        <TextField label={AC.displayName} name="display-name" value={displayName} onChange={field('name', setDisplayName)} autoComplete="name" error={problems.name} />
+        <TextField label={AC.email} name="email" type="email" value={email} onChange={field('email', setEmail)} autoComplete="email" error={problems.email} />
+        <TextField label={AC.username} name="desired-username" value={desiredUsername} onChange={field('username', setDesiredUsername)} autoComplete="username" placeholder={AC.usernameRule} error={problems.username} />
+        <TextArea label={AC.waitlist.note} name="note" value={note} onChange={setNote} optional placeholder={AC.waitlist.noteExample} rows={3} maxLength={400} />
+        <div>
+          <Checkbox checked={consent} onChange={(on) => { setConsent(on); field('consent', () => {})('') }} label={AC.waitlist.consent} color="#0a6cff" />
+          {problems.consent && <p className="fld__error" role="alert">{problems.consent}</p>}
+        </div>
+        {widget}
+        <label className="visually-hidden" aria-hidden>{AC.waitlist.website}<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label>
+        {problems.form && <p className="fld__error" role="alert">{problems.form}</p>}
+        <div className="access__end"><Submit label={AC.waitlist.send} pending={AC.sending} done={AC.sent} onAction={submit} /></div>
+      </AccessForm>
+    </Access>
+  )
+}
+
+export function WaitlistStatus({ token }: { token: string }) {
+  const route = useRoute()
+  const verify = token === 'verify'
+  const secret = route.query.get('token') ?? token
+  const [confirmed, setConfirmed] = useState<boolean | null>(null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (asked.current) return
+    asked.current = true
+    void actions.checkRequest(secret, verify).then(setConfirmed)
+  }, [verify, secret])
+  if (confirmed === null) return null
+  return <Access title={confirmed ? AC.status.confirmed : AC.status.waiting} byline={AC.status.text} />
 }
 
 export function ForgotPassword() {
   const [identifier, setIdentifier] = useState('')
-  const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState(false)
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
-  const [turnstileRound, setTurnstileRound] = useState(0)
+  const { problems, check, refuse, field } = useForm()
+  const { token, again, widget } = useTurnstile()
 
-  async function submit() {
-    if (!identifier.trim()) {
-      setError(AC.forgot.required)
-      throw new Error('validation')
-    }
-    setError(null)
-    try {
-      await actions.requestPasswordReset(identifier, turnstileToken)
-    } catch (caught) {
-      setError((caught as Error).message)
-      setTurnstileToken(null)
-      setTurnstileRound((n) => n + 1)
-      throw caught
+  const submit = async () => {
+    check({ identifier: identifier.trim() ? null : AC.errors.identifier })
+    try { await actions.requestPasswordReset(identifier, token.current) } catch (failure) {
+      again()
+      refuse({ identifier: (failure as Error).message })
     }
     setSent(true)
   }
 
-  if (sent) {
-    return (
-      <AccessFrame>
-        <Narrow>
-          <PageHead label={AC.forgot.label} title={AC.forgot.confirmationTitle} lead={AC.forgot.confirmationText} />
-          <Panel className="ac-confirm-panel"><A className="ac-prompt-link" to="/login">{AC.forgot.back}</A></Panel>
-        </Narrow>
-      </AccessFrame>
-    )
-  }
-
+  if (sent) return <Access title={AC.forgot.sentTitle} byline={AC.forgot.sentText} />
   return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.forgot.label} title={AC.forgot.title} lead={AC.forgot.lead} />
-        <Panel className="ac-form-panel">
-          <form className="ac-form" noValidate onSubmit={(event: FormEvent) => { event.preventDefault(); void submit() }}>
-            {error && <Notice tone="crit" title={error} />}
-            <TextField label={AC.forgot.identifier} name="identifier" value={identifier} onChange={setIdentifier} placeholder={AC.forgot.placeholder} autoComplete="username" required />
-            <TurnstileWidget key={turnstileRound} onToken={setTurnstileToken} />
-            <div className="ac-form-actions">
-              <GlassActionButton type="submit" size="lg" material="tinted" className="ac-primary-action" pendingLabel={AC.forgot.sending} successLabel={AC.forgot.sent} onAction={submit}>{AC.forgot.send}</GlassActionButton>
-              <A className="quiet-link" to="/login">{AC.forgot.back}</A>
-            </div>
-          </form>
-        </Panel>
-      </Narrow>
-    </AccessFrame>
+    <Access title={AC.forgot.title}>
+      <AccessForm>
+        <TextField label={AC.identifier} name="identifier" value={identifier} onChange={field('identifier', setIdentifier)} autoComplete="username" error={problems.identifier} />
+        {widget}
+        <div className="access__end"><Submit label={AC.forgot.send} pending={AC.sending} done={AC.sent} onAction={submit} /></div>
+      </AccessForm>
+    </Access>
   )
 }
 
 export function ResetPassword() {
-  const route = useRoute()
-  const token = route.query.get('token') ?? ''
-  const valid = token.length > 0
+  const token = useRoute().query.get('token') ?? ''
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [visible, setVisible] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [expired, setExpired] = useState(!token)
+  const { problems, check, refuse, field } = useForm()
 
-  async function submit() {
-    if (password.length < 12) {
-      setError(AC.reset.weak)
-      throw new Error('weak-password')
-    }
-    if (password !== confirm) {
-      setError(AC.reset.mismatch)
-      throw new Error('mismatch')
-    }
-    setError(null)
+  const submit = async () => {
+    check(weakOrMismatched(password, confirm))
     const result = await actions.resetPassword(token, password)
     if (!result.ok) {
-      setError(AC.reset.invalidText)
-      throw new Error('invalid-token')
+      if (result.error === 'invalid_token') setExpired(true)
+      return refuse({ password: AC.errors.weak })
     }
-    toast.success(AC.reset.successToast)
+    toast.success(AC.reset.done)
     navigate('/login', { replace: true })
   }
 
-  if (!valid) return <InvalidAccess label={AC.reset.label} title={AC.reset.invalidTitle} text={AC.reset.invalidText} action={AC.reset.invalidAction} to="/forgot-password" />
-
+  if (expired) return <Access title={AC.reset.invalid}><div className="access__end"><Go to="/forgot-password">{AC.reset.again}</Go></div></Access>
   return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.reset.label} title={AC.reset.title} lead={AC.reset.lead} />
-        <Panel className="ac-form-panel">
-          <form className="ac-form" noValidate onSubmit={(event: FormEvent) => { event.preventDefault(); void submit() }}>
-            {error && <Notice tone="crit" title={error} />}
-            <TextField label={AC.reset.newPassword} name="new-password" value={password} onChange={setPassword} type={visible ? 'text' : 'password'} autoComplete="new-password" required end={<PasswordEnd visible={visible} onToggle={() => setVisible((v) => !v)} show={AC.reset.show} hide={AC.reset.hide} />} />
-            <PasswordMeter value={password} />
-            <TextField label={AC.reset.confirmPassword} name="confirm-password" value={confirm} onChange={setConfirm} type={visible ? 'text' : 'password'} autoComplete="new-password" required />
-            <div className="ac-form-actions"><GlassActionButton type="submit" size="lg" material="tinted" className="ac-primary-action" pendingLabel={AC.reset.saving} successLabel={AC.reset.saved} onAction={submit}>{AC.reset.save}</GlassActionButton><A className="quiet-link" to="/login">{AC.reset.back}</A></div>
-          </form>
-        </Panel>
-      </Narrow>
-    </AccessFrame>
+    <Access title={AC.reset.title}>
+      <AccessForm>
+        <PasswordField name="new-password" value={password} onChange={field('password', setPassword)} fresh error={problems.password} />
+        <PasswordField label={AC.confirmPassword} name="confirm-password" value={confirm} onChange={field('confirm', setConfirm)} fresh error={problems.confirm} />
+        <div className="access__end"><Submit label={AC.reset.save} pending={AC.reset.saving} done={AC.reset.saved} onAction={submit} /></div>
+      </AccessForm>
+    </Access>
   )
 }
 
 export function Register() {
-  const route = useRoute()
-  const token = route.query.get('token') ?? ''
-  const [invitation, setInvitation] = useState<{ state: 'valid'; email: string; desiredUsername: string; displayName: string } | { state: 'invalid' } | null>(null)
+  const token = useRoute().query.get('token') ?? ''
+  const [invitation, setInvitation] = useState<InviteCheck | null>(null)
   const [username, setUsername] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [visible, setVisible] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const available = username.length > 0 && actions.usernameAvailable(username)
+  const { problems, check, refuse, field } = useForm()
 
+  const asked = useRef(false)
   useEffect(() => {
-    let alive = true
-    void actions.checkInvitation(token).then((result) => {
-      if (!alive) return
-      setInvitation(result)
-      if (result.state === 'valid') { setUsername(result.desiredUsername); setDisplayName(result.displayName) }
+    if (asked.current) return
+    asked.current = true
+    void actions.checkInvitation(token).then((answer) => {
+      setInvitation(answer)
+      if (answer.state === 'valid') { setUsername(answer.desiredUsername); setDisplayName(answer.displayName) }
     })
-    return () => { alive = false }
   }, [token])
 
-  async function submit() {
-    if (!invitation || invitation.state !== 'valid') throw new Error('invalid-token')
-    if (!available) {
-      setError(username ? AC.register.usernameTaken : AC.register.usernameInvalid)
-      throw new Error('username')
-    }
-    if (password.length < 12) {
-      setError(AC.register.weak)
-      throw new Error('weak-password')
-    }
-    if (password !== confirm) {
-      setError(AC.register.mismatch)
-      throw new Error('mismatch')
-    }
-    if (!displayName.trim()) {
-      setError(AC.register.required)
-      throw new Error('required')
-    }
-    setError(null)
+  const submit = async () => {
+    check({
+      username: isUsername(username) ? null : AC.errors.username,
+      name: displayName.trim() ? null : AC.errors.name,
+      ...weakOrMismatched(password, confirm),
+    })
     const result = await actions.register(token, { username, displayName, password })
     if (!result.ok) {
-      setError(result.error === 'username_taken' ? AC.register.usernameTaken : result.error === 'weak_password' ? AC.register.weak : AC.register.invalidText)
-      throw new Error(result.error)
+      if (result.error === 'invalid_token') setInvitation({ state: 'invalid' })
+      return refuse(result.error === 'username_taken' ? { username: AC.errors.taken } : { password: AC.errors.weak })
     }
-    toast.success(AC.register.welcomeToast)
-    navigate('/me', { replace: true })
+    toast.success(AC.register.welcome)
+    navigate('/', { replace: true })
   }
 
-  if (!invitation) return <AccessFrame><Narrow><PageHead label={AC.register.label} title={AC.register.title} lead={AC.register.lead} /></Narrow></AccessFrame>
-  if (invitation.state !== 'valid') return <InvalidAccess label={AC.register.invalidLabel} title={AC.register.invalidTitle} text={AC.register.invalidText} action={AC.register.requestNew} to="/waitlist" secondary={<A className="quiet-link" to="/login">{AC.register.signIn}</A>} />
-
+  if (!invitation) return null
+  if (invitation.state !== 'valid') return <Access title={AC.register.invalid}><div className="access__end"><Go to="/waitlist">{AC.register.again}</Go></div></Access>
   return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.register.label} title={AC.register.title} lead={AC.register.lead} />
-        <Panel className="ac-form-panel">
-          <form className="ac-form" noValidate onSubmit={(event: FormEvent) => { event.preventDefault(); void submit() }}>
-            <p className="ac-invitation-note">{fill(AC.register.invitedAs, { email: invitation.email })}</p>
-            {error && <Notice tone="crit" title={error} />}
-            <TextField label={AC.register.username} name="username" value={username} onChange={setUsername} hint={available ? AC.register.usernameAvailable : AC.register.usernameHint} error={username && !available ? AC.register.usernameTaken : undefined} required autoComplete="username" />
-            <TextField label={AC.register.displayName} name="display-name" value={displayName} onChange={setDisplayName} required autoComplete="name" />
-            <TextField label={AC.register.password} name="password" value={password} onChange={setPassword} type={visible ? 'text' : 'password'} autoComplete="new-password" required end={<PasswordEnd visible={visible} onToggle={() => setVisible((v) => !v)} show={AC.register.show} hide={AC.register.hide} />} />
-            <PasswordMeter value={password} />
-            <TextField label={AC.register.confirmPassword} name="confirm-password" value={confirm} onChange={setConfirm} type={visible ? 'text' : 'password'} autoComplete="new-password" required />
-            <p className="ac-consent-line">{AC.register.consent}</p>
-            <div className="ac-form-actions"><GlassActionButton type="submit" size="lg" material="tinted" className="ac-primary-action" pendingLabel={AC.register.creating} successLabel={AC.register.created} onAction={submit}>{AC.register.create}</GlassActionButton></div>
-          </form>
-        </Panel>
-      </Narrow>
-    </AccessFrame>
-  )
-}
-
-function InvalidAccess({ label, title, text, action, to, secondary }: { label: string; title: string; text: string; action: string; to: string; secondary?: ReactNode }) {
-  return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={label} title={title} lead={text} />
-        <Panel className="ac-confirm-panel"><A className="ac-prompt-link" to={to}>{action}</A>{secondary}</Panel>
-      </Narrow>
-    </AccessFrame>
+    <Access title={AC.register.title} byline={AC.register.invitedAs(invitation.email)}>
+      <AccessForm>
+        <TextField label={AC.username} name="username" value={username} onChange={field('username', setUsername)} autoComplete="username" placeholder={AC.usernameRule} error={problems.username} />
+        <TextField label={AC.displayName} name="display-name" value={displayName} onChange={field('name', setDisplayName)} autoComplete="name" error={problems.name} />
+        <PasswordField name="password" value={password} onChange={field('password', setPassword)} fresh error={problems.password} />
+        <PasswordField label={AC.confirmPassword} name="confirm-password" value={confirm} onChange={field('confirm', setConfirm)} fresh error={problems.confirm} />
+        <p className="file-note">{AC.register.agree}</p>
+        <div className="access__end"><Submit label={AC.register.create} pending={AC.register.creating} done={AC.register.created} onAction={submit} /></div>
+      </AccessForm>
+    </Access>
   )
 }
 
 export function NotFound() {
-  return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.notFound.label} title={AC.notFound.title} lead={AC.notFound.text} />
-        <Panel className="ac-confirm-panel"><A className="ac-prompt-link" to="/">{AC.notFound.action}</A></Panel>
-      </Narrow>
-    </AccessFrame>
-  )
+  return <Access title={AC.notFound.title}><div className="access__end"><Go to="/">{AC.notFound.action}</Go></div></Access>
 }
 
 export function AdminOnly() {
-  return (
-    <AccessFrame>
-      <Narrow>
-        <PageHead label={AC.adminOnly.label} title={AC.adminOnly.title} lead={AC.adminOnly.text} />
-        <Panel className="ac-confirm-panel"><A className="ac-prompt-link" to="/me">{AC.adminOnly.action}</A></Panel>
-      </Narrow>
-    </AccessFrame>
-  )
+  return <Access title={AC.adminOnly.title}><div className="access__end"><Go to="/me">{AC.adminOnly.action}</Go></div></Access>
 }

@@ -1,0 +1,269 @@
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { GlassButton } from '@/components/liquid-glass'
+import { navigate, useRoute } from '@/app/router'
+import { toast } from '@/app/toast'
+import { T, fill } from '@/library/copy'
+import { addressOf, hasTerms, termsOf, type SearchTerms } from '@/library/search-address'
+import type { Action, Adapter, LibraryError, LibraryRecord, SpellSuggestion } from '@/library/types'
+import { useLiveZ } from '@/library/useLiveZ'
+import type { LiveApi } from '@/library/live-types'
+import { isActive } from '@/library/jobs'
+import { useHandoff } from '@/library/useHandoff'
+import { useLibrary, type Library } from '@/library/useLibrary'
+import { Downloads } from './Downloads'
+import { CheckIcon, DownloadIcon } from './icons'
+import { LiveZ } from './LiveZ'
+import { useTitle } from './parts'
+import { Results } from './Results'
+import { SectionRail, type RailSection } from './SectionRail'
+import { SearchBar, SearchTop } from './SearchArea'
+
+const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+const NOWHERE = '/'
+
+export type LocalMatches = { count: number; list: ReactNode }
+
+type Props = {
+  adapter: Adapter
+  liveApi: LiveApi
+  find?: (terms: SearchTerms) => LocalMatches
+  shelf?: ReactNode
+}
+
+export function SearchScreen({ adapter, liveApi, find, shelf }: Props) {
+  const lib = useLibrary(adapter)
+  const { params, view, fill: fillForm } = lib
+  const live = useLiveZ(liveApi, params.q || [params.title, params.author].filter(Boolean).join(' '))
+  const route = useRoute()
+  const [fieldsOpen, setFieldsOpen] = useState(false)
+  const [jobsOpen, setJobsOpen] = useState(false)
+  const [stuck, setStuck] = useState(false)
+  const bar = useRef<HTMLFormElement>(null)
+  const downloads = useRef<HTMLElement>(null)
+  const results = useRef<HTMLElement>(null)
+  const sentinel = useRef<HTMLDivElement>(null)
+
+  const typed = useDeferredValue(params)
+  const local = useMemo(() => find?.(typed), [find, typed])
+
+  const [press, setPress] = useState(0)
+  const waiting = useRef(false)
+  const pressSearch = useCallback(() => { waiting.current = true; setPress((n) => n + 1) }, [])
+  useEffect(() => {
+    let timer = 0
+    let tries = 0
+    const attempt = () => {
+      if (!waiting.current) return
+      const button = bar.current?.querySelector<HTMLButtonElement>('.bar__go button')
+      if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true') { waiting.current = false; button.click() }
+      else if (++tries < 40) timer = window.setTimeout(attempt, 25)
+    }
+    attempt()
+    return () => window.clearTimeout(timer)
+  }, [press])
+
+  const address = useRef(NOWHERE)
+  const goTo = useCallback((next: string) => {
+    if (next === address.current) return
+    address.current = next
+    navigate(next, { keep: true })
+  }, [])
+
+  const search = useCallback((terms: SearchTerms) => {
+    fillForm(terms)
+    if (terms.title || terms.author) setFieldsOpen(true)
+    if (hasTerms(terms)) pressSearch()
+  }, [fillForm, pressSearch])
+
+  const { reset: resetLive } = live
+  useEffect(() => {
+    const terms = termsOf(new URLSearchParams(location.search))
+    const wanted = addressOf(terms)
+    if (!lib.ready || location.pathname !== '/' || wanted === address.current) return
+    address.current = wanted
+    if (!hasTerms(terms)) resetLive()
+    search(terms)
+  }, [lib.ready, route, search, resetLive])
+
+  const wasEmpty = useRef(true)
+  useEffect(() => {
+    const cleared = lib.empty && !wasEmpty.current
+    wasEmpty.current = lib.empty
+    if (!cleared || address.current === NOWHERE) return
+    goTo(NOWHERE)
+    resetLive()
+    fillForm({ source: params.source, q: '', title: '', author: '' })
+  }, [lib.empty, params.source, goTo, fillForm, resetLive])
+
+  const scrollTo = useCallback((el: HTMLElement | null) => {
+    if (!el) return
+    const y = el.getBoundingClientRect().top + window.scrollY - (bar.current?.offsetHeight ?? 0) - 16
+    window.scrollTo({ top: Math.max(0, y), behavior: reduced() ? 'auto' : 'smooth' })
+  }, [])
+  const showDownloads = useCallback(() => scrollTo(downloads.current), [scrollTo])
+
+  const hasJobs = lib.jobs.length > 0
+  const hadJobs = useRef(hasJobs)
+  useLayoutEffect(() => {
+    const panel = downloads.current
+    if (hasJobs && !hadJobs.current && panel && !CSS.supports('overflow-anchor', 'auto') && panel.getBoundingClientRect().top < 0) {
+      window.scrollBy(0, panel.offsetHeight + (parseFloat(getComputedStyle(panel).marginTop) || 0))
+    }
+    hadJobs.current = hasJobs
+  }, [hasJobs])
+
+  const onSearch = () => {
+    goTo(addressOf(params))
+    const run = lib.submit()
+    live.begin()
+    run.then(
+      () => {
+        const top = results.current?.getBoundingClientRect().top ?? 0
+        if (top > window.innerHeight * 0.6) scrollTo(results.current)
+      },
+      () => {},
+    )
+    return run
+  }
+
+  const onPageFailed = (err: LibraryError) => { toast.error(T.toast.pageFailed, { description: err.message }) }
+  const onPage = (dir: number) => { lib.goPage(dir).catch(onPageFailed) }
+  const onRefresh = () => {
+    lib.reload().catch(onPageFailed)
+    if (live.started) live.refresh()
+  }
+
+  const onSuggest = (s: SpellSuggestion) => search({ ...s, source: params.source })
+  const onSource = (code: string) => { if (lib.selectSource(code)) pressSearch() }
+  const onTry = (q: string) => search({ source: params.source, q, title: '', author: '' })
+
+  const announceQueued = useCallback((title: string, already?: boolean) => {
+    toast(already ? T.note.already : T.toast.queued, { description: title, action: { label: T.toast.show, onAction: showDownloads } })
+  }, [showDownloads])
+
+  const expectFile = useHandoff(lib.jobs)
+  const onQueue = (rec: LibraryRecord, action: Action) => {
+    lib.queue(rec, action).then(
+      (res) => {
+        if (!res.already) expectFile(res.job_id)
+        announceQueued(rec.title, res.already)
+      },
+      (err: LibraryError) => toast.error(T.toast.notQueued, { description: err?.message }),
+    )
+  }
+
+  const { poll, clearJobs, cancelJob } = lib
+  const onLiveQueued = useCallback((jobId: string, title: string, already?: boolean) => {
+    if (!already) expectFile(jobId)
+    void poll()
+    announceQueued(title, already)
+  }, [expectFile, poll, announceQueued])
+
+  const seen = useRef<Record<string, string>>({})
+  useEffect(() => {
+    for (const job of lib.jobs) {
+      const before = seen.current[job.id]
+      if (before && before !== job.status) {
+        if (job.status === 'ready') toast.success(T.toast.ready, { description: job.title })
+        if (job.status === 'failed') toast.error(T.toast.failed, { description: job.title })
+      }
+      seen.current[job.id] = job.status
+    }
+  }, [lib.jobs])
+
+  const onClearJobs = (ids: string[]) => clearJobs(ids).then(
+    () => { toast.success(T.toast.cleared) },
+    (err: Error) => { toast.error(T.toast.clearFailed, { description: err.message }) },
+  )
+  const onCancelJob = (id: string) => cancelJob(id).catch((err: Error) => { toast.error(T.toast.cancelFailed, { description: err.message }) })
+
+  useEffect(() => {
+    const el = sentinel.current
+    if (!el) return
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting))
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+
+  const focused = useRef(false)
+  useEffect(() => {
+    if (focused.current || !lib.ready) return
+    focused.current = true
+    if (window.matchMedia?.('(pointer: fine)').matches) bar.current?.querySelector<HTMLInputElement>('input[name="q"]')?.focus({ preventScroll: true })
+  }, [lib.ready])
+
+  useTitle(lib.settled ? view.shown?.q || view.shown?.title || view.shown?.author : '')
+
+  const active = lib.jobs.filter(isActive)
+  const loaded = active.reduce((sum, job) => sum + (job.loaded || 0), 0)
+  const total = active.reduce((sum, job) => sum + (job.total || 0), 0)
+  const progress = total ? `${Math.floor((loaded / total) * 100)}%` : String(active.length || lib.jobs.length)
+
+  const indexCount =
+    view.phase === 'results' ? `${view.items.length}${view.hasMore ? '+' : ''}`
+    : view.phase === 'none' ? '0'
+    : view.phase === 'searching' ? '…'
+    : '–'
+  const zlibCount =
+    !live.started ? '–'
+    : live.result ? `${live.rows.length}${live.result.total_pages > 1 ? '+' : ''}`
+    : live.loading ? '…'
+    : '0'
+  const matches = local?.count ?? 0
+  const sections: RailSection[] = [
+    ...(find ? [{ id: 'sec-library' as const, count: lib.empty ? '–' : String(matches), ready: matches > 0 }] : []),
+    { id: 'sec-zlib', count: zlibCount, ready: live.started },
+    { id: 'sec-index', count: indexCount, ready: view.phase !== 'initial' },
+  ]
+
+  return (
+    <main className="page">
+      <div className="page-band">
+        <SearchTop lib={lib} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} onSource={onSource} />
+      </div>
+      <div ref={sentinel} className="sentinel" aria-hidden />
+      <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />
+      <div className="page-band">
+        {hasJobs && <Downloads ref={downloads} jobs={lib.jobs} open={jobsOpen} onToggle={() => setJobsOpen((open) => !open)} onClearJobs={onClearJobs} onCancelJob={onCancelJob} />}
+        <div className="railed col">
+          <SectionRail sections={sections}>
+            {hasJobs && (
+              <GlassButton size="md" className="rail__chip" icon={active.length ? <DownloadIcon /> : <CheckIcon />} iconPosition="start" onClick={showDownloads} aria-label={fill(T.chipA11y, { a: active.length, r: lib.jobs.length - active.length })}>
+                {progress}
+              </GlassButton>
+            )}
+          </SectionRail>
+          <Results
+            ref={results}
+            lib={lib}
+            stale={!lib.empty && lib.settled && !lib.lit}
+            onTry={onTry}
+            onQueue={onQueue}
+            onLocal={() => onSource('D0')}
+            onClear={() => search({ source: params.source, q: '', title: '', author: '' })}
+            shelf={shelf}
+            uploadedSlot={matches > 0 && local?.list}
+            othersShown={matches > 0 || (live.started && (live.rows.length > 0 || live.loading))}
+            liveSlot={<LiveZ lookup={live} alone={view.phase === 'none' && !matches} onQueued={onLiveQueued} />}
+            onPage={onPage}
+            onRefresh={onRefresh}
+            refreshing={view.paging || live.refreshing || live.paging}
+          />
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function Status({ lib }: { lib: Library }) {
+  const { view } = lib
+  const from = (view.page - 1) * view.pageSize + 1
+  const shownQ = view.shown ? view.shown.q || view.shown.title || view.shown.author : ''
+  let text = ''
+  if (view.phase === 'searching') text = T.status.searching
+  else if (view.paging) text = fill(T.status.paging, { p: view.page })
+  else if (view.phase === 'error') text = T.status.failed
+  else if (lib.lit) text = view.phase === 'none' ? T.status.none : fill(T.status.shown, { from, to: from + view.items.length - 1 })
+  else if (!lib.empty && view.shown) text = fill(T.status.stale, { q: shownQ })
+  return <p className="visually-hidden" role="status">{text}</p>
+}

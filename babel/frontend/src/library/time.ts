@@ -16,6 +16,11 @@ export function stamp(at: number | null | undefined, now = Date.now()): string {
   return d.getFullYear() === new Date(now).getFullYear() ? `${day(d)} ${two(d.getHours())}:${two(d.getMinutes())}` : `${day(d)}${year(d)}`
 }
 
+export function soonStamp(at: number | null | undefined, now = Date.now()): string {
+  const soon = usable(at) && at - now < 24 * 60 * 60 * 1000
+  return soon ? stamp(at, now).slice(-5) : stamp(at, now)
+}
+
 export function dayStamp(at: number | null | undefined): string {
   if (!usable(at)) return NONE
   const d = new Date(at)

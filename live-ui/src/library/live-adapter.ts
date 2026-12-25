@@ -1,4 +1,6 @@
-import { T } from './copy.ts'
+import { CLIENT_ID } from './client-id.ts'
+import { csrfHeader } from './csrf.ts'
+import { SECTION_PAGE_SIZE } from './page-size.ts'
 import type {
   Action,
   Adapter,
@@ -9,14 +11,6 @@ import type {
   JobStatus,
   LibraryError,
   LibraryRecord,
-  LiveAdmin,
-  LiveBook,
-  LiveError,
-  LiveErrorCode,
-  LiveNotice,
-  LiveRow,
-  LiveSearchResult,
-  LiveStatus,
   QueueResult,
   RecordLink,
   RemoteOptions,
@@ -25,14 +19,10 @@ import type {
   Source,
 } from './types'
 
-const PAGE_SIZE = 40
+const PAGE_SIZE = SECTION_PAGE_SIZE
 const REMOTE_LIMIT = 60
 const REQUEST_TIMEOUT_MS = 8000
-const CLIENT_KEY = 'swarmholler.client'
 const LEGACY_FORMATS = new Set(['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'])
-const ZLIB_ID = /^[0-9]+:[A-Za-z0-9]+$/
-const LIVE_TIMEOUT_MS = 30000
-const LIVE_ADMIN_TIMEOUT_MS = 12000
 
 type RawRow = Record<string, unknown>
 type RawJob = Record<string, unknown>
@@ -185,34 +175,6 @@ function timed(ms = REQUEST_TIMEOUT_MS): { signal: AbortSignal; done: () => void
   return { signal: controller.signal, done: () => clearTimeout(timer) }
 }
 
-let memoryClientId: string | null = null
-
-function newClientId(): string {
-  const bytes = new Uint8Array(16)
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes)
-  } else {
-    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
-  }
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-function getClientId(): string {
-  try {
-    let id = localStorage.getItem(CLIENT_KEY)
-    if (!id || !/^[a-f0-9]{32}$/.test(id)) {
-      id = newClientId()
-      localStorage.setItem(CLIENT_KEY, id)
-    }
-    return id
-  } catch {
-    if (!memoryClientId) memoryClientId = newClientId()
-    return memoryClientId
-  }
-}
-
-const CLIENT_ID = getClientId()
-
 const actionPayloads = new Map<string, QueuePayload>()
 
 function originCode(row: RawRow): string {
@@ -263,7 +225,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
         id: 'file',
         kind: 'queue',
         variant: 'primary',
-        label: legacy ? 'Download as EPUB' : 'Download item',
+        label: legacy ? 'Download as EPUB' : 'Download',
         mode: 'File',
       },
       { mode: 'file', md5: digest, id: downloadId },
@@ -334,8 +296,8 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
     type: type || undefined,
     batch: batch || undefined,
     fileMapped,
-    seeders,
     checksum: digest || undefined,
+    seeders,
     note,
     actions,
     links,
@@ -364,8 +326,8 @@ const JOB_STATUSES = new Set<JobStatus>(['queued', 'preparing', 'downloading', '
 function jobMode(value: unknown): JobMode {
   const mode = text(value).toLowerCase()
   if (mode === 'scimag') return 'Alternate'
-  if (mode === 'zlive' || mode === 'z-library live' || mode === 'z-library') return 'Z-Library live'
   if (mode === 'open') return 'Open file'
+  if (mode === 'zlive') return 'Source Z live'
   return 'File'
 }
 
@@ -397,8 +359,6 @@ function mapJob(raw: RawJob): Job {
     file_url: text(raw.file_url) || undefined,
     filename: text(raw.filename) || undefined,
     delivery_count: Math.max(0, finite(raw.delivery_count)),
-    intermediate_bytes: Math.max(0, finite(raw.intermediate_bytes)),
-    intermediate_cleared: raw.intermediate_cleared === true,
   }
   return job
 }
@@ -418,172 +378,7 @@ function errorMessage(data: unknown, fallback: string): string {
   return fallback
 }
 
-function liveError(code: LiveErrorCode, status: number | undefined, retryAfter: number | undefined): LiveError {
-  const err = new Error(liveMemberMessage(code)) as LiveError
-  err.liveCode = code
-  err.status = status
-  err.retryAfter = retryAfter
-  return err
-}
-
-function liveMemberMessage(code: LiveErrorCode): string {
-  switch (code) {
-    case 'disabled': return T.live.off
-    case 'signed_out': return T.live.signedOut
-    case 'not_installed': return T.live.unavailable
-    case 'network': return T.live.network
-    case 'rate_limited': return T.live.rateLimited
-    case 'circuit_open': return T.live.circuit
-    case 'timeout': return T.live.timeout
-    case 'busy': return T.live.busy
-    case 'quota_exhausted': return T.live.quotaOut
-    default: return T.live.unavailable
-  }
-}
-
-function liveCodeFrom(value: unknown, status: number): LiveErrorCode {
-  const code = value && typeof value === 'object' && typeof (value as { error?: unknown }).error === 'object'
-    ? (value as { error: { code?: unknown } }).error.code
-    : value && typeof value === 'object' ? (value as { code?: unknown }).code : undefined
-  const candidate = typeof code === 'string' ? code as LiveErrorCode : null
-  if (candidate) return candidate
-  if (status === 403) return 'disabled'
-  if (status === 429) return 'rate_limited'
-  if (status === 503) return 'unavailable' as LiveErrorCode
-  return 'upstream'
-}
-
-function numberOrNull(value: unknown): number | null {
-  const n = Number(value)
-  return Number.isFinite(n) ? n : null
-}
-
-function normaliseLiveBook(value: unknown): LiveBook | null {
-  if (!value || typeof value !== 'object') return null
-  const raw = value as RawRow
-  const id = text(raw.id)
-  const title = compactTitle(raw.title)
-  if (!ZLIB_ID.test(id) || !title) return null
-  const authorsRaw = raw.authors
-  const authors = Array.isArray(authorsRaw) ? authorsRaw.map(text).filter(Boolean) : text(authorsRaw) ? [text(authorsRaw)] : []
-  const yearNum = numberOrNull(raw.year)
-  const size = numberOrNull(raw.size_bytes ?? raw.size)
-  const isbns = Array.isArray(raw.isbns) ? raw.isbns.map(text).filter(Boolean) : text(raw.isbn) ? [text(raw.isbn)] : []
-  return {
-    id,
-    title,
-    authors,
-    publisher: text(raw.publisher) || null,
-    year: yearNum == null ? null : Math.trunc(yearNum),
-    language: text(raw.language ?? raw.lang) || null,
-    extension: text(raw.extension ?? raw.ext ?? raw.format).replace(/^\\./, '').toUpperCase() || null,
-    size_bytes: size,
-    size_text: text(raw.size_text) || (size == null ? null : `${(size / 1048576).toFixed(1)} MB`),
-    rating: numberOrNull(raw.rating),
-    isbns,
-    first_seen: text(raw.first_seen) || undefined,
-    last_seen: text(raw.last_seen) || undefined,
-  }
-}
-
-function normaliseLiveRow(value: unknown): LiveRow | null {
-  if (!value || typeof value !== 'object') return null
-  const raw = value as RawRow
-  const book = normaliseLiveBook(raw)
-  if (!book) return null
-  const localRaw = raw.local && typeof raw.local === 'object' ? raw.local as RawRow : {}
-  const localState = ['verified', 'catalogue', 'possible', 'none'].includes(text(localRaw.state)) ? text(localRaw.state) as LiveRow['local']['state'] : 'none'
-  return { ...book, local: { state: localState, md5: text(localRaw.md5) || null, source_id: text(localRaw.source_id) || null, job_id: text(localRaw.job_id) || null } }
-}
-
-export function mapLiveRow(row: LiveRow): LibraryRecord {
-  const format = row.extension || undefined
-  const localAction = row.local.state === 'verified' && row.local.source_id && row.local.md5
-    ? { id: 'local', kind: 'queue' as const, variant: 'secondary' as const, label: T.live.openLocal, mode: 'File' as const }
-    : undefined
-  if (localAction) {
-    actionPayloads.set(`live:${row.id}|${localAction.id}`, { mode: 'file', md5: row.local.md5!, id: row.local.source_id! })
-  }
-  return {
-    key: `live:${row.id}`,
-    source: 'LIVE',
-    title: row.title,
-    authors: row.authors,
-    year: row.year == null ? undefined : String(row.year),
-    language: row.language || undefined,
-    format,
-    fileMapped: row.local.state === 'verified',
-    checksum: row.local.md5 || undefined,
-    actions: localAction ? [localAction] : [],
-    links: [],
-    live: row,
-  }
-}
-
-function liveFetchOptions(signal?: AbortSignal): RequestInit {
-  return { cache: 'no-store', credentials: 'same-origin', signal, headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID } }
-}
-
-async function liveJson(path: string, init?: RequestInit, timeout = LIVE_TIMEOUT_MS): Promise<{ response: Response; data: unknown }> {
-  const t = timed(timeout)
-  const signal = init?.signal ?? t.signal
-  try {
-    const base = liveFetchOptions(signal)
-    const adminHeader: Record<string, string> = path.startsWith('/api/admin/live') || path.startsWith('/api/live/status') ? { 'X-Swarmholler-Admin': '1' } : {}
-    const response = await fetch(path, { ...base, ...init, signal, headers: { ...(base.headers as Record<string, string>), ...adminHeader, ...((init?.headers as Record<string, string> | undefined) ?? {}) } })
-    const data = await readJson(response)
-    return { response, data }
-  } catch (err) {
-    if (isAbort(err)) throw liveError('timeout', undefined, undefined)
-    throw liveError('network', undefined, undefined)
-  } finally {
-    t.done()
-  }
-}
-
-async function liveRequest(path: string, init?: RequestInit, timeout = LIVE_TIMEOUT_MS): Promise<unknown> {
-  const { response, data } = await liveJson(path, init, timeout)
-  if (!response.ok) {
-    const retryAfter = Number(response.headers.get('Retry-After'))
-    throw liveError(liveCodeFrom(data, response.status), response.status, Number.isFinite(retryAfter) ? retryAfter : undefined)
-  }
-  return data
-}
-
-function liveSearchBody(data: unknown, requestedPage: number): LiveSearchResult {
-  const body = data && typeof data === 'object' ? data as RawRow : {}
-  const rowsRaw = Array.isArray(body.rows) ? body.rows : []
-  const rows = rowsRaw.map(normaliseLiveRow).filter((v): v is LiveRow => v !== null)
-  const state = ['fresh', 'cached', 'stale'].includes(text(body.state)) ? text(body.state) as LiveSearchResult['state'] : 'fresh'
-  return { state, cached_at: text(body.cached_at) || null, page: Math.max(1, Math.trunc(numberOrNull(body.page) ?? requestedPage)), total_pages: Math.max(1, Math.trunc(numberOrNull(body.total_pages) ?? 1)), rows, notice: (text(body.notice) || null) as LiveNotice }
-}
-function normaliseLiveAdmin(value: unknown): LiveAdmin {
-  const raw = value && typeof value === 'object' ? value as RawRow : {}
-  const quota = raw.quota && typeof raw.quota === 'object' ? raw.quota as RawRow : {}
-  const cache = raw.cache && typeof raw.cache === 'object' ? raw.cache as RawRow : {}
-  const doctor = raw.last_doctor && typeof raw.last_doctor === 'object' ? raw.last_doctor as RawRow : null
-  const circuit = raw.circuit && typeof raw.circuit === 'object' ? raw.circuit as RawRow : {}
-  const events = Array.isArray(raw.events) ? raw.events.filter((event): event is RawRow => Boolean(event && typeof event === 'object')).map((event) => ({ at: text(event.at), operation: text(event.operation), outcome: text(event.outcome), duration_ms: numberOrNull(event.duration_ms) ?? undefined, result_count: numberOrNull(event.result_count) ?? undefined })) : []
-  return {
-    search_enabled: raw.search_enabled === true,
-    downloads_enabled: raw.downloads_enabled === true,
-    auto_fallback: raw.auto_fallback === true,
-    per_client_daily_downloads: Math.max(0, Math.trunc(numberOrNull(raw.per_client_daily_downloads) ?? 5)),
-    version: text(raw.version) || null,
-    binary_found: raw.binary_found === true,
-    signed_in: raw.signed_in === true,
-    last_doctor: doctor ? { working_domains: numberOrNull(doctor.working_domains), checked_at: text(doctor.checked_at) || null } : null,
-    quota: { known: quota.known === true, remaining: numberOrNull(quota.remaining), limit: numberOrNull(quota.limit) },
-    cache: { books: Math.max(0, Math.trunc(numberOrNull(cache.books) ?? 0)), queries: Math.max(0, Math.trunc(numberOrNull(cache.queries) ?? 0)), size_bytes: Math.max(0, Math.trunc(numberOrNull(cache.size_bytes) ?? 0)), oldest: text(cache.oldest) || null, newest: text(cache.newest) || null },
-    circuit: { open: circuit.open === true, until: text(circuit.until) || null },
-    events,
-  }
-}
-
-export function createLiveAdapter(): Adapter {
-  let retentionHours = 24
-  let liveRows = new Map<string, LiveRow>()
-  let lastLiveStatus: LiveStatus | null = null
+export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter {
   const JOB_LIMIT = 14
   let jobCursor: number | null = null
   let entries = new Map<string, { job: Job; updatedAt: number }>()
@@ -629,104 +424,15 @@ export function createLiveAdapter(): Adapter {
   }
 
   return {
-    async liveStatus(): Promise<LiveStatus> {
-      const data = await liveRequest('/api/live/status', undefined, LIVE_ADMIN_TIMEOUT_MS)
-      const raw = data && typeof data === 'object' ? data as RawRow : {}
-      const status: LiveStatus = {
-        search_enabled: raw.search_enabled === true,
-        downloads_enabled: raw.downloads_enabled === true,
-        available: ['ready', 'off', 'signed_out', 'unavailable', 'busy'].includes(text(raw.available)) ? text(raw.available) as LiveStatus['available'] : 'unavailable',
-        quota: ['available', 'exhausted', 'unknown'].includes(text(raw.quota)) ? text(raw.quota) as LiveStatus['quota'] : 'unknown',
-        admin: raw.admin === true,
-      }
-      lastLiveStatus = status
-      return status
-    },
-
-    async liveSearch(req: { q: string; page: number; refresh?: boolean; signal?: AbortSignal }): Promise<LiveSearchResult> {
-      const params = new URLSearchParams({ q: req.q, page: String(Math.max(1, req.page)) })
-      if (req.refresh) params.set('refresh', '1')
-      const data = await liveRequest('/api/live/search?' + params.toString(), { signal: req.signal }, LIVE_TIMEOUT_MS)
-      const result = liveSearchBody(data, req.page)
-      for (const row of result.rows) liveRows.set(row.id, row)
-      return result
-    },
-
-    async liveBook(id: string): Promise<LiveRow> {
-      if (!ZLIB_ID.test(id)) throw liveError('upstream', 400, undefined)
-      const cached = liveRows.get(id)
-      if (cached) return cached
-      const data = await liveRequest('/api/live/book?id=' + encodeURIComponent(id), undefined, LIVE_ADMIN_TIMEOUT_MS)
-      const row = normaliseLiveRow(data)
-      if (!row) throw liveError('bad_output', 200, undefined)
-      liveRows.set(row.id, row)
-      return row
-    },
-
-    async queueLive(row: LiveRow): Promise<QueueResult> {
-      if (!ZLIB_ID.test(row.id)) throw liveError('upstream', 400, undefined)
-      const body = { mode: 'zlive', id: row.id, confirm: true, client: CLIENT_ID }
-      const { response, data } = await liveJson('/api/jobs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID },
-        body: JSON.stringify(body),
-      }, LIVE_TIMEOUT_MS)
-      if (!response.ok) {
-        const retryAfter = Number(response.headers.get('Retry-After'))
-        throw liveError(liveCodeFrom(data, response.status), response.status, Number.isFinite(retryAfter) ? retryAfter : undefined)
-      }
-      const raw = data && typeof data === 'object' ? data as RawRow : {}
-      const job = raw.job && typeof raw.job === 'object' ? raw.job as RawRow : raw
-      if (!text(job.id)) throw liveError('bad_output', response.status, undefined)
-      return { job_id: text(job.id), already: raw.reused === true || (text(job.status) === 'ready' && job.available !== false) }
-    },
-
-    async queueLocal(row: LiveRow): Promise<QueueResult> {
-      if (!row.local.source_id || !row.local.md5) throw fail('QUEUE_FAILED', 'This local copy is no longer available. Run the search again.')
-      const key = `live:${row.id}`
-      return this.queue({ ...mapLiveRow(row), key }, { id: 'local', kind: 'queue', variant: 'secondary', label: T.live.openLocal, mode: 'File' })
-    },
-
-    async adminLive(): Promise<LiveAdmin> {
-      const data = await liveRequest('/api/admin/live', undefined, LIVE_ADMIN_TIMEOUT_MS)
-      return normaliseLiveAdmin(data)
-    },
-
-    async updateLiveSettings(settings): Promise<LiveAdmin> {
-      const data = await liveRequest('/api/admin/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }, LIVE_ADMIN_TIMEOUT_MS)
-      return normaliseLiveAdmin(data)
-    },
-
-    async checkLive(): Promise<LiveAdmin> {
-      const data = await liveRequest('/api/admin/live/check', { method: 'POST' }, LIVE_ADMIN_TIMEOUT_MS)
-      return normaliseLiveAdmin(data)
-    },
-
-    async clearLiveCache(): Promise<LiveAdmin> {
-      const data = await liveRequest('/api/admin/live/clear-cache', { method: 'POST' }, LIVE_ADMIN_TIMEOUT_MS)
-      return normaliseLiveAdmin(data)
-    },
-
-    async sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions; retention_hours: number }> {
+    async sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions }> {
       const t = timed()
-      let catalogRes: Response
-      let infoRes: Response | null = null
       let keys: unknown
       try {
-        ;[catalogRes, infoRes] = await Promise.all([
-          fetch('/catalogs', { cache: 'no-store', credentials: 'same-origin', signal: t.signal, headers: { Accept: 'application/json' } }),
-          fetch('/api/info', { cache: 'no-store', credentials: 'same-origin', signal: t.signal, headers: { Accept: 'application/json' } }).catch(() => null),
-        ])
-        if (!catalogRes.ok) throw fail('OFFLINE', `Could not load sources (${catalogRes.status}).`)
-        keys = await readJson(catalogRes)
-        if (infoRes && infoRes.ok) {
-          const info = await readJson(infoRes)
-          if (info && typeof info === 'object' && typeof (info as { keep_hours?: unknown }).keep_hours === 'number') {
-            retentionHours = (info as { keep_hours: number }).keep_hours
-          }
-        }
+        const res = await fetch('/catalogs', { cache: 'no-store', credentials: 'same-origin', signal: t.signal, headers: { Accept: 'application/json' } })
+        if (!res.ok) throw fail('OFFLINE', `Could not load sources (${res.status}).`)
+        keys = await readJson(res)
       } catch (err) {
-        if (err && typeof err === 'object' && (err as LibraryError).code === 'OFFLINE') throw err
+        if ((err as LibraryError)?.code === 'OFFLINE') throw err
         throw fail('OFFLINE', 'The library service is offline.')
       } finally {
         t.done()
@@ -741,10 +447,25 @@ export function createLiveAdapter(): Adapter {
         if (!def || seen.has(def.code)) continue
         seen.add(def.code)
         const { optional, ...rest } = def
-        sources.push(optional ? { ...rest, optional: true } : rest)
+        sources.push({ ...rest, ...(optional && { optional }), ...(def.kind === 'remote' && !remoteReady && { unavailable: true }) })
       }
       if (!sources.length) throw fail('OFFLINE', 'No source is enabled.')
-      return { sources, remote_options: REMOTE_OPTIONS, retention_hours: retentionHours }
+      return { sources, remote_options: REMOTE_OPTIONS }
+    },
+
+    async suggest(req) {
+      if (req.source === 'D6') return null
+      const params = new URLSearchParams({ catalog: CODE_TO_CATALOG[req.source] ?? 'all', q: req.q, title: req.title, author: req.author })
+      try {
+        const res = await fetch('/api/suggest?' + params.toString(), { cache: 'no-store', credentials: 'same-origin', signal: req.signal, headers: { Accept: 'application/json' } })
+        if (!res.ok) return null
+        const data = (await res.json()) as { suggestion?: Record<string, unknown> | null }
+        const s = data?.suggestion
+        if (!s || typeof s.text !== 'string' || !s.text.trim()) return null
+        return { q: String(s.q ?? ''), title: String(s.title ?? ''), author: String(s.author ?? ''), text: s.text.trim() }
+      } catch {
+        return null
+      }
     },
 
     async search(req: SearchRequest): Promise<SearchResult> {
@@ -759,7 +480,7 @@ export function createLiveAdapter(): Adapter {
             cache: 'no-store',
             credentials: 'same-origin',
             signal: req.signal,
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...csrfHeader() },
             body: JSON.stringify({
               q: req.q,
               title: req.title,
@@ -788,6 +509,7 @@ export function createLiveAdapter(): Adapter {
           remote: true,
           took_ms: Math.round(performance.now() - started),
           items,
+          ahead: [],
         }
       }
 
@@ -822,14 +544,15 @@ export function createLiveAdapter(): Adapter {
       const data = await res.json() as unknown
       const rows = Array.isArray(data) ? (data as RawRow[]) : []
       const hasMore = rows.length > PAGE_SIZE
-      const items = rows.slice(0, PAGE_SIZE).map((row, i) => mapRecord(row, req.source, offset + i, false))
+      const records = rows.map((row, i) => mapRecord(row, req.source, offset + i, false))
       return {
         page,
         page_size: PAGE_SIZE,
         has_more: hasMore,
         remote: false,
         took_ms: Math.round(performance.now() - started),
-        items,
+        items: records.slice(0, PAGE_SIZE),
+        ahead: records.slice(PAGE_SIZE, PAGE_SIZE * 2),
       }
     },
 
@@ -854,6 +577,7 @@ export function createLiveAdapter(): Adapter {
             'Content-Type': 'application/json',
             Accept: 'application/json',
             'X-Swarmholler-Client': CLIENT_ID,
+            ...csrfHeader(),
           },
           body: JSON.stringify(body),
         })
@@ -871,7 +595,7 @@ export function createLiveAdapter(): Adapter {
       return { job_id: job.id, already: job.status === 'ready' && job.available !== false }
     },
 
-    async jobs(options?: { full?: boolean }): Promise<{ retention_hours: number; jobs: Job[] }> {
+    async jobs(options?: { full?: boolean }): Promise<{ jobs: Job[] }> {
       const full = options?.full === true || jobCursor === null
       const page = await fetchJobPage(full ? null : jobCursor)
       let cursor = page.cursor
@@ -894,7 +618,7 @@ export function createLiveAdapter(): Adapter {
           .slice(0, 200)
         entries = new Map(keep)
       }
-      return { retention_hours: retentionHours, jobs: orderedJobs() }
+      return { jobs: orderedJobs() }
     },
 
     async clearJobs(ids: string[]): Promise<ClearResult> {
@@ -908,7 +632,7 @@ export function createLiveAdapter(): Adapter {
           cache: 'no-store',
           credentials: 'same-origin',
           signal: t.signal,
-          headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID },
+          headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID, ...csrfHeader() },
         })
         data = await readJson(res)
       } catch {
@@ -916,9 +640,7 @@ export function createLiveAdapter(): Adapter {
       } finally {
         t.done()
       }
-      if (!res.ok) {
-        throw fail('QUEUE_FAILED', errorMessage(data, `Could not clear Downloads (${res.status})`))
-      }
+      if (!res.ok) throw fail('QUEUE_FAILED', errorMessage(data, `Could not clear Downloads (${res.status})`))
       for (const id of ids) entries.delete(id)
       jobCursor = null
       const out = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
@@ -936,7 +658,7 @@ export function createLiveAdapter(): Adapter {
           cache: 'no-store',
           credentials: 'same-origin',
           signal: t.signal,
-          headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID },
+          headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID, ...csrfHeader() },
         })
         data = await readJson(res)
       } catch {
@@ -944,9 +666,8 @@ export function createLiveAdapter(): Adapter {
       } finally {
         t.done()
       }
-      if (!res.ok) {
-        throw fail('QUEUE_FAILED', errorMessage(data, `Could not cancel the transfer (${res.status})`))
-      }
+      if (!res.ok) throw fail('QUEUE_FAILED', errorMessage(data, `Could not cancel the transfer (${res.status})`))
+      jobCursor = null
     },
   }
 }

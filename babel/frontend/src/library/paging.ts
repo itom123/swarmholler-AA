@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
+import { SECTION_PAGE_SIZE } from './page-size'
 
-export const SECTION_PAGE_SIZE = 25
+export { SECTION_PAGE_SIZE }
 
 export type Page<T> = { items: T[]; page: number; pages: number; from: number; total: number }
 

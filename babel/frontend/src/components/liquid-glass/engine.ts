@@ -2418,8 +2418,6 @@ function createEngine(): GlassEngine | null {
     /** Its height at rest, and one of its design units, on screen (px). */
     rest: number
     du: number
-    /** The `[data-glass-layer]` it sits in (a frozen bar over the page), or null: the page itself. */
-    layer: Element | null
   }
   const NEAR = 4
   const NEAR_NAMES = Array.from({ length: NEAR }, (_, i) =>
@@ -2461,7 +2459,6 @@ function createEngine(): GlassEngine | null {
       fr: Math.min(Math.max(radius, band), Math.max(0, Math.min(m.hx, m.hy) - 0.5)) * g,
       rest: DESIGN_HEIGHT * m.unit * g,
       du: m.unit * g,
-      layer: host.closest('[data-glass-layer]'),
     }
   }
   /** A host's own z-index (0 when it has none): read for the glasses that melt only, two a pair. */
@@ -2521,9 +2518,6 @@ function createEngine(): GlassEngine | null {
       const found: { b: Melt; gap: number; k: number; join: number }[] = []
       for (const b of pool) {
         if (b === a || a.host.contains(b.host) || b.host.contains(a.host)) continue
-        // Glass on another layer (a frozen bar the page scrolls under) is never a neighbour: it only
-        // passes beneath, so it must not melt in or be drawn over the layer above it.
-        if (a.layer !== b.layer) continue
         const soft = cohesionSoftness(Math.min(a.rest, b.rest))
         if (soft <= 0) continue
         const gap = Math.max(Math.abs(b.x - a.x) - a.hx - b.hx, Math.abs(b.y - a.y) - a.hy - b.hy)

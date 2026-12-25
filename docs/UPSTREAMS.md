@@ -78,8 +78,6 @@ Both frontends embed the kit. `live-ui/src/components/liquid-glass/` serves the 
 
 Make no other change in the kit directory.
 
-The Babel copy of `engine.ts` also differs from upstream. That change is for glass on frozen bars, from 22 December 2026. It is not in the patch below, and the drift check still reports it.
-
 | File | Change | Reason |
 | --- | --- | --- |
 | `glass-popup.tsx` | For a `stretch` popup, the two canvases meet at the outline of the control's glass, not at its rectangle. The control's canvas draws no shadow while the popup's canvas draws. `morph` and `grow` popups work as upstream wrote them. | With the rectangle, a square box showed around the control while the popup opened or closed, most clearly in the light theme. |
@@ -127,7 +125,9 @@ The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.j
 
    Put the second result in `local_changes`. If the patch does not apply, upstream changed this code. Open and close a dropdown in the light theme, then make the patch again or remove it.
 
-4. Rebuild and verify both pages:
+4. Check the start of the glass. `vite.config.ts` and `ui/glass-start.ts` use `VERTEX`, `FRAGMENT`, `MIX`, `COHESION` and `getGlassEngine` of `engine.ts`. Run `python -m unittest test_babel_frontend_controls`. See [UI.md](UI.md) section 6.
+
+5. Rebuild and verify both pages:
 
    ```powershell
    Push-Location live-ui; npm run build:live; Pop-Location
@@ -136,4 +136,4 @@ The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.j
 
    `live-ui` writes `live-ui/dist-live/index.html`; deploy it only with `python tools\deploy_ui.py`. `babel\frontend` writes `babel/frontend/dist-live/index.html`, which `babel/server.py` serves directly on the next request. Then update `pinned_commit`, `pinned_tree`, `version` and `watch.main_commit` in `upstreams.lock.json`, and run `python tools/check_upstreams.py` again. Expected: both vendor copies report `40/40 files`, `license=ok`, verdict `CURRENT`.
 
-Regression checks after either upstream changes: `node --test test_live_adapter.mjs`, `.venv\Scripts\python.exe -m unittest test_zlib_live test_babel_live`, and a browser load of both live URLs.
+Regression checks after either upstream changes: `node --test test_live_adapter.mjs test_page_logic.mjs`, `.venv\Scripts\python.exe -m unittest test_zlib_live test_babel_live`, and a browser load of both live URLs.

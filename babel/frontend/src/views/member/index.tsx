@@ -1,301 +1,569 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
-import { GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
-import { GlassInput } from '@/components/liquid-glass/glass-input'
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react'
+import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-glass'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { A, navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
-import { actions, canSee, FORMATS, formatSize, greeting, KIND_LABEL, MiB, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility, type WorkerState, usedBytes, useStore, viewerOf } from '@/proto/store'
-import { Avatar, Chip, Empty, Facts, Monogram, Narrow, Notice, PageHead, Panel, Stamp, TextArea, TextField } from '@/ui/kit'
-import { ExternalIcon, CopyIcon, DownloadIcon, FileIcon, TrayIcon } from '@/ui/icons'
-import { MB, memberFill } from '@/copy/member'
-import { NotFound } from '@/views/access'
-import { useFileDrop } from '@/library/file-drop'
 import { FILES } from '@/copy/files'
-import { copyWithToast, downloadItems, trashItems, useSelection, type Selection } from '@/library/file-actions'
-import { SelectBox, SelectionBar, useFileActions } from '@/ui/FileActions'
-import { dayStamp, monthStamp } from '@/library/time'
+import { MB, memberFill } from '@/copy/member'
+import { canPreview, downloadPath, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
+import { useFileDrop } from '@/library/file-drop'
 import { usePaged } from '@/library/paging'
-import { ItemFinder, useItemFinder } from '@/ui/ItemFinder'
+import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
+import { isBusy, WORKER_LOOK } from '@/library/worker-state'
+import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
+import { ConfirmDialog } from '@/ui/ConfirmDialog'
+import { SelectBox, SelectionBar, useFileActions } from '@/ui/FileActions'
+import { GlassField } from '@/ui/GlassField'
+import { BookIcon, ClearIcon, CloseIcon, DownloadIcon, ExternalIcon, FileIcon, TrayIcon } from '@/ui/icons'
+import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
+import { Chip, Empty, Facts, Monogram, PageHead, Panel, Rows, Stamp, SuggestedMark, SwitchRow, TextArea, TextField, ValueRow, VisibilityChip } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
+import { INK } from '@/ui/tones'
+import { NotFound } from '@/views/access'
 import './member.css'
 
-const DRAFT_KEY = '__babel_member_upload_file__'
-let handoff: { file: { name: string; size: number; raw?: File }; kind?: Kind } | null = null
+type Picked = { name: string; size: number; raw: File }
 
-const titleFor = (kind: Kind) => (kind === 'journal' ? MB.fields.articleTitle : MB.fields.title)
-const visibilityText = (visibility: Visibility) => (visibility === 'public' ? MB.common.public : MB.common.private)
-const workerLabel = (state: WorkerState) => state === 'succeeded' ? MB.worker.ready : state === 'needs_review' ? MB.worker.review : state === 'failed' ? MB.worker.failed : MB.worker.reading
-const workerTone = (state: WorkerState): 'neutral' | 'good' | 'warn' | 'crit' => state === 'succeeded' ? 'good' : state === 'needs_review' ? 'warn' : state === 'failed' ? 'crit' : 'neutral'
-const workerDetail = (item: Item, online: boolean) => {
-  if (!online && (item.job.state === 'queued' || item.job.state === 'extracting' || item.job.state === 'enriching')) return MB.worker.offline
-  if (item.job.state === 'queued') return MB.worker.queued
-  if (item.job.state === 'extracting') return MB.worker.extracting
-  if (item.job.state === 'enriching') return MB.worker.enriching
-  if (item.job.state === 'succeeded') return MB.worker.succeeded
-  if (item.job.state === 'needs_review') return MB.worker.needsReview
-  return MB.worker.errors[item.job.errorCode as keyof typeof MB.worker.errors] ?? MB.worker.failedDefault
-}
-const fieldEmpty = (value: unknown) => value === '' || value === null || (Array.isArray(value) && value.length === 0)
+let handoff: { file: Picked; kind: Kind } | null = null
+
+const EMPTY_META: ItemMeta = { title: '', subtitle: '', authors: [], language: '', year: null, publisher: '', isbn: '', journalName: '', issn: '', volume: '', issue: '', pages: '', doi: '', abstract: '', keywords: [], subjects: [], description: '' }
+
+const isEmpty = (value: unknown) => value === '' || value === null || value === undefined || (Array.isArray(value) && value.length === 0)
 const commaList = (value: string) => value.split(',').map((part) => part.trim()).filter(Boolean)
-const listText = (value: string[]) => value.join(', ')
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const shownValue = (value: unknown) => (Array.isArray(value) ? value.join(', ') : String(value ?? ''))
+const joined = (parts: (string | number | null | undefined | false)[]) => parts.filter(Boolean).join(' · ')
 
-function FieldEditor({ kind, meta, setMeta, typed, setTyped, suggestions, showSuggested = false }: { kind: Kind; meta: ItemMeta; setMeta: (patch: Partial<ItemMeta>) => void; typed: Set<MetaField>; setTyped: (field: MetaField) => void; suggestions?: Item['suggestion']; showSuggested?: boolean }) {
-  const value = (field: MetaField) => String(meta[field] ?? '')
-  const set = (field: MetaField, next: string | number | null | string[]) => {
-    setTyped(field)
-    setMeta({ [field]: next } as Partial<ItemMeta>)
-  }
-  const suggested = (field: MetaField) => showSuggested && !!suggestions?.fields[field] && !typed.has(field) && !fieldEmpty(meta[field])
-  const acceptField = (field: MetaField) => {
-    if (suggestions?.fields[field] !== undefined) {
-      setTyped(field)
-      setMeta({ [field]: suggestions.fields[field] } as Partial<ItemMeta>)
-    }
-  }
-  const acceptAll = () => {
-    if (!suggestions) return
-    const patch: Partial<ItemMeta> = {}
-    for (const [field, value] of Object.entries(suggestions.fields) as [MetaField, unknown][]) {
-      if (value === undefined) continue
-      setTyped(field)
-      ;(patch as Record<string, unknown>)[field] = value
-    }
-    if (Object.keys(patch).length) setMeta(patch)
-  }
-  const suggestionChip = (field: MetaField) => suggested(field) ? <button type="button" className="mb-suggestion-chip" onClick={() => acceptField(field)}>{MB.edit.suggestedPrefix} {String(suggestions!.fields[field])} <span>{MB.edit.acceptSuggestion}</span></button> : null
-  return <div className="mb-fields">
-    <div className="mb-field-row">
-      <TextField label={titleFor(kind)} name="title" value={value('title')} onChange={(v) => set('title', v)} required suggested={!!suggestions?.fields.title && !typed.has('title') && !showSuggested} />
-      {suggestionChip('title')}
-      {kind !== 'journal' && <TextField label={MB.fields.subtitle} name="subtitle" value={value('subtitle')} onChange={(v) => set('subtitle', v)} optional suggested={!!suggestions?.fields.subtitle && !typed.has('subtitle') && !showSuggested} />}
-    </div>
-    <div className="mb-field-row">
-      <div className="fld">
-        <label className="fld__label" htmlFor="mb-author-0">{MB.fields.authors}<span className="fld__opt"> ({MB.common.optional})</span>{suggestions?.fields.authors && !typed.has('authors') && !showSuggested ? <span className="sugg"><span aria-hidden>✦</span> Suggested</span> : null}</label>
-        <div className="mb-authors">
-          {(meta.authors.length ? meta.authors : ['']).map((author, index) => <div className="mb-inline-field" key={`${index}-${author}`}>
-            <GlassInput id={`mb-author-${index}`} size="lg" value={author} onValueChange={(next) => { const nextAuthors = [...(meta.authors.length ? meta.authors : [''])]; nextAuthors[index] = next; set('authors', nextAuthors.filter(Boolean)) }} clearable className="w-full" />
-            {meta.authors.length > 1 && <GlassButton size="sm" onClick={() => set('authors', meta.authors.filter((_, i) => i !== index))} aria-label={memberFill(MB.common.removeAuthor, { number: index + 1 })}>{MB.common.remove}</GlassButton>}
-          </div>)}
-          <GlassButton size="sm" onClick={() => set('authors', [...meta.authors, ''])}>{MB.common.addAuthor}</GlassButton>
-        </div>
-        {suggestionChip('authors')}
-      </div>
-      <TextField label={MB.fields.language} name="language" value={value('language')} onChange={(v) => set('language', v)} optional hint={MB.fields.languageHint} suggested={!!suggestions?.fields.language && !typed.has('language') && !showSuggested} />
-    </div>
-    {kind !== 'journal' ? <>
-      <div className="mb-field-row mb-field-row--three"><TextField label={MB.fields.year} name="year" type="number" inputMode="numeric" value={value('year')} onChange={(v) => set('year', v ? Number(v) : null)} optional /><TextField label={MB.fields.publisher} name="publisher" value={value('publisher')} onChange={(v) => set('publisher', v)} optional /><TextField label={MB.fields.isbn} name="isbn" value={value('isbn')} onChange={(v) => set('isbn', v)} optional /></div>
-      <TextField label={MB.fields.subjects} name="subjects" value={listText(meta.subjects)} onChange={(v) => set('subjects', commaList(v))} optional hint={MB.fields.subjectsHint} suggested={!!suggestions?.fields.subjects && !typed.has('subjects') && !showSuggested} />
-      <TextArea label={MB.fields.description} name="description" value={value('description')} onChange={(v) => set('description', v)} optional rows={5} suggested={!!suggestions?.fields.description && !typed.has('description') && !showSuggested} />
-    </> : <>
-      <div className="mb-field-row"><TextField label={MB.fields.journalName} name="journalName" value={value('journalName')} onChange={(v) => set('journalName', v)} optional suggested={!!suggestions?.fields.journalName && !typed.has('journalName') && !showSuggested} /><TextField label={MB.fields.issn} name="issn" value={value('issn')} onChange={(v) => set('issn', v)} optional /></div>
-      <div className="mb-field-row mb-field-row--four"><TextField label={MB.fields.year} name="year" type="number" inputMode="numeric" value={value('year')} onChange={(v) => set('year', v ? Number(v) : null)} optional /><TextField label={MB.fields.volume} name="volume" value={value('volume')} onChange={(v) => set('volume', v)} optional /><TextField label={MB.fields.issue} name="issue" value={value('issue')} onChange={(v) => set('issue', v)} optional /><TextField label={MB.fields.pages} name="pages" value={value('pages')} onChange={(v) => set('pages', v)} optional /></div>
-      <TextField label={MB.fields.doi} name="doi" value={value('doi')} onChange={(v) => set('doi', v)} optional suggested={!!suggestions?.fields.doi && !typed.has('doi') && !showSuggested} />
-      <TextArea label={MB.fields.abstract} name="abstract" value={value('abstract')} onChange={(v) => set('abstract', v)} optional rows={5} suggested={!!suggestions?.fields.abstract && !typed.has('abstract') && !showSuggested} />
-      <TextField label={MB.fields.keywords} name="keywords" value={listText(meta.keywords)} onChange={(v) => set('keywords', commaList(v))} optional hint={MB.fields.keywordsHint} suggested={!!suggestions?.fields.keywords && !typed.has('keywords') && !showSuggested} />
-    </>}
-    {showSuggested && suggestions && <div className="mb-suggestion-list"><div className="mb-suggestion-heading"><span>{MB.edit.suggestionsTitle}</span><span className="mb-suggestion-source">{suggestions.source === 'local' ? MB.worker.localOnly : 'Suggested from the file'}</span><GlassButton size="sm" onClick={acceptAll}>{MB.common.acceptAll}</GlassButton></div><p>{MB.edit.suggestionsHint}</p>{Object.entries(suggestions.fields).filter(([field]) => typed.has(field as MetaField) || !fieldEmpty(meta[field as MetaField])).map(([field, suggestion]) => <button type="button" className="mb-suggestion-chip" key={field} onClick={() => acceptField(field as MetaField)}>{MB.edit.suggestedPrefix} {String(suggestion)} <span>{MB.edit.acceptSuggestion}</span></button>)}</div>}
-  </div>
+function mergeSuggestions(current: ItemMeta, item: Item | null, typed: ReadonlySet<MetaField>): ItemMeta {
+  if (!item?.suggestion) return current
+  const next = { ...current } as Record<string, unknown>
+  for (const [field, value] of Object.entries(item.suggestion.fields)) if (!typed.has(field as MetaField) && isEmpty(next[field])) next[field] = value
+  return next as ItemMeta
 }
+
+function uploadError(error: UploadError, maxMiB: number): string {
+  if (error === 'too_large') return memberFill(MB.validation.tooLarge, { size: formatSize(maxMiB * MiB) })
+  if (error === 'bad_type') return MB.validation.badType
+  return MB.validation[error]
+}
+
+type EditorProps = { kind: Kind; draft: Draft; suggestion?: Item['suggestion']; offer?: boolean }
+
+function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer = false }: EditorProps) {
+  const fields = suggestion?.fields ?? {}
+  const authors = meta.authors.length ? meta.authors : ['']
+  const set = (field: MetaField, next: string | number | null | string[]) => change({ [field]: next })
+  const differs = (field: MetaField) => !isEmpty(fields[field]) && !typed.has(field) && shownValue(fields[field]) !== shownValue(meta[field])
+  const filled = (field: MetaField) => !offer && !isEmpty(fields[field]) && !typed.has(field)
+  const use = (list: MetaField[]) => change(Object.fromEntries(list.map((field) => [field, fields[field]])))
+  const waiting = offer ? (Object.keys(fields) as MetaField[]).filter(differs) : []
+  const suggest = (field: MetaField) => waiting.includes(field) && (
+    <button type="button" className="mb-suggest" onClick={() => use([field])}>
+      <span aria-hidden>✦</span>{memberFill(MB.edit.use, { value: shownValue(fields[field]) })}
+    </button>
+  )
+  const text = (field: MetaField, label: string, extra: { number?: boolean; list?: boolean; marked?: boolean } = {}) => (
+    <div className="mb-field" key={field}>
+      <TextField
+        label={label}
+        name={field}
+        type={extra.number ? 'number' : 'text'}
+        value={shownValue(meta[field])}
+        onChange={(value) => set(field, extra.number ? (value ? Number(value) : null) : extra.list ? commaList(value) : value)}
+        placeholder={extra.list ? MB.fields.listExample : undefined}
+        required={extra.marked}
+        marked={extra.marked}
+        suggested={filled(field)}
+      />
+      {suggest(field)}
+    </div>
+  )
+  const area = (field: MetaField, label: string) => (
+    <div className="mb-field" key={field}>
+      <TextArea label={label} name={field} value={shownValue(meta[field])} onChange={(value) => set(field, value)} rows={5} suggested={filled(field)} />
+      {suggest(field)}
+    </div>
+  )
+  const authorRows = (
+    <div className="mb-field" key="authors">
+      <div className="fld" role="group" aria-label={MB.fields.authors}>
+        <span className="fld__label">{MB.fields.authors}{filled('authors') && <SuggestedMark />}</span>
+        {authors.map((author, index) => (
+          <div className="mb-author" key={index}>
+            <GlassField size="lg" aria-label={memberFill(MB.common.authorNumber, { number: index + 1 })} value={author} onValueChange={(next: string) => set('authors', authors.map((name, i) => (i === index ? next : name)))} clearable={false} className="w-full" />
+            {authors.length > 1 && <GlassButton size="lg" className="w-12 !px-0" aria-label={memberFill(MB.common.removeAuthor, { number: index + 1 })} onClick={() => set('authors', authors.filter((_, i) => i !== index))}><CloseIcon /></GlassButton>}
+          </div>
+        ))}
+        <GlassButton size="md" className="justify-self-start" onClick={() => set('authors', [...authors, ''])}>{MB.common.addAuthor}</GlassButton>
+      </div>
+      {suggest('authors')}
+    </div>
+  )
+  const book = [
+    text('title', MB.fields.title, { marked: true }),
+    text('subtitle', MB.fields.subtitle),
+    authorRows,
+    <div className="mb-fields__row" key="row">{text('language', MB.fields.language)}{text('year', MB.fields.year, { number: true })}</div>,
+    <div className="mb-fields__row" key="row-2">{text('publisher', MB.fields.publisher)}{text('isbn', MB.fields.isbn)}</div>,
+    text('subjects', MB.fields.subjects, { list: true }),
+    area('description', MB.fields.description),
+  ]
+  const journal = [
+    text('title', MB.fields.articleTitle, { marked: true }),
+    authorRows,
+    text('journalName', MB.fields.journalName),
+    <div className="mb-fields__row" key="row">{text('language', MB.fields.language)}{text('year', MB.fields.year, { number: true })}</div>,
+    <div className="mb-fields__row mb-fields__row--three" key="row-2">{text('volume', MB.fields.volume)}{text('issue', MB.fields.issue)}{text('pages', MB.fields.pages)}</div>,
+    <div className="mb-fields__row" key="row-3">{text('doi', MB.fields.doi)}{text('issn', MB.fields.issn)}</div>,
+    text('keywords', MB.fields.keywords, { list: true }),
+    area('abstract', MB.fields.abstract),
+  ]
+  return (
+    <div className="mb-fields">
+      {waiting.length > 1 && <GlassButton size="md" className="justify-self-start" icon={<span aria-hidden>✦</span>} iconPosition="start" onClick={() => use(waiting)}>{MB.common.acceptAll}</GlassButton>}
+      {kind === 'journal' ? journal : book}
+    </div>
+  )
+}
+
+const VISIBILITIES = (['private', 'public'] as const).map((value) => ({ value, label: <span title={MB.visibility[value]}>{MB.common[value]}</span> }))
 
 function VisibilityChoice({ visibility, onChange }: { visibility: Visibility; onChange: (value: Visibility) => void }) {
-  return <fieldset className="mb-visibility"><legend>{MB.upload.visibility}</legend><label><input type="radio" name="visibility" checked={visibility === 'private'} onChange={() => onChange('private')} /> <span>{MB.upload.visibilityPrivate}</span></label><label><input type="radio" name="visibility" checked={visibility === 'public'} onChange={() => onChange('public')} /> <span>{MB.upload.visibilityPublic}</span></label></fieldset>
+  return <div className="mb-visibility"><GlassTabs aria-label={MB.visibility.label} value={visibility} onValueChange={onChange} size="lg" options={VISIBILITIES} /></div>
 }
 
 function KindChoice({ kind, ext, onChange }: { kind: Kind; ext?: string; onChange: (value: Kind) => void }) {
   const kinds = (['book', 'journal'] as const).filter((option) => !ext || FORMATS[option].includes(ext))
   if (kinds.length < 2 || (kind !== 'book' && kind !== 'journal')) return null
-  return <div className="mb-kind-row"><span className="mb-kind-label" aria-hidden="true">{MB.upload.kindLabel}</span><GlassTabs aria-label={MB.upload.kindLabel} value={kind} onValueChange={onChange} options={kinds.map((option) => ({ value: option, label: MB.upload[option] }))} size="md" /></div>
+  return <GlassTabs aria-label={MB.upload.kindLabel} value={kind} onValueChange={onChange} options={kinds.map((option) => ({ value: option, label: MB.upload[option] }))} size="md" />
 }
 
-function WorkerStatus({ item, online, compact = false, retry = false }: { item: Item; online: boolean; compact?: boolean; retry?: boolean }) {
-  return <div className={`mb-worker ${compact ? 'mb-worker--compact' : ''}`} aria-live="polite"><Chip tone={workerTone(item.job.state)} dot>{workerLabel(item.job.state)}</Chip><span className="mb-worker-detail">{workerDetail(item, online)}{item.job.state === 'extracting' || item.job.state === 'enriching' ? ` ${item.job.progress}%` : ''}</span>{retry && item.job.state === 'failed' && <GlassButton size="sm" onClick={() => actions.retryJob(item.id)}>{MB.worker.retry}</GlassButton>}</div>
+function StateChip({ item }: { item: Item }) {
+  const { state, progress } = item.job
+  if (state === 'succeeded') return null
+  const look = WORKER_LOOK[state]
+  return <Chip tone={look.tone} dot>{state === 'extracting' || state === 'enriching' ? `${look.label} ${progress}%` : look.label}</Chip>
 }
 
-function UploadDrop({ kind, maxMiB, onFile, error }: { kind: Kind; maxMiB: number; onFile: (file: { name: string; size: number; raw?: File }) => void; error?: string | null }) {
+function WorkerStatus({ item }: { item: Item }) {
+  const online = useStore((s) => s.worker.online)
+  const { state, errorCode } = item.job
+  if (state === 'succeeded') return null
+  const detail = isBusy(state) ? (online ? '' : MB.worker.offline) : state === 'failed' ? MB.worker.errors[errorCode as keyof typeof MB.worker.errors] ?? MB.worker.failed : ''
+  return (
+    <div className="mb-worker" aria-live="polite">
+      <StateChip item={item} />
+      {detail && <span>{detail}</span>}
+      {state === 'failed' && <GlassButton size="md" onClick={() => void retryItem(item)}>{MB.worker.retry}</GlassButton>}
+    </div>
+  )
+}
+
+function UploadDrop({ kind, onFile, error }: { kind: Kind; onFile: (file: Picked) => void; error?: string | null }) {
+  const maxMiB = useStore((s) => s.settings.maxFileMiB)
   const input = useRef<HTMLInputElement>(null)
-  const [note, setNote] = useState<string | null>(null)
-  const choose = () => input.current?.click()
-  const accept = FORMATS[kind].map((ext) => `.${ext}`).join(',')
   const take = (files: File[]) => {
-    if (files.length > 1) { setNote(memberFill(MB.upload.oneAtATimeError, { n: files.length })); return }
-    const file = files[0]
-    if (!file) return
-    setNote(null)
-    onFile({ name: file.name, size: file.size, raw: file })
+    const [file] = files
+    if (files.length === 1) onFile({ name: file.name, size: file.size, raw: file })
+    if (files.length < 2) return
+    void uploadAll(files, kind).then((sent) => { if (sent) toast.success(FILES.uploaded(sent)) })
+    navigate('/me')
   }
   const dragging = useFileDrop(true, take)
-  const formats = kind === 'book' ? MB.upload.dropHintBook : MB.upload.dropHintJournal
-  const message = note ?? error
-  return <>
-    <div className={`mb-drop ${message ? 'mb-drop--error' : ''}`} data-active={dragging ? 'true' : undefined} role="group" aria-label={MB.profile.dropKeyboard}>
-      <FileIcon className="mb-drop-icon" /><strong>{MB.profile.dropTitle}</strong><span className="mb-drop-hint">{formats}</span><span className="mb-drop-hint">{memberFill(MB.upload.sizeHint, { size: formatSize(maxMiB * MiB) })}</span><span className="mb-drop-one">{MB.upload.oneAtATime}</span><GlassButton size="md" onClick={choose}>{MB.profile.dropChoose}</GlassButton><input ref={input} className="visually-hidden" type="file" accept={accept} onChange={(event: ChangeEvent<HTMLInputElement>) => { take(Array.from(event.target.files ?? [])); event.target.value = '' }} aria-label={MB.upload.fileInputLabel} />{message && <p className="mb-upload-error" role="alert">{message}</p>}
-    </div>
-    {dragging && <div className="mb-drop-overlay" aria-hidden="true"><div className="mb-drop-overlay__frame"><FileIcon className="mb-drop-overlay__icon" /><strong>{kind === 'book' ? MB.upload.dropOverlayBook : MB.upload.dropOverlayJournal}</strong><span>{formats}</span><span>{MB.upload.oneAtATime}</span></div></div>}
-  </>
+  return (
+    <>
+      <div className="mb-drop" data-error={error ? '' : undefined} data-active={dragging ? 'true' : undefined}>
+        <FileIcon className="mb-drop__icon" />
+        <GlassButton size="lg" onClick={() => input.current?.click()}>{MB.upload.choose}</GlassButton>
+        <p className="mb-drop__limits">{memberFill(MB.upload.limits, { formats: kind === 'journal' ? MB.upload.formatsJournal : MB.upload.formatsBook, size: formatSize(maxMiB * MiB) })}</p>
+        {error && <p className="fld__error" role="alert">{error}</p>}
+        <input ref={input} className="visually-hidden" type="file" multiple tabIndex={-1} accept={FORMATS[kind].map((ext) => `.${ext}`).join(',')} onChange={(event: ChangeEvent<HTMLInputElement>) => { take(Array.from(event.target.files ?? [])); event.target.value = '' }} aria-label={MB.upload.fileInputLabel} />
+      </div>
+      {dragging && <div className="mb-drop-overlay" aria-hidden><div className="mb-drop-overlay__frame"><FileIcon /><strong>{MB.upload.drop}</strong></div></div>}
+    </>
+  )
 }
 
-function UploadSamples({ onPick }: { onPick: (file: { name: string; size: number }, kind?: Kind) => void }) {
-  if (import.meta.env.MODE === 'live') return null
-  const samples: { name: string; size: number; label: string; kind?: Kind }[] = [
-    { name: 'sample-book.epub', size: 2.1 * MiB, label: MB.upload.sampleBook, kind: 'book' },
-    { name: 'sample-journal-article.pdf', size: 0.8 * MiB, label: MB.upload.sampleJournal, kind: 'journal' },
-    { name: 'sample-notes.pdf', size: 0.7 * MiB, label: MB.upload.sampleNotes, kind: 'book' },
-    { name: 'sample-scan.pdf', size: 1.4 * MiB, label: MB.upload.sampleScan, kind: 'book' },
-    { name: 'too-big.pdf', size: 2 * 1024 * MiB, label: MB.upload.sampleBig, kind: 'book' },
-    { name: 'setup.exe', size: 0.2 * MiB, label: MB.upload.sampleExe, kind: 'book' },
-    { name: 'fail-upload.pdf', size: 0.5 * MiB, label: MB.upload.sampleNetwork, kind: 'book' },
-  ]
-  return <div className="mb-samples"><p className="mb-section-label">{MB.upload.prototypeTitle}</p><p className="mb-fine">{MB.upload.prototypeHint}</p><div className="mb-sample-grid">{samples.map((sample) => <GlassButton key={sample.name} size="sm" onClick={() => onPick({ name: sample.name, size: sample.size }, sample.kind)}>{sample.label}</GlassButton>)}</div></div>
+function UploadQueue() {
+  const uploads = useUploads()
+  const maxMiB = useStore((s) => s.settings.maxFileMiB)
+  if (!uploads.length) return null
+  return (
+    <ul className="mb-queue">
+      {uploads.map(({ id, name, progress, error }) => (
+        <li key={id}>
+          <span className="mb-queue__name">{name}</span>
+          {error ? (
+            <>
+              <span className="fld__error">{uploadError(error, maxMiB)}</span>
+              <button type="button" className="field-clear" aria-label={memberFill(MB.upload.dismiss, { name })} onClick={() => dismissUpload(id)}><ClearIcon /></button>
+            </>
+          ) : (
+            <span className="meter" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} style={{ '--p': progress / 100 } as CSSProperties}><span className="meter__fill" /></span>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
 }
+
+type Shown = 'all' | Visibility | 'trash'
 
 export function ProfileHome() {
   const viewer = useStore(viewerOf)
   const items = useStore((s) => s.items)
-  const settings = useStore((s) => s.settings)
-  const worker = useStore((s) => s.worker)
+  const quota = useStore((s) => s.settings.quotaGiB)
   const route = useRoute()
-  const [filter, setFilter] = useState<'all' | Visibility | 'trash'>('all')
+  const [kind, setKind] = useState<Kind>('book')
+  const [filter, setFilter] = useState<Shown>('all')
   const [passwordOpen, setPasswordOpen] = useState(false)
-  const mine = useMemo(() => items.filter((item) => item.deletedAt === null && item.ownerId === viewer?.id), [items, viewer?.id])
-  const trash = useMemo(() => items.filter((item) => item.deletedAt !== null && item.ownerId === viewer?.id), [items, viewer?.id])
   const inTrash = filter === 'trash'
-  const source = inTrash ? trash : mine
+  const source = useMemo(() => items.filter((item) => item.ownerId === viewer?.id && (item.deletedAt !== null) === inTrash), [items, viewer?.id, inTrash])
   const shown = useMemo(() => source.filter((item) => inTrash || filter === 'all' || item.visibility === filter), [source, filter, inTrash])
   const finder = useItemFinder(shown, { resetKey: filter })
   const { paged } = finder
   const selection = useSelection(finder.results)
-  useEffect(() => { if (route.query.get('focus') === 'uploads') document.getElementById('uploads')?.scrollIntoView({ block: 'start' }) }, [route.query])
+  const focus = route.query.get('focus')
+  useEffect(() => { if (focus) document.getElementById(focus)?.scrollIntoView({ block: 'start' }) }, [focus, route.query])
   if (!viewer) return null
-  return <div className="mb-page"><PageHead label={MB.profile.eyebrow} title={<>{memberFill(MB.profile.greeting, { greeting: greeting(), name: viewer.displayName })} <Avatar name={viewer.displayName} size={44} /></>} lead={MB.profile.addQuestion} />
-    <Panel title={MB.profile.addHeading} className="mb-add-panel"><div className="mb-upload-actions"><GlassActionButton material="tinted" className="mb-primary-action" onAction={() => { navigate('/me/upload?kind=book'); return Promise.resolve() }}>{MB.profile.uploadBook}</GlassActionButton><GlassActionButton material="tinted" className="mb-primary-action" onAction={() => { navigate('/me/upload?kind=journal'); return Promise.resolve() }}>{MB.profile.uploadJournal}</GlassActionButton></div><UploadDrop kind="book" maxMiB={settings.maxFileMiB} onFile={(file) => { handoff = { file }; navigate('/me/upload?kind=book') }} /></Panel>
-    <Panel id="uploads" title={MB.profile.myUploads} actions={<GlassTabs aria-label={MB.profile.uploadFilter} value={filter} onValueChange={(next) => { setFilter(next); selection.clear() }} options={[{ value: 'all', label: MB.profile.all }, { value: 'public', label: MB.profile.public }, { value: 'private', label: MB.profile.private }, { value: 'trash', label: FILES.trashTab }]} size="sm" />} className="mb-uploads-panel">
-      {source.length > 0 && <ItemFinder finder={finder} label="Search my uploads" />}
-      {inTrash && <p className="file-note">{FILES.trashNote(settings.softDeleteDays)}</p>}
-      {paged.total ? <div data-paged=""><SelectionBar page={paged.items} selection={selection} trashed={inTrash} /><div className="mb-item-list">{paged.items.map((item) => <UploadCard key={item.id} item={item} online={worker.online} selection={selection} />)}</div><ListPager page={paged.page} pages={paged.pages} step={paged.step} label="Upload pages" className="paged__foot" /></div> : <Empty icon={<TrayIcon className="size-6" />} title={shown.length ? 'No uploads match' : inTrash ? FILES.trashEmpty : MB.profile.emptyTitle}>{shown.length ? 'Try fewer words or clear the filters.' : inTrash ? undefined : MB.profile.emptyText}</Empty>}
-    </Panel>
-    <Panel title={MB.profile.accountTitle} className="mb-account-panel"><div className="mb-account-head"><Avatar name={viewer.displayName} size={44} /><div><strong>{viewer.displayName}</strong><p>{MB.profile.usernamePrefix}{viewer.username}</p><p className="mb-account-email">{viewer.email}</p></div></div><Facts rows={[[MB.profile.memberSince, dayStamp(viewer.createdAt)], [MB.profile.storageLabel, memberFill(MB.profile.storageUsed, { used: formatSize(usedBytes({ users: [viewer], items, viewerId: viewer.id } as never, viewer.id)), quota: `${settings.quotaGiB}\u00a0GB` })]]} /><div className="mb-account-controls"><Switch checked={viewer.showOnPublic} onChange={(checked) => actions.updateProfile({ showOnPublic: checked })} label={MB.profile.publicName} description={MB.profile.publicNameHint} color="#0a6cff" /><div className="mb-account-actions"><GlassButton onClick={() => setPasswordOpen(true)}>{MB.profile.changePassword}</GlassButton><GlassButton onClick={() => { actions.signOut(); navigate('/'); toast(MB.toast.signedOut) }}>{MB.profile.signOut}</GlassButton></div></div></Panel>
-    <PasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
-  </div>
+  const used = formatSize(usedBytes(items, viewer.id))
+  return (
+    <>
+      <PageHead title={MB.profile.title} />
+      <Panel title={MB.profile.add} actions={<KindChoice kind={kind} onChange={setKind} />}>
+        <UploadDrop kind={kind} onFile={(file) => { handoff = { file, kind }; navigate(`/me/upload?kind=${kind}`) }} />
+        <UploadQueue />
+      </Panel>
+      <Panel
+        id="uploads"
+        title={MB.profile.uploads}
+        actions={(
+          <GlassTabs
+            aria-label={MB.profile.uploadFilter}
+            value={filter}
+            onValueChange={(next: Shown) => { setFilter(next); selection.clear() }}
+            options={[{ value: 'all', label: MB.profile.all }, { value: 'public', label: MB.common.public }, { value: 'private', label: MB.common.private }, { value: 'trash', label: FILES.trashTab }]}
+            size="md"
+          />
+        )}
+      >
+        {shown.length > 0 && <ItemFinder finder={finder} label="Search uploads" />}
+        {paged.total ? (
+          <div data-paged="">
+            <SelectionBar page={paged.items} selection={selection} trashed={inTrash}><FinderRange finder={finder} /></SelectionBar>
+            <ul className="mb-items">{paged.items.map((item) => <UploadRow key={item.id} item={item} selection={selection} />)}</ul>
+            <ListPager page={paged.page} pages={paged.pages} step={paged.step} label="Upload pages" />
+          </div>
+        ) : <NothingFound finder={finder} empty={inTrash ? FILES.trashEmpty : MB.profile.empty} />}
+      </Panel>
+      <Panel id="account" title={MB.profile.account} actions={<GlassButton size="md" onClick={() => setPasswordOpen(true)}>{MB.profile.changePassword}</GlassButton>}>
+        <Rows>
+          <ValueRow label={MB.profile.name}>{viewer.displayName}</ValueRow>
+          <ValueRow label={MB.profile.username}>{viewer.username}</ValueRow>
+          <ValueRow label={MB.profile.email}>{viewer.email}</ValueRow>
+          <ValueRow label={MB.profile.storage}>{memberFill(MB.profile.storageUsed, { used, quota: `${quota}\u00a0GB` })}</ValueRow>
+          <SwitchRow label={MB.profile.publicName} checked={viewer.showOnPublic} onChange={(checked) => void actions.updateProfile({ showOnPublic: checked })} />
+        </Rows>
+      </Panel>
+      {passwordOpen && <PasswordDialog onClose={() => setPasswordOpen(false)} />}
+    </>
+  )
 }
 
-function UploadCard({ item, online, selection }: { item: Item; online: boolean; selection: Selection }) {
-  const [visibility, setVisibility] = useState(item.visibility)
+function UploadRow({ item, selection }: { item: Item; selection: Selection }) {
+  const { visibility } = item
   const files = useFileActions(item)
   const trashed = item.deletedAt !== null
-  useEffect(() => setVisibility(item.visibility), [item.visibility])
-  const changeVisibility = async (next: Visibility) => {
-    const previous = visibility
-    setVisibility(next)
-    try { await actions.setVisibility(item.id, next); toast.success(next === 'public' ? MB.toast.nowPublic : MB.toast.nowPrivate) } catch { setVisibility(previous); toast.error(MB.toast.visibilityFailed) }
-  }
-  return <article className="mb-item-card" data-selected={selection.has(item.id) || undefined} {...files.rowProps}><div className="mb-item-lead"><SelectBox item={item} selection={selection} /><Monogram title={item.meta.title} hue={item.coverHue} size={58} /></div><div className="mb-item-main"><div className="mb-item-title-line"><h3>{item.meta.title}</h3><Chip>{KIND_LABEL[item.kind] ?? item.kind}</Chip>{item.meta.year && <Chip>{item.meta.year}</Chip>}</div><p className="mb-item-byline">{item.meta.authors.join(', ') || MB.profile.noAuthors}</p>{trashed ? <p className="mb-item-byline">{FILES.labels.deleted} <Stamp at={item.deletedAt} />{item.purgeAfter ? <> · {FILES.purgesOn} <Stamp at={item.purgeAfter} /></> : null}{files.locked ? ` · ${FILES.removedByAdmin}` : ''}</p> : <WorkerStatus item={item} online={online} compact />}</div><div className="mb-item-tools">{!trashed && <><span className="mb-vis-text" data-public={visibility === 'public' || undefined} aria-hidden>{visibilityText(visibility)}</span><Switch checked={visibility === 'public'} onChange={(next) => void changeVisibility(next ? 'public' : 'private')} label={memberFill(MB.profile.visibilityLabel, { title: item.meta.title, visibility: nextVisibility(visibility) })} color="#0a6cff" size="sm" /></>}{files.menu(<GlassDropdownMenuTrigger className="mb-more" aria-label={MB.common.more}>•••</GlassDropdownMenuTrigger>)}</div>{files.dialogs}</article>
+  const other = visibility === 'public' ? MB.common.private : MB.common.public
+  return (
+    <li className="mb-item" data-selected={selection.has(item.id) || undefined} {...files.rowProps}>
+      <SelectBox item={item} selection={selection} />
+      <Monogram title={item.meta.title} hue={item.coverHue} size={36} />
+      <div className="mb-item__main">
+        <h3 className="mb-item__title">{trashed ? item.meta.title : <A data-row="" to={`/item/${item.id}`}>{item.meta.title}</A>}</h3>
+        <p className="mb-item__by">
+          {trashed
+            ? <>{FILES.labels.deleted} <Stamp at={item.deletedAt} />{item.purgeAfter ? <> · {FILES.purgesOn} <Stamp at={item.purgeAfter} /></> : null}{files.locked ? ` · ${FILES.removedByAdmin}` : ''}</>
+            : joined([item.meta.authors.join(', '), KIND_LABEL[item.kind] ?? item.kind, item.meta.year])}
+        </p>
+      </div>
+      {!trashed && (
+        <div className="mb-item__tools">
+          <StateChip item={item} />
+          <span className="mb-item__share">
+            <VisibilityChip visibility={visibility} />
+            <Switch checked={visibility === 'public'} onChange={(next) => void setItemsVisibility([item], next ? 'public' : 'private')} label={memberFill(MB.profile.visibilityLabel, { title: item.meta.title, visibility: other.toLowerCase() })} color="#0a6cff" size="sm" />
+          </span>
+        </div>
+      )}
+      <div className="mb-item__more">{files.menu}{files.dialogs}</div>
+    </li>
+  )
 }
 
-function nextVisibility(value: Visibility) { return value === 'public' ? MB.common.private.toLowerCase() : MB.common.public.toLowerCase() }
+function useDraft(start: ItemMeta, item: Item | null) {
+  const [edited, setEdited] = useState(start)
+  const [typed, setTyped] = useState<ReadonlySet<MetaField>>(new Set())
+  const meta = useMemo(() => mergeSuggestions(edited, item, typed), [edited, item, typed])
+  const change = (patch: Partial<ItemMeta>) => {
+    setTyped((fields) => new Set([...fields, ...(Object.keys(patch) as MetaField[])]))
+    setEdited((current) => ({ ...current, ...patch }))
+  }
+  return { meta, typed, change, replace: setEdited }
+}
+
+type Draft = ReturnType<typeof useDraft>
+
+function readyToSave(meta: ItemMeta): ItemMeta {
+  if (!meta.title.trim()) {
+    toast.error(MB.upload.titleRequired)
+    throw new Error('title')
+  }
+  return { ...meta, authors: meta.authors.map((name) => name.trim()).filter(Boolean) }
+}
 
 export function UploadPage() {
   const route = useRoute()
-  const settings = useStore((s) => s.settings)
-  const worker = useStore((s) => s.worker)
-  const [kind, setKind] = useState<Kind>((route.query.get('kind') as Kind) === 'journal' ? 'journal' : handoff?.kind ?? 'book')
-  const [file, setFile] = useState<{ name: string; size: number; raw?: File } | null>(handoff?.file ?? null)
+  const maxMiB = useStore((s) => s.settings.maxFileMiB)
+  const items = useStore((s) => s.items)
+  const [kind, setKind] = useState<Kind>(route.query.get('kind') === 'journal' ? 'journal' : 'book')
+  const [file, setFile] = useState<Picked | null>(handoff?.file ?? null)
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
-  const [item, setItem] = useState<Item | null>(null)
-  const [meta, setMeta] = useState<ItemMeta>({ ...emptyMeta() })
-  const [typed, setTypedState] = useState<Set<MetaField>>(new Set())
+  const [created, setCreated] = useState<Item | null>(null)
+  const item = (created && items.find((candidate) => candidate.id === created.id)) ?? created
   const [visibility, setVisibility] = useState<Visibility>('private')
-  const [saving, setSaving] = useState(false)
-  const [discardOpen, setDiscardOpen] = useState(false)
-  const items = useStore((s) => s.items)
-  useEffect(() => { if (item) { const latest = items.find((candidate) => candidate.id === item.id); if (latest) { setItem(latest); setMeta((current) => mergeSuggestions(current, latest, typed)) } } }, [items, item?.id, typed])
-  useEffect(() => { const chosen = handoff; handoff = null; if (chosen?.file) void acceptFile(chosen.file, chosen.kind) }, [])
-  const setTyped = (field: MetaField) => setTypedState((current) => new Set(current).add(field))
-  const acceptFile = async (chosen: { name: string; size: number; raw?: File }, chosenKind = kind) => {
-    setFile(chosen); setError(null); setProgress(0)
+  const [discarding, setDiscarding] = useState(false)
+  const draft = useDraft(EMPTY_META, item)
+
+  const accept = async (chosen: Picked, chosenKind: Kind) => {
+    setFile(chosen)
+    setError(null)
+    setProgress(0)
     const result = await actions.upload({ kind: chosenKind, file: chosen }, setProgress)
-    if (!result.ok) { setError(uploadError(result.error, settings.maxFileMiB)); return }
-    setItem(result.item); setMeta(result.item.meta)
+    if (!result.ok) {
+      setFile(null)
+      setError(uploadError(result.error, maxMiB))
+      return
+    }
+    setCreated(result.item)
+    draft.replace(result.item.meta)
   }
+
+  useEffect(() => {
+    const chosen = handoff
+    handoff = null
+    if (chosen) void accept(chosen.file, chosen.kind)
+  }, [])
+
   const save = async () => {
-    if (!item) { if (!file) { setError(MB.upload.noFile); return }; await acceptFile(file, kind); return }
-    if (!meta.title.trim()) { setError(MB.upload.titleRequired); return }
-    setSaving(true); await actions.updateItem(item.id, meta, kind); if (visibility !== item.visibility) await actions.setVisibility(item.id, visibility); setSaving(false); toast.success(visibility === 'public' ? MB.toast.published : MB.toast.saved); navigate('/me')
+    if (!item) return
+    await actions.updateItem(item.id, readyToSave(draft.meta), kind)
+    if (visibility !== item.visibility) await actions.setVisibility(item.id, visibility)
+    toast.success(visibility === 'public' ? MB.toast.published : MB.toast.saved)
+    navigate('/me')
   }
-  const discard = async () => { if (item) await actions.deleteItem(item.id); setDiscardOpen(false); toast(MB.toast.discarded); navigate('/me') }
-  return <div className="mb-page"><PageHead label={MB.upload.eyebrow} title={kind === 'book' ? MB.upload.titleBook : MB.upload.titleJournal} lead={MB.upload.lead} /><Panel title={<span className="mb-panel-title"><span className="mb-step">{item ? '02' : '01'}</span>{item ? MB.upload.detailsStep : MB.upload.fileStep}</span>} className="mb-upload-panel"><KindChoice kind={kind} ext={item?.file.ext} onChange={setKind} />{!item && <><UploadDrop kind={kind} maxMiB={settings.maxFileMiB} onFile={(chosen) => void acceptFile(chosen, kind)} error={error} /><FilePill file={file} onRemove={() => { setFile(null); setProgress(0); setError(null) }} />{file && progress > 0 && progress < 100 && <Progress value={progress} label={MB.upload.progressLabel} />}{error && !file && <p className="mb-upload-error" role="alert">{error}</p>}<UploadSamples onPick={(chosen, sampleKind) => { const nextKind = sampleKind ?? kind; setKind(nextKind); void acceptFile(chosen, nextKind) }} /></>}{item && <><div className="mb-detail-layout"><div className="mb-cover-preview"><Monogram title={meta.title} hue={item.coverHue} size={126} />{file && <p className="mb-cover-file"><strong>{file.name}</strong><span>{formatSize(file.size)}</span></p>}</div><FieldEditor kind={kind} meta={meta} setMeta={(patch) => setMeta((current) => ({ ...current, ...patch }))} typed={typed} setTyped={setTyped} suggestions={item.suggestion ?? undefined} /></div><WorkerStatus item={item} online={worker.online} /><VisibilityChoice visibility={visibility} onChange={setVisibility} /><div className="form-acts"><GlassButton onClick={() => setDiscardOpen(true)}>{MB.upload.cancel}</GlassButton><span className="mb-form-spacer" /><GlassActionButton onAction={save} pendingLabel={MB.upload.saving} disabled={saving}>{visibility === 'public' ? MB.upload.savePublic : MB.upload.savePrivate}</GlassActionButton></div><GlassDialog alert open={discardOpen} onOpenChange={setDiscardOpen}><GlassDialogContent><GlassDialogTitle>{MB.upload.discard}</GlassDialogTitle><GlassDialogDescription>{MB.upload.discardText}</GlassDialogDescription><GlassDialogFooter><GlassDialogClose>{MB.common.cancel}</GlassDialogClose><GlassDialogClose variant="solid" onClick={() => void discard()}>{MB.upload.discardConfirm}</GlassDialogClose></GlassDialogFooter></GlassDialogContent></GlassDialog></>}</Panel></div>
+
+  const discard = async () => {
+    if (item) await actions.deleteItem(item.id)
+    toast(MB.toast.discarded)
+    navigate('/me')
+  }
+
+  return (
+    <>
+      <PageHead title={MB.upload.title} />
+      <Panel>
+        <div className="mb-kind"><KindChoice kind={kind} ext={item?.file.ext} onChange={setKind} /></div>
+        {!item && !file && <UploadDrop kind={kind} onFile={(chosen) => void accept(chosen, kind)} error={error} />}
+        {!item && file && <UploadProgress file={file} value={progress} />}
+        {item && (
+          <>
+            <Editor item={item} kind={kind} draft={draft} file={file} />
+            <div className="mb-actions">
+              <VisibilityChoice visibility={visibility} onChange={setVisibility} />
+              <GlassButton size="lg" onClick={() => setDiscarding(true)}>{MB.common.cancel}</GlassButton>
+              <GlassActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{visibility === 'public' ? MB.upload.publish : MB.upload.save}</GlassActionButton>
+            </div>
+          </>
+        )}
+      </Panel>
+      {discarding && <ConfirmDialog title={MB.upload.discard} confirm={MB.upload.discardConfirm} onConfirm={discard} onClose={() => setDiscarding(false)} />}
+    </>
+  )
 }
 
-function FilePill({ file, onRemove }: { file: { name: string; size: number } | null; onRemove: () => void }) { return file ? <div className="mb-file-pill"><FileIcon /><span><strong>{file.name}</strong><small>{formatSize(file.size)}</small></span><GlassButton size="sm" onClick={onRemove}>{MB.common.remove}</GlassButton></div> : null }
-function Progress({ value, label }: { value: number; label: string }) { return <div className="mb-progress-wrap"><div className="mb-progress-meta"><span>{label}</span><span>{value}%</span></div><div className="meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} style={{ '--p': value / 100 } as React.CSSProperties}><span className="meter__fill" /></div></div> }
-function emptyMeta(): ItemMeta { return { title: '', subtitle: '', authors: [], language: '', year: null, publisher: '', isbn: '', journalName: '', issn: '', volume: '', issue: '', pages: '', doi: '', abstract: '', keywords: [], subjects: [], description: '' } }
-function mergeSuggestions(current: ItemMeta, item: Item, typed: Set<MetaField>) { if (!item.suggestion) return current; const next = { ...current }; for (const [field, value] of Object.entries(item.suggestion.fields) as [MetaField, unknown][]) if (!typed.has(field) && fieldEmpty(next[field])) (next as Record<string, unknown>)[field] = value; return next }
-function uploadError(error: UploadError, maxMiB: number) { return error === 'too_large' ? memberFill(MB.validation.tooLarge, { size: formatSize(maxMiB * MiB) }) : error === 'bad_type' ? MB.validation.badType : error === 'quota' ? MB.validation.quota : error === 'duplicate' ? MB.validation.duplicate : MB.validation.network }
+function UploadProgress({ file, value }: { file: Picked; value: number }) {
+  return (
+    <div className="mb-progress">
+      <span className="mb-progress__name">{file.name}</span>
+      <span className="mb-progress__value">{value}%</span>
+      <div className="meter" role="progressbar" aria-label={MB.upload.progressLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} style={{ '--p': value / 100 } as CSSProperties}><span className="meter__fill" /></div>
+    </div>
+  )
+}
+
+function Editor({ item, kind, draft, file, offer }: { item: Item; kind: Kind; draft: Draft; file?: Picked | null; offer?: boolean }) {
+  return (
+    <div className="mb-editor">
+      <div className="mb-editor__cover">
+        <Monogram title={draft.meta.title} hue={item.coverHue} size={126} />
+        <span className="mb-editor__file">{file?.name ?? item.file.name}</span>
+        <WorkerStatus item={item} />
+      </div>
+      <FieldEditor kind={kind} draft={draft} suggestion={item.suggestion} offer={offer} />
+    </div>
+  )
+}
 
 export function ItemEditPage({ id }: { id: string }) {
-  const state = useStore((s) => s)
-  const viewer = viewerOf(state)
-  const item = state.items.find((candidate) => candidate.id === id)
-  if (!item || !viewer || (item.ownerId !== viewer.id && viewer.role !== 'admin') || item.deletedAt) return <NotFoundFallback />
+  const item = useStore((s) => s.items.find((candidate) => candidate.id === id))
+  const viewer = useStore(viewerOf)
+  if (!item || !viewer || (item.ownerId !== viewer.id && viewer.role !== 'admin') || item.deletedAt) return <NotFound />
   return <ItemEditor item={item} />
 }
 
 function ItemEditor({ item }: { item: Item }) {
-  const items = useStore((s) => s.items)
-  const worker = useStore((s) => s.worker)
   const [kind, setKind] = useState(item.kind)
-  const [meta, setMeta] = useState(item.meta)
-  const [typed, setTypedState] = useState<Set<MetaField>>(new Set())
   const [visibility, setVisibility] = useState(item.visibility)
-  const setTyped = (field: MetaField) => setTypedState((current) => new Set(current).add(field))
-  const latest = items.find((candidate) => candidate.id === item.id) ?? item
-  useEffect(() => { setMeta((current) => mergeSuggestions(current, latest, typed)) }, [latest, typed])
-  const save = () => { actions.updateItem(item.id, meta, kind); if (visibility !== latest.visibility) void actions.setVisibility(item.id, visibility); toast.success(MB.edit.saved); navigate(`/item/${item.id}`) }
-  const deleteItem = async () => { await trashItems([item]); navigate('/me') }
-  return <div className="mb-page"><PageHead label={kind === 'journal' ? MB.edit.eyebrowJournal : MB.edit.eyebrowBook} title={MB.edit.title} lead={MB.edit.lead} /><Panel title={item.meta.title} className="mb-editor-panel"><KindChoice kind={kind} ext={item.file.ext} onChange={setKind} /><div className="mb-detail-layout"><div className="mb-cover-preview"><Monogram title={meta.title} hue={item.coverHue} size={126} /></div><FieldEditor kind={kind} meta={meta} setMeta={(patch) => setMeta((current) => ({ ...current, ...patch }))} typed={typed} setTyped={setTyped} suggestions={latest.suggestion ?? undefined} showSuggested /></div><WorkerStatus item={latest} online={worker.online} retry /><VisibilityChoice visibility={visibility} onChange={setVisibility} /><div className="mb-editor-actions"><GlassButton onClick={() => navigate('/me')}>{MB.common.cancel}</GlassButton><GlassButton onClick={() => downloadItems([item])}>{MB.edit.download}</GlassButton><GlassButton onClick={() => void deleteItem()}>{FILES.trash}</GlassButton><GlassActionButton onAction={() => { save(); return Promise.resolve() }}>{MB.common.save}</GlassActionButton></div></Panel></div>
+  const draft = useDraft(item.meta, item)
+  const files = useFileActions(item, { onTrashed: () => navigate('/me'), editing: true })
+  const save = async () => {
+    await actions.updateItem(item.id, readyToSave(draft.meta), kind)
+    if (visibility !== item.visibility) await actions.setVisibility(item.id, visibility)
+    toast.success(MB.toast.saved)
+    navigate(`/item/${item.id}`)
+  }
+  return (
+    <>
+      <PageHead title={MB.edit.title} aside={files.menu} />
+      <Panel>
+        <div className="mb-kind"><KindChoice kind={kind} ext={item.file.ext} onChange={setKind} /></div>
+        <Editor item={item} kind={kind} draft={draft} offer />
+        <div className="mb-actions">
+          <VisibilityChoice visibility={visibility} onChange={setVisibility} />
+          <GlassButton size="lg" onClick={() => navigate(`/item/${item.id}`)}>{MB.common.cancel}</GlassButton>
+          <GlassActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{MB.edit.save}</GlassActionButton>
+        </div>
+      </Panel>
+      {files.dialogs}
+    </>
+  )
 }
 
 export function ItemPage({ id }: { id: string }) {
   const state = useStore((s) => s)
   const item = state.items.find((candidate) => candidate.id === id)
-  if (!canSee(state, item)) return <NotFoundFallback />
-  return <ItemView item={item} />
+  return canSee(state, item) ? <ItemView item={item} /> : <NotFound />
 }
 
 function ItemView({ item }: { item: Item }) {
-  const state = useStore((s) => s)
-  const viewer = viewerOf(state)
+  const viewer = useStore(viewerOf)
+  const owner = useStore((s) => s.users.find((user) => user.id === item.ownerId))
   const files = useFileActions(item, { onTrashed: () => navigate('/me') })
-  const owner = state.users.find((user) => user.id === item.ownerId)
-  const isPrivateOwner = item.visibility === 'private' && !!viewer && (viewer.id === item.ownerId || viewer.role === 'admin')
-  const kindLabel = KIND_LABEL[item.kind] ?? item.kind
-  const title = item.kind === 'journal' ? MB.common.aboutJournal : `About this ${kindLabel.toLowerCase()}`
-  const desc = item.kind === 'journal' ? item.meta.abstract : item.meta.description
-  const copyChecksum = () => void copyWithToast(item.file.sha256, FILES.checksumCopied)
-  return <div className="mb-page"><PageHead label={`${kindLabel} · ${item.visibility === 'public' ? MB.common.public : MB.common.private}`} title={item.meta.title} lead={<>{item.meta.authors.join(', ') || MB.item.member} · {item.meta.year ?? MB.profile.noYear} · {item.meta.language || MB.profile.noLanguage}</>} />{isPrivateOwner && <Notice tone="warn" title={MB.item.privateBanner} />}
-    <Panel className="mb-item-page-panel"><div className="mb-item-hero" {...files.rowProps}><Monogram title={item.meta.title} hue={item.coverHue} size={150} /><div className="mb-item-summary"><Facts rows={[[MB.common.format, item.file.ext.toUpperCase()], [MB.common.size, formatSize(item.file.size)], [MB.common.pages, item.file.pages ?? '—'], [MB.common.uploaded, <Stamp at={item.createdAt} />], [MB.common.sharedBy, owner?.showOnPublic || isPrivateOwner ? <A to={`/u/${owner?.username}`}>{owner?.displayName}</A> : MB.item.member]]} /><div className="mb-item-actions"><GlassButton asChild material="tinted" className="mb-primary-action" icon={<DownloadIcon />} iconPosition="start"><a href={`/api/v2/items/${item.id}/download`}>{MB.item.readDownload}</a></GlassButton>{isPrivateOwner && <><Switch checked={item.visibility === 'public'} onChange={(next) => void (async () => { try { await actions.setVisibility(item.id, next ? 'public' : 'private'); toast.success(next ? MB.toast.nowPublic : MB.toast.nowPrivate) } catch { toast.error(MB.toast.visibilityFailed) } })()} label={memberFill(MB.profile.visibilityLabel, { title: item.meta.title, visibility: item.visibility === 'public' ? MB.common.private.toLowerCase() : MB.common.public.toLowerCase() })} /><GlassButton onClick={() => navigate(`/me/items/${item.id}`)}>{MB.item.edit}</GlassButton></>}{files.menu(<GlassDropdownMenuTrigger aria-label={MB.common.more}>{MB.common.more}</GlassDropdownMenuTrigger>)}</div><div className="mb-checksum"><span>{MB.common.checksum} <code>{item.file.sha256.slice(0, 16)}…</code></span><GlassButton size="sm" onClick={copyChecksum} aria-label={MB.common.copy}><CopyIcon />{MB.common.copy}</GlassButton></div></div></div>{files.dialogs}</Panel>
-    <Panel title={title} className="mb-about-panel"><p>{desc || (item.kind === 'journal' ? MB.item.noAbstract : MB.item.noDescription)}</p>{item.kind === 'journal' && <Facts rows={[[MB.common.journalName, item.meta.journalName || '—'], [MB.common.volume, item.meta.volume || '—'], [MB.common.issue, item.meta.issue || '—'], [MB.common.pageRange, item.meta.pages || '—'], [MB.common.doi, item.meta.doi ? <a href={`https://doi.org/${item.meta.doi}`} target="_blank" rel="noopener noreferrer">{item.meta.doi} <ExternalIcon /></a> : '—']]} />}{(item.meta.subjects.length || item.meta.keywords.length) ? <div className="mb-tags"><strong>{item.kind === 'journal' ? MB.common.keywords : MB.common.subjects}</strong>{[...item.meta.subjects, ...item.meta.keywords].map((tag) => <Chip key={tag}>{tag}</Chip>)}</div> : null}</Panel>
-  </div>
+  const { meta } = item
+  const journal = item.kind === 'journal'
+  const about = journal ? meta.abstract : meta.description
+  const tags = [...meta.subjects, ...meta.keywords]
+  const named = owner && (owner.showOnPublic || viewer?.id === owner.id || viewer?.role === 'admin')
+  const facts: [string, React.ReactNode][] = [
+    [MB.common.format, item.file.ext.toUpperCase()],
+    [MB.common.size, formatSize(item.file.size)],
+    [MB.common.pages, item.file.pages],
+    [MB.common.uploaded, <Stamp at={item.createdAt} />],
+    [MB.common.sharedBy, named ? <A to={`/u/${owner.username}`}>{owner.displayName}</A> : MB.common.member],
+  ]
+  const issue: [string, React.ReactNode][] = !journal ? [] : [
+    [MB.fields.journalName, meta.journalName],
+    [MB.fields.volume, meta.volume],
+    [MB.fields.issue, meta.issue],
+    [MB.fields.pages, meta.pages],
+    [MB.fields.doi, meta.doi && <a className="quiet-link" href={`https://doi.org/${meta.doi}`} target="_blank" rel="noopener noreferrer">{meta.doi}<ExternalIcon /></a>],
+  ]
+  const known = (rows: [string, React.ReactNode][]) => rows.filter(([, value]) => value)
+  return (
+    <>
+      <PageHead title={meta.title} byline={joined([meta.authors.join(', '), meta.year, meta.language])} aside={item.visibility === 'private' && <VisibilityChip visibility="private" />} />
+      <Panel>
+        <div className="mb-hero" {...files.rowProps}>
+          <Monogram title={meta.title} hue={item.coverHue} size={150} />
+          <div className="mb-hero__facts">
+            <Facts rows={known(facts)} />
+            <div className="mb-hero__acts">
+              {canPreview(item) && <GlassButton asChild size="lg" material="tinted" className={INK} icon={<BookIcon />} iconPosition="start"><a href={previewPath(item)} target="_blank" rel="noopener">{item.kind === 'media' || item.kind === 'image' ? MB.item.open : MB.item.read}</a></GlassButton>}
+              <GlassButton asChild size="lg" {...(!canPreview(item) && { material: 'tinted', className: INK })} icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)}>{MB.item.download}</a></GlassButton>
+              {files.menu}
+            </div>
+          </div>
+        </div>
+      </Panel>
+      {(about || tags.length > 0 || known(issue).length > 0) && (
+        <Panel title={MB.item.about}>
+          <div className="mb-about">
+            {about && <p>{about}</p>}
+            {known(issue).length > 0 && <Facts rows={known(issue)} />}
+            {tags.length > 0 && <div className="chips">{tags.map((tag) => <Chip key={tag}>{tag}</Chip>)}</div>}
+          </div>
+        </Panel>
+      )}
+      {files.dialogs}
+    </>
+  )
 }
 
 export function PublicShelf({ handle }: { handle: string }) {
-  const state = useStore((s) => s)
-  const user = state.users.find((candidate) => candidate.username.toLowerCase() === handle.toLowerCase())
-  const items = user ? state.items.filter((item) => item.ownerId === user.id && item.visibility === 'public' && item.deletedAt === null) : []
+  const user = useStore((s) => s.users.find((candidate) => candidate.username.toLowerCase() === handle.toLowerCase()))
+  const all = useStore((s) => s.items)
+  const items = useMemo(() => all.filter((item) => item.ownerId === user?.id && item.visibility === 'public' && item.deletedAt === null), [all, user?.id])
   const shelf = usePaged(items, handle)
-  if (!user || user.status === 'suspended' || !user.showOnPublic) return <NotFoundFallback />
-  return <div className="mb-page"><PageHead label={MB.shelf.eyebrow} title={<>{user.displayName} <Avatar name={user.displayName} size={44} /></>} lead={`${MB.profile.memberSince} ${monthStamp(user.createdAt)}`} /><Panel title={MB.shelf.itemsTitle} className="mb-shelf-panel">{items.length ? <div data-paged=""><div className="mb-shelf-grid">{shelf.items.map((item) => <A className="mb-shelf-card" key={item.id} to={`/item/${item.id}`}><Monogram title={item.meta.title} hue={item.coverHue} size={78} /><div><h3>{item.meta.title}</h3><p>{item.meta.authors.join(', ') || MB.item.member}</p><div><Chip>{KIND_LABEL[item.kind] ?? item.kind}</Chip>{item.meta.year && <Chip>{item.meta.year}</Chip>}</div></div></A>)}</div><ListPager page={shelf.page} pages={shelf.pages} step={shelf.step} label="Shelf pages" className="paged__foot" /></div> : <Empty title={MB.shelf.emptyTitle}>{MB.shelf.emptyText}</Empty>}</Panel></div>
+  if (!user || user.status === 'suspended' || !user.showOnPublic) return <NotFound />
+  return (
+    <>
+      <PageHead title={user.displayName} />
+      <Panel>
+        {items.length ? (
+          <div data-paged="">
+            <div className="mb-shelf">
+              {shelf.items.map((item) => (
+                <A className="mb-shelf__card" key={item.id} to={`/item/${item.id}`}>
+                  <Monogram title={item.meta.title} hue={item.coverHue} size={56} />
+                  <div className="mb-item__main">
+                    <h2 className="mb-item__title">{item.meta.title}</h2>
+                    <p className="mb-item__by">{joined([item.meta.authors.join(', '), KIND_LABEL[item.kind] ?? item.kind, item.meta.year])}</p>
+                  </div>
+                </A>
+              ))}
+            </div>
+            <ListPager page={shelf.page} pages={shelf.pages} step={shelf.step} label="Shelf pages" />
+          </div>
+        ) : <Empty icon={<TrayIcon className="size-6" />} title={MB.shelf.empty} />}
+      </Panel>
+    </>
+  )
 }
 
-function PasswordDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const [current, setCurrent] = useState(''); const [next, setNext] = useState(''); const [confirm, setConfirm] = useState(''); const [error, setError] = useState('')
-  const save = async () => { if (!current) return setError(MB.account.currentRequired); if (!next) return setError(MB.account.newRequired); if (next !== confirm) return setError(MB.account.mismatch); if (next.length < 12) return setError(MB.account.weak); const result = await actions.changePassword(current, next); if (result.ok) { onOpenChange(false); toast.success(MB.account.passwordChanged) } else setError(result.error === 'weak_password' ? MB.account.weak : MB.account.mismatch) }
-  return <GlassDialog open={open} onOpenChange={onOpenChange}><GlassDialogContent><GlassDialogTitle>{MB.account.changePasswordTitle}</GlassDialogTitle><GlassDialogDescription>{MB.account.changePasswordText}</GlassDialogDescription><div className="mb-dialog-form"><TextField label={MB.account.currentPassword} name="current-password" type="password" value={current} onChange={setCurrent} autoComplete="current-password" error={error || null} /><TextField label={MB.account.newPassword} name="new-password" type="password" value={next} onChange={setNext} autoComplete="new-password" /><TextField label={MB.account.confirmPassword} name="confirm-password" type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" /></div><GlassDialogFooter><GlassDialogClose>{MB.common.cancel}</GlassDialogClose><GlassDialogClose variant="solid" onClick={() => void save()}>{MB.account.savePassword}</GlassDialogClose></GlassDialogFooter></GlassDialogContent></GlassDialog>
+function PasswordDialog({ onClose }: { onClose: () => void }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState<{ field: 'current' | 'next' | 'confirm'; text: string } | null>(null)
+  const refuse = (field: 'current' | 'next' | 'confirm', text: string) => {
+    setError({ field, text })
+    return new Error(field)
+  }
+  const save = async () => {
+    if (!current) throw refuse('current', MB.account.currentRequired)
+    if (next.length < 12) throw refuse('next', MB.account.weak)
+    if (next !== confirm) throw refuse('confirm', MB.account.mismatch)
+    const result = await actions.changePassword(current, next)
+    if (!result.ok) throw result.error === 'weak_password' ? refuse('next', MB.account.weak) : refuse('current', MB.account.wrong)
+    toast.success(MB.account.changed)
+  }
+  const errorOf = (field: string) => (error?.field === field ? error.text : null)
+  return (
+    <ConfirmDialog form title={MB.account.title} confirm={MB.account.save} onConfirm={save} onClose={onClose}>
+      <TextField label={MB.account.current} name="current-password" type="password" value={current} onChange={setCurrent} autoComplete="current-password" error={errorOf('current')} />
+      <TextField label={MB.account.next} name="new-password" type="password" value={next} onChange={setNext} autoComplete="new-password" placeholder={MB.account.rule} error={errorOf('next')} />
+      <TextField label={MB.account.confirm} name="confirm-password" type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" error={errorOf('confirm')} />
+    </ConfirmDialog>
+  )
 }
-
-const NotFoundFallback = NotFound

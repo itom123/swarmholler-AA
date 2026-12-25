@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
+import { applyAnswer, singleFlight, type Answer } from '@/library/sync'
 import { uploadRefusal } from '@/library/upload-refusal'
+import { isBusy } from '@/library/worker-state'
 
 export type Role = 'member' | 'admin'
 export type Viewer = 'visitor' | Role
@@ -137,7 +139,6 @@ export type Mail = {
   id: number
   template: MailTemplate
   recipient: string
-  vars: Record<string, string>
   status: 'queued' | 'sending' | 'sent' | 'failed' | 'cancelled'
   createdAt: number
 }
@@ -171,6 +172,7 @@ export type WorkerHealth = {
 export type Backup = { name: string; size: number; trigger: 'manual' | 'before_write'; at: number }
 
 export type State = {
+  loaded: boolean
   viewerId: number | null
   users: User[]
   waitlist: WaitlistRequest[]
@@ -180,12 +182,13 @@ export type State = {
   settings: Settings
   worker: WorkerHealth
   backups: Backup[]
+  turnstileSiteKey?: string | null
 }
 
 export const MiB = 1024 * 1024
 export const GiB = 1024 * MiB
-const HOUR = 3600_000
-const DAY = 24 * HOUR
+const POLL_BUSY_MS = 2500
+const POLL_IDLE_MS = 10_000
 
 export const FORMATS: Record<Kind, string[]> = {
   book: ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'djvu', 'txt'],
@@ -195,72 +198,12 @@ export const FORMATS: Record<Kind, string[]> = {
   image: ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'gif', 'webp'],
 }
 
-const MIME: Record<string, string> = {
-  pdf: 'application/pdf',
-  epub: 'application/epub+zip',
-  mobi: 'application/x-mobipocket-ebook',
-  azw3: 'application/vnd.amazon.ebook',
-  fb2: 'application/x-fictionbook+xml',
-  djvu: 'image/vnd.djvu',
-  txt: 'text/plain',
-  doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  m4a: 'audio/mp4',
-  mp3: 'audio/mpeg',
-  mp4: 'video/mp4',
-  mov: 'video/quicktime',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  tif: 'image/tiff',
-  tiff: 'image/tiff',
-}
-
 export const KIND_LABEL: Record<Kind, string> = {
   book: 'Book',
   journal: 'Journal article',
   document: 'Document',
   media: 'Media',
   image: 'Image',
-}
-
-export const EMPTY_META: ItemMeta = {
-  title: '',
-  subtitle: '',
-  authors: [],
-  language: '',
-  year: null,
-  publisher: '',
-  isbn: '',
-  journalName: '',
-  issn: '',
-  volume: '',
-  issue: '',
-  pages: '',
-  doi: '',
-  abstract: '',
-  keywords: [],
-  subjects: [],
-  description: '',
-}
-
-export function fakeSha(seed: string): string {
-  let h1 = 0x811c9dc5
-  let out = ''
-  for (let round = 0; out.length < 64; round++) {
-    for (let i = 0; i < seed.length; i++) h1 = Math.imul(h1 ^ seed.charCodeAt(i) ^ round, 16777619)
-    out += (h1 >>> 0).toString(16).padStart(8, '0')
-  }
-  return out.slice(0, 64)
-}
-
-export function titleFromFilename(name: string): string {
-  const base = name.replace(/\.[^.]+$/, '').replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return base ? base[0].toUpperCase() + base.slice(1) : 'Untitled'
 }
 
 export function extOf(name: string): string {
@@ -274,17 +217,9 @@ export function initials(name: string): string {
 }
 
 export function formatSize(bytes: number): string {
-  if (bytes >= GiB) return `${(bytes / GiB).toFixed(1)}\u00a0GB`
-  if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)}\u00a0MB`
+  if (bytes >= 1000 * MiB) return `${(bytes / GiB).toFixed(1)}\u00a0GB`
+  if (bytes >= 1000 * 1024) return `${(bytes / MiB).toFixed(1)}\u00a0MB`
   return `${Math.max(1, Math.round(bytes / 1024))}\u00a0KB`
-}
-
-const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-export const formatDate = (t: number) => dateFmt.format(t)
-
-export function greeting(now = new Date()): string {
-  const h = now.getHours()
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -293,21 +228,25 @@ const DEFAULT_SETTINGS: Settings = {
 }
 
 const EMPTY_STATE: State = {
-  viewerId: null, users: [], waitlist: [], items: [], outbox: [], audit: [],
+  loaded: false, viewerId: null, users: [], waitlist: [], items: [], outbox: [], audit: [],
   settings: DEFAULT_SETTINGS,
   worker: { online: false, lastHeartbeat: 0, model: '', version: '' },
   backups: [],
-} as State & { loaded?: boolean }
+}
 
+let saved: State = EMPTY_STATE
 let state: State = EMPTY_STATE
+let cursor = ''
+let writes = 0
 let csrfToken = ''
-let booted = false
 const listeners = new Set<() => void>()
 
-function notify() { listeners.forEach((l) => l()) }
-function subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l) } }
-export const getState = () => state
-export const mutate = (change: (s: State) => State) => { state = change(state); notify() }
+function show(next: State) {
+  if (next === state) return
+  state = next
+  listeners.forEach((listener) => listener())
+}
+function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } }
 export function useStore<T>(select: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => select(state), () => select(state))
 }
@@ -332,7 +271,7 @@ async function api(path: string, options: { method?: string; body?: any; raw?: B
   else if (options.body !== undefined) { body = JSON.stringify(options.body); headers['Content-Type'] = 'application/json' }
   let res: Response
   try { res = await fetch(path, { method, headers, body, credentials: 'same-origin', cache: 'no-store' }) }
-  catch { const e = new Error('network') as ApiFailure; e.code = 'network'; throw e }
+  catch { const e = new Error('The library service is offline.') as ApiFailure; e.code = 'network'; throw e }
   let data: any = null
   const ct = res.headers.get('content-type') ?? ''
   if (ct.includes('application/json')) { try { data = await res.json() } catch { data = null } }
@@ -344,298 +283,223 @@ async function api(path: string, options: { method?: string; body?: any; raw?: B
   return data ?? {}
 }
 
-export async function refreshState(): Promise<void> {
+const refreshState = singleFlight(async () => {
   try {
-    const res = await api('/api/v2/client-state')
-    if (res.csrf_token) csrfToken = res.csrf_token
-    if (res.state) { state = { ...(res.state as State), loaded: true } as State; notify() }
+    const answer: Answer<State> & { csrf_token?: string } = await api(`/api/v2/client-state${cursor && `?since=${encodeURIComponent(cursor)}`}`)
+    if (answer.csrf_token) csrfToken = answer.csrf_token
+    const next = applyAnswer(saved, answer)
+    if (next !== saved) {
+      saved = { ...next, loaded: true }
+      cursor = answer.cursor ?? ''
+    }
   } catch { }
+  if (!writes) show(saved)
+})
+
+async function write<T>(work: () => Promise<T>, preview?: (s: State) => State): Promise<T> {
+  writes += 1
+  if (preview) show(preview(state))
+  try { return await work() } finally {
+    writes -= 1
+    await refreshState()
+  }
 }
 
-function boot() {
-  if (booted || typeof window === 'undefined') return
-  booted = true
-  void refreshState()
-  window.setInterval(() => { if (!document.hidden) void refreshState() }, 2500)
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshState() })
-}
-boot()
+export const send = (path: string, method: string, body?: unknown) => api(path, { method, body })
+const onItem = (id: string, change: (item: Item) => Item) => (s: State): State => ({ ...s, items: s.items.map((item) => (item.id === id ? change(item) : item)) })
+const onUser = (id: number, patch: Partial<User>) => (s: State): State => ({ ...s, users: s.users.map((user) => (user.id === id ? { ...user, ...patch } : user)) })
 
-function patchLocal(id: string, change: (i: Item) => Item) {
-  state = { ...state, items: state.items.map((i) => (i.id === id ? change(i) : i)) }; notify()
+function keepFresh() {
+  let timer = 0
+  const working = () => saved.items.some((item) => item.deletedAt === null && isBusy(item.job.state))
+  const turn = async () => {
+    window.clearTimeout(timer)
+    if (document.hidden) return
+    await refreshState()
+    timer = window.setTimeout(turn, working() ? POLL_BUSY_MS : POLL_IDLE_MS)
+  }
+  document.addEventListener('visibilitychange', () => void turn())
+  window.addEventListener('online', () => void turn())
+  void turn()
 }
+if (typeof window !== 'undefined') keepFresh()
 
 export const viewerOf = (s: State): User | null => s.users.find((u) => u.id === s.viewerId) ?? null
-export const viewerRole = (s: State): Viewer => viewerOf(s)?.role ?? 'visitor'
-export const liveItems = (s: State) => s.items.filter((i) => i.deletedAt === null)
-export const publicItems = (s: State) => liveItems(s).filter((i) => i.visibility === 'public')
 export const userById = (s: State, id: number) => s.users.find((u) => u.id === id) ?? null
 
 export function canSee(s: State, item: Item | undefined | null): item is Item {
   if (!item || item.deletedAt !== null) return false
-  const v = viewerOf(s)
-  if (!v) return false
-  if (item.visibility === 'public') return true
-  return v.role === 'admin' || v.id === item.ownerId
+  const viewer = viewerOf(s)
+  if (!viewer) return false
+  return item.visibility === 'public' || viewer.role === 'admin' || viewer.id === item.ownerId
 }
-export function shownOwner(s: State, item: Item): string {
-  const u = userById(s, item.ownerId)
-  return u && u.showOnPublic ? u.displayName : 'A member'
-}
-export function usedBytes(s: State, userId: number): number {
-  return liveItems(s).filter((i) => i.ownerId === userId && i.file.countsTowardQuota !== false).reduce((n, i) => n + i.file.size, 0)
-}
-export function searchPublic(s: State, q: string): Item[] {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  return publicItems(s).filter((i) => {
-    const hay = [i.meta.title, i.meta.subtitle, ...i.meta.authors, i.meta.journalName, i.meta.abstract, i.meta.description, ...i.meta.subjects, ...i.meta.keywords].join(' ').toLowerCase()
-    return words.every((w) => hay.includes(w.replace(/\*$/, '')))
-  })
+export function usedBytes(items: readonly Item[], userId: number): number {
+  return items.reduce((sum, item) => (item.ownerId === userId && item.deletedAt === null && item.file.countsTowardQuota !== false ? sum + item.file.size : sum), 0)
 }
 
-export type UploadInput = { kind: Kind; file: { name: string; size: number; raw?: File | Blob }; meta?: Partial<ItemMeta>; visibility?: Visibility }
+export type UploadInput = { kind: Kind; file: { name: string; size: number; raw: Blob }; meta?: Partial<ItemMeta>; visibility?: Visibility }
 export type UploadError = 'too_large' | 'bad_type' | 'quota' | 'duplicate' | 'network'
 export type UploadResult = { ok: true; item: Item } | { ok: false; error: UploadError; existingId?: string }
 export type InviteCheck = { state: 'valid'; email: string; desiredUsername: string; displayName: string } | { state: 'invalid' }
 
-export const actions = {
-  becomeViewer(_v: Viewer | 'new') { },
+type Invite = { link: string; mailSent: boolean; expiresAt: number }
+type RoleResult = { ok: true } | { ok: false; error: 'last_admin' }
 
+const invite = async (path: string, body: unknown = {}): Promise<Invite> => {
+  const { link, mailSent, expiresAt } = await write(() => send(path, 'POST', body))
+  return { link, mailSent: !!mailSent, expiresAt }
+}
+const lastAdmin = () => state.users.filter((user) => user.role === 'admin' && user.status === 'active').length <= 1
+
+export const actions = {
   async signIn(identifier: string, password: string, turnstileToken?: string | null): Promise<{ ok: true; role: Role } | { ok: false; error?: string }> {
     try {
-      const res = await api('/api/v2/auth/login', { method: 'POST', body: { identifier, password, turnstile_token: turnstileToken ?? '' } })
-      await refreshState()
-      return { ok: true, role: res.role }
-    } catch (e) { return { ok: false, error: (e as Error).message } }
+      const { role } = await write(() => send('/api/v2/auth/login', 'POST', { identifier, password, turnstile_token: turnstileToken ?? '' }))
+      return { ok: true, role }
+    } catch (failure) { return { ok: false, error: (failure as Error).message } }
   },
 
   async signOut() {
-    try { await api('/api/v2/auth/logout', { method: 'POST', body: {} }) } catch { }
-    await refreshState()
+    await write(() => send('/api/v2/auth/logout', 'POST', {})).catch(() => {})
   },
 
   async submitWaitlist(input: { displayName: string; email: string; desiredUsername: string; note: string; turnstile_token?: string | null }): Promise<{ verificationSent: boolean }> {
+    const { verification_sent } = await send('/api/v2/waitlist', 'POST', input)
+    return { verificationSent: !!verification_sent }
+  },
+
+  async checkRequest(token: string, verify: boolean): Promise<boolean> {
     try {
-      const res = await api('/api/v2/waitlist', { method: 'POST', body: input })
-      return { verificationSent: !!res.verification_sent }
-    } catch (e) { throw e }
+      const answer = await send(`/api/v2/waitlist/${verify ? 'verify' : 'status'}?token=${encodeURIComponent(token)}`, 'GET')
+      return verify && !!answer.verified
+    } catch { return false }
   },
 
-  verifyWaitlistEmail(_id: number) { },
-
-  async approve(id: number): Promise<{ link: string; mailSent: boolean; expiresAt: number }> {
-    const res = await api(`/api/v2/admin/waitlist/${id}/approve`, { method: 'POST', body: {} })
-    await refreshState()
-    return { link: res.link, mailSent: !!res.mailSent, expiresAt: res.expiresAt }
-  },
-
-  async reject(id: number, note: string, sendEmail: boolean) {
-    await api(`/api/v2/admin/waitlist/${id}/reject`, { method: 'POST', body: { note, sendEmail } })
-    await refreshState()
-  },
-
-  async reopen(id: number) { await api(`/api/v2/admin/waitlist/${id}/reopen`, { method: 'POST', body: {} }); await refreshState() },
-  async revokeInvitation(id: number) { await api(`/api/v2/admin/waitlist/${id}/revoke`, { method: 'POST', body: {} }); await refreshState() },
-
-  async resendInvitation(id: number): Promise<{ link: string; mailSent: boolean; expiresAt: number }> {
-    const res = await api(`/api/v2/admin/waitlist/${id}/resend`, { method: 'POST', body: {} })
-    await refreshState()
-    return { link: res.link, mailSent: !!res.mailSent, expiresAt: res.expiresAt }
-  },
-
-  async inviteDirectly(input: { displayName: string; email: string }): Promise<{ link: string; mailSent: boolean; expiresAt: number }> {
-    const res = await api('/api/v2/admin/invitations/direct', { method: 'POST', body: input })
-    await refreshState()
-    return { link: res.link, mailSent: !!res.mailSent, expiresAt: res.expiresAt }
-  },
+  approve: (id: number) => invite(`/api/v2/admin/waitlist/${id}/approve`),
+  resendInvitation: (id: number) => invite(`/api/v2/admin/waitlist/${id}/resend`),
+  inviteDirectly: (input: { displayName: string; email: string }) => invite('/api/v2/admin/invitations/direct', input),
+  reject: (id: number, note: string, sendEmail: boolean) => write(() => send(`/api/v2/admin/waitlist/${id}/reject`, 'POST', { note, sendEmail })),
+  reopen: (id: number) => write(() => send(`/api/v2/admin/waitlist/${id}/reopen`, 'POST', {})),
+  revokeInvitation: (id: number) => write(() => send(`/api/v2/admin/waitlist/${id}/revoke`, 'POST', {})),
 
   async checkInvitation(token: string): Promise<InviteCheck> {
     try {
-      const res = await api('/api/v2/auth/register/check', { method: 'POST', body: { token } })
+      const res = await send('/api/v2/auth/register/check', 'POST', { token })
       if (res.state === 'valid') return { state: 'valid', email: res.email, desiredUsername: res.desired_username, displayName: res.display_name }
-      return { state: 'invalid' }
-    } catch { return { state: 'invalid' } }
-  },
-
-  usernameAvailable(username: string): boolean {
-    const u = username.trim().toLowerCase()
-    if (!/^[a-z0-9_]{3,32}$/.test(u)) return false
-    if (['admin','administrator','api','me','login','logout','register','waitlist','library','root','support','u','item','items'].includes(u)) return false
-    return !state.users.some((x) => x.username.toLowerCase() === u)
+    } catch { }
+    return { state: 'invalid' }
   },
 
   async register(token: string, input: { username: string; displayName: string; password: string }): Promise<{ ok: true } | { ok: false; error: 'invalid_token' | 'username_taken' | 'weak_password' }> {
     try {
-      await api('/api/v2/auth/register', { method: 'POST', body: { token, username: input.username, displayName: input.displayName, password: input.password, password_confirmation: input.password } })
-      await refreshState()
+      await write(() => send('/api/v2/auth/register', 'POST', { token, ...input, password_confirmation: input.password }))
       return { ok: true }
-    } catch (e) {
-      const f = e as ApiFailure
-      const code = f.data?.error ?? f.code
-      if (code === 'username_taken') return { ok: false, error: 'username_taken' }
-      if (code === 'weak_password') return { ok: false, error: 'weak_password' }
-      return { ok: false, error: 'invalid_token' }
+    } catch (failure) {
+      const { data, code } = failure as ApiFailure
+      const reason = data?.error ?? code
+      return { ok: false, error: reason === 'username_taken' || reason === 'weak_password' ? reason : 'invalid_token' }
     }
   },
 
   async requestPasswordReset(identifier: string, turnstileToken?: string | null) {
-    try { await api('/api/v2/auth/forgot-password', { method: 'POST', body: { identifier, turnstile_token: turnstileToken ?? '' } }) }
-    catch (e) { const f = e as ApiFailure; if (f.code === 'invalid_request') throw e; }
+    try { await send('/api/v2/auth/forgot-password', 'POST', { identifier, turnstile_token: turnstileToken ?? '' }) } catch (failure) {
+      if ((failure as ApiFailure).code === 'invalid_request') throw failure
+    }
   },
 
   async resetPassword(token: string, password: string): Promise<{ ok: true } | { ok: false; error: 'invalid_token' | 'weak_password' }> {
     try {
-      await api('/api/v2/auth/reset-password', { method: 'POST', body: { token, password, password_confirmation: password } })
+      await send('/api/v2/auth/reset-password', 'POST', { token, password, password_confirmation: password })
       return { ok: true }
-    } catch (e) {
-      const f = e as ApiFailure
-      return { ok: false, error: f.code === 'weak_password' ? 'weak_password' : 'invalid_token' }
-    }
+    } catch (failure) { return { ok: false, error: (failure as ApiFailure).code === 'weak_password' ? 'weak_password' : 'invalid_token' } }
   },
 
   async changePassword(current: string, next: string): Promise<{ ok: true } | { ok: false; error: 'mismatch' | 'weak_password' }> {
     try {
-      await api('/api/v2/me/password', { method: 'POST', body: { current_password: current, new_password: next } })
-      await refreshState()
+      await write(() => send('/api/v2/me/password', 'POST', { current_password: current, new_password: next }))
       return { ok: true }
-    } catch (e) {
-      const f = e as ApiFailure
-      return { ok: false, error: f.code === 'weak_password' ? 'weak_password' : 'mismatch' }
-    }
+    } catch (failure) { return { ok: false, error: (failure as ApiFailure).code === 'weak_password' ? 'weak_password' : 'mismatch' } }
   },
 
-  async updateProfile(patch: Partial<Pick<User, 'displayName' | 'bio' | 'showOnPublic'>>) {
-    const v = viewerOf(state)
-    if (v) { state = { ...state, users: state.users.map((u) => (u.id === v.id ? { ...u, ...patch } : u)) }; notify() }
-    try {
-      await api('/api/v2/me', { method: 'PATCH', body: patch })
-    } finally { await refreshState() }
-  },
+  updateProfile: (patch: Partial<Pick<User, 'displayName' | 'bio' | 'showOnPublic'>>) =>
+    write(() => send('/api/v2/me', 'PATCH', patch), state.viewerId === null ? undefined : onUser(state.viewerId, patch)),
 
   async upload(input: UploadInput, onProgress?: (pct: number) => void): Promise<UploadResult> {
     const ext = extOf(input.file.name)
     if (!FORMATS[input.kind].includes(ext)) return { ok: false, error: 'bad_type' }
     if (input.file.size > state.settings.maxFileMiB * MiB) return { ok: false, error: 'too_large' }
-    if (state.viewerId !== null && usedBytes(state, state.viewerId) + input.file.size > state.settings.quotaGiB * GiB) return { ok: false, error: 'quota' }
-    const raw = input.file.raw ?? new Blob([`Synthetic prototype sample: ${input.file.name}`], { type: 'text/plain' })
+    if (state.viewerId !== null && usedBytes(state.items, state.viewerId) + input.file.size > state.settings.quotaGiB * GiB) return { ok: false, error: 'quota' }
     const token = readCookie('babel_csrf') || csrfToken
-    const qs = new URLSearchParams({ kind: input.kind, filename: input.file.name, visibility: input.visibility ?? 'private' })
-    if (input.meta?.title) qs.set('title', input.meta.title)
-    return await new Promise<UploadResult>((resolve) => {
-      const xhr = new XMLHttpRequest()
-      xhr.open('POST', `/api/v2/items/upload?${qs.toString()}`)
-      xhr.withCredentials = true
-      if (token) xhr.setRequestHeader('X-CSRF-Token', token)
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream')
-      xhr.upload.onprogress = (ev) => { if (ev.lengthComputable && ev.total > 0) onProgress?.(Math.min(100, Math.round((ev.loaded / ev.total) * 100))) }
-      xhr.onerror = () => resolve({ ok: false, error: 'network' })
-      xhr.onload = () => {
-        let data: any = null; try { data = JSON.parse(xhr.responseText) } catch { data = null }
-        if (xhr.status >= 200 && xhr.status < 300 && data?.item) { onProgress?.(100); void refreshState(); resolve({ ok: true, item: data.item as Item }); return }
-        const code = uploadRefusal(data)
-        if (code === 'too_large') return resolve({ ok: false, error: 'too_large' })
-        if (code === 'quota') return resolve({ ok: false, error: 'quota' })
-        if (code === 'duplicate') return resolve({ ok: false, error: 'duplicate', existingId: data.existingId ?? data.existing_id })
-        if (code === 'bad_type' || xhr.status === 415) return resolve({ ok: false, error: 'bad_type' })
-        resolve({ ok: false, error: 'network' })
+    const query = new URLSearchParams({ kind: input.kind, filename: input.file.name, visibility: input.visibility ?? 'private' })
+    if (input.meta?.title) query.set('title', input.meta.title)
+    return new Promise<UploadResult>((resolve) => {
+      const request = new XMLHttpRequest()
+      request.open('POST', `/api/v2/items/upload?${query}`)
+      request.withCredentials = true
+      if (token) request.setRequestHeader('X-CSRF-Token', token)
+      request.setRequestHeader('Content-Type', 'application/octet-stream')
+      request.upload.onprogress = (event) => { if (event.lengthComputable && event.total > 0) onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100))) }
+      request.onerror = () => resolve({ ok: false, error: 'network' })
+      request.onload = () => {
+        let data: any = null
+        try { data = JSON.parse(request.responseText) } catch { data = null }
+        if (request.status >= 200 && request.status < 300 && data?.item) {
+          onProgress?.(100)
+          void refreshState()
+          return resolve({ ok: true, item: data.item as Item })
+        }
+        const refusal = uploadRefusal(data)
+        if (refusal === 'duplicate') return resolve({ ok: false, error: 'duplicate', existingId: data.existingId ?? data.existing_id })
+        if (refusal === 'too_large' || refusal === 'quota' || refusal === 'bad_type') return resolve({ ok: false, error: refusal })
+        resolve({ ok: false, error: request.status === 415 ? 'bad_type' : 'network' })
       }
-      xhr.send(raw)
+      request.send(input.file.raw)
     })
   },
 
-  async updateItem(id: string, patch: Partial<ItemMeta>, kind?: Kind) {
-    patchLocal(id, (i) => ({ ...i, kind: kind ?? i.kind, meta: { ...i.meta, ...patch }, updatedAt: Date.now() }))
-    try { await api(`/api/v2/items/${id}`, { method: 'PATCH', body: { ...patch, ...(kind ? { kind } : {}) } }) }
-    finally { await refreshState() }
-  },
+  updateItem: (id: string, patch: Partial<ItemMeta>, kind?: Kind) =>
+    write(() => send(`/api/v2/items/${id}`, 'PATCH', { ...patch, ...(kind ? { kind } : {}) }), onItem(id, (item) => ({ ...item, kind: kind ?? item.kind, meta: { ...item.meta, ...patch }, updatedAt: Date.now() }))),
 
-  async setVisibility(id: string, visibility: Visibility) {
-    const previous = state.items.find((i) => i.id === id)?.visibility
-    patchLocal(id, (i) => ({ ...i, visibility, publishedAt: visibility === 'public' ? (i.publishedAt ?? Date.now()) : i.publishedAt }))
-    try { await api(`/api/v2/items/${id}`, { method: 'PATCH', body: { visibility } }) }
-    catch (e) { if (previous) patchLocal(id, (i) => ({ ...i, visibility: previous })); await refreshState(); throw new Error('not saved') }
-    await refreshState()
-  },
+  setVisibility: (id: string, visibility: Visibility) =>
+    write(() => send(`/api/v2/items/${id}`, 'PATCH', { visibility }), onItem(id, (item) => ({ ...item, visibility }))),
 
-  async deleteItem(id: string) {
-    patchLocal(id, (i) => ({ ...i, deletedAt: Date.now(), visibility: 'private' }))
-    try { await api(`/api/v2/items/${id}`, { method: 'DELETE' }) } finally { await refreshState() }
-  },
+  deleteItem: (id: string) =>
+    write(() => send(`/api/v2/items/${id}`, 'DELETE'), onItem(id, (item) => ({ ...item, deletedAt: Date.now(), visibility: 'private' }))),
 
-  async renameItem(id: string, fileName: string) {
-    try { await api(`/api/v2/items/${id}`, { method: 'PATCH', body: { fileName } }) } finally { await refreshState() }
-  },
-
-  async purgeItem(id: string) {
-    try { await api(`/api/v2/items/${id}?permanent=1`, { method: 'DELETE' }) } finally { await refreshState() }
-  },
-
-  async restoreItem(id: string) {
-    try { await api(`/api/v2/items/${id}/restore`, { method: 'POST', body: {} }) } finally { await refreshState() }
-  },
+  renameItem: (id: string, fileName: string) => write(() => send(`/api/v2/items/${id}`, 'PATCH', { fileName })),
+  purgeItem: (id: string) => write(() => send(`/api/v2/items/${id}?permanent=1`, 'DELETE'), (s) => ({ ...s, items: s.items.filter((item) => item.id !== id) })),
+  restoreItem: (id: string) => write(() => send(`/api/v2/items/${id}/restore`, 'POST', {}), onItem(id, (item) => ({ ...item, deletedAt: null }))),
 
   async acceptSuggestion(id: string, fields?: MetaField[], overwrite = false) {
-    const item = state.items.find((i) => i.id === id)
+    const item = state.items.find((entry) => entry.id === id)
     if (!item?.suggestion) return
-    const patch: Partial<ItemMeta> = {}
-    for (const [k, val] of Object.entries(item.suggestion.fields) as [MetaField, any][]) {
-      if (fields && !fields.includes(k)) continue
-      const cur = item.meta[k]
-      const empty = cur === '' || cur === null || (Array.isArray(cur) && cur.length === 0)
-      if (empty || overwrite) (patch as Record<string, unknown>)[k] = val
-    }
-    patchLocal(id, (i) => ({ ...i, meta: { ...i.meta, ...patch }, suggestion: i.suggestion ? { ...i.suggestion, acceptedAt: Date.now() } : null }))
-    try { await api(`/api/v2/items/${id}`, { method: 'PATCH', body: { ...patch, accept_suggestions: true } }) } finally { await refreshState() }
+    const empty = (value: unknown) => value === '' || value === null || (Array.isArray(value) && value.length === 0)
+    const taken = Object.entries(item.suggestion.fields).filter(([key]) => (!fields || fields.includes(key as MetaField)) && (overwrite || empty(item.meta[key as MetaField])))
+    const patch: Partial<ItemMeta> = Object.fromEntries(taken)
+    await write(
+      () => send(`/api/v2/items/${id}`, 'PATCH', { ...patch, accept_suggestions: true }),
+      onItem(id, (entry) => ({ ...entry, meta: { ...entry.meta, ...patch }, suggestion: entry.suggestion && { ...entry.suggestion, acceptedAt: Date.now() } })),
+    )
   },
 
-  async retryJob(id: string) {
-    patchLocal(id, (i) => ({ ...i, job: { ...i.job, state: 'queued', progress: 0, errorCode: null, attempts: 0 } }))
-    try { await api(`/api/v2/items/${id}/enrichment/retry`, { method: 'POST', body: {} }) } catch { }
-    await refreshState()
-  },
+  retryJob: (id: string) =>
+    write(() => send(`/api/v2/items/${id}/enrichment/retry`, 'POST', {}), onItem(id, (item) => ({ ...item, job: { ...item.job, state: 'queued', progress: 0, errorCode: null, attempts: 0 } }))),
 
-  setUserStatus(id: number, status: User['status']): { ok: true } | { ok: false; error: 'last_admin' } {
-    const u = userById(state, id)
-    if (u?.role === 'admin' && status === 'suspended' && state.users.filter((x) => x.role === 'admin' && x.status === 'active').length <= 1) return { ok: false, error: 'last_admin' }
-    void api(`/api/v2/admin/users/${id}/status`, { method: 'PATCH', body: { status } }).catch(() => {}).finally(() => void refreshState())
-    state = { ...state, users: state.users.map((x) => (x.id === id ? { ...x, status } : x)) }; notify()
+  setUserStatus(id: number, status: User['status']): RoleResult {
+    if (status === 'suspended' && userById(state, id)?.role === 'admin' && lastAdmin()) return { ok: false, error: 'last_admin' }
+    void write(() => send(`/api/v2/admin/users/${id}/status`, 'PATCH', { status }), onUser(id, { status })).catch(() => {})
     return { ok: true }
   },
 
-  setUserRole(id: number, role: Role): { ok: true } | { ok: false; error: 'last_admin' } {
-    if (role === 'member' && state.users.filter((x) => x.role === 'admin' && x.status === 'active').length <= 1) return { ok: false, error: 'last_admin' }
-    void api(`/api/v2/admin/users/${id}/role`, { method: 'PATCH', body: { role } }).catch(() => {}).finally(() => void refreshState())
-    state = { ...state, users: state.users.map((x) => (x.id === id ? { ...x, role } : x)) }; notify()
+  setUserRole(id: number, role: Role): RoleResult {
+    if (role === 'member' && lastAdmin()) return { ok: false, error: 'last_admin' }
+    void write(() => send(`/api/v2/admin/users/${id}/role`, 'PATCH', { role }), onUser(id, { role })).catch(() => {})
     return { ok: true }
   },
 
-  async sendPasswordResetFor(id: number) {
-    try { await api(`/api/v2/admin/users/${id}/send-reset`, { method: 'POST', body: {} }) } finally { await refreshState() }
-  },
-
-  async setUserLiveLimit(id: number, dailyLimit: number | null) {
-    await api(`/api/v2/admin/users/${id}/live-limit`, { method: 'PATCH', body: { daily_limit: dailyLimit } })
-    await refreshState()
-  },
-
-  async moderateItem(id: string, action: 'unpublish' | 'restore_public' | 'remove') {
-    try { await api(`/api/v2/admin/items/${id}/moderate`, { method: 'POST', body: { action } }) } finally { await refreshState() }
-  },
-
-  async saveSettings(patch: Partial<Settings>) {
-    state = { ...state, settings: { ...state.settings, ...patch } }; notify()
-    try { await api('/api/v2/admin/settings', { method: 'PUT', body: patch }) } finally { await refreshState() }
-  },
-
-  setWorkerOnline(_online: boolean) { },
-
-  async backupNow(trigger: Backup['trigger'] = 'manual'): Promise<Backup> {
-    const res = await api('/api/v2/admin/backup', { method: 'POST', body: {} })
-    await refreshState()
-    return res.backup as Backup
-  },
-
-  async auditStatement(digest: string, rows: number) {
-    try { await api('/api/v2/admin/database/audit-statement', { method: 'POST', body: { digest, rows } }) } catch { }
-  },
+  sendPasswordResetFor: (id: number) => write(() => send(`/api/v2/admin/users/${id}/send-reset`, 'POST', {})),
+  setUserLiveLimit: (id: number, daily_limit: number | null) => write(() => send(`/api/v2/admin/users/${id}/live-limit`, 'PATCH', { daily_limit })),
+  moderateItem: (id: string, action: 'unpublish' | 'restore_public' | 'remove') => write(() => send(`/api/v2/admin/items/${id}/moderate`, 'POST', { action })),
+  saveSettings: (patch: Partial<Settings>) => write(() => send('/api/v2/admin/settings', 'PUT', patch), (s) => ({ ...s, settings: { ...s.settings, ...patch } })),
+  backupNow: async (): Promise<Backup> => (await write(() => send('/api/v2/admin/backup', 'POST', {}))).backup,
 }

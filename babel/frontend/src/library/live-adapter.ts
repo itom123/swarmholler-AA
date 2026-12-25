@@ -1,5 +1,6 @@
-import { SECTION_PAGE_SIZE } from './paging'
-import { csrfHeader } from './csrf'
+import { CLIENT_ID } from './client-id.ts'
+import { csrfHeader } from './csrf.ts'
+import { SECTION_PAGE_SIZE } from './page-size.ts'
 import type {
   Action,
   Adapter,
@@ -21,7 +22,6 @@ import type {
 const PAGE_SIZE = SECTION_PAGE_SIZE
 const REMOTE_LIMIT = 60
 const REQUEST_TIMEOUT_MS = 8000
-const CLIENT_KEY = 'swarmholler.client'
 const LEGACY_FORMATS = new Set(['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'])
 
 type RawRow = Record<string, unknown>
@@ -87,7 +87,6 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     code: 'D6',
     label: 'D6 · Remote',
     kind: 'remote',
-    unavailable: true,
     queryLabel: 'Title, author, DOI, ISBN or MD5',
     placeholder: 'Search remote lookup',
     description: 'Runs a remote lookup only when you press Search. Query terms leave the library host and may use account credits.',
@@ -176,34 +175,6 @@ function timed(ms = REQUEST_TIMEOUT_MS): { signal: AbortSignal; done: () => void
   return { signal: controller.signal, done: () => clearTimeout(timer) }
 }
 
-let memoryClientId: string | null = null
-
-function newClientId(): string {
-  const bytes = new Uint8Array(16)
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes)
-  } else {
-    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
-  }
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-function getClientId(): string {
-  try {
-    let id = localStorage.getItem(CLIENT_KEY)
-    if (!id || !/^[a-f0-9]{32}$/.test(id)) {
-      id = newClientId()
-      localStorage.setItem(CLIENT_KEY, id)
-    }
-    return id
-  } catch {
-    if (!memoryClientId) memoryClientId = newClientId()
-    return memoryClientId
-  }
-}
-
-const CLIENT_ID = getClientId()
-
 const actionPayloads = new Map<string, QueuePayload>()
 
 function originCode(row: RawRow): string {
@@ -254,7 +225,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
         id: 'file',
         kind: 'queue',
         variant: 'primary',
-        label: legacy ? 'Download as EPUB' : 'Download item',
+        label: legacy ? 'Download as EPUB' : 'Download',
         mode: 'File',
       },
       { mode: 'file', md5: digest, id: downloadId },
@@ -326,6 +297,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
     batch: batch || undefined,
     fileMapped,
     checksum: digest || undefined,
+    seeders,
     note,
     actions,
     links,
@@ -385,6 +357,7 @@ function mapJob(raw: RawJob): Job {
     error: publicWording(text(raw.error)) || undefined,
     clears_at: expiresRaw == null || !Number.isFinite(Number(expiresRaw)) ? null : Math.round(Number(expiresRaw) * 1000),
     file_url: text(raw.file_url) || undefined,
+    filename: text(raw.filename) || undefined,
     delivery_count: Math.max(0, finite(raw.delivery_count)),
   }
   return job
@@ -405,8 +378,7 @@ function errorMessage(data: unknown, fallback: string): string {
   return fallback
 }
 
-export function createLiveAdapter(): Adapter {
-  let retentionHours = 24
+export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter {
   const JOB_LIMIT = 14
   let jobCursor: number | null = null
   let entries = new Map<string, { job: Job; updatedAt: number }>()
@@ -452,26 +424,15 @@ export function createLiveAdapter(): Adapter {
   }
 
   return {
-    async sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions; retention_hours: number }> {
+    async sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions }> {
       const t = timed()
-      let catalogRes: Response
-      let infoRes: Response | null = null
       let keys: unknown
       try {
-        ;[catalogRes, infoRes] = await Promise.all([
-          fetch('/catalogs', { cache: 'no-store', credentials: 'same-origin', signal: t.signal, headers: { Accept: 'application/json' } }),
-          fetch('/api/info', { cache: 'no-store', credentials: 'same-origin', signal: t.signal, headers: { Accept: 'application/json' } }).catch(() => null),
-        ])
-        if (!catalogRes.ok) throw fail('OFFLINE', `Could not load sources (${catalogRes.status}).`)
-        keys = await readJson(catalogRes)
-        if (infoRes && infoRes.ok) {
-          const info = await readJson(infoRes)
-          if (info && typeof info === 'object' && typeof (info as { keep_hours?: unknown }).keep_hours === 'number') {
-            retentionHours = (info as { keep_hours: number }).keep_hours
-          }
-        }
+        const res = await fetch('/catalogs', { cache: 'no-store', credentials: 'same-origin', signal: t.signal, headers: { Accept: 'application/json' } })
+        if (!res.ok) throw fail('OFFLINE', `Could not load sources (${res.status}).`)
+        keys = await readJson(res)
       } catch (err) {
-        if (err && typeof err === 'object' && (err as LibraryError).code === 'OFFLINE') throw err
+        if ((err as LibraryError)?.code === 'OFFLINE') throw err
         throw fail('OFFLINE', 'The library service is offline.')
       } finally {
         t.done()
@@ -486,10 +447,10 @@ export function createLiveAdapter(): Adapter {
         if (!def || seen.has(def.code)) continue
         seen.add(def.code)
         const { optional, ...rest } = def
-        sources.push(optional ? { ...rest, optional: true } : rest)
+        sources.push({ ...rest, ...(optional && { optional }), ...(def.kind === 'remote' && !remoteReady && { unavailable: true }) })
       }
       if (!sources.length) throw fail('OFFLINE', 'No source is enabled.')
-      return { sources, remote_options: REMOTE_OPTIONS, retention_hours: retentionHours }
+      return { sources, remote_options: REMOTE_OPTIONS }
     },
 
     async suggest(req) {
@@ -535,7 +496,7 @@ export function createLiveAdapter(): Adapter {
         if (!res.ok) {
           const data = await readJson(res)
           const err = fail('REMOTE_DOWN', errorMessage(data, `Remote lookup unavailable (${res.status})`))
-          ;(err as unknown as { status?: number }).status = res.status
+          err.status = res.status
           throw err
         }
         const data = await res.json() as unknown
@@ -548,6 +509,7 @@ export function createLiveAdapter(): Adapter {
           remote: true,
           took_ms: Math.round(performance.now() - started),
           items,
+          ahead: [],
         }
       }
 
@@ -576,20 +538,21 @@ export function createLiveAdapter(): Adapter {
       if (!res.ok) {
         const data = await readJson(res)
         const err = fail('SEARCH_FAILED', errorMessage(data, `Search failed (${res.status})`))
-        ;(err as unknown as { status?: number }).status = res.status
+        err.status = res.status
         throw err
       }
       const data = await res.json() as unknown
       const rows = Array.isArray(data) ? (data as RawRow[]) : []
       const hasMore = rows.length > PAGE_SIZE
-      const items = rows.slice(0, PAGE_SIZE).map((row, i) => mapRecord(row, req.source, offset + i, false))
+      const records = rows.map((row, i) => mapRecord(row, req.source, offset + i, false))
       return {
         page,
         page_size: PAGE_SIZE,
         has_more: hasMore,
         remote: false,
         took_ms: Math.round(performance.now() - started),
-        items,
+        items: records.slice(0, PAGE_SIZE),
+        ahead: records.slice(PAGE_SIZE, PAGE_SIZE * 2),
       }
     },
 
@@ -632,7 +595,7 @@ export function createLiveAdapter(): Adapter {
       return { job_id: job.id, already: job.status === 'ready' && job.available !== false }
     },
 
-    async jobs(options?: { full?: boolean }): Promise<{ retention_hours: number; jobs: Job[] }> {
+    async jobs(options?: { full?: boolean }): Promise<{ jobs: Job[] }> {
       const full = options?.full === true || jobCursor === null
       const page = await fetchJobPage(full ? null : jobCursor)
       let cursor = page.cursor
@@ -655,7 +618,7 @@ export function createLiveAdapter(): Adapter {
           .slice(0, 200)
         entries = new Map(keep)
       }
-      return { retention_hours: retentionHours, jobs: orderedJobs() }
+      return { jobs: orderedJobs() }
     },
 
     async clearJobs(ids: string[]): Promise<ClearResult> {

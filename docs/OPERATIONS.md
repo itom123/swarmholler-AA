@@ -68,8 +68,8 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 
 ## UI build and deployment
 
-- Build: `cd live-ui; npm ci; npm run build` writes `live-ui\dist-live\index.html`. The prototype is `npm run build:proto` into `dist-proto`.
-- Never copy `dist-proto` over the served page and never restore `index.html` from git history.
+- Build: `cd live-ui; npm ci; npm run build` writes `live-ui\dist-live\index.html`.
+- Never restore `index.html` from git history.
 - Deploy with `tools\deploy_ui.py` (gate, backup, atomic replace, rollback) once the tool is present.
 - Phone/desktop browser checks after UI deploy: light/dark, programmatic Try/source-switch search, Next-page scroll on phone, clipboard fallback over plain HTTP, in-flight polling, Clear confirmation, and automatic handoff after reload.
 

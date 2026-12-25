@@ -1,0 +1,133 @@
+.railed {
+  position: relative;
+}
+
+.railed > .panel {
+  width: 100%;
+  min-width: 0;
+  margin-inline: 0;
+}
+
+.rail-slot {
+  display: contents;
+}
+
+.rail {
+  position: sticky;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--gap) auto 0;
+}
+
+.rail__glass {
+  border: 1px solid var(--panel-rim);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--page) 93%, transparent);
+  box-shadow: var(--float-shadow);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+}
+
+.lens-tabs--orbs .lens-tab {
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px 0 6px;
+  font-size: 12px;
+}
+
+.lens-tabs--orbs .lens-tab__icon {
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  color: #fff;
+}
+
+.lens-tabs--orbs .lens-tab__icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.lens-tab[data-tone='local'] .lens-tab__icon,
+.lane-head[data-tone='local'] .lane-head__orb {
+  background: linear-gradient(145deg, #4fd887, #1e9e4a 55%, #157a38);
+}
+
+.lens-tab[data-tone='zlib'] .lens-tab__icon,
+.lane-head[data-tone='zlib'] .lane-head__orb {
+  background: linear-gradient(145deg, #5cc2ff, #0a84ff 55%, #0866e0);
+}
+
+.lens-tab[data-tone='index'] .lens-tab__icon,
+.lane-head[data-tone='index'] .lane-head__orb {
+  border-color: var(--card-line);
+  background: var(--chip);
+  color: var(--ink-2);
+}
+
+@media (max-width: 379px) {
+  .lens-tabs--orbs .lens-tab__count {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .railed {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    column-gap: 14px;
+  }
+
+  .rail-slot {
+    display: block;
+  }
+
+  .rail {
+    flex-direction: column;
+    align-items: stretch;
+    width: auto;
+    margin: var(--gap) 0 0;
+  }
+
+  .rail__glass {
+    border-radius: 30px;
+    background: var(--panel);
+  }
+
+  .lens-tabs--orbs .lens-tab {
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 4px;
+    border-radius: 24px;
+    font-size: 12.5px;
+  }
+
+  .lens-tabs--orbs .lens-tab__icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .lens-tabs--orbs .lens-tab__icon svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+
+@media (min-width: 1360px) {
+  .railed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rail-slot {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 14px);
+    bottom: 0;
+    width: 92px;
+  }
+}

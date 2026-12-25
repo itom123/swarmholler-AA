@@ -1,12 +1,10 @@
 import type { Item, Kind, Visibility, WorkerState } from '@/proto/store'
-import { haystack, textTest, uploadMeta, type Haystack } from './user-library'
+import { haystack, indexed, textTest, type Haystack } from './user-library'
 
 export type ItemSort = 'newest' | 'oldest' | 'title' | 'largest'
 
 export type ItemFilter = {
   q: string
-  title: string
-  author: string
   kind: 'all' | Kind
   format: string
   visibility: 'all' | Visibility
@@ -14,47 +12,31 @@ export type ItemFilter = {
   sort: ItemSort
 }
 
-export const NO_FILTER: ItemFilter = { q: '', title: '', author: '', kind: 'all', format: 'all', visibility: 'all', state: 'all', sort: 'newest' }
+export const NO_FILTER: ItemFilter = { q: '', kind: 'all', format: 'all', visibility: 'all', state: 'all', sort: 'newest' }
 
-export type IndexedItem = { item: Item; all: Haystack; title: Haystack; author: Haystack; name: string }
-
-export function indexItems(items: readonly Item[], ownerName: (item: Item) => string = () => ''): IndexedItem[] {
-  return items.map((item) => {
-    const meta = uploadMeta(item)
-    return {
-      item,
-      name: meta.title || item.file.name,
-      title: haystack([meta.title, meta.subtitle].join(' ')),
-      author: haystack(meta.authors.join(' ')),
-      all: haystack([
-        meta.title, meta.subtitle, ...meta.authors, ...meta.subjects, ...meta.keywords,
-        meta.publisher, meta.isbn, meta.issn, meta.doi, meta.journalName, meta.language, meta.year ?? '',
-        item.file.name, item.file.ext, item.file.sha256, ownerName(item),
-      ].join(' ')),
-    }
-  })
+const ORDER: Record<ItemSort, (a: Item, b: Item) => number> = {
+  newest: (a, b) => b.createdAt - a.createdAt,
+  oldest: (a, b) => a.createdAt - b.createdAt,
+  title: (a, b) => indexed(a).name.localeCompare(indexed(b).name),
+  largest: (a, b) => b.file.size - a.file.size,
 }
 
-const ORDER: Record<ItemSort, (a: IndexedItem, b: IndexedItem) => number> = {
-  newest: (a, b) => b.item.createdAt - a.item.createdAt,
-  oldest: (a, b) => a.item.createdAt - b.item.createdAt,
-  title: (a, b) => a.name.localeCompare(b.name),
-  largest: (a, b) => b.item.file.size - a.item.file.size,
-}
-
-export function filterItems(index: readonly IndexedItem[], filter: ItemFilter): Item[] {
-  const any = textTest(filter.q)
-  const title = textTest(filter.title)
-  const author = textTest(filter.author)
-  return index
-    .filter(({ item, all, title: titleHay, author: authorHay }) =>
+export function filterItems(items: readonly Item[], filter: ItemFilter, ownerName?: (item: Item) => string): Item[] {
+  const matches = textTest(filter.q)
+  const owners = new Map<string, Haystack>()
+  const ownerOf = (item: Item) => {
+    const name = ownerName?.(item) ?? ''
+    if (!owners.has(name)) owners.set(name, haystack(name))
+    return owners.get(name)!
+  }
+  return items
+    .filter((item) =>
       (filter.kind === 'all' || item.kind === filter.kind)
       && (filter.format === 'all' || item.file.ext.toLowerCase() === filter.format)
       && (filter.visibility === 'all' || item.visibility === filter.visibility)
       && (filter.state === 'all' || item.job.state === filter.state)
-      && any(all) && title(titleHay) && author(authorHay))
+      && (!filter.q || matches(indexed(item).all, ownerOf(item))))
     .sort(ORDER[filter.sort])
-    .map(({ item }) => item)
 }
 
 export const formatsOf = (items: readonly Item[]): string[] =>
