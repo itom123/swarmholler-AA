@@ -17,7 +17,7 @@ import chicago_style
 ROOT = Path(__file__).resolve().parent
 DEFAULT_READING_ROOM_ROOT = Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Reading Room"))
 MANIFEST_RELATIVE = Path("00_Manifests") / "asset_manifest.csv"
-PARSER_VERSION = "reading-room-filename-v1"
+PARSER_VERSION = "reading-room-filename-v2"
 
 BOOK_EXTENSIONS = {"pdf", "epub", "mobi", "azw3", "fb2", "djvu", "txt"}
 IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "tif", "tiff", "gif", "webp", "heic", "svg"}
@@ -81,6 +81,11 @@ _YEAR = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2}|2100)(?!\d)")
 _AUTHOR_PAREN = re.compile(r"\s*\(([^()]{2,80})\)\s*$")
 _NUMBER_PREFIX = re.compile(r"^\s*(?:\d{1,3}|[IVXLC]{1,6})[.)]\s+", re.I)
 _BAD_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_COPY_PREFIX = re.compile(r"(?i)^(?:copy(?:\s+\d+)?\s+of\s+)+")
+_DOWNLOAD_TAG = re.compile(r"(?i)^(?:.*(?:z-?lib(?:rary)?(?:\.\w+)?|libgen(?:\.\w+)?|pdfdrive|pdf\s*drive|anna'?s archive|1lib(?:\.\w+)?)).*$")
+_TRAILING_TAG = re.compile(r"\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])\s*$")
+_TRAILING_BY = re.compile(r"(?i)\s+by\s+([^()]{2,80})$")
+_LEADING_AUTHOR_DOT = re.compile(r"^\s*([^.]{2,80})\.\s+(.+)$")
 
 
 def mime_for_ext(extension: str) -> str:
@@ -105,6 +110,21 @@ def clean_display_text(value: Any) -> str:
     text = text.replace("_", " ")
     text = re.sub(r"\s+", " ", text)
     return text.strip(" ._-")
+
+
+def clean_source_title(value: Any) -> str:
+    text = clean_display_text(value)
+    text = _COPY_PREFIX.sub("", text).strip()
+    while True:
+        match = _TRAILING_TAG.search(text)
+        if not match:
+            break
+        tag = (match.group(1) or match.group(2) or "").strip()
+        if not _DOWNLOAD_TAG.match(tag) and tag.lower() not in {"pdfdrive", "z-lib", "z-lib.org", "libgen", "epub"}:
+            break
+        text = text[: match.start()].rstrip(" ._-")
+    text = re.sub(r"(?i)\s*[-_.]\s*(?:z-?lib(?:rary)?(?:\.\w+)?|libgen(?:\.\w+)?|pdfdrive|anna'?s archive|1lib(?:\.\w+)?)\s*$", "", text).strip(" ._-")
+    return text
 
 
 def strip_extension(name: str) -> str:
@@ -223,7 +243,7 @@ def looks_like_author_prefix(value: str) -> bool:
 
 
 def extract_title_authors(relative_path: str, collection: str, original_filename: str) -> dict[str, Any]:
-    base = clean_display_text(strip_extension(Path(relative_path).name or original_filename))
+    base = clean_source_title(strip_extension(Path(relative_path).name or original_filename))
     folder_authors = authors_from_collection(collection, relative_path)
     authors: list[str] = list(folder_authors)
     title = base
@@ -243,6 +263,22 @@ def extract_title_authors(relative_path: str, collection: str, original_filename
             surnames = {token for name in authors for token in re.findall(r"[A-Za-zÀ-ɏ]+", name.lower()) if len(token) > 2}
             if token and (token in surnames or token in {"wittgenstein", "heidegger", "kant", "hegel", "lyotard", "adorno", "bataille", "foucault", "derrida", "deleuze", "benjamin", "blanchot", "nietzsche", "spinoza"}):
                 title = right
+    if not authors:
+        match = _LEADING_AUTHOR_DOT.match(title)
+        if match and looks_like_author_prefix(match.group(1)):
+            parsed = parse_people(match.group(1))
+            if parsed:
+                authors = parsed
+                title = match.group(2).strip()
+                author_from_filename = True
+    if not authors:
+        match = _TRAILING_BY.search(title)
+        if match and looks_like_author_prefix(match.group(1)):
+            parsed = parse_people(match.group(1))
+            if parsed:
+                authors = parsed
+                title = title[: match.start()].strip(" -_")
+                author_from_filename = True
     if not authors:
         match = _AUTHOR_PAREN.search(title)
         if match:
@@ -287,28 +323,11 @@ def analyze_asset(relative_path: str, collection: str, original_filename: str, e
     year = int(year_match.group(1)) if year_match else None
     if year is not None and not (1000 <= year <= 2100):
         year = None
-    keywords = [ext.upper()] if ext else []
-    subjects = [collection] if collection and collection not in ("The Reading Room", "Books and articles") else []
-    working = {
-        "title": raw_title,
-        "subtitle": raw_subtitle,
-        "authors": authors,
-        "language": None,
-        "year": year,
-        "publisher": None,
-        "isbn": None,
-        "journal_name": None,
-        "issn": None,
-        "volume": None,
-        "issue": None,
-        "pages": None,
-        "doi": None,
-        "abstract": None,
-        "description": None,
-        "keywords": keywords,
-        "subjects": subjects,
-    }
-    suggested = chicago_style.apply({
+    if year is not None:
+        raw_title = re.sub(rf"\s*[\(\[]\s*{year}\s*[\)\]]\s*$", "", raw_title).strip(" ._-")
+    keywords: list[str] = []
+    subjects: list[str] = []
+    raw = {
         "schema_version": "1.0",
         "detected_kind": kind,
         "title": raw_title,
@@ -328,7 +347,12 @@ def analyze_asset(relative_path: str, collection: str, original_filename: str, e
         "description": None,
         "keywords": keywords,
         "subjects": subjects,
-    })
+    }
+    suggested = chicago_style.apply(raw)
+    working = {key: suggested.get(key) for key in (
+        "title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name",
+        "issn", "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects",
+    )}
     title_conf = 0.88 if (parsed["author_from_filename"] or parsed["authors_from_collection"]) else 0.72
     authors_conf = 0.9 if parsed["author_from_filename"] else (0.82 if parsed["authors_from_collection"] else 0.2)
     confidence = {
@@ -785,12 +809,125 @@ def import_manifest(conn, root: Path | str = DEFAULT_READING_ROOM_ROOT, owner_id
     return stats
 
 
+_REFRESH_FIELDS = (
+    "title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn",
+    "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects",
+)
+_REFRESH_LISTS = {"authors", "keywords", "subjects"}
+
+
+def _stored_field(row, field: str):
+    value = row[field]
+    if field not in _REFRESH_LISTS:
+        return value
+    try:
+        parsed = json.loads(value or "[]")
+    except Exception:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def _suggested_field(payload: dict, field: str):
+    value = payload.get(field)
+    if field in _REFRESH_LISTS:
+        return value if isinstance(value, list) else []
+    return value if value not in ("", None) else None
+
+
+def _unchanged_since_import(row, old: dict) -> bool:
+    for field in _REFRESH_FIELDS:
+        if field in ("title", "subtitle"):
+            continue
+        if _stored_field(row, field) != _suggested_field(old, field):
+            return False
+    raw_same = (
+        (row["title"] or None) == _suggested_field(old, "title")
+        and (row["subtitle"] or None) == _suggested_field(old, "subtitle")
+    )
+    styled = chicago_style.style_title(row["title"], row["subtitle"], row["language"])
+    styled_same = styled[0] == _suggested_field(old, "title") and styled[1] == _suggested_field(old, "subtitle")
+    return raw_same or styled_same
+
+
+def refresh_derived_metadata(conn, dry_run: bool = False) -> dict[str, int]:
+    stats = {"seen": 0, "updated": 0, "unchanged": 0, "skipped_edited": 0}
+    rows = conn.execute(
+        """
+        SELECT i.*, s.payload, s.prompt_version, s.accepted_at, s.source AS suggestion_source,
+               a.asset_id, a.relative_path, a.original_filename, a.collection, a.extension
+        FROM reading_room_assets a
+        JOIN items i ON i.id=a.item_id
+        JOIN enrichment_suggestions s ON s.item_id=i.id
+        WHERE a.source='local_manifest' AND i.deleted_at IS NULL AND i.metadata_state='ready'
+          AND s.source='local' AND s.accepted_at IS NULL
+        ORDER BY a.asset_id
+        """
+    ).fetchall()
+    stamp = now_iso()
+    for row in rows:
+        stats["seen"] += 1
+        if row["prompt_version"] == PARSER_VERSION:
+            stats["unchanged"] += 1
+            continue
+        try:
+            old = json.loads(row["payload"])
+        except Exception:
+            stats["skipped_edited"] += 1
+            continue
+        if not isinstance(old, dict) or not _unchanged_since_import(row, old):
+            stats["skipped_edited"] += 1
+            continue
+        analysis = analyze_asset(row["relative_path"], row["collection"] or "", row["original_filename"], row["extension"])
+        working = analysis["working"]
+        suggestion = analysis["suggestion"]
+        if dry_run:
+            stats["updated"] += 1
+            continue
+        try:
+            extra = json.loads(row["extra"] or "{}")
+        except Exception:
+            extra = {}
+        if not isinstance(extra, dict):
+            extra = {}
+        extra["naming"] = analysis["naming"]
+        conn.execute(
+            """
+            UPDATE items SET kind=?,title=?,subtitle=?,authors=?,language=?,year=?,publisher=?,isbn=?,journal_name=?,
+                issn=?,volume=?,issue=?,pages=?,doi=?,abstract=?,keywords=?,subjects=?,description=?,extra=?,updated_at=?
+            WHERE id=?
+            """,
+            (
+                analysis["kind"], working.get("title"), working.get("subtitle"),
+                json.dumps(working.get("authors") or [], ensure_ascii=False), working.get("language"), working.get("year"),
+                working.get("publisher"), working.get("isbn"), working.get("journal_name"), working.get("issn"),
+                working.get("volume"), working.get("issue"), working.get("pages"), working.get("doi"),
+                working.get("abstract"), json.dumps(working.get("keywords") or [], ensure_ascii=False),
+                json.dumps(working.get("subjects") or [], ensure_ascii=False), working.get("description"),
+                json.dumps(extra, ensure_ascii=False), stamp, row["id"],
+            ),
+        )
+        conn.execute(
+            "UPDATE enrichment_suggestions SET payload=?,confidence=?,prompt_version=?,generated_at=? WHERE item_id=?",
+            (
+                json.dumps(suggestion, ensure_ascii=False),
+                json.dumps(suggestion.get("confidence") or {}),
+                PARSER_VERSION, stamp, row["id"],
+            ),
+        )
+        conn.execute("UPDATE reading_room_assets SET updated_at=? WHERE asset_id=?", (stamp, row["asset_id"]))
+        stats["updated"] += 1
+    if stats["updated"] and not dry_run:
+        conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+    return stats
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Import the Reading Room manifest into The Library of Babel without reading book contents.")
     parser.add_argument("--root", default=str(DEFAULT_READING_ROOM_ROOT))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--refresh-derived", action="store_true")
     parser.add_argument("--report", default=str(ROOT / "data" / "reading-room-import-report.json"))
     args = parser.parse_args()
     import server
@@ -798,6 +935,12 @@ def main() -> int:
     server.init_db()
     conn = server.db()
     try:
+        if args.refresh_derived:
+            derived = refresh_derived_metadata(conn, dry_run=args.dry_run)
+            if not args.dry_run:
+                conn.commit()
+            print(json.dumps({"derived": derived}, ensure_ascii=False, indent=2))
+            return 0
         stats = import_manifest(conn, args.root, limit=args.limit, dry_run=args.dry_run, refresh=args.refresh)
         if not args.dry_run:
             conn.commit()

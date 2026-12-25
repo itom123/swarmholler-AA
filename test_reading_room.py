@@ -149,9 +149,20 @@ class ReadingRoomImport(unittest.TestCase):
         self.assertEqual(pdf["kind"], "book")
         self.assertEqual(pdf["working"]["title"], "Aesthetics and Politics")
         self.assertEqual(pdf["working"]["authors"], ["Adorno", "Benjamin", "Bloch", "Brecht", "Lukacs"])
+        self.assertEqual(pdf["working"]["keywords"], [])
+        self.assertEqual(pdf["working"]["subjects"], [])
         self.assertEqual(pdf["suggestion"]["title"], "Aesthetics and Politics")
         self.assertEqual(pdf["naming"]["suggested_filename"], "Adorno - Aesthetics and Politics.pdf")
         self.assertIn("no_full_text_read", pdf["suggestion"]["warnings"])
+        named = reading_room.analyze_asset(
+            "Academic Library/The Reading Room/_Decolonialism Materials/Copy of Saidiya Hartman. Venus in Two Acts (2008).pdf",
+            "_Decolonialism Materials",
+            "Copy of Saidiya Hartman. Venus in Two Acts (2008).pdf",
+            "pdf",
+        )
+        self.assertEqual(named["working"]["title"], "Venus in Two Acts")
+        self.assertEqual(named["working"]["authors"], ["Saidiya Hartman"])
+        self.assertEqual(named["working"]["year"], 2008)
         media = reading_room.analyze_asset("Media/Recordings/Entanglement - 2021-05-27.mp4", "Entanglement Research Lab", "Entanglement - 2021-05-27.mp4", "mp4")
         self.assertEqual(media["kind"], "media")
         self.assertEqual(media["working"]["title"], "Entanglement - 2021-05-27")
@@ -317,6 +328,81 @@ class ReadingRoomImport(unittest.TestCase):
         ])
         self.assertEqual([item["asset_id"] for item in winner], ["b"])
         self.assertEqual(losers[0][0]["asset_id"], "a")
+
+
+class ReadingRoomDerivedRefresh(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="babel-reading-room-refresh-")
+        self.old_env = {key: os.environ.get(key) for key in ("BABEL_DATA_DIR", "BABEL_READING_ROOM_ROOT")}
+        self.old_globals = (server.DATA_DIR, server.DB_PATH, server.VAULT, server.UPLOADS, server.READING_ROOM_ROOT)
+        os.environ["BABEL_DATA_DIR"] = str(Path(self.tmp) / "data")
+        os.environ["BABEL_READING_ROOM_ROOT"] = str(Path(self.tmp) / "room")
+        server.DATA_DIR = Path(os.environ["BABEL_DATA_DIR"]).resolve()
+        server.DB_PATH = server.DATA_DIR / "user-library.sqlite3"
+        server.VAULT = server.DATA_DIR / "vault"
+        server.UPLOADS = server.VAULT / "uploads"
+        server.READING_ROOM_ROOT = Path(os.environ["BABEL_READING_ROOM_ROOT"]).resolve()
+        server.init_db()
+        self.conn = server.db()
+        self.conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'refresh_admin','refresh@example.invalid','Refresh','fake','admin','active')")
+        self.conn.commit()
+
+    def tearDown(self):
+        self.conn.close()
+        for key, value in self.old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        server.DATA_DIR, server.DB_PATH, server.VAULT, server.UPLOADS, server.READING_ROOM_ROOT = self.old_globals
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def add_old_item(self, asset_id: str, rel: str, filename: str, *, title: str, authors: list[str], keywords: list[str], suggested_title: str | None = None):
+        row = {
+            "asset_id": asset_id, "relative_path": rel, "top_level": "Academic Library", "collection": "_Decolonialism Materials",
+            "role": "collection_file", "extension": "pdf", "bytes": "100", "sha256": sha(asset_id.encode()),
+            "suggested_index_action": "index_primary", "duplicate_group": "", "duplicate_of": "",
+            "original_filename": filename, "source_container": "snapshot.zip", "source_member": "",
+            "mtime_utc": "2026-12-22T00:00:00Z", "media_duration_s": "", "media_created_utc": "", "notes": "",
+        }
+        record = reading_room.build_item_record(row, asset_id, reading_room.deterministic_uuid("reading-room-item", asset_id), reading_room.deterministic_uuid("reading-room-file", asset_id))
+        stamp = server.now_iso()
+        reading_room.insert_item(self.conn, record, 1, stamp, "reading-room/" + rel)
+        payload = json.loads(json.dumps(record["suggestion"]))
+        payload.update({"title": suggested_title or title, "subtitle": None, "authors": authors, "year": None, "keywords": keywords, "subjects": []})
+        self.conn.execute(
+            "UPDATE items SET title=?,subtitle=NULL,authors=?,year=NULL,keywords=?,subjects=?,updated_at=? WHERE id=?",
+            (title, json.dumps(authors), json.dumps(keywords), "[]", stamp, record["item_id"]),
+        )
+        self.conn.execute(
+            "UPDATE enrichment_suggestions SET payload=?,confidence=?,prompt_version='reading-room-filename-v1' WHERE item_id=?",
+            (json.dumps(payload), json.dumps(payload.get("confidence") or {}), record["item_id"]),
+        )
+        self.conn.commit()
+        return record["item_id"]
+
+    def test_refresh_styles_old_records_and_drops_format_keywords_from_the_index(self):
+        item_id = self.add_old_item(
+            "OLD1", "Academic Library/The Reading Room/_Decolonialism Materials/Copy of Saidiya Hartman. Venus in Two Acts (2008).pdf",
+            "Copy of Saidiya Hartman. Venus in Two Acts (2008).pdf", title="Copy of Saidiya Hartman. Venus in Two Acts (2008)", authors=[], keywords=["PDF"],
+        )
+        edited_id = self.add_old_item(
+            "OLD2", "Academic Library/The Reading Room/_Decolonialism Materials/panpsychism.pdf",
+            "panpsychism.pdf", title="My Edited Title", authors=[], keywords=[], suggested_title="Panpsychism",
+        )
+        first = reading_room.refresh_derived_metadata(self.conn)
+        self.conn.commit()
+        self.assertEqual((first["seen"], first["updated"], first["skipped_edited"]), (2, 1, 1))
+        item = self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        self.assertEqual(item["title"], "Venus in Two Acts")
+        self.assertEqual(json.loads(item["authors"]), ["Saidiya Hartman"])
+        self.assertEqual(item["year"], 2008)
+        self.assertEqual(json.loads(item["keywords"]), [])
+        self.assertEqual(self.conn.execute("SELECT title FROM items WHERE id=?", (edited_id,)).fetchone()[0], "My Edited Title")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items_fts WHERE items_fts MATCH 'PDF'").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items_fts WHERE items_fts MATCH 'Venus'").fetchone()[0], 1)
+        second = reading_room.refresh_derived_metadata(self.conn)
+        self.assertEqual((second["updated"], second["unchanged"], second["skipped_edited"]), (0, 1, 1))
 
 
 if __name__ == "__main__":

@@ -54,6 +54,8 @@ The operator's `I:\The Reading Room` snapshot is indexed into `items` and `item_
 
 All imported assets are owned by the librarian, `visibility='public'`, and `metadata_state='ready'`. Approved signed-in members see them through `client-state`, the shared search surface, item pages, and `/api/v2/items/<id>/download`. Existing files stay in `I:\The Reading Room`; their `item_files.storage_key` begins with `reading-room/` and the download route resolves that prefix against `BABEL_READING_ROOM_ROOT` with traversal checks. Eligible PDFs/EPUBs/TXT are indexed as `book` or `journal` only; non-book kinds remain in the shared schema for ordinary uploads but are not imported from this collection.
 
+Parser `reading-room-filename-v2` stores Chicago-styled titles and authors, removes `Copy of` and download-site suffixes, reads an author from a `Name. Title (year)` filename, and leaves `keywords` and `subjects` empty when the filename proves no subject. The format extension and collection folder are provenance, not keywords. `reading_room.py --refresh-derived` re-applies the parser to old local suggestions. The server runs the same safe refresh at startup: it changes only rows whose metadata still matches the old filename-derived suggestion, and rebuilds the FTS index after updates. Member-edited rows are skipped.
+
 The first import is idempotent and can be repeated:
 
 ```powershell
@@ -78,6 +80,10 @@ The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and 
 `worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `pdfminer.six`, `ebooklib`, `beautifulsoup4`, XML for FB2), and stores an editable suggestion.
 
 **No OCR and no cover images** (operator decision #11): image-only PDFs end as unreadable with a neutral message; the UI keeps the original simple monogram/initials design.
+
+Worker `0.4.0` uses prompt `metadata-v3`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
+
+For journal articles, the worker can complete missing masthead fields from a high-confidence Crossref title and author match. It fills only empty fields (`journal_name`, `issn`, `volume`, `issue`, `pages`, `doi`, `year`) and removes the resolved absence warnings. Set `BABEL_CROSSREF_ENABLED=0` to disable the lookup, or `BABEL_CROSSREF_URL` to use another endpoint. A failed lookup leaves the model result unchanged.
 
 **Secure box for the API key:** [`secrets.env`](secrets.env) is NTFS-restricted to the current Windows user. It already carries the official DeepSeek base URL and current Flash model name; only the API key is blank:
 
@@ -109,6 +115,8 @@ The page then asks `GET /api/v2/client-state?since=<cursor>`: every 2.5 s while 
 
 `library_feed.py` keeps the items in memory. SQLite's `data_version` tells it when any process wrote to the database, so the worker, the Reading Room sync and the Database page need no extra step.
 `gone` names an item only if this person could see it before. `test_babel_sync.py` checks this.
+
+The client-side library search index (`user-library.ts`) uses metadata and the filename stem. It leaves out storage paths, collection folders, hashes, extensions and type labels, so a sparse record does not match every query for `PDF` or `Reading Room`.
 
 With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each poll took 112 ms and sent 4.2 MB.
 

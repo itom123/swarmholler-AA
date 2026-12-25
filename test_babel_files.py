@@ -157,6 +157,29 @@ class FileActionTests(unittest.TestCase):
         self.assertEqual(self.req("PATCH", f"/items/{item_id}", body={"kind": "journal"})[0], 400)
         self.assertEqual(self.row(item_id)["kind"], "book")
 
+    def test_switching_to_journal_reconciles_a_completed_worker_warning(self):
+        item_id, _ = self.make_item("pdf", "application/pdf")
+        payload = {
+            "schema_version": "1.0", "detected_kind": "journal", "title": "A Journal Article", "subtitle": None,
+            "authors": ["A. Writer"], "language": "en", "year": None, "publisher": None, "isbn": None,
+            "journal_name": None, "issn": None, "volume": None, "issue": None, "pages": None, "doi": None,
+            "abstract": None, "description": None, "keywords": [], "subjects": [],
+            "confidence": {"kind": 0.9, "title": 0.92, "authors": 0.9, "language": 0.9, "year": 0.2},
+            "warnings": ["missing_journal_masthead"],
+        }
+        self.conn.execute("UPDATE items SET metadata_state='review' WHERE id=?", (item_id,))
+        cur = self.conn.execute("INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,worker_id,finished_at) VALUES(?,'needs_review','extract',100,1,3,'worker-old',?)", (item_id, self.mod.now_iso()))
+        self.conn.execute(
+            "INSERT INTO enrichment_suggestions(item_id,job_id,payload,confidence,source,model,prompt_version,generated_at) VALUES(?,?,?,?,'model','deepseek-flash','metadata-v3',?)",
+            (item_id, cur.lastrowid, json.dumps(payload), json.dumps(payload["confidence"]), self.mod.now_iso()),
+        )
+        self.conn.commit()
+        status, result, _ = self.req("PATCH", f"/items/{item_id}", body={"kind": "journal"})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["item"]["kind"], "journal")
+        self.assertEqual(result["item"]["job"]["state"], "succeeded")
+        self.assertEqual(self.row(item_id)["metadata_state"], "ready")
+
     def test_reading_room_files_do_not_use_the_upload_allowance(self):
         room_id, _ = self.make_item(owner=ADMIN, room=True)
         self.conn.execute("UPDATE item_files SET size_bytes=? WHERE item_id=?", (10**12, room_id))

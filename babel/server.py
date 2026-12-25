@@ -38,6 +38,7 @@ if str(ROOT) not in sys.path:
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
 from library_feed import LibraryFeed  # noqa: E402
+import metadata_quality  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
 from served_page import ServedPage, pack  # noqa: E402
 
@@ -310,6 +311,8 @@ def init_db() -> None:
         conn.commit()
         _migrate_reading_room_schema(conn)
         _migrate_items_fts_trigger(conn)
+        reconcile_enrichment_status(conn)
+        _refresh_reading_room_metadata(conn)
     finally:
         conn.close()
 
@@ -449,6 +452,53 @@ def _migrate_items_fts_trigger(conn: sqlite3.Connection) -> None:
         COMMIT;
         """
     )
+
+
+def _refresh_reading_room_metadata(conn: sqlite3.Connection) -> dict[str, int]:
+    present = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reading_room_assets'").fetchone()
+    if not present:
+        return {"seen": 0, "updated": 0, "unchanged": 0, "skipped_edited": 0}
+    import reading_room
+    stats = reading_room.refresh_derived_metadata(conn)
+    if stats["updated"]:
+        conn.commit()
+    return stats
+
+
+def reconcile_enrichment_status(conn: sqlite3.Connection, item_id: str | None = None) -> int:
+    sql = """
+        SELECT j.id AS job_id, j.item_id, j.status, i.kind, i.metadata_state, s.source, s.payload
+        FROM enrichment_jobs j
+        JOIN items i ON i.id=j.item_id
+        JOIN enrichment_suggestions s ON s.item_id=j.item_id
+        WHERE j.id=(SELECT MAX(j2.id) FROM enrichment_jobs j2 WHERE j2.item_id=j.item_id)
+          AND j.status IN ('succeeded','needs_review')
+          AND i.metadata_state IN ('ready','review')
+          AND s.source='model'
+    """
+    params: tuple = ()
+    if item_id is not None:
+        sql += " AND j.item_id=?"
+        params = (item_id,)
+    changed = 0
+    for row in conn.execute(sql, params).fetchall():
+        try:
+            payload = json.loads(row["payload"])
+        except Exception:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        status = metadata_quality.job_status(payload, row["kind"], row["source"])
+        if status == row["status"]:
+            continue
+        state = "ready" if status == "succeeded" else "review"
+        now = now_iso()
+        conn.execute("UPDATE enrichment_jobs SET status=? WHERE id=?", (status, row["job_id"]))
+        conn.execute("UPDATE items SET metadata_state=?, updated_at=? WHERE id=?", (state, now, row["item_id"]))
+        changed += 1
+    if changed and item_id is None:
+        conn.commit()
+    return changed
 
 
 _RAW_INVITES: dict[int, tuple[str, int]] = {}
@@ -1725,6 +1775,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
             new_name = self.checked_file_name(conn, row["id"], body["fileName"]) if "fileName" in body else None
             sets, vals = [], []
+            kind_changed = False
             for camel, (col, typ) in META_FIELDS.items():
                 if camel not in body:
                     continue
@@ -1754,6 +1805,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(400, "invalid_request", f"This file type cannot be saved as a {kind}.")
                 if swap or row["metadata_state"] in ("draft", "queued", "failed"):
                     sets.append("kind=?"); vals.append(kind)
+                    kind_changed = True
             if "visibility" in body and body["visibility"] in ("private", "public"):
                 vis = body["visibility"]
                 if vis != row["visibility"]:
@@ -1768,6 +1820,8 @@ class Handler(BaseHTTPRequestHandler):
                 audit(conn, u["id"], "item.update", "item", row["id"], {"renamed": True})
             sets.append("updated_at=?"); vals.append(now_iso()); vals.append(row["id"])
             conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id=?", vals)
+            if kind_changed:
+                reconcile_enrichment_status(conn, row["id"])
             if any(k in body for k in META_FIELDS):
                 audit(conn, u["id"], "item.update", "item", row["id"])
             if "accept_fields" in body or "acceptFields" in body or body.get("accept_suggestions"):

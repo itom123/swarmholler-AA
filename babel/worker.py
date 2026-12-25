@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import html
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import uuid
 import zipfile
 from pathlib import Path
@@ -18,20 +20,23 @@ import httpx
 import jsonschema
 
 import chicago_style
+import metadata_quality
+import scholarly_lookup
 import server
 
 server.load_env_file()
-VERSION = "babel-worker 0.3.1"
+VERSION = "babel-worker 0.4.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
-PROMPT_VERSION = "metadata-v2"
+PROMPT_VERSION = "metadata-v3"
 PULSE_SECONDS = 5.0
 ORPHAN_SECONDS = 90
 EXTRACT_TIMEOUT = float(os.environ.get("BABEL_WORKER_EXTRACT_TIMEOUT", "90"))
 PDF_SCAN_PAGES = 30
 PDF_TEXT_PAGES = 15
 TEXT_CHARS = 60000
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 
 
 def heartbeat(conn, state: str, job_id=None):
@@ -43,6 +48,28 @@ def heartbeat(conn, state: str, job_id=None):
 
 
 _JUNK_TITLE = re.compile(r"(?i)^(microsoft (word|powerpoint)|untitled|document|scan(ned)?|img|image|adobe|acrobat|pdf|title|book|ebook|unknown|none|null)(\b|\d|_)|^\d+$|\.(docx?|pdf|odt|rtf|txt|indd|tex)$")
+
+
+def clean_document_text(value) -> str:
+    text = unicodedata.normalize("NFC", str(value or ""))
+    text = html.unescape(text)
+    text = text.replace("&dquo;", "”").replace("&lsquo;", "‘").replace("&rsquo;", "’")
+    text = text.replace("\u00ad", "").replace("\u00a0", " ")
+    text = _CONTROL.sub("", text).replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def truncate_document_text(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text.rfind("\n\n", 0, limit)
+    if cut < int(limit * 0.7):
+        cut = text.rfind("\n", 0, limit)
+    if cut < int(limit * 0.7):
+        cut = limit
+    return text[:cut].rstrip()
 
 
 def clean_meta_title(title) -> str | None:
@@ -89,8 +116,8 @@ def extract_pdf(path: Path):
             total += len(txt)
         if len(chunks) >= PDF_TEXT_PAGES or total >= TEXT_CHARS:
             break
-    text = "\n\n".join(chunks)
-    return {"title": title or None, "authors": authors[:20], "page_count": pages, "text": text, "text_chars": total, "language": None, "year": None}
+    text = clean_document_text("\n\n".join(chunks))
+    return {"title": title or None, "authors": authors[:20], "page_count": pages, "text": text, "text_chars": len(text), "language": None, "year": None}
 
 
 def extract_epub(path: Path):
@@ -119,7 +146,7 @@ def extract_epub(path: Path):
     for d in dates:
         m = re.search(r"(1[0-9]{3}|20[0-9]{2}|2100)", d)
         if m: year = int(m.group(1)); break
-    text = "\n\n".join(texts)
+    text = clean_document_text("\n\n".join(texts))
     return {"title": titles[0] if titles else None, "authors": creators[:20], "page_count": None, "text": text, "text_chars": len(text), "language": langs[0] if langs else None, "year": year}
 
 
@@ -131,9 +158,10 @@ def extract_txt(path: Path):
             text = raw.decode(enc); break
         except Exception:
             continue
-    text = text or ""
+    text = clean_document_text(text)
     lines = [l.strip() for l in text.splitlines() if l.strip()]
-    return {"title": lines[0][:200] if lines else None, "authors": [], "page_count": None, "text": text[:200000], "text_chars": len(text), "language": None, "year": None}
+    title = clean_meta_title(lines[0][:200]) if lines else None
+    return {"title": title, "authors": [], "page_count": None, "text": text[:200000], "text_chars": len(text), "language": None, "year": None}
 
 
 def extract_fb2(path: Path):
@@ -149,7 +177,7 @@ def extract_fb2(path: Path):
         first = a.findtext("a:first-name", default="", namespaces=ns); last = a.findtext("a:last-name", default="", namespaces=ns)
         name = (first + " " + last).strip()
         if name: authors.append(name)
-    body = " ".join(t.strip() for t in root.itertext() if t and t.strip())
+    body = clean_document_text(" ".join(t.strip() for t in root.itertext() if t and t.strip()))
     return {"title": g("book-title"), "authors": authors, "page_count": None, "text": body[:200000], "text_chars": len(body), "language": g("lang"), "year": g("date")}
 
 
@@ -314,7 +342,8 @@ def repair_model_output(result: dict, member_kind: str = "book") -> dict:
     fixed["confidence"] = {k: (v if v is not None else 0.5) for k, v in confidence.items() if k in conf_props and (v is not None or k in required)}
     if not kind_guess_ok:
         fixed["confidence"]["kind"] = min(fixed["confidence"]["kind"], 0.4)
-    return fixed
+    fixed["warnings"] = metadata_quality.clean_warnings(fixed.get("warnings"))
+    return metadata_quality.normalise_kind_fields(fixed, fixed["detected_kind"])
 
 
 def llm_enabled(conn) -> bool:
@@ -348,11 +377,12 @@ def build_local_suggestion(kind: str, extracted: dict, model_used: bool) -> dict
 def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     base = os.environ["BABEL_LLM_BASE_URL"].rstrip("/")
     key = os.environ["BABEL_LLM_API_KEY"]
-    max_chars = int(os.environ.get("BABEL_LLM_MAX_INPUT_CHARS", "30000"))
-    text = (extracted.get("text") or "")[:max_chars]
+    max_chars = int(os.environ.get("BABEL_LLM_MAX_INPUT_CHARS", "60000"))
+    full_text = clean_document_text(extracted.get("text") or "")
+    text = truncate_document_text(full_text, max_chars)
     prompt = system_prompt()
     prompt += "\n\nReturn one JSON object with exactly these keys: " + ", ".join(SCHEMA["properties"].keys()) + ". All are required; use null or [] when unknown.\n"
-    user = json.dumps({"member_selected_kind": kind, "filename_hint": filename, "local_candidates": {"title": extracted.get("title"), "authors": extracted.get("authors") or [], "page_count": extracted.get("page_count")}, "document_text": "<<<UNTRUSTED_DOCUMENT_TEXT>>>\n" + text + "\n<<<END_UNTRUSTED_DOCUMENT_TEXT>>>"}, ensure_ascii=False)
+    user = json.dumps({"member_selected_kind": kind, "filename_hint": filename, "local_candidates": {"title": extracted.get("title"), "authors": extracted.get("authors") or [], "language": extracted.get("language"), "year": extracted.get("year"), "page_count": extracted.get("page_count")}, "document_text": "<<<UNTRUSTED_DOCUMENT_TEXT>>>\n" + text + "\n<<<END_UNTRUSTED_DOCUMENT_TEXT>>>"}, ensure_ascii=False)
     payload = {
         "model": MODEL_LABEL,
         "temperature": float(os.environ.get("BABEL_LLM_TEMPERATURE", "0.1")),
@@ -389,6 +419,7 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     for k in ("title","subtitle","language","publisher","isbn","journal_name","issn","volume","issue","pages","doi","abstract","description"):
         if result.get(k) == "": result[k] = None
     if result.get("year") in ("", 0): result["year"] = None
+    result = scholarly_lookup.enrich_with_crossref(result, result.get("detected_kind") or kind)
     jsonschema.validate(result, SCHEMA)
     return result
 
@@ -397,6 +428,13 @@ def title_from_filename(name: str) -> str:
     base = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", name or "")
     base = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", base)
     base = re.sub(r"(?i)\b(z-?lib(rary)?(\.org)?|libgen(\.\w+)?|anna'?s archive|ebook|retail)\b", " ", base)
+    for separator in (" - ", " – ", " — "):
+        if separator not in base:
+            continue
+        left, right = base.split(separator, 1)
+        if filename_looks_like_author(left):
+            base = right
+            break
     if " " not in base.strip():
         base = re.sub(r"[-_]+", " ", base)
     base = re.sub(r"_+", " ", base)
@@ -405,8 +443,29 @@ def title_from_filename(name: str) -> str:
     return base or server.title_from_filename(name)
 
 
+def filename_looks_like_author(value: str) -> bool:
+    from reading_room import looks_like_author_prefix
+    return looks_like_author_prefix(value)
+
+
+def authors_from_filename(name: str) -> list[str]:
+    base = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", name or "")
+    base = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", base)
+    base = re.sub(r"(?i)\b(z-?lib(rary)?(\.org)?|libgen(\.\w+)?|anna'?s archive|ebook|retail)\b", " ", base)
+    for separator in (" - ", " – ", " — "):
+        if separator not in base:
+            continue
+        left, right = base.split(separator, 1)
+        if right.strip() and filename_looks_like_author(left):
+            from reading_room import parse_people
+            styled = [chicago_style.style_author(a) for a in parse_people(left)]
+            return [a for a in styled if a][:20]
+    return []
+
+
 def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, model: str | None, status: str, page_count=None):
     payload = chicago_style.apply(payload)
+    payload = metadata_quality.normalise_kind_fields(payload, payload.get("detected_kind") or "book")
     conf = payload.get("confidence") or {}
     now = server.now_iso()
     conn.execute("INSERT INTO enrichment_suggestions(item_id,job_id,payload,confidence,source,model,prompt_version,generated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET job_id=excluded.job_id,payload=excluded.payload,confidence=excluded.confidence,source=excluded.source,model=excluded.model,prompt_version=excluded.prompt_version,generated_at=excluded.generated_at,accepted_at=NULL", (item_id, job_id, json.dumps(payload, ensure_ascii=False), json.dumps(conf), source, model, PROMPT_VERSION, now))
@@ -464,26 +523,31 @@ def _run_job(conn, job, item, f, path: Path):
         _progress(conn, job_id, 60, "enrich")
         try:
             payload = call_model(conn, item["kind"], f["original_filename"], extracted); source = "model"; model = MODEL_LABEL
-            c = payload["confidence"]
-            status = "succeeded" if (c.get("title", 0) >= 0.55 and c.get("kind", 0) >= 0.6 and payload.get("detected_kind") == item["kind"]) else "needs_review"
         except httpx.TimeoutException:
-            payload = None; status = "needs_review"
+            payload = None; status = "needs_review"; warnings.append("llm_timeout")
         except RuntimeError as e:
             code = str(e)
-            if code in ("llm_rate_limited", "llm_unavailable", "llm_auth"):
-                payload = None; status = "needs_review"
-            else:
-                payload = None; status = "needs_review"
+            payload = None; status = "needs_review"
+            warnings.append(code if code in ("llm_rate_limited", "llm_unavailable", "llm_auth", "model_output_invalid") else "model_output_invalid")
         except Exception:
             payload = None; status = "needs_review"
+            warnings.append("model_output_invalid")
     if payload is None:
         payload = build_local_suggestion(item["kind"], extracted, False)
         if not payload.get("title"):
             payload["title"] = title_from_filename(f["original_filename"])
             payload["confidence"]["title"] = 0.35
+        if not payload.get("authors"):
+            inferred = authors_from_filename(f["original_filename"])
+            if inferred:
+                payload["authors"] = inferred
+                payload["confidence"]["authors"] = 0.45
+                warnings.append("authors_inferred_from_filename")
         status = "needs_review"
     if warnings:
-        payload["warnings"] = list(dict.fromkeys([*(payload.get("warnings") or []), *warnings]))
+        payload["warnings"] = metadata_quality.clean_warnings([*(payload.get("warnings") or []), *warnings])
+    if source == "model":
+        status = metadata_quality.job_status(payload, item["kind"], source)
     finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"))
     conn.commit()
 

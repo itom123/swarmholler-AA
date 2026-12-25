@@ -10,6 +10,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "babel"))
@@ -19,6 +20,7 @@ os.environ["BABEL_DATA_DIR"] = _TMP
 os.environ["BABEL_LLM_API_KEY"] = ""
 
 import chicago_style  # noqa: E402
+import scholarly_lookup  # noqa: E402
 import server  # noqa: E402
 
 server.init_db()
@@ -107,6 +109,19 @@ def make_pdf(path: Path, pages: int, title: str | None = None):
         writer.write(stream)
 
 
+def model_answer(kind: str, **overrides):
+    answer = {
+        "schema_version": "1.0", "detected_kind": kind, "title": "A Confident Title", "subtitle": None,
+        "authors": ["A. Writer"], "language": "en", "year": None, "publisher": None, "isbn": None,
+        "journal_name": None, "issn": None, "volume": None, "issue": None, "pages": None, "doi": None,
+        "abstract": None, "description": None, "keywords": [], "subjects": [],
+        "confidence": {"kind": 0.91, "title": 0.93, "authors": 0.9, "language": 0.9, "year": 0.2, "identifiers": 0.2, "subjects": 0.3},
+        "warnings": [],
+    }
+    answer.update(overrides)
+    return answer
+
+
 class WorkerTests(unittest.TestCase):
     def setUp(self):
         self.conn = server.db()
@@ -116,7 +131,7 @@ class WorkerTests(unittest.TestCase):
     def tearDown(self):
         self.conn.close()
 
-    def add_job(self, filename: str, data: bytes | None = None, *, pdf_pages: int = 0, pdf_title: str | None = None, status="queued", worker_id=None, heartbeat=None, attempts=0):
+    def add_job(self, filename: str, data: bytes | None = None, *, kind: str = "book", pdf_pages: int = 0, pdf_title: str | None = None, status="queued", worker_id=None, heartbeat=None, attempts=0):
         item_id = str(uuid.uuid4())
         key = f"uploads/{item_id}.{filename.rsplit('.', 1)[-1]}"
         target = server.VAULT / key
@@ -127,7 +142,7 @@ class WorkerTests(unittest.TestCase):
             target.write_bytes(data or b"x")
         body = target.read_bytes()
         now = server.now_iso()
-        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility,metadata_state,created_at,updated_at) VALUES(?,1,'book',NULL,'[]','private','queued',?,?)", (item_id, now, now))
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility,metadata_state,created_at,updated_at) VALUES(?,1,?,NULL,'[]','private','queued',?,?)", (item_id, kind, now, now))
         self.conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,?,?,?,?,?)", (str(uuid.uuid4()), item_id, key, filename, filename.rsplit('.', 1)[-1], "application/octet-stream", len(body), hashlib.sha256(body).hexdigest()))
         cur = self.conn.execute("INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,available_at,created_at,worker_id,last_heartbeat_at,started_at) VALUES(?,?,'extract',5,?,3,?,?,?,?,?)", (item_id, status, attempts, now, now, worker_id, heartbeat, now if status == "running" else None))
         self.conn.commit()
@@ -222,6 +237,81 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((styled["title"], styled["subtitle"]), ("The Hitch Hiker's Guide to the Galaxy", "A Trilogy in Five Parts"))
         self.assertEqual(styled["authors"], ["Douglas Adams"])
         self.assertEqual(styled["publisher"], "William Heinemann")
+
+    def test_confident_journal_is_ready_even_when_optional_masthead_fields_are_absent(self):
+        item_id, job_id = self.add_job("article.txt", b"A journal article with a clear title and author line.\n", kind="journal")
+        answer = model_answer("journal", warnings=["missing_journal_masthead", "no_publication_year_printed", "filename_hint_year_unverified", "truncated_text"])
+        with mock.patch.object(worker, "llm_enabled", return_value=True), mock.patch.object(worker, "call_model", return_value=answer):
+            self.run_job(job_id)
+        self.assertEqual(self.job(job_id)["status"], "succeeded")
+        item = self.conn.execute("SELECT metadata_state FROM items WHERE id=?", (item_id,)).fetchone()
+        self.assertEqual(item["metadata_state"], "ready")
+        self.assertIn("missing_journal_masthead", self.suggestion(item_id)["warnings"])
+
+    def test_conflicting_kind_warning_keeps_the_job_in_review(self):
+        item_id, job_id = self.add_job("article.txt", b"A journal article with a clear title and author line.\n", kind="journal")
+        answer = model_answer("journal", warnings=["Kind Conflict"])
+        with mock.patch.object(worker, "llm_enabled", return_value=True), mock.patch.object(worker, "call_model", return_value=answer):
+            self.run_job(job_id)
+        self.assertEqual(self.job(job_id)["status"], "needs_review")
+        self.assertEqual(self.suggestion(item_id)["warnings"], ["kind_conflict"])
+
+    def test_changed_item_kind_reconciles_a_finished_job(self):
+        item_id, job_id = self.add_job("article.txt", b"enough text for a journal article", kind="journal", status="needs_review")
+        payload = model_answer("journal", warnings=["missing_journal_masthead"])
+        self.conn.execute(
+            "INSERT INTO enrichment_suggestions(item_id,job_id,payload,confidence,source,model,prompt_version,generated_at) VALUES(?,?,?,?,'model','deepseek-flash','metadata-v3',?)",
+            (item_id, job_id, json.dumps(payload), json.dumps(payload["confidence"]), server.now_iso()),
+        )
+        self.conn.execute("UPDATE items SET metadata_state='review' WHERE id=?", (item_id,))
+        self.conn.commit()
+        self.assertEqual(server.reconcile_enrichment_status(self.conn, item_id), 1)
+        self.assertEqual(self.job(job_id)["status"], "succeeded")
+        self.assertEqual(self.conn.execute("SELECT metadata_state FROM items WHERE id=?", (item_id,)).fetchone()[0], "ready")
+
+    def test_filename_author_prefix_is_used_when_a_pdf_has_no_metadata(self):
+        item_id, job_id = self.add_job("Adams, Douglas - The Hitchhiker's Guide to the Galaxy.pdf", pdf_pages=1)
+        self.run_job(job_id)
+        payload = self.suggestion(item_id)
+        self.assertEqual(payload["title"], "The Hitchhiker's Guide to the Galaxy")
+        self.assertEqual(payload["authors"], ["Douglas Adams"])
+        self.assertIn("authors_inferred_from_filename", payload["warnings"])
+
+    def test_warning_repair_clips_and_normalises_notes(self):
+        fixed = worker.repair_model_output(model_answer("book", warnings=["Kind Conflict", "x" * 400, "kind_conflict"]), "book")
+        self.assertEqual(fixed["warnings"][0], "kind_conflict")
+        self.assertEqual(len(fixed["warnings"]), 2)
+        self.assertLessEqual(len(fixed["warnings"][1]), 300)
+
+    def test_extracted_text_loses_controls_entities_and_breaks_at_a_paragraph(self):
+        cleaned = worker.clean_document_text("A&dquo;B\x00 C\u00a0D\n\n\n\nE")
+        self.assertEqual(cleaned, "A”B C D\n\nE")
+        text = ("First paragraph.\n\n" * 10) + "tail"
+        clipped = worker.truncate_document_text(text, 60)
+        self.assertTrue(clipped.endswith("First paragraph."))
+        self.assertLessEqual(len(clipped), 60)
+
+    def test_crossref_fills_missing_journal_fields_after_a_confident_title_match(self):
+        payload = model_answer(
+            "journal", title="People's Justice and Injustice", subtitle="Courts and the Redressing of Cultural Revolution Cases",
+            authors=["Sue Trevaskes"], warnings=["missing_journal_masthead", "no_publication_year_printed", "filename_hint_year_unverified", "truncated_text"],
+        )
+        record = {
+            "type": "journal-article", "title": ["People's Justice and Injustice"], "DOI": "10.1177/0920203X0201600201",
+            "container-title": ["China Information"], "volume": "16", "issue": "2", "page": "1-26", "ISSN": ["0920-203X"],
+            "author": [{"given": "Sue", "family": "Trevaskes"}], "published-print": {"date-parts": [[2002, 10]]},
+        }
+        response = mock.Mock(status_code=200)
+        response.json.return_value = {"message": {"items": [record]}}
+        with mock.patch.object(scholarly_lookup.httpx, "get", return_value=response):
+            enriched = scholarly_lookup.enrich_with_crossref(payload, "journal")
+        self.assertEqual(enriched["journal_name"], "China Information")
+        self.assertEqual(enriched["issn"], "0920-203X")
+        self.assertEqual((enriched["volume"], enriched["issue"], enriched["pages"]), ("16", "2", "1-26"))
+        self.assertEqual(enriched["doi"], "10.1177/0920203x0201600201")
+        self.assertEqual(enriched["year"], 2002)
+        self.assertEqual(enriched["warnings"], ["truncated_text"])
+        self.assertGreaterEqual(enriched["confidence"]["identifiers"], 0.9)
 
     def test_prompt_carries_schema_and_chicago_rules(self):
         prompt = worker.system_prompt()
