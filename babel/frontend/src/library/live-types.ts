@@ -74,17 +74,14 @@ export type LiveApi = {
   openSaved(row: LiveRow): Promise<boolean>
 }
 
-export type LiveAdmin = {
-  search_enabled: boolean
-  downloads_enabled: boolean
-  auto_fallback: boolean
-  per_client_daily_downloads: number
-  version: string | null
-  binary_found: boolean
-  signed_in: boolean | null
-  last_doctor: { working: number | null; checked_at: string | null; error?: string | null } | null
-  quota: { known: boolean; remaining: number | null; limit: number | null }
-  cache: { books: number; queries: number; fetches: number; size_bytes: number }
-  circuit: { state: 'open' | 'closed'; open_until: number | null; consecutive_failures: number }
-  events: Array<{ ts: number; operation: string; outcome?: string; exit_class?: string; duration_ms?: number | null; result_count?: number | null }>
+export type LiveFlags = { search_enabled: boolean; downloads_enabled: boolean; auto_fallback: boolean; per_client_daily_downloads: number }
+
+export type LiveHost = {
+  flags: LiveFlags
+  version?: string | null
+  binary_found?: boolean
+  last_doctor?: { checked_at?: number | null; error?: string | null }
+  cache?: { books?: number; queries?: number; size_bytes?: number }
+  circuit?: { state?: string; open_until?: number | null }
+  events?: { ts: number; operation?: string; exit_class?: string; outcome?: string; result_count?: number | null; duration_ms?: number | null }[]
 }

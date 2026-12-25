@@ -1,9 +1,8 @@
 export const S = {
-  skip: 'Skip to content',
   brandA11y: '261216 The Library of Babel, home',
   navA11y: 'Main',
-  nav: { search: 'Search', home: 'Profile home', admin: 'Admin', signIn: 'Sign in', requestInvite: 'Request an invitation', requestInviteShort: 'Request invite' },
+  nav: { search: 'Search', profile: 'Profile', admin: 'Admin', signIn: 'Sign in', requestInvite: 'Request an invitation', requestInviteShort: 'Request' },
   accountA11ySuffix: ', account menu',
-  menu: { search: 'Search the Library', home: 'Profile home', uploads: 'My uploads', admin: 'Admin console', signOut: 'Sign out', adminBadge: 'Admin' },
+  menu: { account: 'Account', signOut: 'Sign out' },
   signedOut: 'Signed out.',
 }

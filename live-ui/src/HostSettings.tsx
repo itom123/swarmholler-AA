@@ -1,0 +1,61 @@
+import { useEffect, useState } from 'react'
+import { GlassButton } from '@/components/liquid-glass'
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
+import { toast } from '@/app/toast'
+import { LZ } from '@/library/live-copy'
+import type { LiveFlags, LiveHost } from '@/library/live-types'
+import { hostFacts, LiveSwitches } from '@/ui/LiveControls'
+import { Empty, Facts } from '@/ui/parts'
+
+const H = LZ.host
+const PATH = '/api/admin/live'
+
+async function ask<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json', 'X-Swarmholler-Admin': '1', ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const answer = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(typeof answer?.error === 'string' ? answer.error : H.unavailable)
+  return answer
+}
+
+export function HostSettings({ onClose }: { onClose: () => void }) {
+  const [host, setHost] = useState<LiveHost | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => { void ask<LiveHost>(PATH).then(setHost, () => setFailed(true)) }, [])
+
+  const run = async <T,>(work: Promise<T>, done: string, show?: (answer: T) => void) => {
+    setBusy(true)
+    try {
+      const answer = await work
+      show?.(answer)
+      toast.success(done)
+    } catch (failure) { toast.error((failure as Error).message) } finally { setBusy(false) }
+  }
+  const save = (patch: Partial<LiveFlags>) => void run(ask<LiveFlags>(PATH, patch), H.saved, (flags) => setHost((current) => current && { ...current, flags }))
+
+  return (
+    <GlassDialog open onOpenChange={(open: boolean) => !open && onClose()}>
+      <GlassDialogContent>
+        <GlassDialogTitle>{H.lookup}</GlassDialogTitle>
+        {host ? (
+          <>
+            <LiveSwitches flags={host.flags} busy={busy} onSave={save} />
+            <Facts rows={hostFacts(host)} />
+            <div className="host-actions">
+              <GlassButton size="md" disabled={busy} onClick={() => void run(ask<LiveHost>(`${PATH}/check`, {}), H.checked, setHost)}>{H.check}</GlassButton>
+              <GlassButton size="md" disabled={busy} onClick={() => void run(ask(`${PATH}/clear-cache`, {}).then(() => ask<LiveHost>(PATH)), H.cleared, setHost)}>{H.clearCache}</GlassButton>
+            </div>
+          </>
+        ) : <Empty title={failed ? H.unavailable : H.loading} />}
+        <GlassDialogFooter><GlassDialogClose>{LZ.close}</GlassDialogClose></GlassDialogFooter>
+      </GlassDialogContent>
+    </GlassDialog>
+  )
+}

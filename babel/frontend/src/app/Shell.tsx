@@ -1,64 +1,113 @@
-import { useEffect, type ComponentType } from 'react'
-import { GlassButton } from '@/components/liquid-glass'
-import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuSeparator, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu'
+import { Activity, Fragment, useEffect, useRef, type ReactNode } from 'react'
+import { GlassButton, GlassLayer } from '@/components/liquid-glass'
+import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu'
 import { GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { App } from '@/App'
 import { T } from '@/library/copy'
-import type { PreviewPlan } from '@/library/preview'
 import type { Adapter } from '@/library/types'
-import { actions, useStore, viewerOf } from '@/proto/store'
+import { actions, useStore, viewerOf, type Viewer } from '@/proto/store'
+import { PersonIcon, SearchIcon, ShieldIcon } from '@/ui/icons'
 import { Avatar } from '@/ui/kit'
+import { LensTabs, type LensTab } from '@/ui/LensTabs'
 import { AdminOnly, ForgotPassword, Login, NotFound, Register, ResetPassword, VisitorHome, Waitlist, WaitlistStatus } from '@/views/access'
 import { AdminArea } from '@/views/admin'
 import { ItemEditPage, ItemPage, ProfileHome, PublicShelf, UploadPage } from '@/views/member'
 import { S } from './copy'
+import { focusSearch, moveByRow, wantsSearch } from './keys'
 import { A, navigate, useRoute, type Route } from './router'
 import { toast } from './toast'
 
-type DockProps = { plan: PreviewPlan; onClearJobs: () => void }
+type Place = 'search' | 'profile' | 'admin'
+type Addresses = Record<Place, string>
 
-export function Shell({ adapter, preview, Dock }: { adapter: Adapter; preview: PreviewPlan | null; Dock?: ComponentType<DockProps> }) {
+const HOME: Addresses = { search: '/', profile: '/me', admin: '/admin' }
+const PUBLIC = new Set(['', 'waitlist', 'login', 'forgot-password', 'reset-password', 'register'])
+
+function placeOf({ path, parts: [first, second] }: Route): Place | null {
+  if (path === '/') return 'search'
+  if (first === 'admin') return 'admin'
+  return first === 'me' && second !== 'items' ? 'profile' : null
+}
+
+function Kept({ show, children }: { show: boolean; children: ReactNode }) {
+  const opened = useRef(false)
+  if (show) opened.current = true
+  return opened.current ? <Activity mode={show ? 'visible' : 'hidden'}>{children}</Activity> : null
+}
+
+function Redirect({ to }: { to: string }) {
+  useEffect(() => navigate(to, { replace: true }), [to])
+  return null
+}
+
+function Page({ children }: { children: ReactNode }) {
+  return <main className="page route-page"><div className="col">{children}</div></main>
+}
+
+export function Shell({ adapter }: { adapter: Adapter }) {
   const route = useRoute()
   const viewer = useStore(viewerOf)
-  const loaded = useStore((s) => (s as unknown as { loaded?: boolean }).loaded === true)
+  const loaded = useStore((s) => s.loaded)
   const role = viewer?.role ?? 'visitor'
-  const isLibrary = route.path === '/' && role !== 'visitor'
+  const place = placeOf(route)
+  const search = place === 'search' && role !== 'visitor'
+  const profile = route.path === '/me' && role !== 'visitor'
+  const admin = place === 'admin' && role === 'admin'
+  const address = route.path + (route.query.size ? `?${route.query}` : '')
+  const section = useRef('overview')
+  if (admin) section.current = route.parts[1] ?? 'overview'
+  const last = useRef<Addresses>(HOME)
+  if (place && (search || admin)) last.current = { ...last.current, [place]: address }
+  const from = useRef<Place>(route.parts[0] === 'me' ? 'profile' : 'search')
+  if (place) from.current = place
 
-  const publicRoutes = new Set(['', 'waitlist', 'login', 'forgot-password', 'reset-password', 'register'])
-  const needsSignIn = loaded && role === 'visitor' && !publicRoutes.has(route.parts[0] ?? '')
+  const needsSignIn = loaded && role === 'visitor' && !PUBLIC.has(route.parts[0] ?? '')
   useEffect(() => {
-    if (needsSignIn) {
-      const next = route.path + (route.query.toString() ? `?${route.query}` : '')
-      navigate(`/login?next=${encodeURIComponent(next)}`, { replace: true })
+    if (needsSignIn) navigate(`/login?next=${encodeURIComponent(address)}`, { replace: true })
+  }, [needsSignIn, address])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (role === 'visitor' || !wantsSearch(event)) return
+      event.preventDefault()
+      if (focusSearch()) return
+      navigate(last.current.search)
+      requestAnimationFrame(focusSearch)
     }
-  }, [needsSignIn, route])
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [role])
+
+  const content = useRef<HTMLDivElement>(null)
+  const shownPath = useRef(route.path)
+  useEffect(() => {
+    if (shownPath.current === route.path) return
+    shownPath.current = route.path
+    if (document.activeElement === document.body) content.current?.focus({ preventScroll: true })
+  }, [route.path])
 
   return (
     <>
-      <a className="skip" href="#main">
-        {S.skip}
-      </a>
+      <a className="skip" href="#main">{T.skip}</a>
       <div className="page-band">
-        <Header route={route} />
+        <Header route={route} place={from.current} addresses={last.current} />
       </div>
-      {!loaded ? null : isLibrary ? (
-        <App adapter={adapter} preview={preview} Dock={Dock} />
-      ) : (
-        <main className="page route-page" id="main" tabIndex={-1}>
-          <div className="col">{needsSignIn ? null : <View route={route} role={role} />}</div>
-          <footer className="foot col">
-            <p>{T.footLeft}</p>
-            <p>{T.footRight}</p>
-          </footer>
-        </main>
-      )}
-      <GlassToaster toaster={toast} side="bottom" align="end" />
-      {loaded && !isLibrary && preview && Dock && <Dock plan={preview} onClearJobs={() => {}} />}
+      <div id="main" className="content" ref={content} tabIndex={-1} onKeyDown={moveByRow}>
+        {loaded && (
+          <Fragment key={viewer?.id ?? 'visitor'}>
+            <Kept show={search}><App adapter={adapter} /></Kept>
+            <Kept show={profile}><Page><ProfileHome /></Page></Kept>
+            <Kept show={admin}><Page><AdminArea section={section.current} /></Page></Kept>
+            {!search && !profile && !admin && !needsSignIn && <Page><View route={route} role={role} /></Page>}
+          </Fragment>
+        )}
+      </div>
+      <GlassToaster toaster={toast} side="bottom" align="end" gather={matchMedia('(pointer: coarse)').matches ? false : undefined} />
     </>
   )
 }
 
-function View({ route, role }: { route: Route; role: 'visitor' | 'member' | 'admin' }) {
+function View({ route, role }: { route: Route; role: Viewer }) {
   const [a, b, c] = route.parts
   switch (a) {
     case undefined:
@@ -78,24 +127,30 @@ function View({ route, role }: { route: Route; role: 'visitor' | 'member' | 'adm
     case 'u':
       return b ? <PublicShelf handle={b} /> : <NotFound />
     case 'me':
-      if (!b) return <ProfileHome />
       if (b === 'upload') return <UploadPage />
       if (b === 'items' && c) return <ItemEditPage id={c} />
       return <NotFound />
     case 'admin':
-      return role === 'admin' ? <AdminArea section={b ?? 'overview'} /> : <AdminOnly />
+      return role === 'admin' ? null : <AdminOnly />
     case 'downloads':
-      navigate('/', { replace: true })
-      return null
+      return <Redirect to="/" />
     default:
       return <NotFound />
   }
 }
 
-function Header({ route }: { route: Route }) {
+const PLACES: readonly Omit<LensTab<Place>, 'to'>[] = [
+  { value: 'search', label: S.nav.search, icon: <SearchIcon /> },
+  { value: 'profile', label: S.nav.profile, icon: <PersonIcon /> },
+  { value: 'admin', label: S.nav.admin, icon: <ShieldIcon /> },
+]
+
+function Header({ route, place, addresses }: { route: Route; place: Place; addresses: Addresses }) {
   const viewer = useStore(viewerOf)
-  const role = viewer?.role ?? 'visitor'
-  const here = (p: string) => (route.path === p || (p !== '/' && route.path.startsWith(p + '/')) ? 'page' : undefined)
+  const here = placeOf(route)
+  const tabs = PLACES
+    .filter(({ value }) => value !== 'admin' || viewer?.role === 'admin')
+    .map((tab) => ({ ...tab, to: tab.value === here ? HOME[tab.value] : addresses[tab.value] }))
 
   const signOut = () => {
     actions.signOut()
@@ -105,74 +160,42 @@ function Header({ route }: { route: Route }) {
 
   return (
     <header className="gh col" role="banner">
-      <div className="gh__row">
-        <A to="/" className="gh__brand" title={S.brandA11y}>
-          <span className="idx">261216</span>{' '}
-          <span className="gh__brand-text">{T.eyebrow}</span>
-        </A>
+      <A to="/" className="gh__brand" title={S.brandA11y}>
+        <span className="idx">261216</span>{' '}
+        <span className="gh__brand-text">{T.eyebrow}</span>
+      </A>
 
-        {role !== 'visitor' && (
-          <nav className="gh__nav" aria-label={S.navA11y}>
-            <A to="/" className="gh__link" aria-current={route.path === '/' ? 'page' : undefined}>
-              {S.nav.search}
-            </A>
-            <A to="/me" className="gh__link" aria-current={here('/me')}>
-              {S.nav.home}
-            </A>
-            {role === 'admin' && (
-              <A to="/admin" className="gh__link" aria-current={here('/admin')}>
-                {S.nav.admin}
-              </A>
+      {viewer && (
+        <nav className="gh__nav" aria-label={S.navA11y} data-glass-host="">
+          <GlassLayer swell={false} />
+          <LensTabs label={S.navA11y} value={place} tabs={tabs} className="lens-tabs--places" />
+        </nav>
+      )}
+
+      <div className="gh__end">
+        {viewer ? (
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger className="gh__account">
+              <Avatar name={viewer.displayName} size={32} />
+              <span className="gh__who">{viewer.displayName}</span>
+              <span className="visually-hidden">{S.accountA11ySuffix}</span>
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent align="end">
+              <GlassDropdownMenuItem onSelect={() => navigate('/me?focus=account')}>{S.menu.account}</GlassDropdownMenuItem>
+              <GlassDropdownMenuItem onSelect={signOut}>{S.menu.signOut}</GlassDropdownMenuItem>
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
+        ) : route.path !== '/' && (
+          <>
+            {route.path !== '/login' && <GlassButton size="md" onClick={() => navigate('/login')}>{S.nav.signIn}</GlassButton>}
+            {route.path !== '/waitlist' && (
+              <GlassButton size="md" onClick={() => navigate('/waitlist')}>
+                <span className="gh__label-long">{S.nav.requestInvite}</span>
+                <span className="gh__label-short" aria-hidden>{S.nav.requestInviteShort}</span>
+              </GlassButton>
             )}
-          </nav>
+          </>
         )}
-
-        <div className="gh__end">
-          {role === 'visitor' ? (
-            <>
-              {route.path !== '/login' && (
-                <A to="/login" className="gh__text-link">
-                  {S.nav.signIn}
-                </A>
-              )}
-              {route.path !== '/waitlist' && (
-                <GlassButton size="md" onClick={() => navigate('/waitlist')}>
-                  <span className="gh__label-long">{S.nav.requestInvite}</span>
-                  <span className="gh__label-short" aria-hidden>
-                    {S.nav.requestInviteShort}
-                  </span>
-                </GlassButton>
-              )}
-            </>
-          ) : (
-            <GlassDropdownMenu>
-              <GlassDropdownMenuTrigger className="gh__account">
-                <Avatar name={viewer!.displayName} size={32} />
-                <span className="gh__who">{viewer!.displayName}</span>
-                <span className="visually-hidden">{S.accountA11ySuffix}</span>
-              </GlassDropdownMenuTrigger>
-              <GlassDropdownMenuContent align="end" className="gh__menu">
-                <div className="gh__menu-who" data-glass-item="" aria-hidden>
-                  <Avatar name={viewer!.displayName} size={36} />
-                  <span className="gh__menu-id">
-                    <span className="gh__menu-name">{viewer!.displayName}</span>
-                    <span className="gh__menu-handle">
-                      @{viewer!.username}
-                      {role === 'admin' ? ` · ${S.menu.adminBadge}` : ''}
-                    </span>
-                  </span>
-                </div>
-                <GlassDropdownMenuSeparator />
-                <GlassDropdownMenuItem onClick={() => navigate('/')}>{S.menu.search}</GlassDropdownMenuItem>
-                <GlassDropdownMenuItem onClick={() => navigate('/me')}>{S.menu.home}</GlassDropdownMenuItem>
-                <GlassDropdownMenuItem onClick={() => navigate('/me?focus=uploads')}>{S.menu.uploads}</GlassDropdownMenuItem>
-                {role === 'admin' && <GlassDropdownMenuItem onClick={() => navigate('/admin')}>{S.menu.admin}</GlassDropdownMenuItem>}
-                <GlassDropdownMenuSeparator />
-                <GlassDropdownMenuItem onClick={signOut}>{S.menu.signOut}</GlassDropdownMenuItem>
-              </GlassDropdownMenuContent>
-            </GlassDropdownMenu>
-          )}
-        </div>
       </div>
     </header>
   )

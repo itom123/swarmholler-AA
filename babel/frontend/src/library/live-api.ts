@@ -1,4 +1,5 @@
-import { csrfHeader } from './csrf'
+import { CLIENT_ID } from './client-id.ts'
+import { csrfHeader } from './csrf.ts'
 import type { LiveApi, LiveBook, LiveError, LiveErrorCode, LiveNotice, LiveRow, LiveSearchResult, LiveStatus } from './live-types'
 
 const ZLIVE_ID = /^[0-9]{1,12}:[0-9a-f]{4,64}$/
@@ -39,7 +40,7 @@ async function request(path: string, init?: RequestInit, timeoutMs = 35000): Pro
   try {
     let res: Response
     try {
-      res = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, signal, headers: { Accept: 'application/json', ...(init?.method && init.method !== 'GET' ? csrfHeader() : {}), ...((init?.headers as Record<string, string> | undefined) ?? {}) } })
+      res = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, signal, headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID, ...(init?.method && init.method !== 'GET' ? csrfHeader() : {}), ...((init?.headers as Record<string, string> | undefined) ?? {}) } })
     } catch {
       throw liveError(init?.signal?.aborted ? 'offline' : 'timeout')
     }
@@ -86,10 +87,10 @@ function rowFrom(raw: unknown): LiveRow | null {
   return { ...book, local: { state, md5: text(l.md5) || null, source_id: text(l.source_id) || null, job_id: text(l.job_id) || null } }
 }
 
-export function createLiveApi(): LiveApi {
+export function createLiveApi({ host = false } = {}): LiveApi {
   return {
     async status(): Promise<LiveStatus> {
-      const data = await request('/api/live/status', undefined, 30000) as Record<string, unknown>
+      const data = await request('/api/live/status', host ? { headers: { 'X-Swarmholler-Admin': '1' } } : undefined, 30000) as Record<string, unknown>
       return {
         search_enabled: data.search_enabled === true,
         downloads_enabled: data.downloads_enabled === true,
@@ -121,7 +122,7 @@ export function createLiveApi(): LiveApi {
             reset_at: resetAt,
           }
         })(),
-        admin: false,
+        admin: host && data.admin === true,
       }
     },
     async search({ q, page, refresh, signal }): Promise<LiveSearchResult> {
@@ -147,7 +148,7 @@ export function createLiveApi(): LiveApi {
     },
     async queueLive(row: LiveRow): Promise<{ job_id: string; already?: boolean }> {
       if (!ZLIVE_ID.test(row.id)) throw liveError('invalid_id', 400)
-      const data = await request('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'zlive', id: row.id, confirm: true, title: row.title, client: 'babel-live-ui' }) }, 30000) as Record<string, unknown>
+      const data = await request('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'zlive', id: row.id, confirm: true, title: row.title, client: CLIENT_ID }) }, 30000) as Record<string, unknown>
       const job = data.job && typeof data.job === 'object' ? data.job as Record<string, unknown> : {}
       const id = text(job.id)
       if (!id) throw liveError('bad_output', 200)
@@ -155,7 +156,7 @@ export function createLiveApi(): LiveApi {
     },
     async queueLocal(row: LiveRow): Promise<{ job_id: string; already?: boolean }> {
       if (row.local.source_id && row.local.md5) {
-        const data = await request('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'file', md5: row.local.md5, id: row.local.source_id, title: row.title, client: 'babel-live-ui' }) }, 30000) as Record<string, unknown>
+        const data = await request('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'file', md5: row.local.md5, id: row.local.source_id, title: row.title, client: CLIENT_ID }) }, 30000) as Record<string, unknown>
         const job = data.job && typeof data.job === 'object' ? data.job as Record<string, unknown> : {}
         const id = text(job.id)
         if (!id) throw liveError('bad_output', 200)

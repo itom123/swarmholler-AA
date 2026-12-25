@@ -32,9 +32,14 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT.parent) not in sys.path:
     sys.path.append(str(ROOT.parent))
 
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
+from library_feed import LibraryFeed  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
+from served_page import ServedPage, pack  # noqa: E402
 
 HOME = data_root() / "babel"
 DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(HOME / "data"))).resolve()
@@ -47,6 +52,7 @@ MAIL_PREVIEW = DATA_DIR / "mail-preview"
 SCHEMA_PATH = ROOT / "schema.sql"
 DIST = Path(os.environ.get("BABEL_PAGE") or ROOT / "frontend" / "dist-live" / "index.html")
 ACTIVITY = RequestActivity()
+PAGE = ServedPage()
 SERVICE_LOCK_WAIT_SECONDS = 20
 LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
 PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
@@ -66,6 +72,7 @@ MIME_BY_EXT = {"pdf": "application/pdf", "epub": "application/epub+zip", "mobi":
 INLINE_TYPES = frozenset(("application/pdf", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp", "audio/mpeg", "audio/mp4", "audio/wav", "video/mp4", "video/webm", "video/quicktime"))
 ALL_ITEM_KINDS = ("book", "journal", "document", "media", "image")
 MAX_JSON = 2 * MiB
+RELAYED_HEADERS = frozenset(("content-type", "content-disposition", "accept-ranges", "content-range", "last-modified", "etag", "cache-control", "x-client-token"))
 META_FIELDS = {
     "title": ("title", "str"), "subtitle": ("subtitle", "str"), "authors": ("authors", "list"), "language": ("language", "str"),
     "year": ("year", "year"), "publisher": ("publisher", "str"), "isbn": ("isbn", "str"), "journalName": ("journal_name", "str"),
@@ -230,8 +237,8 @@ def load_env_file() -> None:
                 os.environ[k] = v
 
 
-def db() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH), timeout=10)
+def db(shared: bool = False) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=10, check_same_thread=not shared)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
@@ -524,6 +531,27 @@ def verify_turnstile(token: str, remote_ip: str = "") -> bool:
         return False
 
 
+MAIL_LINKS = ("verification_url", "invitation_url", "reset_url", "confirm_url")
+
+
+def mail_details(vars_: dict) -> dict:
+    return {key: value for key, value in vars_.items() if key not in MAIL_LINKS}
+
+
+def shown_mail(row: sqlite3.Row) -> dict:
+    vars_ = {"email": row["recipient"], **json.loads(row["vars_json"] or "{}"), **dict.fromkeys(MAIL_LINKS, "[link hidden]")}
+    subject, body = render_mail(row["template"], row["recipient"], vars_)
+    return {"subject": subject, "body": body}
+
+
+def day_in_words(value: str) -> str:
+    try:
+        day = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return f"{day.day} {day:%B %Y}"
+
+
 def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
     v = {k: ("" if val is None else str(val)) for k, val in (vars_ or {}).items()}
     name = v.get("display_name") or v.get("name") or "there"
@@ -535,7 +563,8 @@ def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
     if template == "admin_new_request":
         return (f"New waiting-list request from {name}", f"{name} (desired username @{v.get('desired_username','')}) has asked to join.\nEmail: {v.get('email','')}\nNote: {v.get('note','') or '-'}\nReview: {v.get('admin_waitlist_url','')}\n")
     if template == "waitlist_approved":
-        return (f"Your invitation to {site}", f"Hello {name},\n\nGood news - your request has been approved. Create your account:\n{v.get('invitation_url','')}\n\nThis invitation is for {v.get('email','')}, can be used once, and expires in {v.get('expiry_hours','168')} hours ({v.get('expires_at','')}).\n\n- {site}\n")
+        last_day = day_in_words(v.get("expires_at", ""))
+        return (f"Your invitation to {site}", f"Hello {name},\n\nGood news - your request has been approved. Create your account:\n{v.get('invitation_url','')}\n\nThis invitation is for {v.get('email','')}, can be used once, and expires {f'on {last_day}' if last_day else 'soon'}.\n\n- {site}\n")
     if template == "waitlist_rejected":
         note = v.get("optional_note", "")
         extra = ("\n" + note + "\n") if note else ""
@@ -543,7 +572,7 @@ def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
     if template == "password_reset":
         return (f"Reset your {site} password", f"Hello {name},\n\nWe received a request to reset your Library password.\nChoose a new password:\n{v.get('reset_url','')}\n\nThe link expires in {v.get('expiry_minutes','60')} minutes and can be used once. If you did not ask, ignore this email.\n\n- {site}\n")
     if template == "welcome":
-        return (f"Welcome to {site}", f"Hello {name},\n\nYour account is ready. Open your profile home: {v.get('profile_url', PUBLIC_ORIGIN + '/me')}\n\n- {site}\n")
+        return (f"Welcome to {site}", f"Hello {name},\n\nYour account is ready. Open your profile: {v.get('profile_url', PUBLIC_ORIGIN + '/me')}\n\n- {site}\n")
     if template == "email_change":
         return (f"Confirm your new email - {site}", f"Hello {name},\n\nConfirm your new email address:\n{v.get('confirm_url','')}\n\nIf you did not ask, ignore this message.\n\n- {site}\n")
     return (f"{site}", f"Hello {name},\n\n{v}\n")
@@ -696,7 +725,16 @@ def uploaded_bytes(conn: sqlite3.Connection, owner_id: int) -> int:
     ).fetchone()[0]
 
 
-def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) -> dict:
+def item_from_row(conn: sqlite3.Connection, row) -> dict:
+    return item_object(
+        row,
+        conn.execute("SELECT * FROM item_files WHERE item_id=?", (row["id"],)).fetchone(),
+        conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (row["id"],)).fetchone(),
+        conn.execute("SELECT * FROM enrichment_suggestions WHERE item_id=?", (row["id"],)).fetchone(),
+    )
+
+
+def item_object(row, frow, jobrow, srow) -> dict:
     meta = {}
     for camel, (col, typ) in META_FIELDS.items():
         val = row[col]
@@ -712,9 +750,7 @@ def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) ->
         else:
             val = "" if val is None else str(val)
         meta[camel] = val
-    frow = conn.execute("SELECT * FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
     file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None, "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
-    jobrow = conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (row["id"],)).fetchone()
     if jobrow:
         st = jobrow["status"]
         state = st if st in ("queued", "succeeded", "needs_review", "failed") else ("extracting" if jobrow["phase"] == "extract" else "enriching") if st == "running" else "queued"
@@ -727,7 +763,6 @@ def item_from_row(conn: sqlite3.Connection, row, include_owner: bool = False) ->
         job = {"id": 0, "state": "failed", "progress": 100, "attempts": 0, "maxAttempts": 0, "errorCode": None, "startedAt": None, "finishedAt": ms(row["updated_at"])}
     else:
         job = {"id": 0, "state": "queued", "progress": 0, "attempts": 0, "maxAttempts": 3, "errorCode": None, "startedAt": None, "finishedAt": None}
-    srow = conn.execute("SELECT * FROM enrichment_suggestions WHERE item_id=?", (row["id"],)).fetchone()
     suggestion = None
     if srow:
         try:
@@ -796,7 +831,7 @@ def backups_list() -> list[dict]:
     return out
 
 
-def client_state(conn: sqlite3.Connection, user, csrf: str) -> dict:
+def state_sections(conn: sqlite3.Connection, user) -> dict:
     is_admin = bool(user and user["role"] == "admin")
     uid = user["id"] if user else None
     st = settings(conn)
@@ -806,7 +841,6 @@ def client_state(conn: sqlite3.Connection, user, csrf: str) -> dict:
         "viewerId": uid,
         "users": [],
         "waitlist": [],
-        "items": [],
         "outbox": [],
         "audit": [],
         "settings": {
@@ -862,15 +896,48 @@ def client_state(conn: sqlite3.Connection, user, csrf: str) -> dict:
             state["users"].append(u)
         if is_admin:
             state["waitlist"] = waitlist_list(conn)
-            rows = conn.execute("SELECT * FROM items ORDER BY created_at DESC, id").fetchall()
-            state["outbox"] = [{"id": m["id"], "template": m["template"], "recipient": m["recipient"], "vars": json.loads(m["vars_json"] or "{}") if not any(k in (m["vars_json"] or "") for k in ("token", "reset_url", "invitation_url")) else {"masked": "Credentials are hidden"}, "status": m["status"], "createdAt": ms(m["created_at"]) or 0} for m in conn.execute("SELECT * FROM email_outbox ORDER BY created_at DESC, id DESC LIMIT 200")]
+            state["outbox"] = [{"id": m["id"], "template": m["template"], "recipient": m["recipient"], "status": m["status"], "createdAt": ms(m["created_at"]) or 0} for m in conn.execute("SELECT * FROM email_outbox ORDER BY created_at DESC, id DESC LIMIT 200")]
             state["audit"] = []
             for a in conn.execute("SELECT a.*, u.display_name FROM audit_log a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.id DESC LIMIT 300"):
                 state["audit"].append({"id": a["id"], "actor": a["display_name"] or "System", "action": a["action"], "target": f"{a['target_type'] or ''} {a['target_id'] or ''}".strip(), "at": ms(a["created_at"]) or 0})
-        else:
-            rows = conn.execute("SELECT * FROM items WHERE owner_id=? OR (visibility='public' AND deleted_at IS NULL) ORDER BY created_at DESC, id", (uid,)).fetchall()
-        state["items"] = [item_from_row(conn, r) for r in rows]
     return state
+
+
+def client_state(conn: sqlite3.Connection, user) -> dict:
+    return {**state_sections(conn, user), "items": LibraryFeed(conn, item_object).changes(user).items}
+
+
+_FEED: tuple[Path, LibraryFeed] | None = None
+_FEED_LOCK = threading.Lock()
+
+
+def library_feed() -> LibraryFeed:
+    global _FEED
+    with _FEED_LOCK:
+        if _FEED is None or _FEED[0] != DB_PATH:
+            _FEED = (DB_PATH, LibraryFeed(db(shared=True), item_object))
+        return _FEED[1]
+
+
+def fingerprint(value) -> str:
+    return sha256_hex(json.dumps(value, sort_keys=True, separators=(",", ":")))[:12]
+
+
+def sync_state(conn: sqlite3.Connection, user, cursor: str = "") -> dict | None:
+    feed = library_feed()
+    sections = state_sections(conn, user)
+    marks = [fingerprint(value) for value in sections.values()]
+    who = f"{feed.epoch}.{user['id']}.{user['role']}" if user else f"{feed.epoch}.0.visitor"
+    known_who, _, known = cursor.rpartition("/")
+    known_version, *known_marks = known.split(".")
+    if known_who != who or not known_version.isdigit() or len(known_marks) != len(marks):
+        full = feed.changes(user)
+        return {"cursor": f"{who}/{'.'.join([str(full.version), *marks])}", "state": {**sections, "items": full.items}}
+    fresh = {name: value for (name, value), mark, seen in zip(sections.items(), marks, known_marks) if mark != seen}
+    version, items, gone = feed.changes(user, int(known_version))
+    if not fresh and not items and not gone:
+        return None
+    return {"cursor": f"{who}/{'.'.join([str(version), *marks])}", "changes": fresh, "items": items, "gone": gone}
 
 
 def make_backup(conn: sqlite3.Connection, trigger: str = "manual") -> dict:
@@ -950,13 +1017,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, status: int, obj=None, extra_headers: dict | None = None):
         data = b"" if obj is None else json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        data, encoding = pack(data, self.headers)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        for k, v in (extra_headers or {}).items():
-            self.send_header(k, v)
+        for k, v in {**encoding, **(extra_headers or {})}.items():
+            for value in v if isinstance(v, list) else [v]:
+                self.send_header(k, value)
         self.end_headers()
         if data and self.command != "HEAD":
             self.wfile.write(data)
@@ -1149,16 +1218,19 @@ class Handler(BaseHTTPRequestHandler):
         if not DIST.is_file():
             self.send_json(503, {"error": {"code": "unavailable", "message": "The frontend has not been built yet."}})
             return
-        data = DIST.read_bytes()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
+        answer = PAGE.answer(DIST, self.headers)
+        self.send_response(answer.status)
+        for k, v in answer.headers.items():
+            self.send_header(k, v)
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin")
+        if answer.status == 200:
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(answer.body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "same-origin")
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(data)
+            self.wfile.write(answer.body)
 
     def _legacy_audit_live_jobs(self, user_id: int, payload) -> None:
         jobs = payload.get("jobs") if isinstance(payload, dict) else None
@@ -1260,19 +1332,26 @@ class Handler(BaseHTTPRequestHandler):
         if is_live_read and member_live_limit is not None:
             headers["X-Swarmholler-Live-Limit"] = str(member_live_limit)
         req = urllib.request.Request(target, data=body, headers=headers, method=method)
+        unavailable = {"error": {"code": "legacy_unavailable", "message": "The catalogue service is not answering right now."}}
         try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                data = resp.read()
-                status_code = resp.status
-                resp_headers = resp.headers
-        except urllib.error.HTTPError as e:
-            data = e.read()
-            status_code = e.code
-            resp_headers = e.headers
+            source = urllib.request.urlopen(req, timeout=300)
+        except urllib.error.HTTPError as refused:
+            source = refused
         except Exception:
-            self.send_json(502, {"error": {"code": "legacy_unavailable", "message": "The catalogue service is not answering right now."}})
+            self.send_json(502, unavailable)
             return
-        if live_request_body is not None and isinstance(resp_headers, object):
+        with source:
+            if path.endswith("/file") and source.status < 300 and source.headers.get("Content-Length"):
+                self.relay_file(source)
+                return
+            try:
+                data = source.read()
+            except Exception:
+                self.send_json(502, unavailable)
+                return
+            status_code = source.status
+            resp_headers = source.headers
+        if live_request_body is not None:
             try:
                 parsed_response = json.loads(data.decode("utf-8")) if data else None
             except Exception:
@@ -1284,15 +1363,39 @@ class Handler(BaseHTTPRequestHandler):
                 self._legacy_audit_live_jobs(member_id, json.loads(data.decode("utf-8")))
             except Exception:
                 pass
+        encoding = {}
+        if "json" in (resp_headers.get("Content-Type") or "") and self.command != "HEAD":
+            data, encoding = pack(data, self.headers)
         self.send_response(status_code)
         for k, v in resp_headers.items():
-            if k.lower() in ("content-type", "content-length", "content-disposition", "accept-ranges", "content-range", "etag", "cache-control", "x-client-token"):
+            if k.lower() in RELAYED_HEADERS:
                 self.send_header(k, v)
-        if not resp_headers.get("Content-Length"):
-            self.send_header("Content-Length", str(len(data)))
+        for k, v in encoding.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", resp_headers.get("Content-Length") or "0" if self.command == "HEAD" else str(len(data)))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
+
+    def relay_file(self, source):
+        self.send_response(source.status)
+        for k, v in source.headers.items():
+            if k.lower() in RELAYED_HEADERS or k.lower() == "content-length":
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        remaining = int(source.headers["Content-Length"])
+        try:
+            while remaining > 0:
+                chunk = source.read(min(256 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+        finally:
+            if remaining:
+                self.close_connection = True
 
     def handle_api(self, method: str, path: str, query: dict):
         conn = db()
@@ -1304,10 +1407,12 @@ class Handler(BaseHTTPRequestHandler):
     def route_api(self, conn: sqlite3.Connection, method: str, path: str, query: dict):
         if method == "GET" and path == "/client-state":
             csrf = self.ensure_csrf()
-            user = self.current_user(conn)
-            state = client_state(conn, user, csrf)
             extra = {"Set-Cookie": self._csrf_set} if self._csrf_set else {}
-            self.send_json(200, {"state": state, "csrf_token": csrf}, extra)
+            answer = sync_state(conn, self.current_user(conn), query.get("since", ""))
+            if answer is None:
+                self.send_empty(204, extra)
+            else:
+                self.send_json(200, {**answer, "csrf_token": csrf}, extra)
             return
         if method == "GET" and path == "/auth/csrf":
             csrf = self.ensure_csrf()
@@ -1789,8 +1894,9 @@ class Handler(BaseHTTPRequestHandler):
                 studio_spec = importlib.util.spec_from_file_location("babel_studio_api", Path(__file__).with_name("studio_api.py"))
                 if studio_spec is None or studio_spec.loader is None:
                     raise ApiError(500, "internal_error", "The database studio is unavailable.")
-                _BABEL_STUDIO_API = importlib.util.module_from_spec(studio_spec)
-                studio_spec.loader.exec_module(_BABEL_STUDIO_API)
+                studio = importlib.util.module_from_spec(studio_spec)
+                studio_spec.loader.exec_module(studio)
+                _BABEL_STUDIO_API = studio
             if _BABEL_STUDIO_API.handle(self, conn, method, path[len("/admin/database"):], query, u, _ModuleContext()):
                 return
         if method == "POST" and path == "/admin/database/audit-statement":
@@ -1950,7 +2056,11 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception: raise ApiError(400, "invalid_request", f"Invalid value for {k}.")
                     set_setting(conn, key, store, u["id"]); changed.append(key)
             if changed: audit(conn, u["id"], "settings.update", "settings", None, {"keys": changed})
-            conn.commit(); self.send_json(200, {"ok": True, "settings": client_state(conn, u, "")["settings"]}); return
+            conn.commit(); self.send_json(200, {"ok": True, "settings": state_sections(conn, u)["settings"]}); return
+        if method == "GET" and re.fullmatch(r"/admin/outbox/\d+", path):
+            mail = conn.execute("SELECT * FROM email_outbox WHERE id=?", (int(path.rsplit("/", 1)[1]),)).fetchone()
+            if not mail: raise ApiError(404, "not_found", "Message not found.")
+            self.send_json(200, shown_mail(mail)); return
         if method == "POST" and path == "/admin/outbox":
             body = self.read_json(); oid = int(body.get("id", 0)); action = str(body.get("action", ""))
             if action == "retry":

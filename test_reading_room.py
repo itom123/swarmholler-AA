@@ -182,7 +182,7 @@ class ReadingRoomImport(unittest.TestCase):
         hit = self.conn.execute("SELECT rowid FROM items_fts WHERE items_fts MATCH 'Certainty'").fetchone()
         self.assertIsNotNone(hit)
         member = self.conn.execute("SELECT * FROM users WHERE id=2").fetchone()
-        state = server.client_state(self.conn, member, "")
+        state = server.client_state(self.conn, member)
         self.assertEqual(len(state["items"]), 2)
 
     def test_03_public_member_can_read_and_download(self):

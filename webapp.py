@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import gzip
-import hashlib
 import ipaddress
 import json
 import logging
@@ -22,6 +20,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from data_home import data_root
 import federation as fed
+import served_page
 import sg_tunnel
 from download_jobs import (
     DEFAULT_RETENTION_SECONDS,
@@ -240,8 +239,7 @@ class Application:
         self._status_ttl = max(1.0, float(status_ttl))
         self._lookup_lock = threading.Lock()
         self._lookup_calls = defaultdict(deque)
-        self._page_lock = threading.Lock()
-        self._page_cache = None
+        self.page = served_page.ServedPage()
 
     def set_port(self, port):
         self.port = int(port)
@@ -357,24 +355,9 @@ class Application:
             target=self.status_report, name="swarmholler-status-warm", daemon=True
         ).start()
 
-    def page_asset(self):
-        path = Path(os.environ.get("SWARMHOLLER_PAGE") or ROOT / "index.html")
-        stat = path.stat()
-        key = (stat.st_mtime_ns, stat.st_size)
-        with self._page_lock:
-            cached = self._page_cache
-            if cached is not None and cached["key"] == key:
-                return cached
-        body = path.read_bytes()
-        asset = {
-            "key": (stat.st_mtime_ns, stat.st_size),
-            "body": body,
-            "gzip": gzip.compress(body, compresslevel=6),
-            "etag": '"' + hashlib.sha256(body).hexdigest()[:24] + '"',
-        }
-        with self._page_lock:
-            self._page_cache = asset
-        return asset
+    @property
+    def page_path(self):
+        return Path(os.environ.get("SWARMHOLLER_PAGE") or ROOT / "index.html")
 
     def shutdown(self):
         stop_auto_probe = getattr(self.live, "stop_auto_probe", None)
@@ -491,9 +474,9 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _json(self, payload, status=200):
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body, encoding = served_page.pack(json.dumps(payload, ensure_ascii=False).encode("utf-8"), self.headers)
         try:
-            self._send_bytes(body, "application/json; charset=utf-8", status=status)
+            self._send_bytes(body, "application/json; charset=utf-8", status=status, headers=encoding)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
@@ -501,37 +484,24 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": message}, status=status)
 
     def _send_page(self, head_only=False):
-        asset = self.app.page_asset()
-        accept = self.headers.get("Accept-Encoding", "").lower()
-        use_gzip = "gzip" in accept and "gzip;q=0" not in accept.replace(" ", "")
-        etag = asset["etag"].rstrip('"') + ('-gz"' if use_gzip else '"')
-        if etag in [
-            value.strip()
-            for value in self.headers.get("If-None-Match", "").split(",")
-            if value.strip()
-        ]:
+        answer = self.app.page.answer(self.app.page_path, self.headers)
+        if answer.status == 304:
             self.send_response(304)
-            self.send_header("ETag", etag)
             self.send_header("Cache-Control", "no-cache")
-            self.send_header("Vary", "Accept-Encoding")
+            for key, value in answer.headers.items():
+                self.send_header(key, value)
             self.end_headers()
             return
-        body = asset["gzip"] if use_gzip else asset["body"]
-        headers = {
-            "Content-Encoding": "gzip" if use_gzip else "identity",
-            "ETag": etag,
-            "Vary": "Accept-Encoding",
-            "Content-Security-Policy": (
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                "style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
-                "img-src 'self' data: blob:; "
-                "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-            ),
-        }
+        policy = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
+            "img-src 'self' data: blob:; "
+            "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+        )
         return self._send_bytes(
-            body,
+            answer.body,
             "text/html; charset=utf-8",
-            headers=headers,
+            headers={**answer.headers, "Content-Security-Policy": policy},
             head_only=head_only,
             cache_control="no-cache",
         )

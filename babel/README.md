@@ -95,14 +95,29 @@ Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format
 
 - **Tunnel/DNS:** `library.a-v-a-n-t-g-a-r-d-e.com` is a proxied CNAME to the existing tunnel; ingress now targets `http://127.0.0.1:8750` (no Basic Auth). Config version 2 was applied 2026-12-21.
 - **Email:** Worker `babel-mail` is deployed at `https://babel-mail.xiangyin-tom-gu.workers.dev/send` with a `send_email` binding. It sends from `The Library of Babel <noreply@a-v-a-n-t-g-a-r-d-e.com>`, reply-to `hello@a-v-a-n-t-g-a-r-d-e.com`, to arbitrary recipients via Cloudflare Email Sending. Authentication is a bearer token stored only in `secrets.env` and the Worker binding. A real delivery test to the operator returned a Cloudflare message id.
-- `mail_connector.py` claims `email_outbox` rows, renders the neutral templates, POSTs to the Worker, retries transient failures with backoff, clears token variables after send, and records provider ids. `BABEL_MAIL_TRANSPORT=cloudflare` is set in `.env`; setting it to `file` gives local previews under `data/mail-preview/`.
+- `mail_connector.py` claims `email_outbox` rows, renders the neutral templates, POSTs to the Worker, retries transient failures with backoff, removes the secret links after send, and records provider ids. The admin page shows each message as it was sent, with `[link hidden]` in place of its secret link (`GET /api/v2/admin/outbox/<id>`). `BABEL_MAIL_TRANSPORT=cloudflare` is set in `.env`; setting it to `file` gives local previews under `data/mail-preview/`.
 - **Turnstile is active.** With `BABEL_TURNSTILE_SITE_KEY` and `BABEL_TURNSTILE_SECRET_KEY` saved, public login, waiting-list and forgot-password forms render Cloudflare Turnstile and the server verifies tokens with `siteverify`. Direct loopback access on the library host is exempt so the operator can never be locked out. Tokens are single-use; widgets remount after a failed submit. Cloudflare Access for `/admin*` remains optional.
+
+## How the pages stay up to date
+
+`GET /api/v2/client-state` gives a page all that the signed-in person may see, and a `cursor`.
+The page then asks `GET /api/v2/client-state?since=<cursor>`: every 2.5 s while the worker reads an item, or else every 10 s, and at once after each change.
+
+- Nothing changed: `204`, without a body.
+- Something changed: only the changed items (`items`), the ids that this person can no longer see (`gone`), and the changed sections (`changes`).
+- The cursor belongs to another person, another role or an older server process: the full state again.
+
+`library_feed.py` keeps the items in memory. SQLite's `data_version` tells it when any process wrote to the database, so the worker, the Reading Room sync and the Database page need no extra step.
+`gone` names an item only if this person could see it before. `test_babel_sync.py` checks this.
+
+With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each poll took 112 ms and sent 4.2 MB.
 
 ## Files
 
 | Path | Role |
 |---|---|
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
+| `library_feed.py` | The items in memory, and what changed since a cursor |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
 | `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |

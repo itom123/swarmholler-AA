@@ -1369,6 +1369,12 @@ class WebAppTests(unittest.TestCase):
         )
         self.assertEqual(status, 304)
         self.assertEqual(raw, b"")
+        status, _, raw = self.request(
+            "GET",
+            "/",
+            headers={"Accept-Encoding": "gzip", "If-None-Match": "W/" + headers["etag"]},
+        )
+        self.assertEqual((status, raw), (304, b""))
         with patch.object(self.server.app.jobs, "_run", return_value=None):
             job = self.server.app.jobs.submit(
                 {"mode": "file", "md5": "c" * 32, "id": "source-1"}, CLIENT

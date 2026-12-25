@@ -1,85 +1,47 @@
 import { GlassButton } from '@/components/liquid-glass'
-import { navigate } from '@/app/router'
+import { A } from '@/app/router'
 import type { UploadMatch } from '@/library/user-library'
 import { usePaged } from '@/library/paging'
-import { pad } from '@/library/copy'
+import { pad, T } from '@/library/copy'
 import { KIND_LABEL } from '@/proto/store'
 import { CheckIcon, DownloadIcon } from './icons'
 import { ListPager } from './ListPager'
-import { Hit } from './Results'
+import { Hit } from './Hit'
+import { SectionHead } from './SectionHead'
+import { SOFT } from './tones'
 
-const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
-
-type Props = {
-  matches: UploadMatch[]
-  words: string[]
-  demo?: boolean
-}
-
-export function UploadedResults({ matches, words, demo = false }: Props) {
+export function UploadedResults({ matches, words }: { matches: UploadMatch[]; words: string[] }) {
   const shown = usePaged(matches, words.join(' '))
-  if (!matches.length) return null
-  const width = String(matches.length).length > 2 ? String(matches.length).length : 2
+  const width = Math.max(2, String(matches.length).length)
   return (
-    <section id="sec-library" className="mylib" aria-labelledby="mylib-title" data-box="B7-up" data-paged="">
-      <header className="mylib__head">
-        <span className="mylib__orb" aria-hidden>
-          <CheckIcon />
-        </span>
-        <div>
-          <h3 id="mylib-title" className="mylib__title">
-              In the library
-          </h3>
-          <p className="mylib__meta">
-            {matches.length} local {matches.length === 1 ? 'match' : 'matches'} · already on the library host · shown before Source Z
-          </p>
-        </div>
-      </header>
-      <ol className="recs recs--mylib">
-        {shown.items.map(({ item, meta }, index) => {
-          const title = meta.title || item.file.name || 'Untitled'
-          const authors = meta.authors.length ? meta.authors.join(' · ') : 'Unknown author'
-          const open = () => navigate(`/item/${item.id}`)
-          return (
-            <li className={`rec rec--mylib${demo ? ' rec--no-side' : ''}`} key={item.id} data-source="UPLOAD">
-              <span className="rec__n rec__n--mylib" aria-hidden>
-                {pad(shown.from + index + 1, width)}
-              </span>
-              <div className="rec__body">
-                <h4 className="rec__title">
-                  <button type="button" className="mylib-row__title" onClick={open}>
-                    <Hit text={title} words={words} />
-                  </button>
-                </h4>
-                <p className="rec__by" data-missing={meta.authors.length ? undefined : ''}>
-                  <Hit text={authors} words={words} />
-                </p>
-                <ul className="chips">
-                  {meta.year != null && <li className="chip">{meta.year}</li>}
-                  {meta.language && <li className="chip">{meta.language}</li>}
-                  {item.file.ext && <li className="chip chip--format">{item.file.ext.toUpperCase()}</li>}
-                  {item.file.pages != null && <li className="chip">{item.file.pages} pp</li>}
-                  <li className="chip">{KIND_LABEL[item.kind] ?? item.kind}</li>
-                  <li className="chip chip--file">
-                    <CheckIcon className="size-3.5" />
-                    In the library · local
-                  </li>
-                </ul>
-              </div>
-              {!demo && (
-                <div className="rec__side">
-                  <div className="acts">
-                    <GlassButton asChild size="md" material="tinted" className={SOFT} icon={<DownloadIcon />} iconPosition="start">
-                      <a href={`/api/v2/items/${item.id}/download`}>Download</a>
-                    </GlassButton>
-                  </div>
-                </div>
-              )}
-            </li>
-          )
-        })}
+    <section className="lane" aria-labelledby="mylib-title">
+      <SectionHead tone="local" icon={<CheckIcon />} title={T.sections.local} id="mylib-title" from={shown.from} count={shown.items.length} />
+      <ol className="recs">
+        {shown.items.map(({ item, meta }, index) => (
+          <li className="rec rec--mylib" key={item.id} data-source="UPLOAD">
+            <span className="rec__n" aria-hidden>{pad(shown.from + index + 1, width)}</span>
+            <div className="rec__body">
+              <h4 className="rec__title">
+                <A className="rec__open" data-row="" to={`/item/${item.id}`}><Hit text={meta.title || item.file.name || T.untitled} words={words} /></A>
+              </h4>
+              {meta.authors.length > 0 && <p className="rec__by"><Hit text={meta.authors.join(' · ')} words={words} /></p>}
+              <ul className="chips">
+                {item.file.ext && <li className="chip chip--format">{item.file.ext.toUpperCase()}</li>}
+                {item.kind !== 'book' && <li className="chip">{KIND_LABEL[item.kind] ?? item.kind}</li>}
+                {meta.year != null && <li className="chip">{meta.year}</li>}
+                {meta.language && <li className="chip">{meta.language}</li>}
+                {item.file.pages != null && <li className="chip">{item.file.pages} pp</li>}
+              </ul>
+            </div>
+            <div className="rec__side">
+              <GlassButton asChild size="md" material="tinted" className={SOFT} icon={<DownloadIcon />} iconPosition="start">
+                <a href={`/api/v2/items/${item.id}/download`}>Download</a>
+              </GlassButton>
+            </div>
+          </li>
+        ))}
       </ol>
-      <ListPager page={shown.page} pages={shown.pages} step={shown.step} label="Library match pages" className="mylib__foot" />
+      <ListPager page={shown.page} pages={shown.pages} step={shown.step} label="Library match pages" className="lane__foot" />
     </section>
   )
 }

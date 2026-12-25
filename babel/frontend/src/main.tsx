@@ -1,47 +1,32 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@fontsource-variable/geist'
-import '@fontsource-variable/geist-mono'
+import './fonts.css'
 import './app.css'
+import './ui/parts.css'
 import './app/shell.css'
 import './finder.css'
 import './rail.css'
+import './results.css'
 import { Shell } from './app/Shell'
 import { installDropGuard } from './library/file-drop'
-import type { Adapter } from './library/types'
-import type { PreviewPlan } from './library/preview'
-import type { ComponentType } from 'react'
+import { createLiveAdapter } from './library/live-adapter'
+import { GlassStart } from './ui/GlassStart'
+import { glassStarted } from './ui/glass-start'
 
-const params = new URLSearchParams(location.search)
+const GLASS_WAIT_MS = 300
 
-const forced = params.get('theme')
+const forced = new URLSearchParams(location.search).get('theme')
 const media = matchMedia('(prefers-color-scheme: dark)')
 const applyTheme = () =>
   document.documentElement.setAttribute('data-theme', forced === 'dark' || forced === 'light' ? forced : media.matches ? 'dark' : 'light')
 applyTheme()
 media.addEventListener('change', applyTheme)
 
-async function boot() {
-  let adapter: Adapter
-  let preview: PreviewPlan | null = null
-  let Dock: ComponentType<{ plan: PreviewPlan; onClearJobs: () => void }> | undefined
-  if (import.meta.env.MODE === 'live') {
-    const { createLiveAdapter } = await import('./library/live-adapter')
-    adapter = createLiveAdapter()
-  } else {
-    const { previewService, previewScript } = await import('./library/preview')
-    Dock = (await import('./ui/ProtoDock')).ProtoDock
-    const name = params.get('preview') ?? 'default'
-    const d7 = params.get('d7') === '1'
-    adapter = previewService(name === 'default' ? '' : name, d7)
-    preview = { name, script: previewScript(name), d7, boxes: params.get('boxes') === '1', still: params.get('still') === '1' }
-  }
+installDropGuard()
+void Promise.race([glassStarted, new Promise((late) => setTimeout(late, GLASS_WAIT_MS))]).then(() => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <Shell adapter={adapter} preview={preview} Dock={Dock} />
+      <GlassStart><Shell adapter={createLiveAdapter()} /></GlassStart>
     </StrictMode>,
   )
-}
-
-installDropGuard()
-void boot()
+})

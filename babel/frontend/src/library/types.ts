@@ -36,13 +36,12 @@ export type LibraryRecord = {
   format?: string
   type?: string
   batch?: string
+  seeders?: number
   fileMapped: boolean
   checksum?: string
   note?: string
   actions: Action[]
   links: RecordLink[]
-  demoQueueError?: boolean
-  demoJobFails?: boolean
 }
 
 export type JobStatus = 'queued' | 'preparing' | 'downloading' | 'verifying' | 'converting' | 'ready' | 'failed' | 'expired'
@@ -61,6 +60,7 @@ export type Job = {
   error?: string
   clears_at?: number | null
   file_url?: string
+  filename?: string
   delivery_count?: number
 }
 
@@ -84,6 +84,7 @@ export type SearchResult = {
   remote: boolean
   took_ms: number
   items: LibraryRecord[]
+  ahead: LibraryRecord[]
 }
 
 export type QueueResult = { job_id: string; already?: boolean }
@@ -92,17 +93,16 @@ export type RemoteOptions = { collection: string[]; format: string[] }
 
 export type FailCode = 'OFFLINE' | 'REMOTE_DOWN' | 'SEARCH_FAILED' | 'QUEUE_FAILED'
 
-export type LibraryError = Error & { code?: FailCode }
+export type LibraryError = Error & { code?: FailCode; status?: number }
 
 export type SpellSuggestion = { q: string; title: string; author: string; text: string }
 
 export type Adapter = {
-  demo?: boolean
-  sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions; retention_hours: number }>
+  sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions }>
   search(req: SearchRequest): Promise<SearchResult>
   queue(record: LibraryRecord, action: Action): Promise<QueueResult>
-  jobs(): Promise<{ retention_hours: number; jobs: Job[] }>
-  clearJobs?(ids: string[]): Promise<ClearResult | void> | ClearResult | void
-  cancelJob?(id: string): Promise<void>
-  suggest?(req: { source: string; q: string; title: string; author: string; signal?: AbortSignal }): Promise<SpellSuggestion | null>
+  jobs(options?: { full?: boolean }): Promise<{ jobs: Job[] }>
+  clearJobs(ids: string[]): Promise<ClearResult>
+  cancelJob(id: string): Promise<void>
+  suggest(req: { source: string; q: string; title: string; author: string; signal?: AbortSignal }): Promise<SpellSuggestion | null>
 }

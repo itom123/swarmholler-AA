@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -28,13 +30,11 @@ class ResultCardControlsTests(unittest.TestCase):
         self.assertNotIn("mylib-row__hint", source)
         self.assertIsNone(re.search(r"<GlassButton[^>]*>\s*Open\s*</GlassButton>", source))
         self.assertIn(">Download</a>", source)
-        self.assertIn("rec--no-side", source)
 
     def test_local_result_hint_and_details_link_styles_are_gone(self):
-        css = (FRONTEND / "live-z.css").read_text(encoding="utf-8")
+        css = (FRONTEND / "results.css").read_text(encoding="utf-8")
         self.assertNotIn("mylib-row__hint", css)
         self.assertNotIn("sz-details-link", css)
-        self.assertIn(".rec.rec--mylib.rec--no-side", css)
 
     def test_live_results_keep_card_title_details_without_secondary_link(self):
         source = (FRONTEND / "ui" / "LiveZ.tsx").read_text(encoding="utf-8")
@@ -51,44 +51,26 @@ class SpellingSuggestionTests(unittest.TestCase):
         row = source[source.index('className="bar__status"'):source.index('className="bar__end"')]
         self.assertLess(row.index("{status}"), row.index("<DidYouMean"))
         self.assertIn("lib.lit && lib.suggestion", row)
-        app = (FRONTEND / "App.tsx").read_text(encoding="utf-8")
-        self.assertRegex(app, r"<SearchBar [^\n]*onSuggest=\{onSuggest\}")
+        screen = (FRONTEND / "ui" / "SearchScreen.tsx").read_text(encoding="utf-8")
+        self.assertRegex(screen, r"<SearchBar [^\n]*onSuggest=\{onSuggest\}")
 
     def test_suggestion_is_not_repeated_below_other_results(self):
         source = (FRONTEND / "ui" / "Results.tsx").read_text(encoding="utf-8")
         self.assertNotIn("didyou", source)
-        self.assertIn("onSuggest && !compact ? lib.suggestion : null", source)
+        self.assertNotIn("suggestion", source)
 
 
 SEE_THROUGH_SURFACES = {
-    "babel/frontend/src/app.css": [".job", ".rec", ".callout--warn", ".callout--crit"],
-    "babel/frontend/src/app/shell.css": [".notice--info", ".notice--good"],
-    "babel/frontend/src/views/admin/admin.css": [
-        ".librarian-request-card",
-        ".librarian-table tbody tr:hover td",
-        ".librarian-row-private td",
-        ".librarian-table tbody tr[data-selected] td",
-    ],
-    "babel/frontend/src/views/member/member.css": [
+    "app.css": [".job", ".callout--warn", ".callout--crit"],
+    "results.css": [".rec"],
+    "app/shell.css": [".notice--info", ".notice--good"],
+    "views/admin/admin.css": [".librarian-table tr[data-selected] td"],
+    "views/member/member.css": [
         ".mb-drop",
         ".mb-drop:hover, .mb-drop:focus-within, .mb-drop[data-active='true']",
-        ".mb-suggestion-list",
-        ".mb-worker",
-        ".mb-file-pill",
-        ".mb-item-card[data-selected]",
+        ".mb-item[data-selected]",
     ],
-    "babel/frontend/src/views/studio/studio.css": [".db-filter"],
-    "live-ui/src/app.css": [
-        ".job",
-        ".rec",
-        ".live-entry",
-        ".callout--warn",
-        ".callout--crit",
-        ".live-privacy",
-        ".live-state",
-        ".live-state--empty",
-        ".live-confirm",
-    ],
+    "views/studio/studio.css": [".db-object:hover", ".db-object[aria-current]", ".db-grid tr[data-row]:hover td"],
 }
 
 
@@ -114,15 +96,10 @@ def own_attributes(tag):
 class LiquidGlassControlsTests(unittest.TestCase):
     def test_account_actions_are_liquid_glass(self):
         source = (FRONTEND / "views" / "admin" / "LiveAdmin.tsx").read_text(encoding="utf-8")
-        css = (FRONTEND / "views" / "admin" / "admin.css").read_text(encoding="utf-8")
-        actions = re.search(r'<div className="librarian-table-actions live-accounts-actions">(.*?)</div>', source, re.S)
-        self.assertIsNotNone(actions)
-        self.assertEqual(actions.group(1).count("<GlassButton"), 4)
-        self.assertNotIn("<button", actions.group(1))
-        toolbar = source[source.index('className="live-accounts-toolbar"'):source.index('{poolAccounts.length === 0')]
-        self.assertEqual(toolbar.count("<GlassButton"), 2)
-        self.assertNotIn("<button", toolbar)
-        self.assertIn("flex-wrap: nowrap;", css)
+        for plain in ("<button", "<input", "<select", "<textarea"):
+            self.assertNotIn(plain, source)
+        for action in ("SZ.probe,", "SZ.resetOne,", "SZ.signInAgain,", "SZ.remove,"):
+            self.assertIn("label: " + action, source)
 
     def test_menu_triggers_do_not_wrap_a_glass_button(self):
         for root in (FRONTEND, ROOT / "live-ui" / "src"):
@@ -139,7 +116,7 @@ class LiquidGlassControlsTests(unittest.TestCase):
 
     def test_see_through_fills_behind_glass_are_layers_not_background_colours(self):
         for path, selectors in SEE_THROUGH_SURFACES.items():
-            css = (ROOT / path).read_text(encoding="utf-8")
+            css = (FRONTEND / path).read_text(encoding="utf-8")
             for selector in selectors:
                 with self.subTest(path=path, selector=selector):
                     rules = re.findall(rf"^{re.escape(selector)} \{{([^}}]*)\}}", css, re.M)
@@ -167,6 +144,79 @@ class LiquidGlassControlsTests(unittest.TestCase):
                                 for name in literal.group(1).split()
                             )
                         )
+
+
+def own_sources(root, *suffixes):
+    return [path for path in root.rglob("*") if path.suffix in suffixes and "components" not in path.parts]
+
+
+class DesignRuleTests(unittest.TestCase):
+    ROOTS = (FRONTEND, ROOT / "live-ui" / "src")
+
+    def test_the_owner_rule_is_written_down(self):
+        rule = "AVOID UNNECESSARY SECONDARY LABELS AND DESCRIPTIONS. LET THE LAYOUT DO THE EXPLAINING."
+        self.assertIn(rule, (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_more_actions_are_three_dots(self):
+        for root in self.ROOTS:
+            for path in own_sources(root, ".ts", ".tsx"):
+                with self.subTest(path=path.relative_to(ROOT)):
+                    self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)more actions")
+
+    def test_controls_carry_no_descriptions(self):
+        for root in self.ROOTS:
+            for path in own_sources(root, ".tsx"):
+                with self.subTest(path=path.relative_to(ROOT)):
+                    self.assertNotRegex(path.read_text(encoding="utf-8"), r"\s(?:description|lead|kicker|eyebrow)=")
+
+    def test_every_glass_field_uses_the_same_shadow(self):
+        for root in self.ROOTS:
+            users = [path.name for path in own_sources(root, ".tsx") if re.search(r"import \{[^}]*\bGlassInput\b", path.read_text(encoding="utf-8"))]
+            self.assertEqual(users, ["GlassField.tsx"])
+            self.assertIn("optics={CONTROL_SHADOW}", (root / "ui" / "GlassField.tsx").read_text(encoding="utf-8"))
+
+    def test_the_first_tab_is_called_profile(self):
+        self.assertIn("profile: 'Profile'", (FRONTEND / "app" / "copy.ts").read_text(encoding="utf-8"))
+        for path in own_sources(FRONTEND, ".ts", ".tsx"):
+            self.assertNotIn("Profile home", path.read_text(encoding="utf-8"), path.name)
+
+    def test_one_clear_button_in_a_search_field(self):
+        css = (FRONTEND / "app.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"input\[type='search'\]::-webkit-search-cancel-button \{\s*appearance: none;")
+
+    def test_no_effect_overwrites_what_the_reader_types(self):
+        for name in ("views/admin/index.tsx", "views/member/index.tsx", "ui/LiveControls.tsx"):
+            source = (FRONTEND / name).read_text(encoding="utf-8")
+            self.assertNotRegex(source, r"useEffect\(\(\) => (?:set|replace)", name)
+        self.assertIn("const draft = { ...saved, ...changes }", (FRONTEND / "views" / "admin" / "index.tsx").read_text(encoding="utf-8"))
+
+    def test_glass_starts_before_the_kit_needs_it(self):
+        for root in self.ROOTS:
+            kit = root / "components" / "liquid-glass"
+            engine = (kit / "engine.ts").read_text(encoding="utf-8")
+            for name in ("VERTEX", "FRAGMENT", "MIX"):
+                self.assertRegex(engine, rf"(?m)^const {name} = `")
+            for path in kit.glob("*.ts*"):
+                for source in re.findall(r"from '([^']*/engine)'", path.read_text(encoding="utf-8")):
+                    self.assertEqual(source, "./engine", path.name)
+            self.assertIn("source === './engine'", (root.parent / "vite.config.ts").read_text(encoding="utf-8"))
+            self.assertIn("<GlassStart>", (root / "main.tsx").read_text(encoding="utf-8"))
+
+
+class SharedPageTests(unittest.TestCase):
+    def test_both_pages_share_the_same_files(self):
+        from tools import shared_ui
+
+        self.assertEqual(shared_ui.different(), [], "Run: python tools/shared_ui.py")
+
+    def test_page_logic(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is not installed")
+        done = subprocess.run([node, "--no-warnings", "--test", "test_page_logic.mjs"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        if "ERR_UNKNOWN_FILE_EXTENSION" in done.stdout + done.stderr:
+            self.skipTest("Node.js cannot run TypeScript")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

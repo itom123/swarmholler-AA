@@ -1,14 +1,13 @@
 {
-  "name": "local-index-find-engine-design",
+  "name": "swarmholler-direct-page",
   "private": true,
   "version": "2.0.0",
   "type": "module",
-  "description": "Local Index find engine: Liquid Glass design (bilalgursen/liquid-glass, MIT). Builds dist-live/index.html (live) and dist-proto/index.html (prototype).",
+  "description": "The direct search page. It shares its interface files with babel/frontend (tools/shared_ui.py) and builds dist-live/index.html.",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build --mode live",
     "build:live": "npm run typecheck && vite build --mode live",
-    "build:proto": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "engines": {

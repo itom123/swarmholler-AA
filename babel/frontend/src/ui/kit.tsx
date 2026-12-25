@@ -1,105 +1,59 @@
 import type { ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
-import { GlassInput } from '@/components/liquid-glass/glass-input'
-import { fullStamp, stamp } from '@/library/time'
-import { initials } from '@/proto/store'
+import { A } from '@/app/router'
+import { initials, type Visibility } from '@/proto/store'
+import { GlassField } from './GlassField'
+import { Chip, digits, type ChipTone } from './parts'
 
-export function PageHead({ title, lead, aside, id }: { label?: string; title: ReactNode; lead?: ReactNode; aside?: ReactNode; size?: 'sm' | 'md'; id?: string }) {
-  return (
-    <header className="phead">
-      <div className="phead__row">
-        <h1 id={id} className="display">
-          {title}
-        </h1>
-        {aside}
-      </div>
-      {lead && <p className="phead__lead">{lead}</p>}
-    </header>
-  )
-}
-
-export function Panel({ title, actions, children, className = '', id, labelledBy, tone }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string; labelledBy?: string; tone?: 'warn' | 'crit' | 'good' }) {
-  const headId = id ? `${id}-title` : undefined
-  return (
-    <section className={`panel ${className}`} id={id} aria-labelledby={labelledBy ?? (title ? headId : undefined)} data-tone={tone}>
-      {(title || actions) && (
-        <div className="panel__head">
-          {title && (
-            <h2 className="panel__title" id={headId}>
-              {title}
-            </h2>
-          )}
-          {actions && <div className="panel__actions">{actions}</div>}
-        </div>
-      )}
-      <div className="panel__body">{children}</div>
-    </section>
-  )
-}
-
-export function Narrow({ children }: { children: ReactNode }) {
-  return <div className="narrow">{children}</div>
-}
+export * from './parts'
 
 type TextFieldProps = {
   label: string
   name: string
   value: string
   onChange: (v: string) => void
-  type?: 'text' | 'email' | 'password' | 'search' | 'url' | 'number'
+  type?: 'text' | 'email' | 'password' | 'number'
   hint?: ReactNode
   error?: string | null
   required?: boolean
-  optional?: boolean
+  marked?: boolean
   autoComplete?: string
   placeholder?: string
-  inputMode?: 'text' | 'email' | 'numeric' | 'url'
   end?: ReactNode
-  disabled?: boolean
-  maxLength?: number
   suggested?: boolean
   className?: string
 }
 
-export function TextField({ label, name, value, onChange, type = 'text', hint, error, required, optional, autoComplete, placeholder, inputMode, end, disabled, maxLength, suggested, className = '' }: TextFieldProps) {
+export function TextField({ label, name, value, onChange, type = 'text', hint, error, required, marked, autoComplete, placeholder, end, suggested, className = '' }: TextFieldProps) {
   const numeric = type === 'number'
   return (
-    <Field className={`fld ${className}`} invalid={!!error} name={name} disabled={disabled}>
+    <Field className={`fld ${className}`} invalid={!!error} name={name}>
       <FieldLabel className="fld__label">
         {label}
-        {required && <span className="fld__req" aria-hidden> *</span>}
-        {optional && <span className="fld__opt"> (optional)</span>}
+        {marked && <span className="fld__req" aria-hidden> *</span>}
         {suggested && <SuggestedMark />}
       </FieldLabel>
-      <GlassInput
+      <GlassField
         size="lg"
         type={numeric ? 'text' : type}
         name={name}
         value={value}
-        onValueChange={numeric ? (v: string) => onChange(v.replace(/[^0-9]/g, '')) : onChange}
+        onValueChange={numeric ? (v: string) => onChange(digits(v)) : onChange}
         autoComplete={autoComplete ?? (numeric ? 'off' : undefined)}
         placeholder={placeholder}
-        inputMode={numeric ? 'numeric' : inputMode}
+        inputMode={numeric ? 'numeric' : undefined}
         required={required}
-        maxLength={maxLength}
         end={end}
-        clearable={type !== 'password'}
-        clearLabel="Clear"
+        clearable={false}
         className="w-full"
         aria-invalid={!!error || undefined}
       />
-      {error ? (
-        <p className="fld__error" role="alert">
-          {error}
-        </p>
-      ) : hint ? (
-        <FieldDescription className="fld__hint">{hint}</FieldDescription>
-      ) : null}
+      {error ? <p className="fld__error" role="alert">{error}</p> : hint ? <FieldDescription className="fld__hint">{hint}</FieldDescription> : null}
     </Field>
   )
 }
 
-export function TextArea({ label, name, value, onChange, rows = 4, hint, optional, suggested, maxLength }: { label: string; name: string; value: string; onChange: (v: string) => void; rows?: number; hint?: ReactNode; optional?: boolean; suggested?: boolean; maxLength?: number }) {
+export function TextArea({ label, name, value, onChange, rows = 4, placeholder, optional, suggested, maxLength }: { label: string; name: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; optional?: boolean; suggested?: boolean; maxLength?: number }) {
   return (
     <div className="fld">
       <label className="fld__label" htmlFor={`ta-${name}`}>
@@ -107,29 +61,22 @@ export function TextArea({ label, name, value, onChange, rows = 4, hint, optiona
         {optional && <span className="fld__opt"> (optional)</span>}
         {suggested && <SuggestedMark />}
       </label>
-      <textarea id={`ta-${name}`} className="ta" name={name} rows={rows} value={value} maxLength={maxLength} onChange={(e) => onChange(e.target.value)} />
-      {hint && <p className="fld__hint">{hint}</p>}
+      <textarea id={`ta-${name}`} className="ta" name={name} rows={rows} value={value} placeholder={placeholder} maxLength={maxLength} onChange={(e) => onChange(e.target.value)} />
     </div>
   )
 }
 
 export function SuggestedMark() {
-  return (
-    <span className="sugg" title="Suggested from the file — check before publishing.">
-      <span aria-hidden>✦</span> Suggested
-    </span>
-  )
+  return <span className="sugg"><span aria-hidden>✦</span> Suggested</span>
 }
 
-export type ChipTone = 'neutral' | 'accent' | 'good' | 'warn' | 'crit'
+export function Stat({ label, value, to, tone, meter }: { label: string; value: ReactNode; to?: string; tone?: ChipTone; meter?: ReactNode }) {
+  const content = <><span className="stat__label">{label}</span><strong className="stat__value">{value}</strong>{meter}</>
+  return to ? <A className="panel stat" data-tone={tone} to={to}>{content}</A> : <div className="panel stat" data-tone={tone}>{content}</div>
+}
 
-export function Chip({ children, tone = 'neutral', dot, title }: { children: ReactNode; tone?: ChipTone; dot?: boolean; title?: string }) {
-  return (
-    <span className="chip tchip" data-tone={tone} title={title}>
-      {dot && <span className="tchip__dot" aria-hidden />}
-      {children}
-    </span>
-  )
+export function VisibilityChip({ visibility }: { visibility: Visibility }) {
+  return <Chip tone={visibility === 'public' ? 'accent' : 'neutral'}>{visibility === 'public' ? 'Public' : 'Private'}</Chip>
 }
 
 export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
@@ -140,50 +87,23 @@ export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
   )
 }
 
+export const clothOf = (hue: number) => Math.floor((hue % 360) / 45)
+
 export function Monogram({ title, hue, size = 56 }: { title: string; hue: number; size?: number }) {
   const letters = title.replace(/[^A-Za-z0-9 ]/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '·'
   return (
-    <span className="mono-cover" style={{ width: size, height: Math.round(size * 1.36), ['--hue' as string]: String(Math.round(hue)) }} aria-hidden>
+    <span className="mono-cover" data-cloth={clothOf(hue)} style={{ width: size, height: Math.round(size * 1.36), fontSize: Math.max(11, Math.round(size * 0.26)) }} aria-hidden>
       {letters}
     </span>
   )
 }
 
-export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
-  return (
-    <div className="empty">
-      {icon && <span className="empty__tile">{icon}</span>}
-      <p className="empty__title">{title}</p>
-      {children && <p className="empty__text">{children}</p>}
-      {action && <div className="empty__act">{action}</div>}
-    </div>
-  )
-}
-
 export function Notice({ tone = 'warn', title, children, action }: { tone?: 'warn' | 'crit' | 'info' | 'good'; title?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className={`callout notice notice--${tone}`} role={tone === 'crit' ? 'alert' : 'status'}>
+    <div className={`callout notice notice--${tone} callout--${tone}`} role={tone === 'crit' ? 'alert' : 'status'}>
       {title && <p className="callout__head">{title}</p>}
       {children && <div className="callout__text">{children}</div>}
       {action && <div className="notice__act">{action}</div>}
     </div>
-  )
-}
-
-export function Stamp({ at }: { at: number | null | undefined }) {
-  const known = typeof at === 'number' && at > 0
-  return known ? <time className="stamp" dateTime={new Date(at).toISOString()} title={fullStamp(at)}>{stamp(at)}</time> : <span className="stamp">{stamp(at)}</span>
-}
-
-export function Facts({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <dl className="facts">
-      {rows.map(([k, v]) => (
-        <div key={k} className="facts__row">
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
   )
 }

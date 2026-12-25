@@ -2,6 +2,8 @@ import { KIND_LABEL, type Item, type ItemMeta, type MetaField } from '@/proto/st
 
 export type UploadQuery = { q: string; title?: string; author?: string }
 export type UploadMatch = { item: Item; meta: ItemMeta; score: number }
+export type Haystack = { text: string; words: string[]; compact: string }
+export type Indexed = { item: Item; meta: ItemMeta; name: string; all: Haystack; title: Haystack; author: Haystack; subject: Haystack }
 
 type Token = { text: string; compact: string }
 
@@ -12,18 +14,10 @@ export const normalizeUploadText = (value: unknown): string =>
   String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
 const compactForm = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, '')
-const wordsOf = (value: string) => normalizeUploadText(value).match(WORD) ?? []
 
-export type Haystack = { words: string[]; compact: string }
-
-export function haystack(value: string): Haystack {
-  const text = normalizeUploadText(value)
-  return { words: wordsOf(text), compact: compactForm(text) }
-}
-
-export function textTest(query: string): (hay: Haystack) => boolean {
-  const tokens = tokenize(query)
-  return (hay) => tokens.every((token) => matches(hay.words, hay.compact, token))
+export function haystack(...parts: unknown[]): Haystack {
+  const text = normalizeUploadText(parts.join(' '))
+  return { text, words: text.match(WORD) ?? [], compact: compactForm(text) }
 }
 
 function tokenize(value: string | undefined): Token[] {
@@ -41,9 +35,13 @@ function tokenize(value: string | undefined): Token[] {
   return tokens
 }
 
-function matches(words: string[], compactHaystack: string, token: Token): boolean {
-  if (words.some((word) => word.startsWith(token.text))) return true
-  return token.compact.length >= 4 && compactHaystack.includes(token.compact)
+const startsWord = (hay: Haystack, token: Token) => hay.words.some((word) => word.startsWith(token.text))
+const insideText = (hay: Haystack, token: Token) => token.compact.length >= 4 && hay.compact.includes(token.compact)
+const has = (hay: Haystack, token: Token) => startsWord(hay, token) || insideText(hay, token)
+
+export function textTest(query: string): (...hays: Haystack[]) => boolean {
+  const tokens = tokenize(query)
+  return (...hays) => tokens.every((token) => hays.some((hay) => has(hay, token)))
 }
 
 function asList(value: unknown): string[] {
@@ -68,62 +66,59 @@ export function uploadMeta(item: Item): ItemMeta {
   return meta as unknown as ItemMeta
 }
 
-export function searchUploads(items: Item[], ownerId: number | null | undefined, query: UploadQuery, limit = Number.POSITIVE_INFINITY): UploadMatch[] {
-  if (ownerId == null) return []
-  const qTokens = tokenize(query.q)
-  const titleTokens = tokenize(query.title)
-  const authorTokens = tokenize(query.author)
-  if (!qTokens.length && !titleTokens.length && !authorTokens.length) return []
-  const qText = normalizeUploadText(query.q)
-  const out: UploadMatch[] = []
+const known = new WeakMap<Item, Indexed>()
 
-  for (const item of items) {
-    if (item.deletedAt !== null) continue
-    if (item.ownerId !== ownerId && item.visibility !== 'public') continue
-    const meta = uploadMeta(item)
-    const extra = item.extra ?? {}
-    const extraText = [extra.collection, extra.relative_path, extra.original_filename, extra.asset_role].map((value) => String(value ?? '')).join(' ')
-    const titleHay = normalizeUploadText([meta.title, meta.subtitle].join(' '))
-    const authorHay = normalizeUploadText(meta.authors.join(' '))
-    const subjectHay = normalizeUploadText([...meta.subjects, ...meta.keywords, extraText].join(' '))
-    const allHay = normalizeUploadText([
+export function indexed(item: Item): Indexed {
+  const ready = known.get(item)
+  if (ready) return ready
+  const meta = uploadMeta(item)
+  const extra = item.extra ?? {}
+  const found = [extra.collection, extra.relative_path, extra.original_filename, extra.asset_role]
+  const entry: Indexed = {
+    item,
+    meta,
+    name: meta.title || item.file.name,
+    title: haystack(meta.title, meta.subtitle),
+    author: haystack(...meta.authors),
+    subject: haystack(...meta.subjects, ...meta.keywords, ...found),
+    all: haystack(
       meta.title, meta.subtitle, ...meta.authors, ...meta.subjects, ...meta.keywords,
       meta.publisher, meta.isbn, meta.issn, meta.doi, meta.journalName, meta.volume, meta.issue, meta.pages,
       meta.language, meta.year ?? '', meta.description, meta.abstract,
-      item.file?.name, item.file?.ext, KIND_LABEL[item.kind] ?? item.kind, extraText,
-    ].join(' '))
-
-    const titleWords = wordsOf(titleHay)
-    const authorWords = wordsOf(authorHay)
-    const allWords = wordsOf(allHay)
-    const titleCompact = compactForm(titleHay)
-    const authorCompact = compactForm(authorHay)
-    const allCompact = compactForm(allHay)
-
-    if (!qTokens.every((token) => matches(allWords, allCompact, token))) continue
-    if (!titleTokens.every((token) => matches(titleWords, titleCompact, token))) continue
-    if (!authorTokens.every((token) => matches(authorWords, authorCompact, token))) continue
-
-    let score = 0
-    if (qText) {
-      if (titleHay === qText) score += 1000
-      else if (titleHay.startsWith(qText)) score += 500
-      else if (titleHay.includes(qText)) score += 250
-    }
-    for (const token of [...qTokens, ...titleTokens]) {
-      if (titleWords.some((word) => word.startsWith(token.text))) score += 40
-      else if (token.compact.length >= 4 && titleCompact.includes(token.compact)) score += 36
-    }
-    for (const token of [...qTokens, ...authorTokens]) {
-      if (authorWords.some((word) => word.startsWith(token.text))) score += 25
-      else if (token.compact.length >= 4 && authorCompact.includes(token.compact)) score += 20
-    }
-    for (const token of [...qTokens, ...titleTokens]) {
-      for (const word of wordsOf(subjectHay)) if (word.startsWith(token.text)) { score += 8; break }
-    }
-    out.push({ item, meta, score })
+      item.file.name, item.file.ext, item.file.sha256, KIND_LABEL[item.kind] ?? item.kind, ...found,
+    ),
   }
+  known.set(item, entry)
+  return entry
+}
 
-  out.sort((a, b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt || a.meta.title.localeCompare(b.meta.title))
-  return out.slice(0, Math.max(0, limit))
+export function searchUploads(items: readonly Item[], viewerId: number | null | undefined, query: UploadQuery): UploadMatch[] {
+  if (viewerId == null) return []
+  const q = tokenize(query.q)
+  const title = tokenize(query.title)
+  const author = tokenize(query.author)
+  if (!q.length && !title.length && !author.length) return []
+  const phrase = normalizeUploadText(query.q)
+  const inTitle = [...q, ...title]
+  const byAuthor = [...q, ...author]
+  const matches: UploadMatch[] = []
+
+  for (const item of items) {
+    if (item.deletedAt !== null || (item.ownerId !== viewerId && item.visibility !== 'public')) continue
+    const entry = indexed(item)
+    if (!q.every((token) => has(entry.all, token)) || !title.every((token) => has(entry.title, token)) || !author.every((token) => has(entry.author, token))) continue
+    let score = 0
+    if (phrase) {
+      if (entry.title.text === phrase) score += 1000
+      else if (entry.title.text.startsWith(phrase)) score += 500
+      else if (entry.title.text.includes(phrase)) score += 250
+    }
+    for (const token of inTitle) {
+      score += startsWord(entry.title, token) ? 40 : insideText(entry.title, token) ? 36 : 0
+      if (startsWord(entry.subject, token)) score += 8
+    }
+    for (const token of byAuthor) score += startsWord(entry.author, token) ? 25 : insideText(entry.author, token) ? 20 : 0
+    matches.push({ item, meta: entry.meta, score })
+  }
+  return matches.sort((a, b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt || a.meta.title.localeCompare(b.meta.title))
 }

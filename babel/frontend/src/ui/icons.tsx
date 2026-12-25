@@ -69,21 +69,10 @@ export const AlertIcon = (p: P) => (
     <path d="M12 10v4M12 16.8h.01" />
   </svg>
 )
-export const InfoIcon = (p: P) => (
-  <svg {...base(p)}>
-    <circle cx="12" cy="12" r="8.5" />
-    <path d="M12 11v5M12 8h.01" />
-  </svg>
-)
 export const BooksIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M5 4.5h3.5v15H5zM8.5 6.5H12v13H8.5z" />
     <path d="m13.2 7.2 3.3-1 3.6 12.3-3.3 1z" />
-  </svg>
-)
-export const ChevronIcon = (p: P) => (
-  <svg {...base(p)}>
-    <path d="m7 10 5 5 5-5" />
   </svg>
 )
 export const ConeIcon = (p: P) => (
@@ -108,24 +97,6 @@ export const ArrowRightIcon = (p: P) => (
     <path d="M5 12h14M13.5 6.5 19 12l-5.5 5.5" />
   </svg>
 )
-export const CopyIcon = (p: P) => (
-  <svg {...base(p)}>
-    <rect x="8.5" y="8.5" width="11" height="11" rx="2.5" />
-    <path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
-  </svg>
-)
-export const PcIcon = (p: P) => (
-  <svg {...base(p)}>
-    <rect x="3.5" y="4.5" width="17" height="11" rx="2" />
-    <path d="M9 19.5h6M12 15.5v4" />
-  </svg>
-)
-export const PhoneIcon = (p: P) => (
-  <svg {...base(p)}>
-    <rect x="7" y="3.5" width="10" height="17" rx="2.5" />
-    <path d="M11 17.5h2" />
-  </svg>
-)
 export const TrayIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M4 13.5 6.5 6h11l2.5 7.5v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4Z" />
@@ -138,16 +109,18 @@ export const FileIcon = (p: P) => (
     <path d="M13.5 3.5V8H18" />
   </svg>
 )
-export const DashIcon = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M7 12h10" />
-  </svg>
-)
 export const SlidersIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
     <circle cx="15" cy="7" r="2" />
     <circle cx="9" cy="17" r="2" />
+  </svg>
+)
+export const GearIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="6.4" />
+    <circle cx="12" cy="12" r="2.4" />
+    <path d="M12 5.6V3M12 21v-2.6M5.6 12H3M21 12h-2.6M7.5 7.5 5.6 5.6M18.4 18.4l-1.9-1.9M7.5 16.5l-1.9 1.9M18.4 5.6l-1.9 1.9" />
   </svg>
 )
 export const BookIcon = (p: P) => (
@@ -178,5 +151,47 @@ export const ImageIcon = (p: P) => (
     <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
     <circle cx="9" cy="10" r="1.5" />
     <path d="m5 18 5-4.5 3.5 3 2.5-2 4 3.5" />
+  </svg>
+)
+export const PersonIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="8.5" r="4" />
+    <path d="M4.5 20c.9-3.7 3.8-5.5 7.5-5.5s6.6 1.8 7.5 5.5" />
+  </svg>
+)
+export const ShieldIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3.5 19 6v5.5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9V6l7-2.5Z" />
+    <path d="m9 11.8 2.2 2.2 4-4.2" />
+  </svg>
+)
+export const MoreIcon = (p: P) => (
+  <svg {...base(p)} fill="currentColor" stroke="none">
+    <circle cx="5.5" cy="12" r="1.8" />
+    <circle cx="12" cy="12" r="1.8" />
+    <circle cx="18.5" cy="12" r="1.8" />
+  </svg>
+)
+export const ClearIcon = (p: P) => (
+  <svg {...base(p)} stroke="none">
+    <circle cx="12" cy="12" r="9" fill="currentColor" />
+    <path d="m9 9 6 6M15 9l-6 6" stroke="var(--field-clear-mark, #fff)" strokeWidth="1.9" strokeLinecap="round" />
+  </svg>
+)
+export const EyeIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M2.8 12c2.2-4 5.3-6 9.2-6s7 2 9.2 6c-2.2 4-5.3 6-9.2 6s-7-2-9.2-6Z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </svg>
+)
+export const EyeOffIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9.7 6.3A9.5 9.5 0 0 1 12 6c3.9 0 7 2 9.2 6a14.5 14.5 0 0 1-2.3 3.1M6.3 7.9A14.3 14.3 0 0 0 2.8 12c2.2 4 5.3 6 9.2 6a9.3 9.3 0 0 0 4.5-1.1" />
+    <path d="M10 10.1a2.8 2.8 0 0 0 3.9 3.9M4 4l16 16" />
+  </svg>
+)
+export const ChevronRightIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m9.5 6 6 6-6 6" />
   </svg>
 )

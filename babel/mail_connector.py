@@ -74,7 +74,8 @@ def main():
             ok, pid, err = deliver(row)
             now = server.now_iso()
             if ok:
-                conn.execute("UPDATE email_outbox SET status='sent', provider_message_id=?, sent_at=?, last_error=NULL, lease_expires_at=NULL, claimed_by=NULL, updated_at=?, vars_json='{}' WHERE id=?", (pid, now, now, row["id"]))
+                kept = json.dumps(server.mail_details(json.loads(row["vars_json"] or "{}")))
+                conn.execute("UPDATE email_outbox SET status='sent', provider_message_id=?, sent_at=?, last_error=NULL, lease_expires_at=NULL, claimed_by=NULL, updated_at=?, vars_json=? WHERE id=?", (pid, now, now, kept, row["id"]))
                 conn.execute("UPDATE invitation_sends SET status='sent', provider_message_id=?, sent_at=? WHERE outbox_id=?", (pid, now, row["id"]))
             else:
                 attempts = row["attempts"] or 0

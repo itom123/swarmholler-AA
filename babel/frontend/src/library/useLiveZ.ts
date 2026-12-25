@@ -32,7 +32,6 @@ export function useLiveZ(api: LiveApi, query: string) {
   const [error, setError] = useState<LiveViewError | null>(null)
   const [selected, setSelected] = useState<LiveRow | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [detailUnavailable, setDetailUnavailable] = useState(false)
   const [confirming, setConfirming] = useState<LiveRow | null>(null)
   const [queued, setQueued] = useState<{ job_id: string; already?: boolean; title: string } | null>(null)
   const [queueing, setQueueing] = useState(false)
@@ -41,23 +40,16 @@ export function useLiveZ(api: LiveApi, query: string) {
   const [openingLocal, setOpeningLocal] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
   const request = useRef<AbortController | null>(null)
-  const mounted = useRef(true)
   const pendingBegin = useRef(false)
   const statusAt = useRef(0)
 
   const loadStatus = useCallback(async () => {
     statusAt.current = Date.now()
-    try { const next = await api.status(); if (mounted.current) setStatus(next) }
-    catch {
-      if (mounted.current) setStatus((previous) => previous ?? { search_enabled: false, downloads_enabled: false, available: 'unavailable', quota: 'unknown' })
-    }
+    try { setStatus(await api.status()) }
+    catch { setStatus((previous) => previous ?? { search_enabled: false, downloads_enabled: false, available: 'unavailable', quota: 'unknown' }) }
   }, [api])
 
-  useEffect(() => {
-    mounted.current = true
-    void loadStatus()
-    return () => { mounted.current = false; request.current?.abort() }
-  }, [loadStatus])
+  useEffect(() => { void loadStatus() }, [loadStatus])
 
   useEffect(() => {
     if (!started) return
@@ -77,14 +69,14 @@ export function useLiveZ(api: LiveApi, query: string) {
     if (flip) setPaging(true); else if (rows.length > 0) setRefreshing(true); else setLoading(true)
     try {
       const next = await api.search({ q: queryRef.current, page, refresh, signal: controller.signal })
-      if (!mounted.current) return
+      if (controller.signal.aborted) return
       setResult(next)
       setRows(next.rows)
     } catch (err) {
       if (controller.signal.aborted) return
-      if (mounted.current) setError(codeOf(err))
+      setError(codeOf(err))
     } finally {
-      if (mounted.current && request.current === controller) { setLoading(false); setRefreshing(false); setPaging(false) }
+      if (request.current === controller) { setLoading(false); setRefreshing(false); setPaging(false) }
     }
   }, [api, rows.length])
 
@@ -111,6 +103,12 @@ export function useLiveZ(api: LiveApi, query: string) {
   }, [status, runSearch])
 
   const refresh = useCallback(() => { if (!started) setStarted(true); setQueueError(null); void runSearch(result?.page ?? 1, true); void loadStatus() }, [runSearch, loadStatus, started, result?.page])
+  const reset = useCallback(() => {
+    request.current?.abort()
+    pendingBegin.current = false
+    setStarted(false); setRows([]); setResult(null); setError(null); setQueueError(null)
+    setLoading(false); setRefreshing(false); setPaging(false)
+  }, [])
   const goPage = useCallback((dir: number) => {
     if (!result || paging || loading) return
     const next = result.page + dir
@@ -119,14 +117,14 @@ export function useLiveZ(api: LiveApi, query: string) {
   }, [paging, loading, result, runSearch])
 
   const openRow = useCallback(async (row: LiveRow) => {
-    setSelected(row); setDetailUnavailable(false); setQueueError(null)
+    setSelected(row); setQueueError(null)
     setDetailLoading(true)
-    try { const next = await api.book(row.id); if (!mounted.current) return; setSelected(next); setRows((previous) => previous.map((item) => item.id === next.id ? next : item)) }
-    catch { if (mounted.current) setDetailUnavailable(true) }
-    finally { if (mounted.current) setDetailLoading(false) }
+    try { const next = await api.book(row.id); setSelected((current) => (current?.id === row.id ? next : current)); setRows((previous) => previous.map((item) => item.id === next.id ? next : item)) }
+    catch { }
+    finally { setDetailLoading(false) }
   }, [api])
-  const closeRow = useCallback(() => { setSelected(null); setConfirming(null); setQueueError(null) }, [])
-  const askFetch = useCallback((row: LiveRow) => { setQueueError(null); setQueued(null); setConfirming(row) }, [])
+  const closeRow = useCallback(() => setSelected(null), [])
+  const askFetch = useCallback((row: LiveRow) => { setQueueError(null); setQueued(null); setSelected(null); setConfirming(row) }, [])
   const cancelFetch = useCallback(() => { if (!queueing) setConfirming(null) }, [queueing])
   const confirmFetch = useCallback(async () => {
     if (!confirming || queueing) return
@@ -137,18 +135,17 @@ export function useLiveZ(api: LiveApi, query: string) {
       for (let attempt = 0; ; attempt++) {
         try { next = await api.queueLive(row); break }
         catch (err) {
-          if (codeOf(err).code !== 'busy' || attempt >= BUSY_RETRIES || !mounted.current) throw err
+          if (codeOf(err).code !== 'busy' || attempt >= BUSY_RETRIES) throw err
           setSlotRetrying(true)
           await sleep(BUSY_RETRY_MS)
         }
       }
-      if (!mounted.current) return
       setQueued({ ...next, title: row.title }); setConfirming(null)
       void loadStatus()
-      window.setTimeout(() => { if (mounted.current) void loadStatus() }, STATUS_AFTER_QUEUE_MS)
+      window.setTimeout(() => void loadStatus(), STATUS_AFTER_QUEUE_MS)
     }
-    catch (err) { if (mounted.current) { setQueueError(codeOf(err)); setConfirming(null); void loadStatus() } }
-    finally { if (mounted.current) { setQueueing(false); setSlotRetrying(false) } }
+    catch (err) { setQueueError(codeOf(err)); setConfirming(null); void loadStatus() }
+    finally { setQueueing(false); setSlotRetrying(false) }
   }, [api, confirming, queueing, loadStatus])
 
   const openLocal = useCallback(async (row: LiveRow) => {
@@ -158,19 +155,19 @@ export function useLiveZ(api: LiveApi, query: string) {
       const opened = await api.openSaved(row)
       if (!opened) {
         const next = await api.queueLocal(row)
-        if (mounted.current) setQueued({ ...next, title: row.title })
+        setQueued({ ...next, title: row.title })
       }
-    } catch (err) { if (mounted.current) setQueueError(codeOf(err)) }
-    finally { if (mounted.current) setOpeningLocal(false) }
+    } catch (err) { setQueueError(codeOf(err)) }
+    finally { setOpeningLocal(false) }
   }, [api, openingLocal])
 
   const dismissPrivacy = useCallback(() => { saveNotice(); setShowPrivacy(false) }, [])
 
   return useMemo(() => ({
     query: normalisedQuery, status, started, rows, result, loading, refreshing, paging, error,
-    selected, detailLoading, detailUnavailable, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy,
-    begin, refresh, goPage, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy,
-  }), [normalisedQuery, status, started, rows, result, loading, refreshing, paging, error, selected, detailLoading, detailUnavailable, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy, begin, refresh, goPage, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy])
+    selected, detailLoading, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy,
+    begin, refresh, reset, goPage, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy,
+  }), [normalisedQuery, status, started, rows, result, loading, refreshing, paging, error, selected, detailLoading, confirming, queued, queueing, slotRetrying, queueError, openingLocal, showPrivacy, begin, refresh, reset, goPage, openRow, closeRow, askFetch, cancelFetch, confirmFetch, openLocal, dismissPrivacy])
 }
 
 export type LiveLookup = ReturnType<typeof useLiveZ>

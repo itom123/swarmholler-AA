@@ -1,165 +1,135 @@
-import { forwardRef, memo, useMemo, useState, type ReactNode } from 'react'
+import { forwardRef, useMemo, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
+import { copyWithToast } from '@/library/clipboard'
 import { T, fill, pad } from '@/library/copy'
 import type { Action, LibraryRecord, Source } from '@/library/types'
 import type { ActState, Library } from '@/library/useLibrary'
-import { AsciiGlitch } from './AsciiGlitch'
-import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, CopyIcon, DashIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon } from './icons'
-
-export const INK = 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]'
-export const SOFT = 'bg-black/[0.06] text-[#1d1d1f] dark:bg-white/10 dark:text-white'
-const SECONDARY = 'bg-[#e8edf6] text-[#0b1f3f] ring-1 ring-inset ring-[#0b1f3f]/30 hover:bg-[#dbe5f5] dark:bg-white/[0.18] dark:text-white dark:ring-white/40 dark:hover:bg-white/[0.24]'
-const GHOST = 'bg-[#f8f9fc] text-[#0b4aa2] ring-1 ring-inset ring-[#0a6cff]/50 hover:bg-[#eaf2ff] dark:bg-white/[0.10] dark:text-[#a8ccff] dark:ring-[#7ab8ff]/60 dark:hover:bg-white/[0.16]'
-const TONE: Record<Action['variant'], string> = { primary: INK, secondary: SECONDARY, ghost: GHOST }
+import { usePaged } from '@/library/paging'
+import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
+import { Hit, wordsOf } from './Hit'
+import { ListPager } from './ListPager'
+import { MoreMenu, type MenuEntry } from './MoreMenu'
+import { SectionHead } from './SectionHead'
+import { INK, SOFT } from './tones'
 
 type Props = {
   lib: Library
-  demo: boolean
-  stillGlitch: boolean
+  stale: boolean
   onTry: (q: string) => void
-  onRetry: () => void
   onQueue: (rec: LibraryRecord, a: Action) => void
   onLocal: () => void
-  liveQuery?: string
-  liveEnabled?: boolean
-  onLive?: () => void
+  onClear: () => void
+  uploadedSlot: ReactNode
+  shelf: ReactNode
+  othersShown: boolean
+  liveSlot: ReactNode
+  onRefresh: () => void
+  onPage: (dir: number) => void
+  refreshing: boolean
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, demo, stillGlitch, onTry, onRetry, onQueue, onLocal, liveQuery = '', liveEnabled = false, onLive }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, onLocal, onClear, uploadedSlot, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
   const { view, src } = lib
-  const from = (view.page - 1) * view.pageSize
-  const width = from + view.items.length > 99 ? 3 : 2
+  const remote = usePaged(view.remote ? view.items : [], view.shownKey ?? '')
+  const items = view.remote ? remote.items : view.items
+  const from = view.remote ? remote.from : (view.page - 1) * view.pageSize
+  const width = from + items.length > 99 ? 3 : 2
   const paged = view.phase === 'results' && !view.remote && (view.page > 1 || view.hasMore)
-  const words = useMemo(() => wordsOf(view.shown ? [view.shown.q, view.shown.title, view.shown.author].join(' ') : ''), [view.shown])
-
-  let count = '[ -- ]'
-  if (view.phase === 'searching') count = '[ ·· ]'
-  else if (view.phase === 'error') count = '[ × ]'
-  else if (view.phase === 'none') count = '[ 0 ]'
-  else if (view.phase === 'results') count = `[ ${pad(from + 1, width)}–${pad(from + view.items.length, width)}${view.remote ? ' · ' + T.remoteRecord.toUpperCase() : ''} ]`
-
-  const pager = paged ? <Pager page={view.page} hasMore={view.hasMore} busy={view.paging} onPage={lib.goPage} /> : null
+  const words = useMemo(() => wordsOf(view.shown), [view.shown])
+  const idle = view.phase === 'initial' && !othersShown
 
   return (
-    <section ref={ref} id="lib-results" className="panel col" data-box="B7" aria-labelledby="lib-res-title" tabIndex={-1} data-phase={view.phase}>
-      <header className="panel__head">
-        <h2 id="lib-res-title" className="panel__title">
-          <span className="idx">03</span>
-          {T.results}
-        </h2>
-        <span className="count">{count}</span>
-        {pager && <span className="ml-auto hidden md:block">{pager}</span>}
-      </header>
-
-      {view.phase === 'initial' && <Initial src={src} onTry={onTry} />}
-      {view.phase === 'searching' && <Searching remote={lib.remote} />}
-      {view.phase === 'error' && (
-        <Fail kind={view.fail ?? 'search'} message={view.failMessage} status={view.failStatus} onRetry={onRetry} onLocal={onLocal} />
-      )}
-      {view.phase === 'none' && (
-        <div className="none" data-box="B7b">
-          <AsciiGlitch labels={T.noneArt} still={stillGlitch} />
-          <p className="none__title">{T.noneTitle}</p>
-          <p className="none__text">{T.noneText}</p>
-          <div className="none__acts">
-            <GlassButton size="md" material="tinted" className={SOFT} icon={<CloseIcon />} iconPosition="start" onClick={lib.clearAll}>
-              {T.clearSearch}
+    <section ref={ref} id="lib-results" className="panel col" aria-labelledby="lib-res-title" tabIndex={-1} data-phase={view.phase}>
+      <header className={idle && !shelf ? 'visually-hidden' : 'panel__head'}>
+        <h2 id="lib-res-title" className="panel__title">{idle && shelf ? T.recent : T.results}</h2>
+        {!idle && (
+          <div className="panel__actions">
+            <GlassButton size="md" material="tinted" className={`${SOFT} w-10 !px-0`} onClick={onRefresh} disabled={refreshing || view.phase === 'searching'} aria-label={T.refreshAllA11y} title={T.refreshAll}>
+              {refreshing ? <span className="spin" /> : <RefreshIcon />}
             </GlassButton>
           </div>
-          {src.examples.length > 0 && <TryRow examples={src.examples} onTry={onTry} />}
-          {liveEnabled ? <div className="live-empty-action"><GlassButton size="md" material="tinted" className={INK} icon={<GlobeIcon />} iconPosition="start" onClick={onLive}>{liveQuery ? fill(T.live.searchFor, { q: liveQuery }) : T.live.searchAction}</GlassButton></div> : <p className="live-muted">{T.live.off}</p>}
-        </div>
-      )}
-      {view.phase === 'results' && (
-        <>
-        <ol className="recs" data-paging={view.paging ? 'true' : 'false'} aria-busy={view.paging}>
-          {view.items.map((rec, i) => (
-            <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} demo={demo} onQueue={onQueue} />
-          ))}
-        </ol>
-      </>)}
-      {pager && <footer className="panel__foot">{pager}</footer>}
+        )}
+      </header>
+
+      <div id="sec-library" data-paged="">{uploadedSlot}</div>
+      <div id="sec-zlib" data-paged="" data-stale={stale || undefined}>{liveSlot}</div>
+      <div id="sec-index" data-paged="" data-stale={stale || undefined}>
+        {idle && (shelf || <Initial src={src} onTry={onTry} />)}
+        {view.phase === 'searching' && <Searching />}
+        {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} refusal={view.refusal} onRetry={lib.submit} onLocal={onLocal} />}
+        {view.phase === 'none' && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onLocal={onLocal} onClear={onClear} />}
+        {view.phase === 'results' && (
+          <section className="lane" aria-labelledby="index-title">
+            <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index} id="index-title" from={from} count={items.length} />
+            <ol className="recs" data-paging={view.paging && !view.early ? 'true' : 'false'} aria-busy={view.paging}>
+              {items.map((rec, i) => (
+                <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} onQueue={onQueue} />
+              ))}
+            </ol>
+            {paged && (
+              <footer className="lane__foot">
+                <Pager label={fill(T.page, { p: view.page })} ariaLabel={T.indexPagesA11y} canPrev={view.page > 1} canNext={view.hasMore} busy={view.paging} onPrev={() => onPage(-1)} onNext={() => onPage(1)} />
+              </footer>
+            )}
+            {view.remote && <ListPager page={remote.page} pages={remote.pages} step={remote.step} label={T.indexPagesA11y} className="lane__foot" />}
+          </section>
+        )}
+      </div>
     </section>
   )
 })
 
-function wordsOf(q: string) {
-  return q
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((w) => w && !/^checksum-\d+$/.test(w))
-    .map((w) => w.replace(/\*$/, ''))
-    .filter(Boolean)
-}
-
-function Hit({ text, words }: { text: string; words: string[] }) {
-  const lower = text.toLowerCase()
-  if (!words.length || lower.length !== text.length) return <>{text}</>
-  const marks: [number, number][] = []
-  for (const w of words) {
-    let i = 0
-    while ((i = lower.indexOf(w, i)) !== -1) {
-      marks.push([i, i + w.length])
-      i += w.length
-    }
-  }
-  if (!marks.length) return <>{text}</>
-  marks.sort((a, b) => a[0] - b[0] || b[1] - a[1])
-  const merged: [number, number][] = []
-  for (const m of marks) {
-    const last = merged[merged.length - 1]
-    if (last && m[0] <= last[1]) last[1] = Math.max(last[1], m[1])
-    else merged.push([m[0], m[1]])
-  }
-  const out: ReactNode[] = []
-  let at = 0
-  merged.forEach(([a, b], k) => {
-    if (a > at) out.push(text.slice(at, a))
-    out.push(
-      <mark key={k} className="hit">
-        {text.slice(a, b)}
-      </mark>,
-    )
-    at = b
-  })
-  if (at < text.length) out.push(text.slice(at))
-  return <>{out}</>
-}
-
-function TryRow({ examples, onTry }: { examples: readonly string[]; onTry: (q: string) => void }) {
-  return (
-    <div className="try" data-box="B6">
-      <span className="try__label">{T.tryLabel}</span>
-      {examples.map((q) => (
-        <GlassButton key={q} size="sm" material="tinted" className={`${SOFT} try__chip`} onClick={() => onTry(q)}>
-          {q}
-        </GlassButton>
-      ))}
-    </div>
-  )
-}
-
 function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
   const remote = src.kind === 'remote'
   return (
-    <div className="pre" data-box="B7a" data-kind={src.kind}>
-      <span className="pre__tile">{remote ? <GlobeIcon className="size-7" /> : <BooksIcon className="size-7" />}</span>
-      <p className="pre__code">{src.code}</p>
-      <h3 className="pre__title">{fill(T.initialTitle, { label: src.label })}</h3>
-      <p className="pre__text">{src.description}</p>
-      {!remote && src.examples.length > 0 && <TryRow examples={src.examples} onTry={onTry} />}
+    <div className="pre" data-kind={src.kind}>
+      <span className="pre__tile" aria-hidden>{remote ? <GlobeIcon className="size-7" /> : <BooksIcon className="size-7" />}</span>
+      {!remote && src.examples.length > 0 && (
+        <div className="try" role="group" aria-label={T.tryLabel}>
+          {src.examples.map((q) => (
+            <GlassButton key={q} size="md" material="tinted" className={SOFT} icon={<SearchIcon />} iconPosition="start" onClick={() => onTry(q)}>{q}</GlassButton>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
 
-function Searching({ remote }: { remote: boolean }) {
+function NoMatches({ lib, compact, onTry, onLocal, onClear }: { lib: Library; compact: boolean; onTry: (q: string) => void; onLocal: () => void; onClear: () => void }) {
+  const { src, view } = lib
+  const shown = view.shown
+  const q = (shown?.q || [shown?.title, shown?.author].filter(Boolean).join(' ') || '').trim()
+  const shownQ = q.length > 60 ? q.slice(0, 57) + '…' : q
+  const last = (shown?.q ?? '').trim().split(/\s+/).pop() ?? ''
+  const prefix = shown?.q && src.kind !== 'remote' && /^[\p{L}\p{N}]{3,}$/u.test(last) ? shown.q.trim() + '*' : null
+  const actions = (
+    <div className="nomatch__acts">
+      {prefix && <GlassButton size="md" material="tinted" className={SOFT} icon={<SearchIcon />} iconPosition="start" onClick={() => onTry(prefix)}>{prefix}</GlassButton>}
+      {src.code !== 'D0' && <GlassButton size="md" material="tinted" className={SOFT} icon={<BooksIcon />} iconPosition="start" onClick={onLocal}>{T.useLocal}</GlassButton>}
+      {!compact && <GlassButton size="md" material="tinted" className={SOFT} icon={<CloseIcon />} iconPosition="start" onClick={onClear}>{T.clearSearch}</GlassButton>}
+    </div>
+  )
+  if (compact) {
+    return (
+      <section className="lane lane--empty" role="status" aria-label={T.sections.index}>
+        <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index}><span className="lane-head__none">{T.none}</span></SectionHead>
+        {(prefix || src.code !== 'D0') && actions}
+      </section>
+    )
+  }
   return (
-    <div data-box="B7a">
-      <div className="searching">
-        <span className="spin" aria-hidden />
-        <p className="searching__title">{T.searchingTitle}</p>
-        <p className="searching__text">{remote ? T.searchingRemote : T.searchingLocal}</p>
-      </div>
+    <div className="nomatch" role="status">
+      <span className="nomatch__tile" aria-hidden><SearchEmptyIcon className="size-7" /></span>
+      <h3 className="nomatch__title">{shownQ ? fill(T.noneTitleQ, { q: shownQ }) : T.none}</h3>
+      {actions}
+    </div>
+  )
+}
+
+function Searching() {
+  return (
+    <div>
+      <p className="visually-hidden" role="status">{T.search.pending}</p>
       <ol className="recs recs--skeleton" aria-hidden>
         {[0, 1, 2].map((i) => (
           <li key={i} className="rec rec--skeleton">
@@ -179,189 +149,96 @@ function Searching({ remote }: { remote: boolean }) {
   )
 }
 
-function Fail({ kind, message, status, onRetry, onLocal }: { kind: 'search' | 'offline' | 'remote'; message: string | null; status: number | null; onRetry: () => void; onLocal: () => void }) {
-  const rejected = message != null
-  const title = rejected ? T.rejectedTitle : kind === 'offline' ? T.offlineTitle : kind === 'remote' ? T.remoteTitle : T.failTitle
-  const text = rejected ? message || T.rejectedText : kind === 'offline' ? T.offlineText : kind === 'remote' ? T.remoteText : T.failText
-  const canRetry = !(kind === 'search' && status === 400)
-  const tone = rejected ? 'warn' : kind === 'remote' ? 'warn' : 'crit'
+function Fail({ kind, refusal, onRetry, onLocal }: { kind: 'search' | 'offline' | 'remote'; refusal: { status: number; text: string } | null; onRetry: () => Promise<void>; onLocal: () => void }) {
   return (
-    <div className={`callout callout--${tone} fail`} data-box="B7b" role="alert" data-rejected={rejected ? 'true' : undefined}>
+    <div className={`callout callout--${kind === 'remote' ? 'warn' : 'crit'} fail`} role="alert">
       <p className="callout__head">
-        {kind === 'offline' ? <OfflineIcon className="size-5" /> : kind === 'remote' && !rejected ? <GlobeIcon className="size-5" /> : <AlertIcon className="size-5" />}
-        {title}
+        {kind === 'offline' ? <OfflineIcon className="size-5" /> : kind === 'remote' ? <GlobeIcon className="size-5" /> : <AlertIcon className="size-5" />}
+        {refusal ? refusal.text || T.refusedTitle : kind === 'offline' ? T.offlineTitle : kind === 'remote' ? T.remoteTitle : T.failTitle}
       </p>
-      <p className="callout__text">{text}</p>
       <div className="fail__acts">
-        {canRetry && (
-          <GlassButton size="md" material="tinted" className={INK} onClick={onRetry}>
-            {T.retry}
-          </GlassButton>
-        )}
-        {kind === 'remote' && (
-          <GlassButton size="md" material="tinted" className={SOFT} onClick={onLocal}>
-            {T.useLocal}
-          </GlassButton>
-        )}
+        {refusal?.status !== 400 && <GlassButton size="md" material="tinted" className={INK} onClick={() => void onRetry().catch(() => {})}>{T.retry}</GlassButton>}
+        {kind === 'remote' && <GlassButton size="md" material="tinted" className={SOFT} onClick={onLocal}>{T.useLocal}</GlassButton>}
       </div>
     </div>
   )
 }
 
-function Pager({ page, hasMore, busy, onPage }: { page: number; hasMore: boolean; busy: boolean; onPage: (dir: number) => void }) {
+export function Pager({ label, ariaLabel, canPrev, canNext, busy, onPrev, onNext, className = SOFT }: {
+  label: string; ariaLabel: string; canPrev: boolean; canNext: boolean; busy: boolean; onPrev: () => void; onNext: () => void; className?: string
+}) {
   return (
-    <GlassButtonGroup aria-label={T.pagesA11y} size="md" material="tinted" className={SOFT}>
-      <GlassButtonGroupItem disabled={page <= 1 || busy} onClick={() => onPage(-1)} aria-label={T.prev}>
+    <GlassButtonGroup aria-label={ariaLabel} size="md" material="tinted" className={className}>
+      <GlassButtonGroupItem disabled={!canPrev || busy} onClick={onPrev} aria-label={T.prev}>
         <ArrowLeftIcon />
       </GlassButtonGroupItem>
-      <GlassButtonGroupText>{fill(T.page, { p: page })}</GlassButtonGroupText>
-      <GlassButtonGroupItem disabled={!hasMore || busy} onClick={() => onPage(1)} aria-label={T.next}>
+      <GlassButtonGroupText>{label}</GlassButtonGroupText>
+      <GlassButtonGroupItem disabled={!canNext || busy} onClick={onNext} aria-label={T.next}>
         <ArrowRightIcon />
       </GlassButtonGroupItem>
     </GlassButtonGroup>
   )
 }
 
-async function copyPlainText(text: string): Promise<boolean> {
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-    }
-  }
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
-  document.body.appendChild(area)
-  area.select()
-  area.setSelectionRange(0, area.value.length)
-  let ok = false
-  try {
-    ok = document.execCommand('copy')
-  } catch {
-    ok = false
-  }
-  area.remove()
-  return ok
-}
-
-export const RecordCard = memo(function RecordCard({
-  rec, n, width, words, acts, demo, onQueue,
-}: { rec: LibraryRecord; n: number; width: number; words: string[]; acts: Record<string, ActState>; demo: boolean; onQueue: (rec: LibraryRecord, a: Action) => void }) {
-  const [copied, setCopied] = useState(false)
-  const sources = rec.sources ?? [rec.source]
+export function RecordCard({
+  rec, n, width, words, acts, onQueue,
+}: { rec: LibraryRecord; n: number; width: number; words: string[]; acts: Record<string, ActState>; onQueue: (rec: LibraryRecord, a: Action) => void }) {
   const note = rec.actions.map((a) => acts[rec.key + '|' + a.id]).find((s) => s?.note)
   const st = (a: Action) => acts[rec.key + '|' + a.id]
-  const inert = (e: React.MouseEvent<HTMLAnchorElement>) => demo && e.currentTarget.getAttribute('href')?.startsWith('#') && e.preventDefault()
+  const open = (href: string | undefined, external = true) => {
+    if (!href) return
+    if (external) window.open(href, '_blank', 'noopener')
+    else window.location.assign(href)
+  }
+  const [first, ...others] = rec.actions
+  const run = (a: Action) => (a.kind === 'open' ? open(a.href) : onQueue(rec, a))
+  const entries: MenuEntry[] = [
+    ...others.map((a): MenuEntry => ({ label: a.label, onSelect: () => run(a), disabled: st(a)?.state === 'busy' })),
+    '-',
+    ...rec.links.map((l): MenuEntry => ({ label: l.label, onSelect: () => open(l.href, l.external) })),
+    ...(rec.checksum ? [{ label: T.copy, onSelect: () => void copyWithToast(rec.checksum!, T.copied) }] : []),
+  ]
+  const busy = first && st(first)?.state === 'busy'
 
   return (
-    <li className="rec" data-box="B8" data-source={rec.source}>
+    <li className="rec" data-source={rec.source}>
       <span className="rec__n">{pad(n, width)}</span>
       <div className="rec__body">
-        <h3 className="rec__title">
-          <Hit text={rec.title} words={words} />
-        </h3>
-        <p className="rec__by" data-missing={rec.authors.length ? undefined : ''}>
-          {rec.authors.length ? <Hit text={rec.authors.join(' · ')} words={words} /> : T.unknownAuthor}
-        </p>
+        <h4 className="rec__title"><Hit text={rec.title} words={words} /></h4>
+        {rec.authors.length > 0 && <p className="rec__by"><Hit text={rec.authors.join(' · ')} words={words} /></p>}
         <ul className="chips">
+          {rec.format && <li className="chip chip--format">{rec.format}</li>}
+          {rec.type && rec.type !== 'book' && <li className="chip">{rec.type}</li>}
           {rec.year && <li className="chip">{rec.year}</li>}
           {rec.language && <li className="chip">{rec.language}</li>}
-          {rec.format && <li className="chip chip--format">{rec.format}</li>}
-          {rec.type && <li className="chip">{rec.type}</li>}
-          {rec.batch && <li className="chip">{rec.batch}</li>}
-          <li className={`chip ${rec.fileMapped ? 'chip--file' : 'chip--nofile'}`}>
-            {rec.fileMapped ? <CheckIcon className="size-3.5" /> : <DashIcon className="size-3.5" />}
-            {rec.fileMapped ? T.fileMapped : T.noFile}
-          </li>
-          {typeof rec.seeders === 'number' && (
-            <li className="chip">{rec.seeders} {rec.seeders === 1 ? 'seed' : 'seeds'}</li>
-          )}
-          {rec.source === 'D6' ? (
-            <li className="chip chip--remote">
-              <GlobeIcon className="size-3.5" />
-              D6 · {T.remoteRecord}
-            </li>
-          ) : (
-            <li className="chip chip--source">
-              <span className="mono">{sources.join(' + ')}</span>· {T.localRecord}
-            </li>
-          )}
+          <li className="chip chip--source">{(rec.sources ?? [rec.source]).join(' + ')}</li>
+          {rec.seeders === 0 && <li className="chip chip--warn">{T.noSeeds}</li>}
         </ul>
-        {rec.checksum && (
-          <p className="hash">
-            <span className="hash__tag">{T.checksum}</span>
-            <code className="hash__value">{rec.checksum}</code>
-            <button
-              type="button"
-              className="hash__copy"
-              aria-label={T.copy}
-              onClick={() => {
-                const value = rec.checksum
-                if (!value) return
-                void copyPlainText(value).then((ok) => {
-                  if (!ok) return
-                  setCopied(true)
-                  window.setTimeout(() => setCopied(false), 1400)
-                })
-              }}
-            >
-              {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-              <span>{copied ? T.copied : ''}</span>
-            </button>
+        {note?.note && (
+          <p className="live" aria-live="polite" data-tone={note.tone ?? 'busy'}>
+            {note.tone === 'crit' ? <AlertIcon className="size-3.5 shrink-0" /> : note.tone ? <CheckIcon className="size-3.5 shrink-0" /> : <span className="spin spin--sm" />}
+            {note.note}
           </p>
         )}
-        {rec.note && <p className="rec__note">{rec.note}</p>}
       </div>
-
       <div className="rec__side">
-        <div className="acts" data-box="B8a">
-          {rec.actions.map((a) =>
-            a.kind === 'open' ? (
-              <GlassButton key={a.id} asChild size="md" material="tinted" className={TONE[a.variant]} icon={<ExternalIcon />}>
-                <a href={a.href} target="_blank" rel="noopener" onClick={inert}>
-                  {a.label}
-                </a>
-              </GlassButton>
-            ) : (
-              <GlassButton
-                key={a.id}
-                size="md"
-                material="tinted"
-                className={TONE[a.variant]}
-                icon={st(a)?.state === 'busy' ? <span className="spin" /> : <DownloadIcon />}
-                iconPosition="start"
-                disabled={st(a)?.state === 'busy'}
-                data-queued={st(a)?.state === 'queued' ? '' : undefined}
-                onClick={() => onQueue(rec, a)}
-              >
-                {st(a)?.state === 'busy' ? T.queuing : a.label}
-              </GlassButton>
-            ),
-          )}
-        </div>
-        <p className="live" aria-live="polite" data-tone={note?.tone ?? (note?.note ? 'busy' : undefined)}>
-          {note?.note && (
-            <>
-              {note.tone === 'crit' ? <AlertIcon className="size-3.5 shrink-0" /> : note.tone ? <CheckIcon className="size-3.5 shrink-0" /> : <span className="spin spin--sm" />}
-              {note.note}
-            </>
-          )}
-        </p>
+        {first && (
+          <GlassButton
+            size="md"
+            material="tinted"
+            className={INK}
+            icon={busy ? <span className="spin" /> : first.kind === 'open' ? <ExternalIcon /> : <DownloadIcon />}
+            iconPosition="start"
+            disabled={busy}
+            data-queued={st(first)?.state === 'queued' ? '' : undefined}
+            data-row=""
+            onClick={() => run(first)}
+          >
+            {first.label}
+          </GlassButton>
+        )}
+        {entries.length > 1 && <MoreMenu label={fill(T.moreA11y, { title: rec.title })} entries={entries} row={!first} />}
       </div>
-
-      {rec.links.length > 0 && (
-        <p className="links" data-box="B8b">
-          {rec.links.map((l) => (
-            <a key={l.label} className="links__a" href={l.href} target={l.external ? '_blank' : undefined} rel={l.external ? 'noopener' : undefined} onClick={inert}>
-              {l.label}
-              {l.external && <ExternalIcon className="size-3.5" />}
-            </a>
-          ))}
-        </p>
-      )}
     </li>
   )
-})
+}

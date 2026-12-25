@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from '@/app/toast'
 import { FILES } from '@/copy/files'
+import { copyWithToast } from './clipboard'
 import { actions, type Item, type User, type Visibility } from '@/proto/store'
+import { citationOf } from './citation'
+import { indexed } from './user-library'
 
 const PREVIEW_TYPES = new Set(['application/pdf', 'text/plain', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'video/mp4', 'video/webm', 'video/quicktime'])
 const DOWNLOAD_GAP_MS = 700
@@ -19,30 +22,13 @@ export function splitFileName(name: string): { base: string; suffix: string } {
   return dot > 0 ? { base: name.slice(0, dot), suffix: name.slice(dot) } : { base: name, suffix: '' }
 }
 
-export async function copyText(text: string): Promise<boolean> {
+export async function copyCitation(item: Item) {
+  const { text, html } = citationOf({ kind: item.kind, ...indexed(item).meta, title: titleOf(item) })
   try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch { }
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  const host = document.activeElement?.closest('[role="dialog"],[role="alertdialog"]') ?? document.body
-  host.append(area)
-  area.select()
-  let copied = false
-  try { copied = document.execCommand('copy') } catch { }
-  area.remove()
-  return copied
-}
-
-export async function copyWithToast(text: string, done: string) {
-  if (await copyText(text)) toast.success(done)
-  else toast.error(FILES.copyFailed)
+    const typed = (type: string, content: string) => new Blob([content], { type })
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': typed('text/plain', text), 'text/html': typed('text/html', html) })])
+    toast.success(FILES.citationCopied)
+  } catch { await copyWithToast(text, FILES.citationCopied) }
 }
 
 export function downloadItems(list: readonly Item[]) {
@@ -78,6 +64,7 @@ async function apply(list: readonly Item[], work: (item: Item) => Promise<unknow
   if (failed) toast.error(FILES.failed(failed))
 }
 
+export const retryItem = (item: Item) => apply([item], () => actions.retryJob(item.id), () => FILES.queued)
 export const restoreItems = (list: readonly Item[]) => apply(list, (item) => actions.restoreItem(item.id), FILES.restored)
 export const purgeItems = (list: readonly Item[]) => apply(list, (item) => actions.purgeItem(item.id), FILES.purged)
 export const setItemsVisibility = (list: readonly Item[], visibility: Visibility) =>
@@ -100,7 +87,14 @@ export function useSelection(list: readonly Item[]) {
     }
     return next
   })
-  return { selected, has: (id: string) => ids.has(id), set, clear: () => setIds(new Set()) }
+  const last = useRef<string | null>(null)
+  const pick = (item: Item, on: boolean, range: boolean) => {
+    const from = range ? list.findIndex((entry) => entry.id === last.current) : -1
+    const to = list.indexOf(item)
+    set(from < 0 || to < 0 ? [item] : list.slice(Math.min(from, to), Math.max(from, to) + 1), on)
+    last.current = item.id
+  }
+  return { selected, has: (id: string) => ids.has(id), set, pick, clear: () => setIds(new Set()) }
 }
 
 export type Selection = ReturnType<typeof useSelection>

@@ -2,6 +2,7 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 
 const { createLiveAdapter } = await import(new URL('./live-ui/src/library/live-adapter.ts', import.meta.url))
+const { createLiveApi } = await import(new URL('./live-ui/src/library/live-api.ts', import.meta.url))
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -212,16 +213,40 @@ test('live status, search normalisation, book detail and zlive queue use the bin
     if (url.pathname === '/api/jobs' && init.method === 'POST') return json({ job: { id: A, status: 'queued' } })
     return new Response('{}', { status: 404 })
   }
-  const adapter = createLiveAdapter()
-  assert.deepEqual(await adapter.liveStatus(), { search_enabled: true, downloads_enabled: true, available: 'ready', quota: 'unknown', admin: true })
-  const search = await adapter.liveSearch({ q: 'sample record', page: 1 })
+  const api = createLiveApi({ host: true })
+  const status = await api.status()
+  assert.deepEqual([status.search_enabled, status.downloads_enabled, status.available, status.quota, status.admin], [true, true, 'ready', 'unknown', true])
+  assert.equal(calls[0].init.headers['X-Swarmholler-Admin'], '1')
+  const search = await api.search({ q: 'sample record', page: 1 })
   assert.equal(search.rows[0].authors[0], 'Contributor A')
   assert.equal(search.rows[0].extension, 'EPUB')
   assert.equal(search.rows[0].size_bytes, 2097152)
-  const detail = await adapter.liveBook(row.id)
+  const detail = await api.book(row.id)
   assert.equal(detail.id, row.id)
-  const queued = await adapter.queueLive(detail)
+  const queued = await api.queueLive(detail)
   assert.deepEqual(queued, { job_id: A, already: false })
   assert.equal(calls[1].url.searchParams.get('q'), 'sample record')
-  assert.equal(calls.at(-1).init.body, JSON.stringify({ mode: 'zlive', id: row.id, confirm: true, client: calls.at(-1).init.headers['X-Swarmholler-Client'] }))
+  const sent = calls.at(-1).init
+  assert.deepEqual(JSON.parse(sent.body), { mode: 'zlive', id: row.id, confirm: true, title: row.title, client: sent.headers['X-Swarmholler-Client'] })
+})
+
+test('members never ask for or see the host settings', async () => {
+  const asked = []
+  globalThis.fetch = async (input, init = {}) => { asked.push(init.headers); return json({ search_enabled: true, downloads_enabled: true, available: 'ready', quota: 'unknown', admin: true }) }
+  assert.equal((await createLiveApi().status()).admin, false)
+  assert.equal(asked[0]['X-Swarmholler-Admin'], undefined)
+})
+
+test('a search brings the start of the next page with it', async () => {
+  globalThis.fetch = async () => json(Array.from({ length: 41 }, (_, i) => ({ title: `Record ${i}`, md5: String(i).padStart(32, '0') })))
+  const result = await createLiveAdapter().search({ source: 'D0', q: 'x', title: '', author: '', collection: '', format: '', page: 1 })
+  assert.deepEqual([result.items.length, result.ahead.length, result.has_more], [25, 16, true])
+  assert.equal(result.ahead[0].title, 'Record 25')
+})
+
+test('only the direct page may use the remote index', async () => {
+  globalThis.fetch = async () => json(['all', 'books', 'archive'])
+  const remote = async (options) => (await createLiveAdapter(options).sources()).sources.find((source) => source.code === 'D6')
+  assert.equal((await remote()).unavailable, true)
+  assert.equal((await remote({ remote: true })).unavailable, undefined)
 })

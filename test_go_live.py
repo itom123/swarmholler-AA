@@ -450,7 +450,7 @@ class GoLiveTests(unittest.TestCase):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True), "babel/mail_connector.py": "raise RuntimeError('broken')\n"})
         began = time.monotonic()
-        with patch.object(go_live, "START_SECONDS", 90):
+        with patch.multiple(go_live, START_SECONDS=90, STEADY_SECONDS=5):
             self.assertIn("mail stopped again (exit 1). Rolled back", self.run_once())
         self.assertLess(time.monotonic() - began, 60)
         self.assertEqual(self.answer("library", "/text"), "one")
@@ -509,7 +509,7 @@ class GoLiveTests(unittest.TestCase):
         crash = "import time\ntime.sleep(0.2)\nraise SystemExit('made-up-secret-value in C:/private/folder')\n"
         bad = self.commit({"babel/mail_connector.py": crash, "babel/server_text.py": WORDING % ("babel two", True)})
         go_live.launcher.write_json(self.home / "state.json", self.state)
-        with patch.object(go_live, "START_SECONDS", 60):
+        with patch.multiple(go_live, START_SECONDS=60, STEADY_SECONDS=5):
             self.assertEqual([self.call(), self.call()], [0, 0])
         issue, = self.issues
         self.assertEqual((issue["title"], issue["labels"]), ("Going live fails for mail", ["bug", go_live.issues.QUEUE]))
