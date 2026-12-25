@@ -85,6 +85,7 @@ export type ItemFile = {
   sha256: string
   countsTowardQuota?: boolean
   pages: number | null
+  designed?: boolean | null
 }
 
 export type Suggestion = {
@@ -161,6 +162,7 @@ export type Settings = {
   llmEnabled: boolean
   workerConcurrency: number
   reader?: string | null
+  originalPages?: boolean
 }
 
 export type WorkerHealth = {

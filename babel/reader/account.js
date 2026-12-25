@@ -2,8 +2,8 @@ import { host } from './realm.js'
 
 const token = () => decodeURIComponent(document.cookie.match(/(?:^|; )babel_csrf=([^;]*)/)?.[1] ?? '')
 
-export async function ask(method, path, body, more) {
-  const answer = await fetch(`/api/v2/reading${path}`, {
+export async function call(method, path, body, more) {
+  const answer = await fetch(`/api/v2${path}`, {
     method,
     cache: 'no-store',
     credentials: 'same-origin',
@@ -15,6 +15,8 @@ export async function ask(method, path, body, more) {
   if (!answer.ok) throw Object.assign(new Error(data?.error?.message ?? `HTTP ${answer.status}`), { status: answer.status, code: data?.error?.code, record: data?.record })
   return data
 }
+
+export const ask = (method, path, ...rest) => call(method, `/reading${path}`, ...rest)
 
 export function tagOf(text) {
   let a = 0xdeadbeef

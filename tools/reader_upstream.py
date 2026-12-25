@@ -53,7 +53,7 @@ TAG = re.compile(r"""<(button|input|select|textarea|a|summary)\b((?:[^<>"'`]|"[^
 SELECTED = re.compile(r"""[#.]([A-Za-z][\w-]*)|\[(data-[\w-]+)(?:=["']([\w-]+)["'])?\]""")
 TAKEN = re.compile(r"""^import\s*\{([^}]*)\}\s*from\s*['"]\.\./(js/[\w./-]+?)(?:\?engine)?['"]""", re.M)
 MEMBER = re.compile(r"(?<![\w.$])(?:app|made|reader|ui|shelf|stage|titles|renderer|palette)((?:\??\.[A-Za-z_]\w*)+)")
-OUR_OWN = {"data-held", "data-ours"}
+OUR_OWN = {"data-alone", "data-held", "data-ours"}
 
 
 class Pin(NamedTuple):

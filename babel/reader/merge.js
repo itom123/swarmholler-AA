@@ -1,4 +1,4 @@
-import { fromFor, pagesFor, relay } from '../js/leaves.js'
+import { fromFor, fromOf, leavesOf, pagesFor, relay } from '../js/leaves.js'
 import { pageTags, tagOf } from './account.js'
 
 const PLACE = ['spread', 'side', 'near', 'placeAt']
@@ -24,9 +24,12 @@ export const alike = (a, b) => sameFile(a, b) && !a.turned === !b.turned
 const placeOf = (book) => PLACE.map((key) => book[key] ?? null)
 export const hasStayed = (base, book, near = 0) => !!base && (near ? Math.abs((book.spread ?? 0) - (base.spread ?? 0)) <= near : same(placeOf(base), placeOf(book)))
 
+const leaves = (book) => leavesOf(book.pages, fromOf(book))
+export const sameShare = (book, next) => Math.round(((book.spread ?? 0) / leaves(book)) * leaves(next))
+
 const latest = (ours, theirs, timeOf) => (timeOf(theirs) > timeOf(ours) ? theirs : ours)
 const openedAt = (book) => book.openedAt ?? 0
-const readAt = (book) => book.placeAt ?? book.openedAt ?? 0
+export const readAt = (book) => book.placeAt ?? 0
 
 function choose(base, ours, theirs, later) {
   if (same(ours, theirs)) return ours

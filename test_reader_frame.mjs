@@ -74,11 +74,11 @@ test('the paper covers the screen as long as the print stays clear of the edges'
 
 const PAGE = { w: 12, h: 18 }
 
-function readerOf(made, { width = 390, height = 844, pages = 40, press = {} } = {}) {
+function readerOf(made, { width = 390, height = 844, pages = 40, press = {}, doc = {} } = {}) {
   const fit = () => Math.min(width / (2 * PAGE.w * 1.05), height / (PAGE.h * 1.05))
   const reader = {
     app: { width, height, invalidate() {} }, d: { from: 1, leaves: pages / 2, pages }, meta: { id: 'a', size: 5, pages }, press,
-    visit: {}, doc: {}, fan: null, flights: [], both: false, phase: 'reading', s: 10, side: 1, alone: 0, zoomTarget: 1, rest: { z: 1, x: 0, y: 0 },
+    visit: {}, doc, fan: null, flights: [], both: false, phase: 'reading', s: 10, side: 1, alone: 0, zoomTarget: 1, rest: { z: 1, x: 0, y: 0 },
     text: { words: (n) => made(n) }, panTarget: { clone: () => ({}) }, seenAt: [], closer: [],
     get ahead() { return this.s },
     get solo() { return this.alone > 0 && !this.both },
@@ -204,9 +204,9 @@ test('pinching out shows the paper and then both pages, two taps go back to the 
 
 test('the next opening knows the frame before the file is there', async () => {
   const first = await opened(onPage)
-  const again = readerOf(() => null)
+  const again = readerOf(() => null, { doc: null })
   near(again.reader.rest.z, first.reader.rest.z, 0.01)
   kept.set('library.print@7', JSON.stringify({ a: ['another file', null] }))
-  const other = readerOf(() => null)
+  const other = readerOf(() => null, { doc: null })
   near(other.reader.rest.z, other.paper, 1e-9)
 })

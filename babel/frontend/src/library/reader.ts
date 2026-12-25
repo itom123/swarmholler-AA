@@ -7,8 +7,21 @@ import { CLOTHS, clothOf } from './cloth'
 import { indexed } from './user-library'
 
 type Theme = 'light' | 'dark'
-type Guest = { id: string; title: string; author: string; ext: string; name: string; size: number; cloth: string; rtl: boolean; ahead?: Promise<Response> }
-type Trip = { step: (share: number) => void; signal: AbortSignal }
+type Guest = {
+  id: string
+  title: string
+  author: string
+  ext: string
+  name: string
+  size: number
+  cloth: string
+  rtl: boolean
+  designed: boolean | null
+  pages: boolean
+  asText?: boolean
+  ahead?: Promise<Response>
+}
+type Trip = { step: (share: number) => void; waits: (on: boolean) => void; signal: AbortSignal }
 
 type Engine = {
   read(guest: Guest, trip: Trip): Promise<void>
@@ -45,6 +58,7 @@ export type ReaderView = {
   failed: boolean
   arriving: string | null
   share: number
+  making: boolean
   trouble: 'lost' | 'unreadable' | null
   count: number | null
   drawn: boolean
@@ -57,7 +71,7 @@ const START_MS = 45_000
 const LAST_MS = 2500
 const WAKE_MS = 5000
 const REST_MS = 10 * 60_000
-const SHUT: ReaderView = { address: null, ready: false, failed: false, arriving: null, share: 0, trouble: null, count: null, drawn: false }
+const SHUT: ReaderView = { address: null, ready: false, failed: false, arriving: null, share: 0, making: false, trouble: null, count: null, drawn: false }
 
 let view = SHUT
 let engine: Engine | null = null
@@ -101,7 +115,11 @@ export function byline(authors: readonly string[]): string {
 
 function guestOf(item: Item): Guest {
   const { meta, name } = indexed(item)
-  return { id: item.id, title: name, author: byline(meta.authors), ext: item.file.ext, name: item.file.name, size: item.file.size, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()) }
+  const { ext, size, designed = null } = item.file
+  return {
+    id: item.id, title: name, author: byline(meta.authors), ext, name: item.file.name, size, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
+    designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
+  }
 }
 
 const LAST = (viewerId: number) => `library.last@${viewerId}`
@@ -121,10 +139,13 @@ export function lastRead(): Item | null {
   return items.find((item) => item.id === id && item.deletedAt === null) ?? null
 }
 
-const listOf = (key: string): string[] => { try { return JSON.parse(localStorage.getItem(key) ?? '[]') } catch { return [] } }
+const kept = (name: string) => localStorage.getItem(`library.${name}@${current().viewerId}`)
+const booksHere = (): string[] => { try { return JSON.parse(kept('here') ?? '[]') } catch { return [] } }
+const opensInPages = ({ id, file }: Item) => !!file.designed || kept(`reading.${id}.pages`) !== null
 
-function fetchAhead({ id, file }: Item) {
-  if (ahead?.id === id || file.ext === 'pdf' && file.size > IN_PIECES || listOf(`library.here@${current().viewerId}`).includes(id)) return
+function fetchAhead(item: Item) {
+  const { id, file } = item
+  if (ahead?.id === id || file.ext === 'pdf' && file.size > IN_PIECES || opensInPages(item) || booksHere().includes(id)) return
   const answer = fetch(`/api/v2/items/${id}/download`, { credentials: 'same-origin' })
   answer.catch(() => {})
   ahead = { id, answer }
@@ -159,7 +180,7 @@ function hostFor(account: number): Host {
       if (!place.shown || (place.item?.id ?? null) === id || !id && view.arriving) return
       navigate(id ? `/read/${id}` : '/read', { replace: !id || !!place.item })
     },
-    choose: (id) => navigate(`/read/${id}`, { replace: true }),
+    choose: (id) => navigate(`/read/${id}`, { replace: !!place.item }),
     leave: () => {
       if (canGoBack()) history.back()
       else navigate(place.item ? `/item/${place.item.id}` : '/', { replace: true })
@@ -232,23 +253,32 @@ export function go(next: { shown: boolean; item: Item | null }) {
     engine.shelf()
     return
   }
-  if (openId === next.item.id) return
-  const { id } = next.item
+  if (openId !== next.item.id) fetchBook(next.item)
+}
+
+function fetchBook(item: Item, asText = false) {
+  const { id } = item
+  trip?.abort()
   const journey = new AbortController()
   trip = journey
-  set({ arriving: id, share: 0, trouble: null })
-  engine.read({ ...guestOf(next.item), ahead: takeAhead(id) }, { step: (share) => { if (trip === journey) set({ share }) }, signal: journey.signal }).then(
+  const tell = (patch: Partial<ReaderView>) => { if (trip === journey) set(patch) }
+  set({ arriving: id, share: 0, making: false, trouble: null })
+  engine?.read({ ...guestOf(item), asText, ahead: takeAhead(id) }, { step: (share) => tell({ share }), waits: (making) => tell({ making }), signal: journey.signal }).then(
     () => {
       if (trip !== journey) return
       isOpen(id)
-      set({ arriving: null })
+      set({ arriving: null, making: false })
     },
     (failure: Error & { unreadable?: boolean }) => {
       if (trip !== journey) return
       console.error(failure)
-      set({ arriving: null, trouble: failure.unreadable ? 'unreadable' : 'lost' })
+      set({ arriving: null, making: false, trouble: failure.unreadable ? 'unreadable' : 'lost' })
     },
   )
+}
+
+export function readAsText() {
+  if (engine && place.item) fetchBook(place.item, true)
 }
 
 export function tryAgain() {

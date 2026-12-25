@@ -1,8 +1,9 @@
 import * as engine from '../js/store.js?engine'
 import { ask, packMarks, pageTags, tagOfMarks, unpackMarks } from './account.js'
 import * as files from './files.js'
+import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
 import { change, entryOf, isSettledNow, noted, NOTHING, settleWith, unsettle, write } from './ledger.js'
-import { alike, hasStayed, isWhole, mergeBook, mergeMarks, plain, same } from './merge.js'
+import { alike, hasStayed, isWhole, mergeBook, mergeMarks, plain, readAt, same, sameShare } from './merge.js'
 import { host } from './realm.js'
 
 const SOON_MS = 4000
@@ -12,13 +13,17 @@ const MOST_TRIES = 4
 const MOST_MARKS = 8 * 1024 * 1024
 const FIRST_PAGES = 3
 const CHECK_MS = 1500
+const WITH_THE_BOOK = ['title', 'author', 'addedAt', 'paper', 'shelf', 'shelfName', 'section', 'order']
 
 const books = new Map()
 const places = new Map()
 const lines = new Map()
 const apart = new Set()
+const off = new Map()
 let hand = { isOpen: () => false, isBusy: () => false, save: () => {}, show: () => {}, adopt: null }
 let dropFile = files.remove
+let chosen = null
+let asked = 0
 let timer = 0
 let due = Infinity
 
@@ -30,15 +35,65 @@ export function inHand(made) {
   for (const id of apart) void refresh(id).catch(() => {})
 }
 
-const placeIn = (book) => `${book.spread ?? 0} ${book.side ?? ''}`
+const placeIn = ({ spread, side }) => `${spread ?? 0} ${side ?? (spread ? 0 : 1)}`
+const laidIn = ({ pages, from }) => `${pages} ${from ?? 1}`
+const timeFor = (id) => Math.max(Date.now(), (books.get(otherOf(id))?.placeAt ?? 0) + 1)
 
 function keep(book) {
+  off.delete(book.id)
   books.set(book.id, book)
-  places.set(book.id, placeIn(book))
+  places.set(book.id, { place: placeIn(book), laid: laidIn(book) })
   return book
 }
 
-export const know = (list) => list.map((book) => (books.has(book.id) && hand.isOpen(book.id) ? books.get(book.id) : keep(book)))
+function hasMoved(book) {
+  const known = places.get(book.id)
+  return !!known && known.place !== placeIn(book) && known.laid === laidIn(book)
+}
+
+const stillHere = (list) => list.filter(({ id }) => !off.has(id))
+export const know = (list) => stillHere(list).map((book) => (books.has(book.id) && hand.isOpen(book.id) ? books.get(book.id) : keep(book)))
+
+async function knowTheRest() {
+  const list = stillHere(await engine.listBooks())
+  for (const book of list) if (!books.has(book.id)) keep(book)
+  return list
+}
+
+function isInUse({ id, placeAt, bookmarks }) {
+  const { tag, marked } = entryOf(id) ?? NOTHING
+  return !!(placeAt || bookmarks?.length || tag || marked)
+}
+
+const standing = (book) => [hand.isOpen(book.id), book.id === chosen, book.placeAt ?? 0, isInUse(book), book.openedAt ?? 0, !isPages(book.id)].map(Number)
+
+function isBefore(one, other) {
+  const [ours, theirs] = [standing(one), standing(other)]
+  const first = ours.findIndex((value, k) => value !== theirs[k])
+  return ours[first] > theirs[first]
+}
+
+export function inFront(list) {
+  const here = new Map(list.map((book) => [book.id, book]))
+  return list.filter((book) => !here.has(otherOf(book.id)) || isBefore(book, here.get(otherOf(book.id))))
+}
+
+export const formInUse = (id) => inFront([itemOf(id), pagesOf(id)].map(bookOf).filter((book) => book && isInUse(book)))[0]?.id
+
+export async function withForm(id, job) {
+  chosen = id
+  try { return await job() } finally { chosen = null }
+}
+
+export function goOnIn(next, before, spot) {
+  for (const key of WITH_THE_BOOK) {
+    if (key in before) next[key] = before[key]
+    else delete next[key]
+  }
+  if (next.look && before.look) next.look = { ...before.look, coverMode: next.look.coverMode }
+  for (const key of ['side', 'near']) delete next[key]
+  Object.assign(keep(Object.assign(next, spot)), { placeAt: timeFor(next.id), openedAt: timeFor(next.id) })
+}
 
 function inLine(id, job) {
   const turn = (lines.get(id) ?? Promise.resolve()).then(job)
@@ -68,15 +123,15 @@ function isSettled(id) {
 
 const everyId = () => new Set([...books.keys(), ...noted()])
 const allSettled = () => [...everyId()].every(isSettled)
-const fromNothing = (id, patch) => write(id, { ...NOTHING, marked: (entryOf(id)?.marked ?? 0) + 1, ...patch })
+const fromNothing = (id, patch) => write(id, { ...NOTHING, marked: (entryOf(id)?.marked ?? 0) + 1, markedAt: entryOf(id)?.markedAt, ...patch })
 
 export function note(book, marked = false) {
-  if (books.has(book.id) && places.get(book.id) !== placeIn(book)) book.placeAt = Date.now()
+  if (books.has(book.id) && hasMoved(book)) book.placeAt = timeFor(book.id)
   keep(book)
   unsettle()
   const { gone, revision, marked: count = 0 } = entryOf(book.id) ?? NOTHING
   if (gone) fromNothing(book.id, { revision })
-  else if (marked) change(book.id, { marked: count + 1 })
+  else if (marked) change(book.id, { marked: count + 1, markedAt: Date.now() })
   plan(marked ? SOON_MS : LATER_MS)
 }
 
@@ -92,6 +147,7 @@ export function noteMarks(id) {
 export function gone(id) {
   const { revision } = entryOf(id) ?? NOTHING
   books.delete(id)
+  off.set(id, asked)
   unsettle()
   write(id, revision ? { revision, gone: Date.now() } : null)
   if (revision) void inLine(id, () => send(id)).catch(() => plan(LATER_MS))
@@ -116,16 +172,12 @@ async function joinMarks(record, before) {
   hand.save(id)
   const ours = await engine.getMarks(id)
   const joined = mergeMarks(before, ours, theirs)
-  let changed = false
-  for (const page of new Set([...ours.keys(), ...joined.keys()])) {
-    const strokes = joined.get(page) ?? []
-    if (same(strokes, ours.get(page) ?? [])) continue
-    await engine.putMarks(id, page, strokes)
-    changed = true
-  }
+  const on = (marks, page) => marks.get(page) ?? []
+  const pages = [...new Set([...ours.keys(), ...joined.keys()])].filter((page) => !same(on(joined, page), on(ours, page)))
+  for (const page of pages) if (books.has(id)) await engine.putMarks(id, page, on(joined, page))
   const more = tagOfMarks(joined) !== record.marksTag
   change(id, { tag: record.marksTag, pages: pageTags(theirs), wanted: false, ...(more && { marked: Math.max(1, entryOf(id)?.marked ?? 0) }) })
-  return changed
+  return pages.length > 0
 }
 
 async function settleRemoval({ id, revision, at }, entry, here) {
@@ -133,14 +185,24 @@ async function settleRemoval({ id, revision, at }, entry, here) {
     write(id, null)
     return false
   }
-  const readSince = (entry.marked || isNews(id)) && (here.openedAt ?? 0) > at
-  if (!hand.isOpen(id) && !readSince) {
+  const stays = (form, { marked, markedAt = 0 }) => books.has(form) && (hand.isOpen(form) || (marked || isNews(form)) && Math.max(markedAt, books.get(form).openedAt ?? 0) > at)
+  if (!stays(id, entry) && !stays(otherOf(id), entryOf(otherOf(id)) ?? NOTHING)) {
     await forget(id)
     return true
   }
   fromNothing(id, { revision })
   plan(LATER_MS)
   return false
+}
+
+const showNews = (id, news) => void Promise.resolve(hand.show(id, news)).catch((failure) => console.warn('book', failure.message))
+
+export function readOnFrom(place, book) {
+  if (readAt(place) <= readAt(book)) return false
+  delete book.side
+  delete book.near
+  Object.assign(book, { spread: sameShare(place, book), placeAt: place.placeAt })
+  return true
 }
 
 async function takeOther(record, entry, here) {
@@ -150,13 +212,21 @@ async function takeOther(record, entry, here) {
   const theySet = !old || !alike(old, theirs)
   const weSet = !old || !alike(old, here)
   if (record.marksTag === entry.tag && (!theySet || weSet && !newer)) {
+    const moved = readOnFrom(theirs, here)
+    if (moved) await engine.putBook(keep(here))
+    if (moved && hand.isOpen(id)) showNews(id, { moved })
     change(id, { revision, book: theirs, marked: (entry.marked ?? 0) + 1 })
-    return { done: true }
+    return { done: true, changed: moved }
   }
   if (!entry.marked && !hand.isOpen(id)) {
     const { text } = here
-    await engine.turnBook(keep(rewrite(here, theirs)), await engine.getMarks(id))
-    if (text) await dropFile(id)
+    const mine = { ...here }
+    readOnFrom(mine, rewrite(here, theirs))
+    keep(here)
+    const marks = await engine.getMarks(id)
+    if (!books.has(id)) return { done: true }
+    await engine.turnBook(here, marks)
+    if (text || isPages(id)) await dropFile(id)
     change(id, { revision, book: theirs, wanted: record.marksTag !== entry.tag })
     return { done: true, changed: true }
   }
@@ -184,8 +254,9 @@ async function takeOther(record, entry, here) {
 async function settle(record, before) {
   const { id, revision } = record
   hand.save(id)
-  const entry = { ...NOTHING, ...entryOf(id) }
   const here = books.get(id)
+  const known = entryOf(id)
+  const entry = { ...NOTHING, ...((here || known?.gone) && known) }
   const late = revision === entry.revision && entry.wanted && 'marks' in record
   if (revision === entry.revision && !late || revision < entry.revision && revision >= before) return false
   apart.delete(id)
@@ -210,7 +281,7 @@ async function settle(record, before) {
   let changed = false
   if (!alike(here, record.book)) {
     const other = await takeOther(record, entry, here)
-    if (other.done) return !!other.changed
+    if (other.done || !books.has(id)) return !!other.changed
     ;({ base, pages } = other)
     changed = true
   }
@@ -226,7 +297,7 @@ async function settle(record, before) {
   const inked = news && 'marks' in record && await joinMarks(record, pages)
   if (waits(id)) plan(LATER_MS)
   if (hand.isOpen(id)) {
-    if (changed || inked) void Promise.resolve(hand.show(id, { moved: !same(then, place()), inked })).catch((failure) => console.warn('book', failure.message))
+    if (changed || inked) showNews(id, { moved: !same(then, place()), inked })
     if (news && !('marks' in record)) void refresh(id).catch(() => {})
   }
   return changed || inked
@@ -259,7 +330,7 @@ async function send(id, tries = 0) {
   hand.save(id)
   const entry = { ...NOTHING, ...entryOf(id) }
   if (entry.gone) {
-    await ask('DELETE', `/${id}`)
+    await ask('DELETE', `/${id}?since=${Date.now() - entry.gone}`)
     if (entryOf(id)?.gone) write(id, null)
     return
   }
@@ -279,6 +350,10 @@ async function send(id, tries = 0) {
   try {
     if (tooMany) throw Object.assign(new Error('There are too many notes for the account.'), { status: 413 })
     const { revision } = await ask('PUT', `/${id}`, body)
+    if (!entryOf(id)) {
+      write(id, { revision, gone: Date.now() })
+      return send(id)
+    }
     const now = { ...NOTHING, ...entryOf(id) }
     write(id, { ...now, revision, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
   } catch (failure) {
@@ -308,10 +383,8 @@ export async function flush() {
 
 async function isAllThere() {
   let all = allSettled()
-  for (const book of await engine.listBooks()) {
-    const { id } = book
+  for (const { id } of await knowTheRest()) {
     const { marked, tag } = entryOf(id) ?? NOTHING
-    if (!books.has(id)) keep(book)
     if (marked || tagOfMarks(await engine.getMarks(id)) === tag) continue
     change(id, { marked: 1 })
     all = false
@@ -335,18 +408,20 @@ export function lastWords() {
   }
 }
 
-export async function pull() {
-  const before = new Map(noted().map((id) => [id, entryOf(id)?.revision ?? 0]))
-  const answer = await ask('GET', '')
-  for (const book of await engine.listBooks()) if (!books.has(book.id)) keep(book)
+export async function pull(item = null) {
+  const isMeant = (id) => !item || itemOf(id) === item
+  const before = new Map(noted().filter(isMeant).map((id) => [id, entryOf(id)?.revision ?? 0]))
+  const turn = (asked += 1)
+  const answer = await ask('GET', item ? `?item=${item}` : '')
+  await knowTheRest()
   const there = new Set()
   let changed = false
   for (const record of answer.books) {
     there.add(record.id)
-    if (await inLine(record.id, () => settle(record, before.get(record.id) ?? 0))) changed = true
+    if (await inLine(record.id, () => !(off.get(record.id) >= turn) && settle(record, before.get(record.id) ?? 0))) changed = true
   }
   for (const id of everyId()) {
-    if (there.has(id)) continue
+    if (there.has(id) || !isMeant(id)) continue
     if (!books.has(id)) write(id, null)
     else if (before.get(id)) fromNothing(id)
   }

@@ -1,14 +1,16 @@
 import { ICON } from '../js/icons.js'
 import { judgeCover } from '../js/cover.js'
-import { fromFor, fromOf, leavesOf } from '../js/leaves.js'
+import { fromFor, fromOf } from '../js/leaves.js'
 import { importFiles } from '../js/library.js'
 import { canvasToBlob, openPdf, renderPageToCanvas } from '../js/pdfdoc.js'
 import { chooseLook, luminance } from '../js/textures.js'
 import { turnAround } from '../js/turned.js'
+import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
 import { drawable, rehearse } from './graphics.js'
 import { ticketOf } from './pdf.js'
 import * as place from './place.js'
 import { plain, sameFile } from './merge.js'
+import { asPages, follow, isLooked, isOver, want } from './print.js'
 import { hold, host, isShown, wait } from './realm.js'
 import { download, Source } from './source.js'
 import * as store from './store.js'
@@ -19,6 +21,8 @@ const KEEP_AFTER_MS = 2500
 const NEWS_MS = 700
 const FRESH_MS = 30_000
 const PHASE_MS = 120
+const LOOK_MS = 1000
+const PRINT = 0.9
 const STYLE = 'folio.type.v1'
 const GOLD = '#d9ab5f'
 const IVORY = '#efebe2'
@@ -85,15 +89,14 @@ function dye(book, item) {
 
 function dress(book, item, before) {
   Object.assign(book, { id: item.id, title: item.title, author: item.author })
-  if (!before) return dye(book, item)
-  if (sameFile(before, book)) {
+  if (before && sameFile(before, book)) {
     for (const key of Object.keys(book)) if (!(key in before) && key !== 'outline') delete book[key]
     return void Object.assign(book, plain(before), { title: item.title, author: item.author })
   }
-  for (const key of ACROSS) if (key in before) book[key] = before[key]
+  const known = before ?? place.bookOf(otherOf(item.id)) ?? {}
+  for (const key of ACROSS) if (key in known) book[key] = known[key]
   dye(book, item)
-  const share = (before.spread ?? 0) / leavesOf(before.pages, fromOf(before))
-  if (before.spread) book.spread = Math.round(share * leavesOf(book.pages, fromOf(book)))
+  if (before) place.readOnFrom(before, book)
 }
 
 async function inStyle(choice, job) {
@@ -125,6 +128,35 @@ function queued(job) {
   return turn
 }
 
+export const fetchForm = (form, step, signal) => queued(() => {
+  signal?.throwIfAborted()
+  return store.isHere(form.id) ? undefined : bring(form, step, signal)
+})
+
+async function lookedAt(item, step, signal) {
+  const text = fetchForm(item, step, signal)
+  let late = false
+  const looked = want(item.id).then((now) => follow(item.id, now, (state) => late || isLooked(state), { signal }))
+  try { return await Promise.race([looked, text.then(() => wait(LOOK_MS), () => looked)]) } finally { late = true }
+}
+
+async function formOf(item, { step, waits = () => {}, signal }) {
+  const inUse = place.formInUse(item.id)
+  if (item.ext !== 'epub' || item.asText || (inUse ? !isPages(inUse) : item.designed === false)) return item
+  if (store.isHere(pagesOf(item.id))) return { ...item, id: pagesOf(item.id) }
+  const now = await (inUse || item.designed ? want(item.id) : lookedAt(item, step, signal)).catch((failure) => { signal?.throwIfAborted(); console.warn('book', failure.message) })
+  if (!now) return item
+  const print = await follow(item.id, now, isOver, { say: (share) => { step(share * PRINT); waits(true) }, signal })
+  waits(false)
+  return print.state === 'ready' ? asPages(item, print) : item
+}
+
+async function arrive(item, trip) {
+  const form = await formOf(item, trip)
+  await fetchForm(form, trip.step, trip.signal)
+  return form.id
+}
+
 async function keep(id) {
   const source = store.sourceOf(id)
   if (!source || source.blob || source.keeping) return
@@ -141,7 +173,7 @@ async function keep(id) {
 
 async function stand(id) {
   if (app.metas.some((book) => book.id === id && book === place.bookOf(id))) app.arrange(id)
-  else await app.loadLibrary(id)
+  else await place.withForm(id, () => app.loadLibrary(id))
   const entry = app.shelf.entries[app.shelf.selected]
   if (entry?.meta.id !== id) throw new Error('The book is not on the shelf.')
   return entry
@@ -175,29 +207,30 @@ async function unfold(entry, { alone = false, ...how } = {}) {
   }
 }
 
-const soon = (job) => Promise.race([job.catch(() => {}), wait(NEWS_MS)])
+export const soon = (job) => Promise.race([job.catch(() => {}), wait(NEWS_MS)])
 
-async function news(id) {
-  if (Date.now() - Math.max(heardAt, heardOf.get(id) ?? 0) < FRESH_MS) return
-  await soon(place.refresh(id).then(() => { heardOf.set(id, Date.now()) }))
+async function news(item) {
+  if (Date.now() - Math.max(heardAt, heardOf.get(item) ?? 0) < FRESH_MS) return
+  await soon(place.pull(item).then(() => { heardOf.set(item, Date.now()) }))
 }
 
 export function heard() {
   heardAt = Date.now()
 }
 
-export async function read(item, { step = () => {}, signal } = {}) {
+export async function read(item, trip) {
   const { reader } = app
-  if (reader.isOpen && reader.meta.id === item.id && reader.phase !== 'closing') return raise()
+  const { signal } = trip
+  if (reader.isOpen && itemOf(reader.meta.id) === item.id && reader.phase !== 'closing') return raise()
   putAway()
   const here = (coming = {})
   try {
-    if (store.isHere(item.id)) await news(item.id)
-    if (!store.isHere(item.id)) await queued(() => { signal?.throwIfAborted(); return bring(item, step, signal) })
+    if ([item.id, pagesOf(item.id)].some(store.isHere)) await news(item.id)
+    const id = await arrive(item, trip)
     signal?.throwIfAborted()
-    await soon(place.bringMarks(item.id))
+    await soon(place.bringMarks(id))
     signal?.throwIfAborted()
-    const entry = await stand(item.id)
+    const entry = await stand(id)
     signal?.throwIfAborted()
     await unfold(entry, { alone: true })
   } finally {
@@ -206,22 +239,28 @@ export async function read(item, { step = () => {}, signal } = {}) {
 }
 
 async function fetchThenOpen(entry, how) {
-  const { id, title } = entry.meta
-  const item = host.item(id)
+  const { title } = entry.meta
+  const item = host.item(itemOf(entry.meta.id))
   if (!item || trip) return
-  trip = new AbortController()
+  const { signal } = (trip = new AbortController())
   const say = (share) => app.ui.toast(title, 60_000, share)
+  const waits = (on) => {
+    if (!on) return
+    trip.abort()
+    app.ui.hideToast()
+    host.choose(item.id)
+  }
   say(0)
   try {
-    await queued(() => bring(item, say, trip.signal))
+    const id = await arrive(item, { step: say, waits, signal })
     await soon(place.bringMarks(id))
     app.ui.hideToast()
     if (app.reader.isOpen || !isShown()) return
     const book = await stand(id)
-    host.opened(id)
+    host.opened(item.id)
     await unfold(book, how)
   } catch (failure) {
-    app.ui.toast(failure.unreadable ? failure.message : 'The book did not arrive. Try again.', 5000)
+    if (!signal.aborted) app.ui.toast(failure.unreadable ? failure.message : 'The book did not arrive. Try again.', 5000)
   } finally {
     trip = null
   }
@@ -255,7 +294,7 @@ export async function shelf() {
 
 export async function relabel() {
   for (const book of await store.listBooks()) {
-    const item = host.item(book.id)
+    const item = host.item(itemOf(book.id))
     if (!item || item.title === book.title && item.author === book.author) continue
     Object.assign(book, { title: item.title, author: item.author })
     await store.putBook(book)
@@ -297,10 +336,10 @@ export async function catchUp() {
 
 function linkToLibrary(meta) {
   const pane = document.querySelector('#panel-body [data-pane="book"]')
-  if (!pane || !host.item(meta.id)) return
+  if (!pane || !host.item(itemOf(meta.id))) return
   const row = document.createElement('section')
   row.innerHTML = `<button type="button" class="more" data-ours>${ICON.shelf}<span>Show in library</span>${ICON.right}</button>`
-  row.firstChild.addEventListener('click', () => host.details(meta.id))
+  row.firstChild.addEventListener('click', () => host.details(itemOf(meta.id)))
   pane.prepend(row)
 }
 
@@ -318,7 +357,7 @@ export function connect(folio) {
 
   reader.open = (entry, how) => {
     if (!store.isHere(entry.meta.id)) return void fetchThenOpen(entry, how)
-    host.opened(entry.meta.id)
+    host.opened(itemOf(entry.meta.id))
     if (reader.held) return openBook(entry, how)
     return void unfold(entry, how)
   }
@@ -335,7 +374,7 @@ export function connect(folio) {
 
   const byId = app.openBookById.bind(app)
   app.openBookById = (id, page) => {
-    if (reader.isOpen && reader.meta.id !== id) host.choose(id)
+    if (reader.isOpen && reader.meta.id !== id) host.choose(itemOf(id))
     else byId(id, page)
   }
 

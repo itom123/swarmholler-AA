@@ -1,7 +1,8 @@
 import * as engine from '../js/store.js?engine'
 import * as files from './files.js'
+import { isPages, itemOf, otherOf } from './forms.js'
 import { ticketOf } from './pdf.js'
-import { begin, bookOf, dropFileWith, gone, know, note, noteMarks } from './place.js'
+import { begin, bookOf, dropFileWith, gone, inFront, know, note, noteMarks } from './place.js'
 import { host } from './realm.js'
 import { Source } from './source.js'
 
@@ -13,7 +14,7 @@ const here = new Set()
 let guest = null
 let plain = false
 
-export const addressOf = (id) => `/api/v2/items/${id}/download`
+export const addressOf = (id) => `/api/v2/items/${itemOf(id)}/${isPages(id) ? 'pages.pdf' : 'download'}`
 export const isHere = (id) => here.has(id)
 
 function settleHere(id, there) {
@@ -25,7 +26,7 @@ function settleHere(id, there) {
 export const ready = files.ids().then((ids) => { ids.forEach((id) => here.add(id)); settleHere('', false) }, () => {})
 export const sourceOf = (id) => sources.get(id)
 
-export const listBooks = async () => know(await engine.listBooks())
+export const listBooks = async () => inFront(know(await engine.listBooks()))
 
 export function putBook(book) {
   note(book)
@@ -91,21 +92,26 @@ export function putMarks(id, page, strokes) {
   return engine.putMarks(id, page, strokes)
 }
 
-export function resetBook(book, file, made, marks, cover) {
+export async function resetBook(book, file, made, marks, cover) {
+  if (!bookOf(book.id)) return
   note(book, true)
-  return files.asFilesOrBytes([file, made.src, cover], (kept, src, picture) => engine.resetBook(book, kept, { ...made, src }, marks, picture))
+  await files.asFilesOrBytes([file, made.src, cover], (kept, src, picture) => engine.resetBook(book, kept, { ...made, src }, marks, picture))
 }
 
-export function turnBook(book, marks) {
+export async function turnBook(book, marks) {
+  if (!bookOf(book.id)) return
   note(book, true)
-  return engine.turnBook(book, marks)
+  await engine.turnBook(book, marks)
 }
 
 export async function deleteBook(id) {
-  gone(id)
-  sources.delete(id)
-  settleHere(id, false)
-  return engine.deleteBook(id)
+  const forms = [id, otherOf(id)]
+  forms.forEach(gone)
+  for (const form of forms) {
+    sources.delete(form)
+    settleHere(form, false)
+    await engine.deleteBook(form)
+  }
 }
 
 dropFileWith(forgetFile)

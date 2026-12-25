@@ -86,6 +86,7 @@
 }
 
 .reader__book {
+  position: relative;
   display: grid;
   justify-items: center;
   gap: 28px;
@@ -133,6 +134,16 @@
   transition: transform 0.2s ease;
 }
 
+.reader .reader__instead {
+  position: absolute;
+  top: calc(100% + 28px);
+  animation: appear 0.28s ease;
+}
+
+@keyframes appear {
+  from { opacity: 0; }
+}
+
 .reader__trouble {
   margin: 0;
   font: 600 17px/1.35 var(--font-sans);
@@ -150,5 +161,9 @@
   .reader__arrival,
   .reader__meter::after {
     transition: none;
+  }
+
+  .reader .reader__instead {
+    animation: none;
   }
 }

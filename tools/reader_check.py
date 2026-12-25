@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
+import importlib
 import io
 import json
 import os
@@ -15,12 +15,13 @@ import tempfile
 import threading
 import time
 import uuid
-import zipfile
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import made_up_books
 import reader_upstream as upstream
 
 CHROMES = (
@@ -28,10 +29,24 @@ CHROMES = (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 )
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
-BOOKS = {"pdf": ("Notes on the Harbour", "Ines Varga"), "epub": ("Reading the Orchard", "Priya Raman"), "txt": ("The Quiet Quarry", "Tobias Achterberg")}
+FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
+
+
+class Book(NamedTuple):
+    title: str
+    author: str
+    ext: str
+
+
+BOOKS = {
+    "pdf": Book("Notes on the Harbour", "Ines Varga", "pdf"),
+    "epub": Book("Reading the Orchard", "Priya Raman", "epub"),
+    "txt": Book("The Quiet Quarry", "Tobias Achterberg", "txt"),
+    "designed": Book("The Measure of the Tide", "Nadia Okafor", "epub"),
+}
 
 
 def paragraphs(chance: random.Random, count: int) -> list[str]:
@@ -71,23 +86,18 @@ def made_up_pdf(title: str, author: str, chance: random.Random) -> bytes:
     return out.getvalue()
 
 
-def made_up_epub(title: str, author: str, chance: random.Random) -> bytes:
-    names = [f"c{n + 1}" for n in range(CHAPTERS)]
-    items = "".join(f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>' for name in names)
-    points = "".join(f'<li><a href="{name}.xhtml">Chapter {n}</a></li>' for n, name in enumerate(names, 1))
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as book:
-        book.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
-        book.writestr("META-INF/container.xml", '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="b.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
-        book.writestr("b.opf", (
-            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">made-up</dc:identifier>'
-            f'<dc:title>{title}</dc:title><dc:creator>{author}</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
-            f'{items}</manifest><spine>{"".join(f"""<itemref idref="{name}"/>""" for name in names)}</spine></package>'))
-        book.writestr("nav.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>{points}</ol></nav></body></html>')
-        for n, name in enumerate(names, 1):
-            text = "".join(f"<p>{part}</p>" for part in paragraphs(chance, 24))
-            book.writestr(f"{name}.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter {n}</title></head><body><h1>Chapter {n}</h1>{text}</body></html>')
-    return out.getvalue()
+def made_up_epub(title: str, author: str, chance: random.Random, formulas: bool = False) -> bytes:
+    files: dict[str, str | bytes] = {}
+    for n in range(1, CHAPTERS + 1):
+        parts = paragraphs(chance, 24)
+        if formulas:
+            parts[3] = parts[3].replace(" ", f" {FORMULA} ", 1)
+        files[f"c{n}.xhtml"] = made_up_books.page(f"<h1>Chapter {n}</h1>" + "".join(f"<p>{part}</p>" for part in parts), f"Chapter {n}")
+    return made_up_books.epub(files, title=title, author=author)
+
+
+def made_up_formulas(title: str, author: str, chance: random.Random) -> bytes:
+    return made_up_epub(title, author, chance, formulas=True)
 
 
 def made_up_text(title: str, author: str, chance: random.Random) -> bytes:
@@ -95,38 +105,53 @@ def made_up_text(title: str, author: str, chance: random.Random) -> bytes:
     return "\n\n".join([title, f"by {author}", *chapters]).encode()
 
 
-def open_library(home: Path, page: Path):
+def open_library(home: Path, page: Path, chrome: str):
     os.environ.update(
         BABEL_DATA_DIR=str(home / "data"), BABEL_READING_ROOM_ROOT=str(home / "room"), BABEL_PAGE=str(page.resolve()), BABEL_MAIL_TRANSPORT="console",
-        BABEL_LEGACY_ORIGIN="http://127.0.0.1:9", BABEL_PUBLIC_ORIGIN="http://127.0.0.1")
+        BABEL_LEGACY_ORIGIN="http://127.0.0.1:9", BABEL_PUBLIC_ORIGIN="http://127.0.0.1", BABEL_CHROME=chrome)
     for folder in ("data", "room"):
         (home / folder).mkdir()
-    spec = importlib.util.spec_from_file_location("babel_reader_check", ROOT / "babel" / "server.py")
-    server = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = server
-    spec.loader.exec_module(server)
+    server = importlib.import_module("server")
     server.init_db()
     return server
 
 
 def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
     chance, items = random.Random(7), {}
-    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text}
+    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text, "designed": made_up_formulas}
     with server.db() as conn:
         conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'reader','reader@example.invalid','Mira Solberg','-','member','active')")
-        for kind, (title, author) in BOOKS.items():
+        for kind, (title, author, ext) in BOOKS.items():
             item, data = str(uuid.UUID(int=chance.getrandbits(128), version=4)), make[kind](title, author, chance)
-            key = f"uploads/{item}/original.{kind}"
+            key = f"uploads/{item}/original.{ext}"
             (server.VAULT / key).parent.mkdir(parents=True)
             (server.VAULT / key).write_bytes(data)
             conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility,metadata_state) VALUES(?,1,'book',?,?,'public','ready')", (item, title, json.dumps([author])))
             conn.execute(
                 "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,?,?,?,?,?)",
-                (str(uuid.uuid4()), item, key, f"made-up.{kind}", kind, server.MIME_BY_EXT.get(kind, "text/plain"), len(data), hashlib.sha256(data).hexdigest()))
+                (str(uuid.uuid4()), item, key, f"made-up.{ext}", ext, server.MIME_BY_EXT.get(ext, "text/plain"), len(data), hashlib.sha256(data).hexdigest()))
             items[kind] = {"id": item, "title": title, "author": author}
         session = server.make_session(conn, 1)
         conn.commit()
     return session, items
+
+
+def look_at_the_epubs(server, folder: Path):
+    pages_lane = importlib.import_module("pages_lane")
+    lane = pages_lane.make_lane()
+    lane.press.engine = lambda: folder
+    with server.db() as conn:
+        pages_lane.fill(conn)
+        for sha256, key in conn.execute("SELECT sha256, storage_key FROM item_files WHERE extension='epub'").fetchall():
+            lane.look(conn, sha256, server.VAULT / key)
+    return lane
+
+
+def print_when(sign: Path, server, lane) -> None:
+    while not sign.exists():
+        time.sleep(0.2)
+    with server.db() as conn:
+        lane.serve(conn)
 
 
 def install(home: Path) -> Path:
@@ -172,15 +197,20 @@ def main() -> int:
             print(f"not ok - the engine no longer has {name}, which our files use")
         if gone:
             return 1
-        server = open_library(home, args.page)
+        server = open_library(home, args.page, chrome)
         session, items = fill(server)
         server.READER.load(folder)
+        lane = look_at_the_epubs(server, folder)
+        sign = home / "print"
+        threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()
         site = serve(server)
         setup = {
             "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "chapters": CHAPTERS, "chrome": chrome,
-            "profile": str(home / "profile"), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None,
+            "profile": str(home / "profile"), "print": str(sign), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None,
         }
         code = subprocess.run(["node", "--no-warnings", str(ROOT / "tools" / "reader_check.mjs"), json.dumps(setup)]).returncode
+        lane.halt.set()
+        lane.interrupt()
         site.shutdown()
         site.server_close()
     return code

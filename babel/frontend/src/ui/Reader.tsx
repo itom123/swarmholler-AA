@@ -4,7 +4,7 @@ import { A, navigate } from '@/app/router'
 import { READER } from '@/copy/reader'
 import { clothOf } from '@/library/cloth'
 import { canPreview, downloadPath, previewPath } from '@/library/file-actions'
-import { byline, go, lastRead, startReader, takeCover, tryAgain, useReader, type ReaderView } from '@/library/reader'
+import { byline, go, lastRead, readAsText, startReader, takeCover, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { indexed } from '@/library/user-library'
 import { useStore, type Item } from '@/proto/store'
 import { BooksIcon, ChevronRightIcon, DownloadIcon } from './icons'
@@ -97,7 +97,12 @@ function Arrival({ item, view, waiting }: { item: Item; view: ReaderView; waitin
               <GlassButton asChild size="lg" icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)}>{READER.download}</a></GlassButton>
             </div>
           </>
-        ) : <span className="reader__meter" style={{ '--p': view.share } as React.CSSProperties} aria-hidden />}
+        ) : (
+          <>
+            <span className="reader__meter" style={{ '--p': view.share } as React.CSSProperties} aria-hidden />
+            {view.making && <GlassButton size="lg" className="reader__instead" onClick={readAsText}>{READER.asText}</GlassButton>}
+          </>
+        )}
       </div>
     </div>
   )

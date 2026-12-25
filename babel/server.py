@@ -104,7 +104,11 @@ META_REVERSE = {v[0]: k for k, v in META_FIELDS.items()}
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{datetime.now(timezone.utc).microsecond // 1000:03d}Z"
+    return moment()
+
+
+def moment(milliseconds: int = 0) -> str:
+    return (datetime.now(timezone.utc) + timedelta(milliseconds=milliseconds)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def iso_after(seconds: float = 0, minutes: float = 0, hours: float = 0, days: float = 0) -> str:
@@ -326,7 +330,9 @@ def init_db() -> None:
                 PRAGMA foreign_keys=ON;
                 """
             )
-        conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        schema = SCHEMA_PATH.read_text(encoding="utf-8")
+        reading_shelf.add_forms(conn, schema)
+        conn.executescript(schema)
         conn.commit()
         _add_scan_mark(conn)
         _migrate_reading_room_schema(conn)
@@ -937,6 +943,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
             "registrationOpen": bool(st.get("registration_open", True)), "emailVerification": bool(st.get("email_verification", True)),
             "mailTransport": mail_transport_name(conn), "llmEnabled": bool(st.get("llm_enabled", True)) and bool(os.environ.get("BABEL_LLM_API_KEY")), "workerConcurrency": int(st.get("worker_concurrency", 1) or 1),
             "reader": READER.version if user else None,
+            "originalPages": bool(user) and original_pages.is_on(),
         },
         "worker": worker_health(conn), "backups": backups_list() if is_admin else [],
         "turnstileSiteKey": turnstile_site_key(),
@@ -1820,18 +1827,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(201, {"ok": True, "item": item_from_row(conn, row)})
             return
 
-        m_reading = re.fullmatch(r"/reading(?:/([0-9a-fA-F-]{8,64}))?", path)
+        m_reading = re.fullmatch(r"/reading(?:/([0-9a-fA-F-]{8,64})(\.pages)?)?", path)
         if m_reading:
-            u, item_id = self.require_user(conn), m_reading.group(1)
+            u, item_id, form = self.require_user(conn), m_reading.group(1), reading_shelf.FORMS[m_reading.group(2)]
             if self.headers.get("X-Library-Account") != str(u["id"]):
                 raise ApiError(403, "other_account", "This shelf belongs to another account.")
             if method == "GET":
-                self.send_json(200, reading_shelf.book(conn, u, item_id) if item_id else {"books": reading_shelf.books(conn, u)}); return
+                self.send_json(200, reading_shelf.book(conn, u, item_id, form) if item_id else {"books": reading_shelf.books(conn, u, query.get("item"))}); return
             if method == "PUT" and item_id:
-                self.send_json(200, {"ok": True, "revision": reading_shelf.save(conn, u, item_id, self.read_json(reading_shelf.BODY_BYTES), now_iso())}); return
+                self.send_json(200, {"ok": True, "revision": reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso())}); return
             if method == "DELETE" and item_id:
-                reading_shelf.remove(conn, u, item_id, now_iso())
-                self.send_json(200, {"ok": True}); return
+                since = re.fullmatch(r"\d{1,12}", query.get("since", "0"))
+                self.send_json(200, {"ok": True, "removed": reading_shelf.remove(conn, u, item_id, moment(-int(since[0]) if since else 0))}); return
 
         m = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})", path)
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)

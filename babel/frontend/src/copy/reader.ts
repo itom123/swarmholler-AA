@@ -5,6 +5,7 @@ export const READER = {
   empty: 'No books yet',
   find: 'Find a book',
   arriving: (title: string) => `Opening ${title}`,
+  asText: 'Read as text',
   lost: 'The book did not arrive',
   shelfLost: 'Your books did not arrive',
   unreadable: 'This book cannot be opened here',
