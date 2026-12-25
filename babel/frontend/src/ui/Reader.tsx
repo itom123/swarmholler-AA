@@ -47,7 +47,7 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
 
   return (
     <section className="reader" data-view={id ? 'book' : 'shelf'} data-shown={shown || undefined} inert={!shown}>
-      {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" />}
+      {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!!id && !open} />}
       {shown && book && <Opening book={book} view={view} open={open} />}
       {shown && !id && <Shelf view={view} />}
     </section>
