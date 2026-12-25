@@ -61,7 +61,7 @@ Best for a clear, contained problem. A fixing agent picks it up within minutes a
 
 Not ready to merge? Open it with `gh pr create --draft`. Any other pull request is merged once its checks pass, even if you forget auto-merge.
 
-**Some changes need an approval:** the automation itself, dependencies, deployment, the remote worker, the served pages and any database schema change, including SQL inside Python. GitHub holds the pull request at the `owner-approval` check. Turn on auto-merge as usual, then approve it yourself:
+**Some changes need an approval:** the automation itself, dependencies, deployment, the remote worker, the served pages and any database schema change, including any edit to Python code that creates or changes tables. GitHub holds the pull request at the `owner-approval` check. Turn on auto-merge as usual, then approve it yourself:
 
 ```powershell
 python tools\issues.py approve <number>
@@ -82,7 +82,8 @@ The owner does not need to do anything. [tools/owner_only.py](tools/owner_only.p
 | Python in a service | When the go-live tool restarts that service, once nothing is in progress |
 | Page source in `live-ui/src` or `babel/frontend/src` | When the go-live tool builds and deploys the page |
 | `sg_worker.py`, the database schema or table code, dependencies, page build setup | Tables and page setup: after the approval on GitHub. Worker and dependencies: held until the owner does the manual work at the PC |
-| The go-live tool, its launcher and the task installers | When the owner runs the installer again |
+| The go-live tool and the service launcher | By themselves, after a check; the old one stays if the new one fails |
+| The installer, the scheduled tasks and the guard | When the owner runs the installer again |
 
 `tools\go_live.py --status` in the live folder shows the mode. While it says anything but `on`, the owner restarts services and deploys pages by hand.
 

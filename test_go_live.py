@@ -694,15 +694,18 @@ class GoLiveTests(unittest.TestCase):
         self.owner_approves(from_live_folder)
         self.assertIn("Took", self.run_once())
 
-    def test_a_change_the_merge_check_did_not_show_the_owner_stays_held(self):
+    def test_going_live_waits_for_the_approval_that_the_merge_check_asks_for(self):
         self.switched_over()
         first = self.commit({"download_jobs.py": COLUMNS % "'a',", "wording.py": "import download_jobs\n" + WORDING % ("two", True)})
         self.owner_approves(first)
         self.assertIn("Took " + first[:7], self.run_once())
-        second = self.commit({"download_jobs.py": COLUMNS % "'a', 'b'", "sg_worker.py": "REMOTE = 2\n"})
-        self.owner_approves(second)
+        second = self.commit({"download_jobs.py": COLUMNS % "'a', 'b'"})
+        self.assertEqual(go_live.owner_only.reasons(first, second, self.live), ["download_jobs.py (database schema)"])
         self.assertIn("HELD", self.run_once())
         self.assertIn("download_jobs.py", self.alerts[-1])
+        self.owner_approves(second)
+        self.state["unproven"].clear()
+        self.assertIn("Took " + second[:7], self.run_once())
 
     def test_github_approval_is_enough_for_the_page_setup_but_not_for_manual_work(self):
         self.switched_over()
@@ -750,13 +753,6 @@ class GoLiveTests(unittest.TestCase):
         fixed = self.commit({"wording.py": WORDING % ("three", True)})
         self.assertIn("Took " + fixed[:7], self.run_once())
         self.assertEqual(self.answer("library", "/text"), "three")
-
-    def test_table_code_is_noticed_but_other_edits_near_it_are_not(self):
-        source = TABLES % "a" + "def other():\n    return 1\n"
-        self.assertEqual(go_live.database_code(source), go_live.database_code(source.replace("return 1", "return 2")))
-        self.assertNotEqual(go_live.database_code(source), go_live.database_code(source.replace("EXISTS a", "EXISTS b")))
-        columns = "def f(db):\n    for n in ('a',):\n        db.execute(f'ALTER TABLE t ADD COLUMN {n}')\n"
-        self.assertNotEqual(go_live.database_code(columns), go_live.database_code(columns.replace("('a',)", "('a', 'b')")))
 
     def test_a_page_change_is_deployed_without_a_restart(self):
         self.switched_over()

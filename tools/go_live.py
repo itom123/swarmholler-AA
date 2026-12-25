@@ -182,16 +182,6 @@ def loaded_names(source: str, folders: tuple[str, ...], tree: dict[str, str]) ->
     return {path for path in found if path in tree and path not in pages}
 
 
-def database_code(source: str) -> list[str]:
-    parts = []
-    for statement in ast.parse(source).body:
-        for item in statement.body if isinstance(statement, ast.ClassDef) else [statement]:
-            text = " ".join(node.value for node in ast.walk(item) if isinstance(node, ast.Constant) and isinstance(node.value, str))
-            if owner_only.SCHEMA.search(text):
-                parts.append(ast.dump(item))
-    return sorted(parts)
-
-
 @contextlib.contextmanager
 def few_cores(count: int):
     if sys.platform != "win32":
@@ -364,12 +354,8 @@ class Site:
         for path in sorted({path for service in SERVICES for path in self.changed(service, old, new)}):
             if path == "sg_worker.py":
                 hold(path, "the remote worker", manual=True)
-            elif path.endswith(".sql"):
-                hold(path, "the database schema", True)
-            elif path.endswith(".py") or path == "swarmholler":
-                sides = [database_code(self.text(tree[path])) if path in tree else [] for tree in (before, after)]
-                if sides[0] != sides[1]:
-                    hold(path, "code that creates or changes tables", True)
+            elif owner_only.changes_schema(path, *(self.content(side, path).encode() for side in (old, new))):
+                hold(path, "the database schema" if path.endswith(".sql") else "code that creates or changes tables", True)
         for path in sorted({service.requirements for service in SERVICES}):
             if before.get(path) != after.get(path):
                 hold(path, "Python dependencies", manual=True)
@@ -387,17 +373,13 @@ class Site:
         return self.text(blob) if blob else ""
 
     def needs_approval(self, commit: str, path: str) -> bool:
-        if not path.endswith(".py"):
+        if not owner_only.reads_database(path):
             return True
-        after = database_code(self.content(commit, path))
-        return all(database_code(self.content(parent, path)) != after for parent in self.parents(commit))
+        after = self.content(commit, path).encode()
+        return all(owner_only.changes_schema(path, self.content(parent, path).encode(), after) for parent in self.parents(commit))
 
-    def owner_approved(self, commit: str, path: str) -> bool:
-        parents = self.parents(commit)
-        if len(parents) != 1:
-            return False
-        sides = [self.content(side, path).encode() for side in (parents[0], commit)]
-        if not owner_only.owner_paths([path]) and not owner_only.changes_schema(path, *sides):
+    def owner_approved(self, commit: str) -> bool:
+        if len(self.parents(commit)) != 1:
             return False
         for pull in github("commits/%s/pulls" % commit):
             if pull["merged_at"] and pull["merge_commit_sha"] == commit and pull["base"]["ref"] == base.MAIN_BRANCH:
@@ -409,7 +391,7 @@ class Site:
             return False
         commits = base.git("rev-list", "--full-history", "%s..%s" % (old, new), "--", hold.path).split()
         changing = [commit for commit in commits if self.needs_approval(commit, hold.path)]
-        return bool(changing) and all(self.owner_approved(commit, hold.path) for commit in changing)
+        return bool(changing) and all(self.owner_approved(commit) for commit in changing)
 
     def back_up(self, commit: str, files: list[str]) -> Path:
         folder = self.home / "backups" / ("%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), short(commit)))

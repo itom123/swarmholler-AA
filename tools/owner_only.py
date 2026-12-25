@@ -7,7 +7,6 @@ import fnmatch
 import os
 import re
 import subprocess
-from collections import Counter
 from pathlib import Path
 
 OWNER_ONLY = (
@@ -34,27 +33,27 @@ def owner_paths(paths: list[str]) -> list[str]:
     return [p for p in paths if any(fnmatch.fnmatchcase(p, pattern) for pattern in OWNER_ONLY)]
 
 
-def schema_strings(source: bytes) -> Counter[str]:
-    found: Counter[str] = Counter()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            text = node.value
-        elif isinstance(node, ast.JoinedStr):
-            text = ast.unparse(node)
-        else:
-            continue
-        if SCHEMA.search(text):
-            found[" ".join(text.split())] += 1
-    return found
+def reads_database(path: str) -> bool:
+    return path.endswith((".py", ".sql")) or path == "swarmholler"
+
+
+def database_code(source: bytes) -> list[str]:
+    parts = []
+    for statement in ast.parse(source).body:
+        for item in statement.body if isinstance(statement, ast.ClassDef) else [statement]:
+            text = " ".join(node.value for node in ast.walk(item) if isinstance(node, ast.Constant) and isinstance(node.value, str))
+            if SCHEMA.search(text):
+                parts.append(ast.dump(item))
+    return sorted(parts)
 
 
 def changes_schema(path: str, before: bytes, after: bytes) -> bool:
     if path.endswith(".sql"):
         return before.split() != after.split()
-    if not path.endswith(".py") or path.rsplit("/", 1)[-1].startswith("test_"):
+    if not reads_database(path) or path.rsplit("/", 1)[-1].startswith("test_"):
         return False
     try:
-        return schema_strings(before) != schema_strings(after)
+        return database_code(before) != database_code(after)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return True
 
@@ -65,7 +64,7 @@ def reasons(base: str, head: str, cwd: Path | None = None) -> list[str]:
     changes = dict(zip(status[1::2], status[0::2]))
     found = ["%s (owner-only)" % path for path in owner_paths(list(changes))]
     for path, kind in changes.items():
-        if not path.endswith((".py", ".sql")):
+        if not reads_database(path):
             continue
         before = b"" if kind == "A" else git("show", "%s:%s" % (start, path), cwd=cwd)
         after = b"" if kind == "D" else git("show", "%s:%s" % (head, path), cwd=cwd)

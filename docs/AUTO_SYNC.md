@@ -46,7 +46,7 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 
 ## Owner approval
 
-`.github/workflows/owner-approval.yml` adds the second required check, `owner-approval`. For a pull request it runs `tools/owner_only.py`, which looks for two things: paths on the `OWNER_ONLY` list, and changed database definitions in `.sql` files or in SQL strings in Python (tests excluded). If it finds neither, the check passes in seconds. Otherwise it comments on the pull request and waits for an approval.
+`.github/workflows/owner-approval.yml` adds the second required check, `owner-approval`. For a pull request it runs `tools/owner_only.py`, which looks for two things: paths on the `OWNER_ONLY` list, and database changes: a changed `.sql` file, or any edit to a Python function or top-level statement that holds SQL for tables (tests excluded). [Going live](GOING_LIVE.md) uses the same rule. If it finds neither, the check passes in seconds. Otherwise it comments on the pull request and waits for an approval.
 
 - **Agents approve, not the owner.** The owner decided this on 23 December 2026, because there were too many approvals to do by hand. `python tools\issues.py approve <number>` approves with the GitHub login of this PC. It refuses drafts, forks, other accounts, other base branches and pull requests with the label `needs-owner`. The fixing agent approves a pull request that still waits after CI passes. A new commit needs a new approval and cancels the old request.
 - **To stop a merge,** convert the pull request to a draft.
