@@ -47,12 +47,18 @@
 // comes from, as `sweepFrom` gives it), the request (`work`) and the route change (`change`), and shows "Publishing" and a spinner meanwhile. That effect is the one
 // glass-sweep.ts is ported from, so nothing of it is written again here: this file hands the
 // sweep its own action as the work, and lands its success inside the change.
+//
+// The button itself is UI SDK's: it refuses a press while the action runs, says it is busy and
+// keeps the focus. The droplet, the labels, the success and what is announced are the kit's.
+// Needs @ui-sdk/core and @ui-sdk/react.
 // Without WebGL2 it is a plain button with a divider. COPY VERBATIM. MIT.
 
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { Button } from '@ui-sdk/react/button'
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 
 import { GlassLayer, type GlassMaterial } from './glass-layer'
+import { DEFAULT_SURFACE, useGlassSurface, type GlassSurface } from './glass-surface'
 import { sweepFrom, sweepPage, type SWEEP, type SweepFrom } from './glass-sweep'
 
 export type GlassActionState = 'idle' | 'pending' | 'success'
@@ -101,11 +107,13 @@ export type GlassActionButtonProps = {
    */
   sweep?: boolean | GlassActionSweep
   material?: GlassMaterial
+  /** Which glass (clear): `hybrid`, the kit's own `liquid` or the milky `frosted` (see glass-surface.tsx). Default: the nearest GlassSurfaceProvider's, else `hybrid` (`liquid` where you tint it yourself). */
+  surface?: GlassSurface
   size?: 'sm' | 'md' | 'lg'
   /** Clear glass: how much tint covers the backdrop (0–1). */
   tint?: number
   className?: string
-} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'className' | 'onClick'>
+} & Omit<ComponentProps<typeof Button>, 'children' | 'className' | 'onClick' | 'render' | 'pendingAnnouncement'>
 
 // The droplet is as tall as the button. Apart, the body keeps 1.625 × that free at its end
 // (droplet + gap); merged, just the icon's slot (below). The difference is a spacer that springs
@@ -190,14 +198,16 @@ export function GlassActionButton({
   icon,
   sweep = false,
   material = 'clear',
+  surface,
   size = 'md',
   tint,
-  disabled = false,
   className = '',
   type = 'button',
   ...rest
 }: GlassActionButtonProps) {
   const s = sizes[size]
+  // (A tint of yours is that of `liquid`.)
+  const glass = useGlassSurface(surface, tint === undefined && !className.includes('--glass-tint') ? DEFAULT_SURFACE : 'liquid')
   const [state, setState] = useState<GlassActionState>('idle')
   // The last action failed: the idle label gives way to `errorLabel` until the next press.
   const [failed, setFailed] = useState(false)
@@ -236,17 +246,31 @@ export function GlassActionButton({
   // A new `resetKey` returns to idle from wherever the button is. The action that was
   // running is not cancelled, but its result no longer reaches the button.
   const runId = useRef(0)
+  // Ends the wait UI SDK's Button was given for the running action.
+  const release = useRef<() => void>(undefined)
   const lastKey = useRef(resetKey)
   useEffect(() => {
     if (Object.is(lastKey.current, resetKey)) return
     lastKey.current = resetKey
     runId.current++
+    release.current?.()
     setState('idle')
     setFailed(false)
   }, [resetKey])
 
-  const run = (host: HTMLButtonElement) => {
-    if (state !== 'idle' || disabled) return
+  // UI SDK's Button waits on the promise this returns. It is not the action's own: with `sweep`
+  // the button stays pending until the page has turned, and a new `resetKey` ends the wait early.
+  const press = (event: MouseEvent<HTMLElement>) => {
+    // (Pending, the Button refuses the press itself; done, it is refused here, a form's submit too.)
+    if (state !== 'idle') return event.preventDefault()
+    const host = event.currentTarget
+    return new Promise<void>((done) => {
+      release.current = done
+      run(host)
+    })
+  }
+
+  const run = (host: HTMLElement) => {
     const id = ++runId.current
     const current = () => alive.current && id === runId.current
     setTouched(true)
@@ -258,11 +282,13 @@ export function GlassActionButton({
       if (!current()) return
       setState('success')
       setLanded((n) => n + 1)
+      release.current?.()
     }
     const fail = (error: unknown) => {
       if (current()) {
         setState('idle')
         setFailed(true)
+        release.current?.()
       }
       onActionError?.(error)
     }
@@ -296,21 +322,21 @@ export function GlassActionButton({
   const entrance = !touched ? 0 : spelled ? LETTER.duration + LETTER.gap * Math.max(0, Array.from(label).length - 1) : RISE
   const swollen = Math.max(entrance, touched ? CHECK : 0) + SUCCESS_WAIT
   return (
-    <button
+    <Button
       type={type}
       data-glass-host=""
       // Always the quick tempo: the label and the check come in over 250 ms on a strong ease-out.
       data-glass-tempo="quick"
       data-state={state}
-      aria-busy={state === 'pending'}
       aria-disabled={state !== 'idle' || undefined}
-      disabled={disabled}
-      onClick={(event) => run(event.currentTarget)}
+      // The status at the end says it, in the button's own words.
+      pendingAnnouncement=""
+      onClick={press}
       style={{ paddingRight: s.merged }}
-      className={`inline-flex shrink-0 cursor-pointer items-center rounded-full font-semibold whitespace-nowrap outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-default ${s.host} ${fallback[material]} ${className}`}
+      className={`inline-flex shrink-0 cursor-pointer items-center rounded-full font-semibold whitespace-nowrap outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-default data-disabled:cursor-not-allowed data-disabled:opacity-40 ${s.host} ${fallback[material]} ${className}`}
       {...rest}
     >
-      <GlassLayer material={material} tint={tint} droplet={state === 'idle' ? 'apart' : 'merged'} pulse={landed} pulseHold={swollen} />
+      <GlassLayer material={material} surface={glass} tint={tint} droplet={state === 'idle' ? 'apart' : 'merged'} pulse={landed} pulseHold={swollen} />
       <style href="liquid-glass-letters" precedence="default">
         {LETTERS_CSS}
       </style>
@@ -348,7 +374,7 @@ export function GlassActionButton({
       <span role="status" className="sr-only">
         {state === 'pending' ? (pendingLabel ?? '') : state === 'success' ? (successLabel ?? '') : failed ? (errorLabel ?? '') : ''}
       </span>
-    </button>
+    </Button>
   )
 }
 

@@ -39,12 +39,16 @@ export type GlassViewHandle = {
   stats: () => GlassViewStats
 }
 
+/** How long a lost context may take to come back (ms) before the controls show their CSS look. */
+const GONE_AFTER = 1000
+
 const SHADER_DPR_REF = 2.27 // device px per design unit of the hero slider on a typical laptop
 
 type View = {
   canvas: HTMLCanvasElement
   ctx: CanvasRenderingContext2D
   spec: () => GlassViewSpec
+  onGone: (gone: boolean) => void
   bgCanvas: HTMLCanvasElement
   fgCanvas: HTMLCanvasElement
   bgTex: WebGLTexture | null
@@ -468,10 +472,21 @@ async function createRuntime() {
   }
 
   // A lost context takes the program and every texture with it. When it comes back they are
-  // made again and every view is drawn again; until then the canvases keep their last picture.
+  // made again and every view is drawn again; until then the canvases keep their last picture,
+  // and a control that waits longer than GONE_AFTER shows its CSS look, which can still change.
+  let gone = false
+  let goneTimer = 0
+  const setGone = (next: boolean) => {
+    clearTimeout(goneTimer)
+    if (gone === next) return
+    gone = next
+    for (const v of views) v.onGone(gone)
+  }
   glCanvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault()
     alive = false
+    clearTimeout(goneTimer)
+    goneTimer = window.setTimeout(() => setGone(true), GONE_AFTER)
   })
   glCanvas.addEventListener('webglcontextrestored', () => {
     for (const v of views) {
@@ -481,6 +496,7 @@ async function createRuntime() {
     glW = glCanvas.width
     glH = glCanvas.height
     alive = setUp()
+    if (alive) setGone(false)
     wake()
   })
 
@@ -833,11 +849,12 @@ async function createRuntime() {
   wake()
 
   return {
-    async createView(canvas: HTMLCanvasElement, spec: () => GlassViewSpec): Promise<GlassViewHandle> {
+    async createView(canvas: HTMLCanvasElement, spec: () => GlassViewSpec, onGone: (gone: boolean) => void): Promise<GlassViewHandle> {
       const view: View = {
         canvas,
         ctx: canvas.getContext('2d', { willReadFrequently: false })!,
         spec,
+        onGone,
         bgCanvas: makeLayer(),
         fgCanvas: makeLayer(),
         bgTex: null,
@@ -859,6 +876,7 @@ async function createRuntime() {
         renderMs: 0,
       }
       views.add(view)
+      if (gone) onGone(true)
       io.observe(canvas)
       resizeLayers(view, spec())
       wake()

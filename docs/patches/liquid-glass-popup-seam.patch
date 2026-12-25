@@ -1,8 +1,8 @@
 diff --git a/babel/frontend/src/components/liquid-glass/glass-popup.tsx b/babel/frontend/src/components/liquid-glass/glass-popup.tsx
-index 488dabd..846a93b 100644
+index f10c8d8..c4f1ac2 100644
 --- a/babel/frontend/src/components/liquid-glass/glass-popup.tsx
 +++ b/babel/frontend/src/components/liquid-glass/glass-popup.tsx
-@@ -1329,15 +1329,15 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+@@ -1347,15 +1347,15 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
          // each half drawn where they meet (this canvas is scaled with its swollen control, so its
          // edge seldom lies on whole pixels), and the page showed through between them as a dark line.
          const o = SEAM_OVERLAP
@@ -25,7 +25,7 @@ index 488dabd..846a93b 100644
            // What the control's rim mirrors while it is clear glass: the page around it. (Painted in its own fill it mirrors nothing, and neither does the surface: it is unlit.)
            reflection: mirrorOf(box, a.height),
            blob: s.parted ? undefined : s.blob,
-@@ -1535,10 +1535,14 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+@@ -1553,10 +1553,14 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
          const T = Math.floor(Math.min(a.top, c.top) - PAD - Math.max(carried, 0))
          const box = { L, T, W: Math.ceil(Math.max(a.right, c.right) + PAD - L), H: Math.ceil(Math.max(a.bottom, c.bottom) + PAD_BOTTOM + Math.max(-carried, 0) - T) }
          // Everything but the trigger's box, which its own canvas draws beneath the label.
@@ -44,10 +44,10 @@ index 488dabd..846a93b 100644
          // as it swells out of the control.
          if (cardShadow && s.blob) {
 diff --git a/live-ui/src/components/liquid-glass/glass-popup.tsx b/live-ui/src/components/liquid-glass/glass-popup.tsx
-index 488dabd..846a93b 100644
+index f10c8d8..c4f1ac2 100644
 --- a/live-ui/src/components/liquid-glass/glass-popup.tsx
 +++ b/live-ui/src/components/liquid-glass/glass-popup.tsx
-@@ -1329,15 +1329,15 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+@@ -1347,15 +1347,15 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
          // each half drawn where they meet (this canvas is scaled with its swollen control, so its
          // edge seldom lies on whole pixels), and the page showed through between them as a dark line.
          const o = SEAM_OVERLAP
@@ -70,7 +70,7 @@ index 488dabd..846a93b 100644
            // What the control's rim mirrors while it is clear glass: the page around it. (Painted in its own fill it mirrors nothing, and neither does the surface: it is unlit.)
            reflection: mirrorOf(box, a.height),
            blob: s.parted ? undefined : s.blob,
-@@ -1535,10 +1535,14 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
+@@ -1553,10 +1553,14 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
          const T = Math.floor(Math.min(a.top, c.top) - PAD - Math.max(carried, 0))
          const box = { L, T, W: Math.ceil(Math.max(a.right, c.right) + PAD - L), H: Math.ceil(Math.max(a.bottom, c.bottom) + PAD_BOTTOM + Math.max(-carried, 0) - T) }
          // Everything but the trigger's box, which its own canvas draws beneath the label.

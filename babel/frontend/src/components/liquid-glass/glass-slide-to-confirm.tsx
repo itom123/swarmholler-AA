@@ -7,7 +7,7 @@
 //     Slide to send $240
 //   </GlassSlideToConfirm>
 //
-//   idle      ( › )  Slide to send $240       the thumb rests as frosted white glass; the label
+//   idle      ( › )  Slide to send $240       the thumb rests as clear glass (`hybrid`); the label
 //                                             is dim and a band of light keeps crossing it, at
 //                                             rest and under the glass alike (`shimmer`)
 //   drag      ███═( › )  to send $240         clear glass: it bends the fill and the label
@@ -29,11 +29,20 @@
 // Keyboard: arrow keys move the thumb in tenths, End confirms, Home returns, and holding
 // Space or Enter glides it to the end. Colour the fill with `fillClassName`. Without WebGL2
 // or with reduced motion the thumb is a plain white disc that follows the finger. COPY VERBATIM. MIT.
+//
+// The value, the keys and ARIA are UI SDK's Slider: a native range input, unseen over the whole
+// track, takes the focus, and a phone's screen reader moves it with its own gestures. The drag,
+// the hold and everything that moves are ours. The value says where the slide was sent (a step, the
+// end, back to the start), not every pixel of the way; how far along the thumb is on this frame, in
+// per cent, is on the root as `data-glass-value` (`pullPage` of glass-sweep reads it).
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
+import { Slider, SliderThumb } from '@ui-sdk/react/slider'
+
 import { drawAround, drawDom } from './dom-snapshot'
 import { GlassStyles } from './glass-layer'
+import { DEFAULT_SURFACE, FROSTED, faceOf, useGlassSurface } from './glass-surface'
 import { SPRINGS, clamp, getGlassEngine, lerp, mixRgb, smooth, stepSpring, surfaceColorOf, type GlassView, type Rgb, type Spring } from './engine'
 
 export type GlassSlideState = 'idle' | 'pending' | 'success'
@@ -113,6 +122,8 @@ const WALL_GIVE = 0.75
 const SQUASH_RATE = 1.15
 const SQUASH = 0.2
 const SQUASH_TALL = 0.6
+/** Confirmed, the thumb's clear glass turns white (and back again) on this spring. */
+const WHITEN = { omega: 24, zeta: 1 }
 /** With `mirror`, the thumb's mark glows while the glass is clear: a faint white light, just around itself. */
 const MARK_GLOW = 'transition-[filter] duration-200 [[data-glass-traveling]_&]:[filter:drop-shadow(0_0_5px_rgb(255_255_255/0.35))]'
 /** The fill swells with the track, by this share of the track's bell. */
@@ -194,7 +205,12 @@ const Spinner = () => (
   </svg>
 )
 
-type Controller = { unlock: () => void; wake: () => void }
+type Controller = {
+  /** A key, or a screen reader, sends the slide to a value (0 to 100). `false`: it takes none now. */
+  sendTo: (value: number) => boolean
+  unlock: () => void
+  wake: () => void
+}
 
 export function GlassSlideToConfirm({
   children,
@@ -218,6 +234,8 @@ export function GlassSlideToConfirm({
   const s = sizes[size]
   const [state, setState] = useState<GlassSlideState>('idle')
   const [failed, setFailed] = useState(false)
+  // Where the slide was sent, for UI SDK's Slider: a key's step, 100 once confirmed, 0 at home.
+  const [value, setValue] = useState(0)
   // Swaps animate only after the first slide, never on page load.
   const [touched, setTouched] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -247,8 +265,10 @@ export function GlassSlideToConfirm({
   // Only the instruction shimmers: not an error, nor the label of a disabled slide.
   const shimmers = shimmer && !failed && !disabled
   // What the gesture reads: always the latest props, without rebuilding the glass.
-  const live = useRef({ run, threshold, hint, disabled, state, fill, mirror, shimmers })
-  live.current = { run, threshold, hint, disabled, state, fill, mirror, shimmers }
+  // The glass the thumb rests as: under `<GlassSurfaceProvider surface="liquid">` it is the white one.
+  const rests = useGlassSurface(undefined, DEFAULT_SURFACE)
+  const live = useRef({ run, threshold, hint, disabled, state, fill, mirror, shimmers, rests })
+  live.current = { run, threshold, hint, disabled, state, fill, mirror, shimmers, rests }
 
   useEffect(() => {
     alive.current = true
@@ -302,6 +322,8 @@ export function GlassSlideToConfirm({
     /** The fill's colour: the glass takes it on a success. */
     let fillColor: Rgb = [0.2, 0.57, 1]
     let surface: Rgb = [1, 1, 1]
+    /** The track lies on a dark page: the resting glass is dark, with a white icon. */
+    let dark = false
     // The gesture. `locked`: the thumb's home is the end (the action is running or done).
     let input: 'none' | 'drag' | 'hold' | 'keys' = 'none'
     let locked = live.current.state !== 'idle'
@@ -335,6 +357,8 @@ export function GlassSlideToConfirm({
     let homing = false
     let bulged = false
     const press: Spring = { x: 0, v: 0 }
+    /** What the thumb rests as: 0 = clear glass (idle), 1 = white (the action is running or done). */
+    const white: Spring = { x: locked || live.current.rests === 'liquid' ? 1 : 0, v: 0 }
     const collapse: Spring = { x: locked ? 1 : 0, v: 0 }
     // The thumb's marks: the spinner's share, the disc dissolved into the fill, chevron (0) to check (1).
     const spin: Spring = { x: 0, v: 0 }
@@ -446,6 +470,8 @@ export function GlassSlideToConfirm({
         fillColor = [f[0], f[1], f[2]]
         const page = engine.resolveColor(surfaceColorOf(root.parentElement))
         surface = [page[0], page[1], page[2]]
+        dark = 0.2126 * page[0] + 0.7152 * page[1] + 0.0722 * page[2] <= 0.5
+        root.dataset.glassTone = dark && live.current.rests !== 'liquid' ? 'dark' : 'light'
       }
     }
 
@@ -596,7 +622,7 @@ export function GlassSlideToConfirm({
         }
       }
       const now = String(Math.round(p * 100))
-      if (now !== valueNow) root.setAttribute('aria-valuenow', (valueNow = now))
+      if (now !== valueNow) root.setAttribute('data-glass-value', (valueNow = now))
     }
 
     const stopLens = () => {
@@ -615,6 +641,7 @@ export function GlassSlideToConfirm({
     const commit = () => {
       locked = true
       input = 'none'
+      setValue(100)
       root.style.cursor = ''
     }
 
@@ -649,6 +676,8 @@ export function GlassSlideToConfirm({
       if (still) {
         x.x = tail.x = goal
         x.v = tail.v = swell.x = swell.v = 0
+        white.x = locked || live.current.rests === 'liquid' ? 1 : 0
+        white.v = 0
         stopLens()
       } else {
         const following = input === 'drag' || input === 'hold'
@@ -668,7 +697,8 @@ export function GlassSlideToConfirm({
         }
         const c = stepSpring(tail, x.x, TAIL, dt)
         const e = stepSpring(swell, following ? 1 : 0, MEMBRANE, dt)
-        moving = a || b || c || e
+        const f = stepSpring(white, locked || live.current.rests === 'liquid' ? 1 : 0, WHITEN, dt)
+        moving = a || b || c || e || f
       }
       // The thumb reached the end: the action starts and the track draws into the thumb.
       if (locked && !arrived && !reopening && Math.abs(x.x - travel) <= d * 0.06) {
@@ -759,7 +789,17 @@ export function GlassSlideToConfirm({
         }
         const p = clamp(press.x, -0.12, 1.15)
         const pc = clamp(press.x)
-        const frost = 1 - pc
+        // At rest it is the kit's clear glass (`hybrid`), which gives way to the held lens; white only once confirmed.
+        const pale = clamp(white.x)
+        const frost = (1 - pc) * pale
+        const open = Math.max(pc, 1 - pale)
+        const share = Math.min((1 - pc) * (1 - pale), 0.9999)
+        const { rests } = live.current
+        const face = share > 0.002 && rests !== 'liquid' ? faceOf(rests, d, d, dark) : undefined
+        if (face) {
+          face.share = share
+          face.frost = FROSTED.frost
+        }
         // Room for the thumb's shadow on either side: its far, soft part reaches about 0.6 of the
         // thumb's width past its edge while it is held, and the canvas fades out over its last 14 px.
         // A thumb that ended in success is lit past its edge (the engine's halo, which fades over
@@ -792,6 +832,7 @@ export function GlassSlideToConfirm({
           shadowSoftness: 34 * OPTICS * lerp(0.6, 1, pc),
           shadowOffset: 22 * OPTICS * lerp(0.5, 1, pc),
           strength: 1,
+          face,
           color: mixRgb(color, fillColor, clamp(dissolve.x)),
           surface,
           edgeClear: 0,
@@ -809,9 +850,9 @@ export function GlassSlideToConfirm({
               })
               paintBand(back, box)
             },
-            refract: lerp(6, 37, pc) * OPTICS * lerp(0.06, 1, pc),
+            refract: lerp(6, 37, open) * OPTICS * lerp(0.06, 1, open),
             magnify: 0.12 * pc,
-            dispersion: 0.12 * pc,
+            dispersion: 0.12 * open,
             blurCenter: lerp(0.35, 4, frost),
             blurEdge: lerp(2.2, 4, frost),
             frost,
@@ -841,7 +882,7 @@ export function GlassSlideToConfirm({
         }
       },
       // The flat disc hides only once the lens has drawn its first frame. The icon takes the
-      // fill's text colour only while the glass is clear, never on the frosted glass at rest.
+      // fill's text colour only while the glass is held or travels, never at rest.
       drawn: () => {
         if (!lensOn || 'glassMoving' in root.dataset) return
         root.dataset.glassMoving = ''
@@ -855,7 +896,7 @@ export function GlassSlideToConfirm({
       },
     }
 
-    const usable = () => !locked && !live.current.disabled && live.current.state === 'idle'
+    const usable = () => !locked && !root.hasAttribute('data-disabled') && live.current.state === 'idle'
     const localX = (e: PointerEvent) => e.clientX - root.getBoundingClientRect().left
     const onMove = (e: PointerEvent) => {
       if (input !== 'drag' || e.pointerId !== finger) return
@@ -877,7 +918,10 @@ export function GlassSlideToConfirm({
       const speed = first && e.timeStamp - first.t > 0 && e.timeStamp - first.t <= FLICK.window * 2 ? (dragGoal - first.x) / (e.timeStamp - first.t) : 0
       trail = []
       if (e.type === 'pointerup' && (way >= live.current.threshold || (way >= FLICK.from && speed >= FLICK.speed))) commit()
-      else input = 'none'
+      else {
+        input = 'none'
+        setValue(0)
+      }
       wake()
     }
     const onDown = (e: PointerEvent) => {
@@ -887,6 +931,11 @@ export function GlassSlideToConfirm({
       // Only the thumb starts a slide: a press elsewhere on the track does nothing.
       if (at < left - 10 || at > left + d + 10) return
       nudged = true
+      // The press focuses the slider, as one on a native range does (the browser would focus what is under it).
+      e.preventDefault()
+      // Focus given by a script counts as the keyboard's in some browsers: this keeps its outline away.
+      root.dataset.touched = ''
+      root.querySelector('input')?.focus({ preventScroll: true })
       input = 'drag'
       finger = e.pointerId
       grab = at - x.x
@@ -900,30 +949,24 @@ export function GlassSlideToConfirm({
       startLens()
       wake()
     }
+    // The first key pressed anywhere brings the focus outline back.
+    const onAnyKey = () => void delete root.dataset.touched
+    // The arrow keys, Page Up and Down, Home and End are the Slider's (`sendTo`): these two are ours.
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!usable()) return
-      const k = e.key
-      const step = k === 'ArrowRight' || k === 'ArrowUp' ? 0.1 : k === 'ArrowLeft' || k === 'ArrowDown' ? -0.1 : k === 'PageUp' ? 0.25 : k === 'PageDown' ? -0.25 : 0
-      const holds = k === ' ' || k === 'Enter'
-      if (!step && !holds && k !== 'Home' && k !== 'End') return
+      if (e.key !== ' ' && e.key !== 'Enter') return
+      // Never the browser's either: Enter in an input submits the form around it.
       e.preventDefault()
-      if (input === 'drag' || (holds && e.repeat)) return
+      if (!usable() || input === 'drag' || e.repeat) return
       nudged = true
-      if (holds) {
-        input = 'hold'
-        hold = clamp(x.x / travel)
-      } else {
-        keyValue = k === 'Home' ? 0 : k === 'End' ? 1 : clamp((input === 'keys' ? keyValue : 0) + step)
-        input = 'keys'
-        if (keyValue >= 0.999) commit()
-        else if (keyValue <= 0.001) input = 'none'
-      }
+      input = 'hold'
+      hold = clamp(x.x / travel)
       startLens()
       wake()
     }
     const letGo = () => {
       if (input !== 'hold' && input !== 'keys') return
       input = 'none'
+      setValue(0)
       wake()
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -931,6 +974,16 @@ export function GlassSlideToConfirm({
     }
 
     controller.current = {
+      sendTo: (next) => {
+        if (!usable() || input === 'drag') return false
+        nudged = true
+        keyValue = next / 100
+        input = next > 0 ? 'keys' : 'none'
+        if (next >= 100) commit()
+        startLens()
+        wake()
+        return true
+      },
       unlock: () => {
         if (!locked) return
         // The track opens first; the thumb waits at the end and then goes home as it is,
@@ -938,6 +991,7 @@ export function GlassSlideToConfirm({
         arrived = false
         reopening = true
         input = 'none'
+        setValue(0)
         wake()
       },
       wake: () => {
@@ -947,6 +1001,7 @@ export function GlassSlideToConfirm({
           trail = []
           root.style.cursor = ''
           input = 'none'
+          setValue(0)
           locked = false
         }
         syncShimmer()
@@ -959,11 +1014,12 @@ export function GlassSlideToConfirm({
     root.addEventListener('pointerup', onUp)
     root.addEventListener('pointercancel', onUp)
     root.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onAnyKey, true)
     root.addEventListener('keyup', onKeyUp)
-    root.addEventListener('blur', letGo)
+    root.addEventListener('focusout', letGo)
     const io = new IntersectionObserver(([entry]) => {
       view.visible = entry.isIntersecting
-      // The thumb is glass at rest too: white, then the fill's colour once confirmed.
+      // The thumb is glass at rest too: clear, then white and the fill's colour once confirmed.
       if (view.visible) {
         startLens()
         view.dirty = true
@@ -989,6 +1045,8 @@ export function GlassSlideToConfirm({
     }, HINT_EVERY)
     measure()
     write()
+    // (The resting glass is drawn by the engine's second program: started on ahead of its first frame.)
+    if (live.current.rests !== 'liquid') engine?.prepare()
     engine?.add(view)
 
     return () => {
@@ -1005,8 +1063,9 @@ export function GlassSlideToConfirm({
       root.removeEventListener('pointerup', onUp)
       root.removeEventListener('pointercancel', onUp)
       root.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onAnyKey, true)
       root.removeEventListener('keyup', onKeyUp)
-      root.removeEventListener('blur', letGo)
+      root.removeEventListener('focusout', letGo)
       root.style.cursor = ''
       delete root.dataset.glassMoving
       delete root.dataset.glassTraveling
@@ -1023,23 +1082,35 @@ export function GlassSlideToConfirm({
   const stacked = 'absolute inset-0 flex items-center justify-center opacity-0'
 
   return (
-    <div
+    <Slider
       ref={rootRef}
-      role="slider"
-      tabIndex={disabled ? -1 : 0}
-      aria-label={children}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={state === 'idle' ? 0 : 100}
-      aria-valuetext={statusText || undefined}
+      value={value}
+      onValueChange={(next, details) => {
+        if (controller.current?.sendTo(next)) setValue(next)
+        else details.cancel()
+      }}
+      step={10}
+      largeStep={20}
+      // Running or done, it keeps the focus and takes no keys.
+      readOnly={state !== 'idle'}
+      disabled={disabled}
+      format={statusText ? () => statusText : undefined}
       aria-busy={state === 'pending'}
-      aria-disabled={disabled || state !== 'idle' || undefined}
       data-glass-host=""
+      data-glass-value="0"
       data-state={state}
-      data-disabled={disabled ? '' : undefined}
-      className={`relative isolate block w-full cursor-grab touch-pan-y [-webkit-tap-highlight-color:transparent] rounded-full font-medium whitespace-nowrap text-neutral-600 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 aria-disabled:cursor-default data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 dark:text-neutral-300 ${s.host} ${className}`}
+      className={`relative isolate block w-full cursor-grab touch-pan-y [-webkit-tap-highlight-color:transparent] rounded-full font-medium whitespace-nowrap text-neutral-600 select-none not-data-[touched]:has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#3291FF] data-[readonly]:cursor-default data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 dark:text-neutral-300 ${s.host} ${className}`}
     >
       <GlassStyles />
+      {/* The range input that takes the focus. It covers the track, so a finger exploring the screen
+          with a screen reader finds it anywhere on it (`dir`: the track runs left to right on every page). */}
+      <SliderThumb
+        aria-label={children}
+        dir="ltr"
+        data-glass-skip=""
+        // (`!`: the Slider writes a thumb's place on it, inline.)
+        className="pointer-events-none inset-0! m-0! size-full [translate:none]!"
+      />
       <canvas ref={canvasRef} aria-hidden style={{ position: 'absolute', zIndex: 30, maxWidth: 'none', pointerEvents: 'none', width: 0, height: 0 }} />
       {/* The track. Once confirmed its left edge retreats into the thumb, carrying the status text. */}
       <span aria-hidden data-glass-slide="track" className="absolute inset-y-0 right-0 left-0">
@@ -1072,14 +1143,14 @@ export function GlassSlideToConfirm({
           {text}
         </span>
       </span>
-      {/* The thumb: frosted white glass with a dark icon, drawn by the glass engine (the flat disc is
-          only its fallback). It clears while it moves, the icon on top in the fill's text colour (on a
+      {/* The thumb: clear glass, its icon dark on a light page and white on a dark one, drawn by the
+          glass engine (the flat white disc is only its fallback). While it moves the icon is on top in the fill's text colour (on a
           bare track: dark on a light page, white on a dark one). Once
           confirmed the spinner takes the icon's place; on a success the glass takes the fill's colour. */}
       <span
         aria-hidden
         data-glass-slide="thumb"
-        className={`absolute top-1 left-1 z-40 flex items-center justify-center text-neutral-900 transition-colors duration-150 ${fill ? '[[data-glass-traveling]_&]:text-[color:var(--glass-slide-ink)]' : 'dark:[[data-glass-traveling]_&]:text-white'} [&_svg]:shrink-0 ${s.thumb}`}
+        className={`absolute top-1 left-1 z-40 flex items-center justify-center text-neutral-900 transition-colors duration-150 ${fill ? '[[data-glass-traveling]_&]:text-[color:var(--glass-slide-ink)]' : 'dark:[[data-glass-traveling]_&]:text-white'} [[data-glass-moving][data-state=idle][data-glass-tone=dark]:not([data-glass-traveling])_&]:text-white [&_svg]:shrink-0 ${s.thumb}`}
       >
         <span
           data-glass-slide="disc"
@@ -1106,7 +1177,7 @@ export function GlassSlideToConfirm({
       <span role="status" className="sr-only">
         {statusText || (failed ? (errorLabel ?? '') : '')}
       </span>
-    </div>
+    </Slider>
   )
 }
 

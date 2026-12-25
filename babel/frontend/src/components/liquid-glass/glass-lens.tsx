@@ -27,14 +27,16 @@
 // and settles there when the press is let go (a quick click still travels). Drag it and
 // release to select. While the lens is visible the container carries:
 //   data-glass-moving     — hide the flat highlight:  [[data-glass-moving]_&]:opacity-0
+//   data-glass-over-text  — (at any time) text of the page lies behind the container: cover more of it
 //   data-glass-traveling  — paint the selected label as unselected, so it reads under clear glass
 // Without WebGL2 or with reduced motion the highlight simply jumps. COPY VERBATIM. MIT.
 
 import { useEffect, useRef } from 'react'
 
-import { drawAround } from './dom-snapshot'
+import { drawAround, drawDom, textBehind } from './dom-snapshot'
 import { GlassStyles } from './glass-layer'
-import { SPRINGS, clamp, getGlassEngine, lerp, stepSpring, surfaceColorOf, type GlassView, type Rgb, type Spring } from './engine'
+import { faceOf, useGlassSurface, type GlassSurface } from './glass-surface'
+import { SPRINGS, clamp, getGlassEngine, lerp, rgbCss, stepSpring, surfaceColorOf, type GlassView, type Rgb, type Spring } from './engine'
 
 /** One option is designed 80 units tall; the optics are scaled to the slider's 120-unit lens. */
 const OPTION_UNITS = 80
@@ -81,9 +83,10 @@ const visible = (c: string) => !!c && c !== 'transparent' && !/rgba\(.*,\s*0\)$/
 
 /**
  * Paints the container into `back` (everything beneath the lens) and the labels into `front` in
- * the selected colour. `through` is the colour a label has beneath the clear lens.
+ * the selected colour. `through` is the colour a label has beneath the clear lens. (GlassTabBar
+ * paints its tabs with it too.)
  */
-function paintOptions(
+export function paintOptions(
   back: CanvasRenderingContext2D,
   front: CanvasRenderingContext2D,
   root: HTMLElement,
@@ -162,9 +165,16 @@ export type GlassLensProps = {
   /** Drag axis. Omit to follow `aria-orientation` / `data-orientation` on the container, or the options' layout. */
   orientation?: 'horizontal' | 'vertical'
   disabled?: boolean
+  /** Which glass (see glass-surface.tsx). With `frosted` and `hybrid` the track is a GlassLayer of that surface; the `frosted` lens bends as GlassTabBar's does, the `hybrid` one is the kit's own clear lens. Default: the nearest GlassSurfaceProvider's, else `liquid`. */
+  surface?: GlassSurface
 }
 
-export function GlassLens({ value, orientation, disabled = false }: GlassLensProps) {
+export function GlassLens({ value, orientation, disabled = false, surface: ownSurface }: GlassLensProps) {
+  const glass = useGlassSurface(ownSurface)
+  /** The track is glass of its own (a GlassLayer): the lens bends it and the page behind it. */
+  const overGlass = glass !== 'liquid'
+  /** The lens is frosted glass too. (On `hybrid` it is the kit's own clear lens.) */
+  const frosted = glass === 'frosted'
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const syncRef = useRef<((slide: boolean) => void) | null>(null)
 
@@ -294,6 +304,54 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       if (active || !target) return
       place(target)
       active = true
+      page.stale = true
+    }
+
+    // A lens over a track of glass: the page behind the track, pictured once for each place the track is seen at.
+    const page = { canvas: document.createElement('canvas'), key: '', stale: true }
+    const unseen = document.createElement('canvas').getContext('2d')
+    const again = () => {
+      view.dirty = true
+      engine.wake()
+    }
+    /** What lies under it: the page, the track's own glass over it, and the pill as far as the lens has not cleared. */
+    const paintTrack = (back: CanvasRenderingContext2D, room: { x: number; top: number; bottom: number }, pill: Path2D, clearing: number) => {
+      const r = root.getBoundingClientRect()
+      const w = root.offsetWidth + 2 * room.x
+      const h = root.offsetHeight + room.top + room.bottom
+      const dpr = back.getTransform().a
+      const at = { left: r.left - room.x, top: r.top - room.top }
+      const key = `${Math.round(at.left)}:${Math.round(at.top)}:${w}:${h}:${dpr}`
+      if (page.stale || page.key !== key) {
+        page.stale = false
+        page.key = key
+        page.canvas.width = Math.round(w * dpr)
+        page.canvas.height = Math.round(h * dpr)
+        const pc = page.canvas.getContext('2d')!
+        pc.setTransform(dpr, 0, 0, dpr, 0, 0)
+        const under = engine.resolveColor(surfaceColorOf(root.parentElement))
+        pc.fillStyle = rgbCss([under[0], under[1], under[2]])
+        pc.fillRect(0, 0, w, h)
+        drawDom(pc, document.body, {
+          origin: at,
+          region: { ...at, right: at.left + w, bottom: at.top + h },
+          skip: (el) => el === root || el.hasAttribute('data-glass-skip'),
+          onStale: () => {
+            page.stale = true
+            again()
+          },
+        })
+      }
+      back.drawImage(page.canvas, -room.x, -room.top, w, h)
+      const glass = root.querySelector<HTMLCanvasElement>(':scope > canvas')
+      if (glass && glass !== canvas && glass.width > 1) back.drawImage(glass, parseFloat(glass.style.left), parseFloat(glass.style.top), parseFloat(glass.style.width), parseFloat(glass.style.height))
+      const highlight = clearing < 1 && root.querySelector('[data-glass-highlight]')
+      if (highlight) {
+        back.globalAlpha = 1 - clearing
+        back.fillStyle = getComputedStyle(highlight).backgroundColor
+        back.fill(pill)
+        back.globalAlpha = 1
+      }
     }
 
     const view: GlassView = {
@@ -390,10 +448,22 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
           color,
           surface,
           edgeClear: 0,
+          face: frosted ? faceOf(glass, 2 * hx, 2 * hy, root.dataset.glassTone === 'dark') : undefined,
           refraction: {
+            // (The bend is measured for a tab bar's lens, 78px tall.)
+            tab: frosted ? { lift: Math.max(pc, 1e-4), size: Math.max(0, p), zoom: 1 + 0.16 * Math.max(0, p), dark: root.dataset.glassTone === 'dark', px: (2 * hy) / 78 } : undefined,
             paint: (back, front) => {
               back.translate(padX, padTop)
               front.translate(padX, padTop)
+              if (overGlass && unseen) {
+                const pillShape = new Path2D()
+                pillShape.roundRect(mx.x - hx, my.x - hy, 2 * hx, 2 * hy, radius)
+                paintTrack(back, { x: padX, top: padTop, bottom: padBottom }, pillShape, pc)
+                // The clear lens bends the labels with the track, as it does over a plain one.
+                // The frosted lens bends them by themselves: it magnifies them, and not the track. It reads them about its own middle.
+                paintOptions(frosted ? unseen : back, front, root, selectedColor, through, again)
+                return
+              }
               paintOptions(back, front, root, selectedColor, through, () => {
                 view.dirty = true
                 engine.wake()
@@ -402,9 +472,10 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
             refract: lerp(6, 37, pc) * OPTICS * lerp(0.06, 1, pc),
             magnify: 0.12 * pc,
             dispersion: 0.12 * pc,
-            blurCenter: lerp(0.35, 4, frost),
-            blurEdge: lerp(2.2, 4, frost),
-            frost,
+            // (Over a track of glass the pill is painted under the lens as it clears, so the lens itself has no flat colour to clear from.)
+            blurCenter: overGlass ? 0.35 * pc : lerp(0.35, 4, frost),
+            blurEdge: overGlass ? 2.2 * pc : lerp(2.2, 4, frost),
+            frost: overGlass ? 0 : frost,
           },
           cursorLight: true,
           pointerLight: true,
@@ -612,21 +683,46 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
     syncOrientation()
     const mo = new MutationObserver(() => syncOrientation())
     mo.observe(root, { attributes: true, attributeFilter: ['aria-orientation', 'data-orientation'] })
+    // Text behind the track gets in the way of the options' own: the container says so (`data-glass-over-text`), and its owner's CSS covers more there.
+    let looked = ''
+    let looking = 0
+    const look = () => {
+      if (!view.visible || overGlass) return
+      const r = root.getBoundingClientRect()
+      // (Carried along by the page it has the same page behind it.)
+      const at = `${Math.round(r.left + scrollX)}:${Math.round(r.top + scrollY)}`
+      if (at === looked) return
+      looked = at
+      root.toggleAttribute('data-glass-over-text', textBehind(root))
+    }
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Element) looked = ''
+      clearTimeout(looking)
+      looking = window.setTimeout(look, 120)
+    }
+    addEventListener('scroll', onScroll, { passive: true, capture: true })
     const io = new IntersectionObserver(([entry]) => {
       view.visible = entry.isIntersecting
+      look()
     })
     io.observe(root)
     const ro = new ResizeObserver(() => {
+      looked = ''
+      look()
       syncOrientation()
       if (!active) sync(false)
     })
     ro.observe(root)
     engine.add(view)
+    if (frosted) engine.prepare()
 
     return () => {
       engine.remove(view)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       io.disconnect()
+      clearTimeout(looking)
+      removeEventListener('scroll', onScroll, { capture: true })
+      root.removeAttribute('data-glass-over-text')
       ro.disconnect()
       mo.disconnect()
       root.removeEventListener('pointerdown', onDown)
@@ -643,7 +739,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       delete root.dataset.glassMoving
       delete root.dataset.glassTraveling
     }
-  }, [disabled, orientation])
+  }, [disabled, orientation, glass])
 
   useEffect(() => {
     syncRef.current?.(true)
