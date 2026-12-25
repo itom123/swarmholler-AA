@@ -66,6 +66,7 @@ class OwnerOnlyTests(unittest.TestCase):
     def test_ordinary_changes_need_nobody(self):
         self.assertEqual(self.reasons({"app.py": "x = 2\n", "pool.py": SCHEMA + "LIMIT = 2\n", "docs/a.md": "ALTER TABLE x\n"}), [])
         self.assertEqual(self.reasons({"app.py": "x = 'create a table view of the results'\n"}), [])
+        self.assertEqual(self.reasons({"db.sql": "select  1;\n"}), [])
         self.assertEqual(self.reasons({"test_pool.py": "SQL = 'ALTER TABLE accounts ADD COLUMN a'\n"}), [])
 
     def test_schema_changes_in_python_and_sql_need_the_owner(self):
@@ -80,6 +81,14 @@ class OwnerOnlyTests(unittest.TestCase):
         ):
             with self.subTest(files=files):
                 self.assertEqual(self.reasons(files), [path + " (database schema)"])
+
+    def test_any_edit_in_a_function_that_holds_table_code_needs_the_owner(self):
+        source = "def f(db):\n    for n in (%s):\n        db.execute(f'ALTER TABLE t ADD COLUMN {n}')\n    return %d\n\n\ndef other():\n    return %d\n"
+        before = (source % ("'a',", 1, 1)).encode()
+        for path in ("app.py", "swarmholler"):
+            for values, expected in ((("'a', 'b'", 1, 1), True), (("'a',", 2, 1), True), (("'a',", 1, 2), False)):
+                with self.subTest(path=path, values=values):
+                    self.assertEqual(self.tool.changes_schema(path, before, (source % values).encode()), expected)
 
     def test_deleting_an_owner_only_file_needs_the_owner(self):
         self.assertEqual(self.reasons({"ops/run.ps1": None}), ["ops/run.ps1 (owner-only)"])

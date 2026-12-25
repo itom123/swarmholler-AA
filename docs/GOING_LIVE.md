@@ -85,10 +85,11 @@ The tool stops completely, until you run `--mode on`, after three failed version
 
 Until then the change is held with one notice, and so is every later commit.
 
+The [owner approval](AUTO_SYNC.md#owner-approval) check and this tool use one rule for database changes: `changes_schema` in `tools/owner_only.py`. A change that waits here was thus also listed before the merge.
+
 **What counts as an approval on GitHub.** GitHub must have a record that your account, which agents also use, approved the `owner-approval` environment for the last commit of the merged pull request, and its `hold` job must have passed. A green `owner-approval` check is not enough: it is also green when nothing was held. Every commit behind the change needs this proof. These have none and stay held:
 
 - a commit that came from the live folder
-- a table change that the [owner approval](AUTO_SYNC.md#owner-approval) check did not list, so nothing approved it
 - table code of an index file, because the tool does not know which database to back up
 
 **The backup** goes to `backups/<time>-<commit>/` in the release folder, right before the switch. It is checked for damage and compared with the original, table by table. If it fails, the change does not go live, you get a notice, and the tool tries again every hour. Backups are never restored or deleted by the tool. The one of the account database contains the stored logins, like the original.
