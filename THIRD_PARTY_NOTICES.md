@@ -139,6 +139,18 @@ SOFTWARE.
 
 The favicon adapts [Book](https://thenounproject.com/icon/book-2349051/) by scott desmond from [Noun Project](https://thenounproject.com/browse/icons/term/book/) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The adaptation simplifies the shapes for small sizes and adds colour.
 
+## The reader in The Library of Babel
+
+These files are not in this repository. The server downloads them when it starts for the first time.
+
+| Component | Licence | Version |
+|---|---|---|
+| [proclus381/folio](https://github.com/proclus381/folio) | **None given** (25 December 2026). All rights stay with the author. See [docs/READER.md](docs/READER.md#licence-of-the-engine) | commit `ae8382f` |
+| In it: [three.js](https://github.com/mrdoob/three.js) | MIT | r170 |
+| In it: [PDF.js](https://github.com/mozilla/pdf.js) | Apache-2.0 | 4.10.38 |
+| In it: [pdf-lib](https://github.com/Hopding/pdf-lib) | MIT | as in the commit |
+| In it: typefaces and word-division tables | SIL Open Font License, GUST Font License, Arphic Public License and others | listed in its `assets/type/LICENSES.txt` |
+
 ## Scan reading in The Library of Babel
 
 These files are not in this repository. The worker downloads them when it reads its first scan.

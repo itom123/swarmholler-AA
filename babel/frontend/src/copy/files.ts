@@ -1,6 +1,7 @@
 const items = (n: number) => (n === 1 ? '1 item' : `${n} items`)
 
 export const FILES = {
+  read: 'Read',
   open: 'Open',
   download: 'Download',
   copyLink: 'Copy link',

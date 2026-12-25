@@ -39,6 +39,8 @@ import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
 from library_feed import LibraryFeed  # noqa: E402
 import metadata_quality  # noqa: E402
+import reading_shelf  # noqa: E402
+from reader_engine import ReaderEngine  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
 from served_page import ServedPage, pack  # noqa: E402
 
@@ -54,6 +56,7 @@ SCHEMA_PATH = ROOT / "schema.sql"
 DIST = Path(os.environ.get("BABEL_PAGE") or ROOT / "frontend" / "dist-live" / "index.html")
 ACTIVITY = RequestActivity()
 PAGE = ServedPage()
+READER = ReaderEngine()
 SERVICE_LOCK_WAIT_SECONDS = 20
 LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
 PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
@@ -931,6 +934,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
             "softDeleteDays": st.get("delete_grace_days", 7), "rejectCooldownDays": st.get("reject_cooldown_days", 30),
             "registrationOpen": bool(st.get("registration_open", True)), "emailVerification": bool(st.get("email_verification", True)),
             "mailTransport": mail_transport_name(conn), "llmEnabled": bool(st.get("llm_enabled", True)) and bool(os.environ.get("BABEL_LLM_API_KEY")), "workerConcurrency": int(st.get("worker_concurrency", 1) or 1),
+            "reader": READER.version if user else None,
         },
         "worker": worker_health(conn), "backups": backups_list() if is_admin else [],
         "turnstileSiteKey": turnstile_site_key(),
@@ -1163,8 +1167,8 @@ class Handler(BaseHTTPRequestHandler):
         data = self.receive_body(length) if length else b""
         return data
 
-    def read_json(self) -> dict:
-        raw = self.read_body()
+    def read_json(self, limit: int = MAX_JSON) -> dict:
+        raw = self.read_body(limit)
         if not raw:
             return {}
         try:
@@ -1267,12 +1271,17 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/") or path in ("/catalogs", "/search", "/archive", "/status"):
                 self.handle_legacy(method, path, parsed.query)
                 return
+            if method == "GET" and path.startswith("/reader/"):
+                self.serve_reader(path.removeprefix("/reader/"))
+                return
             if method == "GET":
                 self.serve_static(path)
                 return
             raise ApiError(404, "not_found", "Nothing here.")
         except ApiError as err:
             self.send_error_json(err)
+        except reading_shelf.Refused as err:
+            self.send_error_json(ApiError(err.status, err.code, err.message, extra=err.extra))
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception:
@@ -1310,6 +1319,27 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(answer.body)))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "same-origin")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(answer.body)
+
+    def serve_reader(self, address: str):
+        conn = db()
+        try:
+            self.require_user(conn)
+        finally:
+            conn.close()
+        answer = READER.answer(address, self.headers)
+        if answer is None:
+            raise ApiError(404, "not_found", "Nothing here.")
+        self.send_response(answer.status)
+        for k, v in answer.headers.items():
+            self.send_header(k, v)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if answer.status == 200:
+            self.send_header("Content-Length", str(len(answer.body)))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(answer.body)
@@ -1787,6 +1817,19 @@ class Handler(BaseHTTPRequestHandler):
             row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
             self.send_json(201, {"ok": True, "item": item_from_row(conn, row)})
             return
+
+        m_reading = re.fullmatch(r"/reading(?:/([0-9a-fA-F-]{8,64}))?", path)
+        if m_reading:
+            u, item_id = self.require_user(conn), m_reading.group(1)
+            if self.headers.get("X-Library-Account") != str(u["id"]):
+                raise ApiError(403, "other_account", "This shelf belongs to another account.")
+            if method == "GET":
+                self.send_json(200, reading_shelf.book(conn, u, item_id) if item_id else {"books": reading_shelf.books(conn, u)}); return
+            if method == "PUT" and item_id:
+                self.send_json(200, {"ok": True, "revision": reading_shelf.save(conn, u, item_id, self.read_json(reading_shelf.BODY_BYTES), now_iso())}); return
+            if method == "DELETE" and item_id:
+                reading_shelf.remove(conn, u, item_id, now_iso())
+                self.send_json(200, {"ok": True}); return
 
         m = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})", path)
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
@@ -2301,6 +2344,7 @@ def run_server():
     load_env_file()
     lock = claim_service("server")
     init_db()
+    READER.start(DATA_DIR / "reader")
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))
     httpd = LibraryServer((host, port), Handler)

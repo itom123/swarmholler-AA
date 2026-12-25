@@ -133,7 +133,7 @@ The Library of Babel (`babel/frontend/`) and the direct page (`live-ui/`) use th
 
 - `tools/shared_ui.py` lists the shared files. After you change one, run `python tools\shared_ui.py`.
 - `test_babel_frontend_controls.py` fails if a copy is different.
-- Only the library has `App.tsx`, `app/Shell.tsx`, `views/` and `proto/`. Only the direct page has `HostSettings.tsx`.
+- Only the library has `App.tsx`, `app/Shell.tsx`, `views/`, `proto/` and the reader. Only the direct page has `HostSettings.tsx`.
 
 | Area | Behaviour | Where |
 |---|---|---|
@@ -142,6 +142,7 @@ The Library of Babel (`babel/frontend/`) and the direct page (`live-ui/`) use th
 | Pages of the index | One answer brings 41 records. The first 16 records of the next page show at once, and the rest follow. Pages that were read before come from memory. | `library/useLibrary.ts`, `library/page-cache.ts` |
 | Section rail | A click moves the lens to that section, also when it has no results. The lens stays there until the reader scrolls. | `library/section-spy.ts`, `ui/SectionRail.tsx` |
 | Tabs | Search, Profile and Admin keep their state when the reader moves between them. | `app/Shell.tsx` |
+| Reading | `/read` shows the books that the member opened, and `/read/<item>` opens one. Back, Forward, a reload and a shared link work. Only the library has it. | `ui/Reader.tsx`, [READER.md](READER.md) |
 | Keyboard | `/` and `Ctrl K` go to the search field. The arrow keys move between rows. `Esc` empties the search field, or else ends a selection. | `app/keys.ts`, `ui/FileActions.tsx` |
 | Job polling | One request at a time: 0.7 s while a job runs, 5 s when none runs. A failure waits longer each time, up to 15 s. Every tenth poll, and each return to the tab, reads the full list. A hidden tab polls only while a job runs. | `library/jobs.ts` |
 | Saved by itself | A download saves itself when it is ready, in the browser that asked for it, also after a reload. Several files go one second apart. `localStorage["swarmholler.pending"]` holds the ids. | `library/useHandoff.ts` |
@@ -246,6 +247,8 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **Lists of files.** Each row is a box, a cover, the text and three dots. On a phone, the details go below the title. A selection changes the bar above the list, and the list does not move.
 - **Page actions.** Put an action or a view switch for the full page at the right of the page title, for example "Invite" and "Library | Trash".
 - **Covers.** The page draws a cover from the title, the author and a cloth colour. It uses no cover images.
+- **Read.** "Read" is the main action of each file that the reader can open. It is one click, on each page that shows the file. Use `ui/ReadLink.tsx`, or `openBook` in a menu.
+- **The reader looks like the library.** `babel/reader/skin.css` gives the engine our type, glass, colours and column. Its frame is a different document, so the glass there is CSS. Do not change the files of the engine.
 - **Glass is for controls.** Panels are plain. Keep 8 px or more between glass buttons. Do not put glass on glass. Use one `GlassActionButton` for the main action of a screen.
 - **One kind of glass.** All controls use the `liquid` surface. Section 6 gives the reason.
 - **Focus.** A focus ring has the shape of its control. Do not set `border-radius` in a `:focus-visible` rule.

@@ -4,11 +4,13 @@ import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, Gla
 import { GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { App } from '@/App'
 import { T } from '@/library/copy'
+import { endReading, readerBelongsTo, useReaderVersion } from '@/library/reader'
 import type { Adapter } from '@/library/types'
-import { actions, useStore, viewerOf, type Viewer } from '@/proto/store'
-import { PersonIcon, SearchIcon, ShieldIcon } from '@/ui/icons'
+import { actions, canSee, useStore, viewerOf, type Viewer } from '@/proto/store'
+import { BookIcon, PersonIcon, SearchIcon, ShieldIcon } from '@/ui/icons'
 import { Avatar } from '@/ui/kit'
 import { LensTabs, type LensTab } from '@/ui/LensTabs'
+import { Reader } from '@/ui/Reader'
 import { AdminOnly, ForgotPassword, Login, NotFound, Register, ResetPassword, VisitorHome, Waitlist, WaitlistStatus } from '@/views/access'
 import { AdminArea } from '@/views/admin'
 import { ItemEditPage, ItemPage, ProfileHome, PublicShelf, UploadPage } from '@/views/member'
@@ -17,15 +19,16 @@ import { focusSearch, moveByRow, wantsSearch } from './keys'
 import { A, navigate, useRoute, type Route } from './router'
 import { toast } from './toast'
 
-type Place = 'search' | 'profile' | 'admin'
+type Place = 'search' | 'reading' | 'profile' | 'admin'
 type Addresses = Record<Place, string>
 
-const HOME: Addresses = { search: '/', profile: '/me', admin: '/admin' }
+const HOME: Addresses = { search: '/', reading: '/read', profile: '/me', admin: '/admin' }
 const PUBLIC = new Set(['', 'waitlist', 'login', 'forgot-password', 'reset-password', 'register'])
 
 function placeOf({ path, parts: [first, second] }: Route): Place | null {
   if (path === '/') return 'search'
   if (first === 'admin') return 'admin'
+  if (first === 'read') return 'reading'
   return first === 'me' && second !== 'items' ? 'profile' : null
 }
 
@@ -53,6 +56,10 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   const search = place === 'search' && role !== 'visitor'
   const profile = route.path === '/me' && role !== 'visitor'
   const admin = place === 'admin' && role === 'admin'
+  const canRead = useReaderVersion() !== null
+  const bookId = place === 'reading' ? route.parts[1] ?? null : null
+  const known = useStore((s) => !bookId || canSee(s, s.items.find((item) => item.id === bookId)))
+  const reading = place === 'reading' && role !== 'visitor' && canRead && known
   const address = route.path + (route.query.size ? `?${route.query}` : '')
   const section = useRef('overview')
   if (admin) section.current = route.parts[1] ?? 'overview'
@@ -60,6 +67,8 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   if (place && (search || admin)) last.current = { ...last.current, [place]: address }
   const from = useRef<Place>(route.parts[0] === 'me' ? 'profile' : 'search')
   if (place) from.current = place
+
+  useEffect(() => readerBelongsTo(viewer?.id ?? null), [viewer?.id])
 
   const needsSignIn = loaded && role === 'visitor' && !PUBLIC.has(route.parts[0] ?? '')
   useEffect(() => {
@@ -89,7 +98,7 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   return (
     <>
       <a className="skip" href="#main">{T.skip}</a>
-      <div className="page-band">
+      <div className="page-band" data-away={(reading && bookId !== null) || undefined}>
         <Header route={route} place={from.current} addresses={last.current} />
       </div>
       <div id="main" className="content" ref={content} tabIndex={-1} onKeyDown={moveByRow}>
@@ -98,7 +107,8 @@ export function Shell({ adapter }: { adapter: Adapter }) {
             <Kept show={search}><App adapter={adapter} /></Kept>
             <Kept show={profile}><Page><ProfileHome /></Page></Kept>
             <Kept show={admin}><Page><AdminArea section={section.current} /></Page></Kept>
-            {!search && !profile && !admin && !needsSignIn && <Page><View route={route} role={role} /></Page>}
+            {viewer && <Reader shown={reading} id={bookId} />}
+            {!search && !profile && !admin && !reading && !needsSignIn && <Page><View route={route} role={role} /></Page>}
           </Fragment>
         )}
       </div>
@@ -124,6 +134,8 @@ function View({ route, role }: { route: Route; role: Viewer }) {
       return <Register />
     case 'item':
       return b ? <ItemPage id={b} /> : <NotFound />
+    case 'read':
+      return <Redirect to={b ? `/item/${b}` : '/'} />
     case 'u':
       return b ? <PublicShelf handle={b} /> : <NotFound />
     case 'me':
@@ -141,6 +153,7 @@ function View({ route, role }: { route: Route; role: Viewer }) {
 
 const PLACES: readonly Omit<LensTab<Place>, 'to'>[] = [
   { value: 'search', label: S.nav.search, icon: <SearchIcon /> },
+  { value: 'reading', label: S.nav.reading, icon: <BookIcon /> },
   { value: 'profile', label: S.nav.profile, icon: <PersonIcon /> },
   { value: 'admin', label: S.nav.admin, icon: <ShieldIcon /> },
 ]
@@ -148,11 +161,13 @@ const PLACES: readonly Omit<LensTab<Place>, 'to'>[] = [
 function Header({ route, place, addresses }: { route: Route; place: Place; addresses: Addresses }) {
   const viewer = useStore(viewerOf)
   const here = placeOf(route)
+  const shown: Partial<Record<Place, boolean>> = { admin: viewer?.role === 'admin', reading: useReaderVersion() !== null }
   const tabs = PLACES
-    .filter(({ value }) => value !== 'admin' || viewer?.role === 'admin')
+    .filter(({ value }) => shown[value] !== false)
     .map((tab) => ({ ...tab, to: tab.value === here ? HOME[tab.value] : addresses[tab.value] }))
 
-  const signOut = () => {
+  const signOut = async () => {
+    await endReading()
     actions.signOut()
     navigate('/', { replace: true })
     toast(S.signedOut)
@@ -182,7 +197,7 @@ function Header({ route, place, addresses }: { route: Route; place: Place; addre
             </GlassDropdownMenuTrigger>
             <GlassDropdownMenuContent align="end">
               <GlassDropdownMenuItem onSelect={() => navigate('/me?focus=account')}>{S.menu.account}</GlassDropdownMenuItem>
-              <GlassDropdownMenuItem onSelect={signOut}>{S.menu.signOut}</GlassDropdownMenuItem>
+              <GlassDropdownMenuItem onSelect={() => void signOut()}>{S.menu.signOut}</GlassDropdownMenuItem>
             </GlassDropdownMenuContent>
           </GlassDropdownMenu>
         ) : route.path !== '/' && (

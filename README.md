@@ -128,5 +128,6 @@ The sync and CI block known book formats and common secrets. They can't recognis
 - [AUTO_SYNC.md](docs/AUTO_SYNC.md): sync, CI and the issue pipeline in detail.
 - [GOING_LIVE.md](docs/GOING_LIVE.md): how merged changes reach the running services.
 - [babel/README.md](babel/README.md) and [live-ui/README.md](live-ui/README.md): the two applications.
+- [READER.md](docs/READER.md): the reader of the library, and why its engine is not in this repository.
 
 Swarmholler is a fork of [emberian/swarmholler](https://github.com/emberian/swarmholler). Credits are in the [user guide](docs/USER_GUIDE.md#credits-and-upstreams), licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

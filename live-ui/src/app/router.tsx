@@ -30,6 +30,8 @@ window.addEventListener('popstate', (event) => {
   requestAnimationFrame(() => window.scrollTo(0, depths.get(entry) ?? 0))
 })
 
+export const canGoBack = () => !!history.state?.entry
+
 export function useRoute(): Route {
   return useSyncExternalStore(
     (listener) => {

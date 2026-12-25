@@ -1,18 +1,22 @@
 import { GlassButton } from '@/components/liquid-glass'
 import { A } from '@/app/router'
+import { FILES } from '@/copy/files'
 import { languageName } from '@/library/names'
+import { useCanRead } from '@/library/reader'
 import type { UploadMatch } from '@/library/user-library'
 import { usePaged } from '@/library/paging'
 import { pad, T } from '@/library/copy'
 import { KIND_LABEL } from '@/proto/store'
-import { CheckIcon, DownloadIcon } from './icons'
+import { BookIcon, CheckIcon, DownloadIcon } from './icons'
 import { ListPager } from './ListPager'
 import { Hit } from './Hit'
+import { ReadLink } from './ReadLink'
 import { SectionHead } from './SectionHead'
-import { SOFT } from './tones'
+import { INK, SOFT } from './tones'
 
 export function UploadedResults({ matches, words }: { matches: UploadMatch[]; words: string[] }) {
   const shown = usePaged(matches, words.join(' '))
+  const canRead = useCanRead()
   const width = Math.max(2, String(matches.length).length)
   return (
     <section className="lane" aria-labelledby="mylib-title">
@@ -35,6 +39,7 @@ export function UploadedResults({ matches, words }: { matches: UploadMatch[]; wo
               </ul>
             </div>
             <div className="rec__side">
+              {canRead(item) && <GlassButton asChild size="md" material="tinted" className={INK} icon={<BookIcon />} iconPosition="start"><ReadLink item={item}>{FILES.read}</ReadLink></GlassButton>}
               <GlassButton asChild size="md" material="tinted" className={SOFT} icon={<DownloadIcon />} iconPosition="start">
                 <a href={`/api/v2/items/${item.id}/download`}>Download</a>
               </GlassButton>

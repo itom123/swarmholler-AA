@@ -1,0 +1,97 @@
+import { host, prepared, show, wait } from './realm.js'
+import { nameIt } from '../js/icons.js'
+import { WALLS } from '../js/palette.js'
+import * as books from './books.js'
+import * as place from './place.js'
+import * as store from './store.js'
+
+const WALL = 'folio.theme'
+const PULL_MS = 1500
+const START_MS = 25_000
+const NOT_HERE = ['pickFiles', 'pickFolder', 'addFiles', 'addFolder', 'backUp', 'bringBack']
+const PAINT = { light: '#eceef1' }
+
+function borrowType() {
+  const rules = []
+  for (const sheet of window.parent.document.styleSheets) {
+    try {
+      for (const rule of sheet.cssRules) if (rule.type === CSSRule.FONT_FACE_RULE) rules.push(rule.cssText)
+    } catch { }
+  }
+  const style = document.createElement('style')
+  style.textContent = rules.join('\n')
+  document.head.append(style)
+}
+
+const ownWall = () => localStorage.getItem(WALL) !== null
+
+function follow(app, theme) {
+  if (ownWall()) return
+  app.theme = theme
+  app.setTheme(app.currentMeta()?.look)
+  app.shelf.setPlank(app.plank, theme === 'dark')
+}
+
+function keepClear() {
+  const edge = getComputedStyle(window.parent.document.documentElement)
+  for (const side of ['top', 'bottom']) document.documentElement.style.setProperty(`--safe-${side}`, edge.getPropertyValue(`--safe-${side}`) || '0px')
+}
+
+async function start() {
+  borrowType()
+  keepClear()
+  for (const wall of WALLS) if (PAINT[wall.key]) wall.bg = PAINT[wall.key]
+  await Promise.all([prepared, store.ready])
+  const pulled = place.pull().then((changed) => { books.heard(); return changed }, () => false)
+  let late = true
+  let arrange = null
+  const app = await new Promise((done, failed) => {
+    Object.defineProperty(window, 'folio', {
+      configurable: true,
+      get: () => undefined,
+      set: (made) => {
+        Object.defineProperty(window, 'folio', { value: made })
+        if (!ownWall()) made.theme = host.theme
+        const draw = made.initRenderer.bind(made)
+        made.initRenderer = () => { try { draw() } catch (failure) { failed(failure); throw failure } }
+        arrange = made.loadLibrary.bind(made)
+        made.loadLibrary = async (...how) => {
+          await Promise.race([pulled.then(() => { late = false }), wait(PULL_MS)])
+          await books.relabel()
+          await arrange(...how)
+          done(made)
+        }
+      },
+    })
+    import('../js/main.js').catch(failed)
+    setTimeout(() => failed(new Error('The reader did not start.')), START_MS)
+  })
+  app.loadLibrary = async (...how) => { await books.relabel(); return arrange(...how) }
+  for (const name of NOT_HERE) app[name] = () => {}
+  app.ui.openCatalogue = () => {}
+  nameIt(document.getElementById('rb-close'), 'Back')
+  books.connect(app)
+
+  const { palette, ui } = app
+  const paint = palette.update.bind(palette)
+  const wall = () => host.wall(document.body.style.getPropertyValue('--bg'), document.body.style.getPropertyValue('--fg'))
+  palette.update = (...how) => { const moved = paint(...how); if (moved) wall(); return moved }
+  const count = ui.setCount.bind(ui)
+  ui.setCount = (n) => { count(n); host.count(n) }
+  host.count(app.metas.length)
+
+  document.addEventListener('visibilitychange', () => void (document.hidden ? place.flush() : books.catchUp()))
+  window.addEventListener('pagehide', place.lastWords)
+  window.addEventListener('resize', keepClear)
+  if (late) void pulled.then((changed) => { if (changed && app.reader.isOpen) app.libraryDirty = true; else if (changed) void app.loadLibrary() })
+  return {
+    read: books.read,
+    shelf: books.shelf,
+    putAway: books.putAway,
+    show,
+    theme: (name) => follow(app, name),
+    flush: async () => { app.saveNow(); return place.flush() },
+  }
+}
+
+start().then((reader) => host.connect(reader), (failure) => { console.error(failure); host.failed(failure) })

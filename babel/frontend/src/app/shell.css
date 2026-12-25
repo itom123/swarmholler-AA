@@ -327,7 +327,22 @@ a.stat:hover {
   transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 0.25s ease;
 }
 
-.cover:hover {
+.shelf li {
+  position: relative;
+}
+
+.shelf .cover-read {
+  position: absolute;
+  right: 12px;
+  bottom: 14px;
+  left: 14px;
+}
+
+.shelf li:has(.cover-read) .cover__by {
+  visibility: hidden;
+}
+
+.shelf li:hover .cover {
   transform: translateY(-4px);
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2), 0 14px 26px -12px rgba(15, 18, 30, 0.5);
 }
@@ -391,7 +406,7 @@ a.stat:hover {
     transition: none;
   }
 
-  .cover:hover {
+  .shelf li:hover .cover {
     transform: none;
   }
 }

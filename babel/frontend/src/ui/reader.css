@@ -1,0 +1,148 @@
+:root {
+  --wall: #eceef1;
+  --wall-ink: #1d1d1f;
+  --reader-top: 66px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-theme='dark'] {
+  --wall: #000;
+  --wall-ink: #f5f5f7;
+}
+
+:root[data-reading] {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+:root[data-reading],
+:root[data-reading] body {
+  background: var(--wall);
+}
+
+:root[data-reading] .page-band {
+  padding-right: var(--gutter-width, 0px);
+}
+
+.page-band[data-away] {
+  visibility: hidden;
+}
+
+.reader {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  visibility: hidden;
+  background: var(--wall);
+  color: var(--wall-ink);
+}
+
+.reader[data-shown] {
+  visibility: visible;
+}
+
+.reader[data-view='shelf'] {
+  top: var(--reader-top);
+}
+
+.reader[data-view='book'][data-shown] {
+  z-index: 50;
+}
+
+.reader__frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  color-scheme: normal;
+}
+
+.reader__arrival,
+.reader__note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--wall);
+}
+
+.reader__arrival {
+  transition: opacity 0.28s ease;
+}
+
+.reader__arrival[data-gone] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reader .reader__back {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 9px);
+  left: calc(env(safe-area-inset-left, 0px) + 12px);
+  width: 46px;
+  min-width: 46px;
+  height: 46px;
+}
+
+.reader__book {
+  display: grid;
+  justify-items: center;
+  gap: 28px;
+  width: min(80vw, 420px);
+}
+
+.reader__cover {
+  width: min(56vw, 34dvh, 300px);
+  padding: 9% 8% 7% 11%;
+  transform-origin: 0 0;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 30px 60px -26px rgba(15, 18, 30, 0.6), 0 6px 16px rgba(15, 18, 30, 0.18);
+}
+
+.reader__cover .cover__title {
+  font-size: clamp(18px, 3.1dvh, 27px);
+}
+
+.reader__cover .cover__by {
+  font-size: clamp(13px, 1.9dvh, 16px);
+}
+
+.reader__meter {
+  position: relative;
+  width: 132px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--wall-ink) 14%, transparent);
+}
+
+.reader__meter::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--wall-ink);
+  content: '';
+  transform: scaleX(var(--p));
+  transform-origin: 0 50%;
+  transition: transform 0.2s ease;
+}
+
+.reader__trouble {
+  margin: 0;
+  font: 600 17px/1.35 var(--font-sans);
+  text-align: center;
+}
+
+.reader__acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader__arrival,
+  .reader__meter::after {
+    transition: none;
+  }
+}

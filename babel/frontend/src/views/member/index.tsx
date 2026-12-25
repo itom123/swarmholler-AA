@@ -9,6 +9,7 @@ import { canPreview, downloadPath, previewPath, retryItem, setItemsVisibility, u
 import { useFileDrop } from '@/library/file-drop'
 import { languageName } from '@/library/names'
 import { usePaged } from '@/library/paging'
+import { useCanRead } from '@/library/reader'
 import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
@@ -19,6 +20,7 @@ import { BookIcon, ClearIcon, CloseIcon, DownloadIcon, ExternalIcon, FileIcon, T
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
 import { Chip, Empty, Facts, Monogram, PageHead, Panel, Rows, Stamp, SuggestedMark, SwitchRow, TextArea, TextField, ValueRow, VisibilityChip } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
+import { ReadLink } from '@/ui/ReadLink'
 import { INK } from '@/ui/tones'
 import { NotFound } from '@/views/access'
 import './member.css'
@@ -278,7 +280,7 @@ function UploadRow({ item, selection }: { item: Item; selection: Selection }) {
   return (
     <li className="mb-item" data-selected={selection.has(item.id) || undefined} {...files.rowProps}>
       <SelectBox item={item} selection={selection} />
-      <Monogram title={item.meta.title} hue={item.coverHue} size={36} />
+      <Monogram title={item.meta.title} hue={item.coverHue} size={36} of={item.id} />
       <div className="mb-item__main">
         <h3 className="mb-item__title">{trashed ? item.meta.title : <A data-row="" to={`/item/${item.id}`}>{item.meta.title}</A>}</h3>
         <p className="mb-item__by">
@@ -459,6 +461,8 @@ function ItemView({ item }: { item: Item }) {
   const viewer = useStore(viewerOf)
   const owner = useStore((s) => s.users.find((user) => user.id === item.ownerId))
   const files = useFileActions(item, { onTrashed: () => navigate('/me') })
+  const readable = useCanRead()(item)
+  const opens = readable || canPreview(item)
   const { meta } = item
   const journal = item.kind === 'journal'
   const about = journal ? meta.abstract : meta.description
@@ -484,12 +488,12 @@ function ItemView({ item }: { item: Item }) {
       <PageHead title={meta.title} byline={joined([meta.authors.join(', '), meta.year, languageName(meta.language)])} aside={item.visibility === 'private' && <VisibilityChip visibility="private" />} />
       <Panel>
         <div className="mb-hero" {...files.rowProps}>
-          <Monogram title={meta.title} hue={item.coverHue} size={150} />
+          <Monogram title={meta.title} hue={item.coverHue} size={150} of={item.id} />
           <div className="mb-hero__facts">
             <Facts rows={known(facts)} />
             <div className="mb-hero__acts">
-              {canPreview(item) && <GlassButton asChild size="lg" material="tinted" className={INK} icon={<BookIcon />} iconPosition="start"><a href={previewPath(item)} target="_blank" rel="noopener">{item.kind === 'media' || item.kind === 'image' ? MB.item.open : MB.item.read}</a></GlassButton>}
-              <GlassButton asChild size="lg" {...(!canPreview(item) && { material: 'tinted', className: INK })} icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)}>{MB.item.download}</a></GlassButton>
+              {opens && <GlassButton asChild size="lg" material="tinted" className={INK} icon={<BookIcon />} iconPosition="start">{readable ? <ReadLink item={item}>{MB.item.read}</ReadLink> : <a href={previewPath(item)} target="_blank" rel="noopener">{MB.item.open}</a>}</GlassButton>}
+              <GlassButton asChild size="lg" {...(!opens && { material: 'tinted', className: INK })} icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)}>{MB.item.download}</a></GlassButton>
               {files.menu}
             </div>
           </div>

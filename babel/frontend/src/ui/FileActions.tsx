@@ -10,6 +10,7 @@ import {
   canManage, canPreview, copyCitation, downloadItems, itemLink, previewPath, purgeItems, removedByAdmin, restoreItems,
   setItemsVisibility, splitFileName, titleOf, trashItems, type Selection,
 } from '@/library/file-actions'
+import { openBook, useCanRead } from '@/library/reader'
 import { actions, formatSize, KIND_LABEL, useStore, userById, viewerOf, type Item } from '@/proto/store'
 import { ConfirmDialog } from './ConfirmDialog'
 import { GlassField } from './GlassField'
@@ -94,6 +95,7 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
   const viewer = useStore(viewerOf)
   const [open, setOpen] = useState(false)
   const [dialog, setDialog] = useState<Open>(null)
+  const canRead = useCanRead()
   const trashed = item.deletedAt !== null
   const manage = canManage(viewer, item)
   const locked = trashed && removedByAdmin(viewer, item)
@@ -132,7 +134,9 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
         manage && { label: FILES.purge, onSelect: () => setDialog('purge'), destructive: true, disabled: locked },
       ]
     : [
-        canPreview(item) && { label: FILES.open, onSelect: () => void window.open(previewPath(item), '_blank', 'noopener') },
+        canRead(item)
+          ? { label: FILES.read, onSelect: () => openBook(item) }
+          : canPreview(item) && { label: FILES.open, onSelect: () => void window.open(previewPath(item), '_blank', 'noopener') },
         { label: FILES.download, onSelect: () => downloadItems([item]) },
         { label: FILES.cite, onSelect: () => void copyCitation(item) },
         { label: FILES.copyLink, onSelect: () => void copyWithToast(itemLink(item), item.visibility === 'public' ? FILES.linkCopied : FILES.privateLinkCopied) },

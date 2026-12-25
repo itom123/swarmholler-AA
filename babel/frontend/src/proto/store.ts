@@ -160,6 +160,7 @@ export type Settings = {
   mailTransport: MailTransport | null
   llmEnabled: boolean
   workerConcurrency: number
+  reader?: string | null
 }
 
 export type WorkerHealth = {
@@ -250,6 +251,8 @@ function subscribe(listener: () => void) { listeners.add(listener); return () =>
 export function useStore<T>(select: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => select(state), () => select(state))
 }
+
+export const current = () => state
 
 function readCookie(name: string): string {
   if (typeof document === 'undefined') return ''
