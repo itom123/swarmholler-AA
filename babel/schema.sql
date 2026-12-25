@@ -352,6 +352,18 @@ CREATE TABLE IF NOT EXISTS ocr_jobs (
 
 CREATE INDEX IF NOT EXISTS ocr_jobs_claim ON ocr_jobs(status, available_at);
 
+CREATE TABLE IF NOT EXISTS reading_room_scans (
+  item_id     TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+  status      TEXT NOT NULL DEFAULT 'queued'
+              CHECK (status IN ('queued', 'done', 'has_text', 'unsure', 'skipped', 'failed')),
+  attempts    INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  text        TEXT NOT NULL DEFAULT '',
+  last_error  TEXT,
+  finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS reading_room_scans_status ON reading_room_scans(status, attempts);
+
 CREATE TABLE IF NOT EXISTS enrichment_suggestions (
   item_id        TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
   job_id         INTEGER REFERENCES enrichment_jobs(id) ON DELETE SET NULL,

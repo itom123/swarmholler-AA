@@ -195,6 +195,7 @@ class Engine:
         self.job = 0
         self.client: httpx.Client | None = None
         self.marker = ""
+        self.last_used = 0.0
 
     @property
     def running(self) -> bool:
@@ -268,4 +269,5 @@ class Engine:
                 pages.append(self.read_page(image.read_bytes()))
                 if sum(map(len, pages)) >= ENOUGH_CHARS:
                     break
+        self.last_used = time.monotonic()
         return "\n\n".join(page for page in pages if page)

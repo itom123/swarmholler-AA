@@ -49,6 +49,7 @@ class FakeEngine:
         self.answer = answer
         self.read_paths: list[Path] = []
         self.running = False
+        self.last_used = 0.0
         self.stops = 0
 
     def read(self, path):
