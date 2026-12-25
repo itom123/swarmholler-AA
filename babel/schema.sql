@@ -379,6 +379,28 @@ CREATE TABLE IF NOT EXISTS reading_room_scans (
 
 CREATE INDEX IF NOT EXISTS reading_room_scans_status ON reading_room_scans(status, attempts);
 
+CREATE TABLE IF NOT EXISTS original_pages (
+  sha256        TEXT PRIMARY KEY CHECK (length(sha256) = 64),
+  task          TEXT NOT NULL DEFAULT 'look' CHECK (task IN ('look', 'print')),
+  status        TEXT NOT NULL DEFAULT 'queued'
+                CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  needed        INTEGER CHECK (needed IN (0, 1)),
+  reason        TEXT,
+  asked         INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
+  wanted_at     TEXT,
+  attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at  TEXT NOT NULL,
+  share         REAL NOT NULL DEFAULT 0 CHECK (share BETWEEN 0 AND 1),
+  page_count    INTEGER CHECK (page_count IS NULL OR page_count > 0),
+  size_bytes    INTEGER CHECK (size_bytes IS NULL OR size_bytes > 0),
+  right_to_left INTEGER NOT NULL DEFAULT 0 CHECK (right_to_left IN (0, 1)),
+  last_error    TEXT,
+  created_at    TEXT NOT NULL,
+  finished_at   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS original_pages_claim ON original_pages(status, available_at);
+
 CREATE TABLE IF NOT EXISTS enrichment_suggestions (
   item_id        TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
   job_id         INTEGER REFERENCES enrichment_jobs(id) ON DELETE SET NULL,

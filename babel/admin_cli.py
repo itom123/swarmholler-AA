@@ -11,6 +11,7 @@ import argparse
 import getpass
 import sys
 
+import original_pages
 import server
 
 
@@ -65,7 +66,7 @@ def purge_expired(_args) -> int:
         removed = 0
         for r in rows:
             if (server.ms(r["purge_after"]) or 0) < now:
-                f = conn.execute("SELECT storage_key FROM item_files WHERE item_id=?", (r["id"],)).fetchone()
+                f = conn.execute("SELECT storage_key, sha256 FROM item_files WHERE item_id=?", (r["id"],)).fetchone()
                 if f:
                     p = (server.VAULT / f["storage_key"]).resolve()
                     try:
@@ -73,6 +74,8 @@ def purge_expired(_args) -> int:
                     except Exception:
                         pass
                 conn.execute("DELETE FROM items WHERE id=?", (r["id"],)); removed += 1
+                if f:
+                    original_pages.forget(conn, server.DATA_DIR, f["sha256"])
         conn.commit(); print(f"Purged {removed} expired item(s).")
         return 0
     finally:

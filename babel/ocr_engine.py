@@ -157,16 +157,19 @@ class _Limits(ctypes.Structure):
 
 EXTENDED_LIMITS = 9
 KILL_ON_CLOSE = 0x2000
+ONE_PRIORITY = 0x20
+BELOW_NORMAL = 0x4000
 
 
-def end_with_this_process(child: subprocess.Popen) -> int:
+def end_with_this_process(child: subprocess.Popen, stay_low: bool = False) -> int:
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateJobObjectW.restype = ctypes.c_void_p
     kernel.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
     kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     job = kernel.CreateJobObjectW(None, None)
     limits = _Limits()
-    limits.basic.flags = KILL_ON_CLOSE
+    limits.basic.flags = KILL_ON_CLOSE | (ONE_PRIORITY if stay_low else 0)
+    limits.basic.priority = BELOW_NORMAL if stay_low else 0
     if not (job and kernel.SetInformationJobObject(job, EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits))
             and kernel.AssignProcessToJobObject(job, int(child._handle))):
         child.kill()

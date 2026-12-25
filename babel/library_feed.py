@@ -5,11 +5,14 @@ import sqlite3
 import threading
 from typing import Callable, NamedTuple
 
+import original_pages
+
 ITEMS = "SELECT * FROM items ORDER BY created_at DESC, id"
 RELATED = (
     "SELECT * FROM item_files",
     "SELECT * FROM enrichment_jobs WHERE id IN (SELECT MAX(id) FROM enrichment_jobs GROUP BY item_id)",
     "SELECT * FROM enrichment_suggestions",
+    original_pages.OF_ITEMS,
 )
 
 

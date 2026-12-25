@@ -39,6 +39,7 @@ import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
 from library_feed import LibraryFeed  # noqa: E402
 import metadata_quality  # noqa: E402
+import original_pages  # noqa: E402
 import reading_shelf  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
@@ -816,10 +817,11 @@ def item_from_row(conn: sqlite3.Connection, row) -> dict:
         conn.execute("SELECT * FROM item_files WHERE item_id=?", (row["id"],)).fetchone(),
         conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (row["id"],)).fetchone(),
         conn.execute("SELECT * FROM enrichment_suggestions WHERE item_id=?", (row["id"],)).fetchone(),
+        conn.execute(f"{original_pages.OF_ITEMS} WHERE f.item_id=?", (row["id"],)).fetchone(),
     )
 
 
-def item_object(row, frow, jobrow, srow) -> dict:
+def item_object(row, frow, jobrow, srow, prow) -> dict:
     meta = {}
     for camel, (col, typ) in META_FIELDS.items():
         val = row[col]
@@ -835,7 +837,7 @@ def item_object(row, frow, jobrow, srow) -> dict:
         else:
             val = "" if val is None else str(val)
         meta[camel] = val
-    file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None, "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
+    file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None, "designed": original_pages.designed(frow["extension"] if frow else "", prow), "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
     if jobrow:
         st = jobrow["status"]
         state = st if st in ("queued", "succeeded", "needs_review", "failed") else ("extracting" if jobrow["phase"] == "extract" else "enriching") if st == "running" else "queued"
@@ -1833,9 +1835,12 @@ class Handler(BaseHTTPRequestHandler):
 
         m = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})", path)
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
+        m_pages = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/pages(\.pdf)?", path)
         m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
         if m_dl and method == "GET":
             self.item_download(conn, m_dl.group(1), query.get("inline") == "1"); return
+        if m_pages and (method == "GET" or method == "POST" and not m_pages.group(2)):
+            self.item_pages(conn, method, m_pages.group(1), bool(m_pages.group(2))); return
         if m and method == "GET":
             u = self.require_user(conn)
             row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
@@ -2251,10 +2256,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(409, "invalid_request", "Move the item to the trash first.")
         if removed_by_other(u, row):
             raise ApiError(403, "forbidden", "An admin removed this item. Only an admin can delete it.")
-        stored = conn.execute("SELECT storage_key FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
+        stored = conn.execute("SELECT storage_key, sha256 FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
         conn.execute("DELETE FROM items WHERE id=?", (row["id"],))
         audit(conn, u["id"], "item.delete", "item", row["id"], {"permanent": True})
         conn.commit()
+        if stored:
+            original_pages.forget(conn, DATA_DIR, stored["sha256"])
         if not stored or not stored["storage_key"].startswith(f"uploads/{row['id']}/"):
             return
         target = _long_path(resolve_storage_path(stored["storage_key"]))
@@ -2264,7 +2271,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as error:
             self.log_message("purge left a file behind for item %s: %s", row["id"], type(error).__name__)
 
-    def item_download(self, conn: sqlite3.Connection, item_id: str, inline: bool = False):
+    def readable_file(self, conn: sqlite3.Connection, item_id: str) -> sqlite3.Row:
         u = self.require_user(conn)
         row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
         if not row or row["deleted_at"] is not None or (row["owner_id"] != u["id"] and u["role"] != "admin" and row["visibility"] != "public"):
@@ -2272,7 +2279,24 @@ class Handler(BaseHTTPRequestHandler):
         f = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
         if not f:
             raise ApiError(404, "not_found", "Nothing here.")
-        path = resolve_storage_path(f["storage_key"])
+        return f
+
+    def item_download(self, conn: sqlite3.Connection, item_id: str, inline: bool = False):
+        f = self.readable_file(conn, item_id)
+        self.send_stored_file(resolve_storage_path(f["storage_key"]), f["mime_type"], f["original_filename"], f["extension"], inline)
+
+    def item_pages(self, conn: sqlite3.Connection, method: str, item_id: str, as_pdf: bool):
+        f = self.readable_file(conn, item_id)
+        if f["extension"] != "epub":
+            raise ApiError(404, "not_found", "Nothing here.")
+        if as_pdf:
+            self.send_stored_file(original_pages.file_of(DATA_DIR, f["sha256"]), "application/pdf", f"{Path(f['original_filename']).stem}.pdf", "pdf", True)
+            return
+        if method == "POST":
+            original_pages.want(conn, DATA_DIR, f["sha256"], self.read_json().get("ask") is True, now_iso())
+        self.send_json(200, original_pages.state(conn, DATA_DIR, f["sha256"]))
+
+    def send_stored_file(self, path: Path, mime_type: str, name: str, extension: str, inline: bool):
         disk_path = _long_path(path)
         if not os.path.isfile(disk_path):
             raise ApiError(404, "not_found", "Nothing here.")
@@ -2292,9 +2316,9 @@ class Handler(BaseHTTPRequestHandler):
             end = min(end, size - 1); status = 206
         length = end - start + 1
         self.send_response(status)
-        media_type = f["mime_type"].split(";")[0].strip().lower()
+        media_type = mime_type.split(";")[0].strip().lower()
         inline = inline and media_type in INLINE_TYPES
-        self.send_header("Content-Type", f["mime_type"])
+        self.send_header("Content-Type", mime_type)
         self.send_header("Content-Length", str(length))
         if inline and media_type != "application/pdf":
             self.send_header("Content-Security-Policy", "sandbox")
@@ -2303,8 +2327,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "private, no-store")
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-        fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", f["original_filename"]) or f"download.{f['extension']}"
-        self.send_header("Content-Disposition", f"{'inline' if inline else 'attachment'}; filename=\"{fallback}\"; filename*=UTF-8''{urllib.parse.quote(f['original_filename'])}")
+        fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", name) or f"download.{extension}"
+        self.send_header("Content-Disposition", f"{'inline' if inline else 'attachment'}; filename=\"{fallback}\"; filename*=UTF-8''{urllib.parse.quote(name)}")
         self.end_headers()
         if self.command == "HEAD":
             return

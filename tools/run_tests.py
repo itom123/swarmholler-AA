@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORED_PARTS = {"__pycache__", "node_modules", ".venv"}
-SPLIT = {"test_webapp": 3, "test_auto_sync": 3, "test_go_live": 16, "test_issues": 3}
+SPLIT = {"test_babel_pages": 3, "test_webapp": 3, "test_auto_sync": 3, "test_go_live": 16, "test_issues": 3}
 SECONDS = {
     "test_go_live": 340.0,
     "test_auto_sync": 84.0,
@@ -23,6 +23,7 @@ SECONDS = {
     "test_zlib_accounts_ui": 13.0,
     "test_retrieval": 11.0,
     "test_owner_only": 7.0,
+    "test_babel_pages": 18.0,
     "test_scimag_fetch": 6.0,
     "test_babel_studio": 4.0,
     "test_babel_files": 4.0,
