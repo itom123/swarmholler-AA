@@ -1,4 +1,5 @@
-:root {
+:root,
+body {
   --ui: 'Geist Variable', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --accent: #0a6cff;
   --t: var(--safe-top, 0px);
@@ -197,5 +198,5 @@ body[data-mode='shelf'] #find-btn,
 body[data-mode='reading'] #settings-btn,
 #st-keep,
 [data-held] {
-  display: none !important;
+  display: none;
 }

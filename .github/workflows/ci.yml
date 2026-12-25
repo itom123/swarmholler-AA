@@ -71,9 +71,52 @@ jobs:
       - run: npm run typecheck
       - run: npx vite build --mode live --outDir "$RUNNER_TEMP/dist" --emptyOutDir
 
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          since=$(git rev-parse --verify --quiet "$BEFORE^{commit}" || git rev-parse HEAD^1)
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && git diff --quiet "$since" HEAD -- \
+            babel/reader babel/reader_engine.py babel/reading_shelf.py babel/schema.sql babel/server.py babel/frontend \
+            tools/reader_check.py tools/reader_check.mjs tools/reader_upstream.py .github/workflows/ci.yml
+          then echo "run=false" >> "$GITHUB_OUTPUT"
+          else echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: babel/requirements.txt
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: babel/frontend/package-lock.json
+      - if: steps.scope.outputs.run == 'true'
+        run: python -m pip install --disable-pip-version-check -r babel/requirements.txt
+      - if: steps.scope.outputs.run == 'true'
+        working-directory: babel/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx vite build --mode live --outDir "$RUNNER_TEMP/page" --emptyOutDir
+      - if: steps.scope.outputs.run == 'true'
+        run: |
+          check() { python tools/reader_check.py --page "$RUNNER_TEMP/page/index.html" --engines "$RUNNER_TEMP/engines"; }
+          check || check
+
   ci:
     if: always()
-    needs: [scan, python, frontend]
+    needs: [scan, python, frontend, reader]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

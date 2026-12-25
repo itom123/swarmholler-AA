@@ -91,6 +91,14 @@ class Page {
     for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
   }
 
+  async drag(from, to) {
+    const move = (type, [x, y], more) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...more })
+    await move('mouseMoved', from, { button: 'none' })
+    await move('mousePressed', from, { buttons: 1, clickCount: 1 })
+    for (let k = 1; k <= 10; k += 1) await move('mouseMoved', from.map((at, side) => at + ((to[side] - at) * k) / 10), { buttons: 1 })
+    await move('mouseReleased', to, { clickCount: 1 })
+  }
+
   async key(key, code, number) {
     for (const type of ['keyDown', 'keyUp']) await this.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: number })
   }
@@ -107,8 +115,19 @@ class Page {
     return this.run(async () => {
       const { state } = await (await fetch('/api/v2/client-state')).json()
       const { books } = await (await fetch('/api/v2/reading', { headers: { 'X-Library-Account': String(state.viewerId) } })).json()
-      return Object.fromEntries(books.map(({ id, removed, book }) => [id, { removed, spread: book?.spread ?? 0 }]))
+      return Object.fromEntries(books.map(({ id, removed, book, marksTag }) => [id, { removed, spread: book?.spread ?? 0, notes: !!marksTag }]))
     })
+  }
+
+  async account(id, isSo) {
+    const end = Date.now() + STEP_MS
+    let saved = null
+    while (Date.now() < end) {
+      saved = (await this.records())[id]
+      if (saved && isSo(saved)) return []
+      await wait(500)
+    }
+    return [`the account has ${JSON.stringify(saved)}`]
   }
 
   async picture(name) {
@@ -185,10 +204,16 @@ async function desktop() {
     await page.picture('pdf')
     return [await looks(page, 'light', '.cap', '#tray', '#rb-pages'), await letters(page, '#bar, #tray'), await strangers(page)]
   })
-  await check('every style of the engine is below ours', () => page.inside((window) => [...window.document.styleSheets, ...window.document.adoptedStyleSheets].flatMap((sheet) => {
-    if (sheet.href?.endsWith('/library/skin.css')) return []
-    return [...sheet.cssRules].filter((rule) => !(rule instanceof window.CSSImportRule && rule.layerName === 'engine') && !(rule instanceof window.CSSFontFaceRule)).map((rule) => `${rule.cssText.slice(0, 80)} is above our styles`)
-  })))
+  await check('our look stays, however hard the engine insists on its own', async () => {
+    await page.inside((window) => {
+      const loud = '{ border-radius: 1px !important; font-size: 40px !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: red !important; --accent: red !important }'
+      window.document.head.insertAdjacentHTML('beforeend', `<style id="loud">@layer engine { :is(#bar, #tray, #panel, body, html):is(#bar, #tray, #panel, body, html), .cap.cap.cap, #tray #rb-pages ${loud} } :is(#tray, .cap.cap) ${loud}</style>`)
+      window.document.getElementById('tray').style.setProperty('border-radius', '2px')
+    })
+    const wrong = await looks(page, 'light', '.cap', '#tray', '#rb-pages')
+    await page.inside((window) => { window.document.getElementById('loud').remove(); window.document.getElementById('tray').style.removeProperty('border-radius') })
+    return wrong
+  })
   await check('a control that is not on our list stays hidden', () => page.inside(async (window, folio) => {
     folio.ui.openSettings()
     window.document.querySelector('[data-pane="app"]').insertAdjacentHTML('beforeend', '<section id="made-up"><h3>New</h3><div class="line"><span>New</span><button type="button" class="switch"></button></div></section>')
@@ -203,18 +228,22 @@ async function desktop() {
     await page.key('ArrowRight', 'ArrowRight', 39)
     return is('the next page did not come', await page.until('the next page', (_window, folio) => folio.reader.meta.spread > 0, { inside: true }))
   })
+  await check('the highlighter leaves a mark', async () => {
+    await page.key('h', 'KeyH', 72)
+    await page.until('the highlighter', (window) => window.document.getElementById('rb-yellow').getAttribute('aria-pressed') === 'true', { inside: true })
+    await page.drag([620, 300], [800, 300])
+    await page.until('the mark', (_window, folio) => folio.reader.ink.marks.size > 0, { inside: true })
+    await page.picture('mark')
+    await page.key('h', 'KeyH', 72)
+    return []
+  })
   await check('Back leads to the page before', async () => {
     await page.inside((_window, folio) => folio.ui.pokeChrome())
     await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
     await page.until('the page before', (id) => location.pathname === `/item/${id}` && !document.querySelector('.reader[data-shown]'), { values: [pdf.id] })
     return []
   })
-  await check('the place reaches the account', async () => {
-    const end = Date.now() + STEP_MS
-    let saved = {}
-    while (Date.now() < end && !(saved[pdf.id]?.spread > 0)) { await wait(500); saved = await page.records() }
-    return is(`the account has ${JSON.stringify(saved)}`, saved[pdf.id]?.spread > 0)
-  })
+  await check('place and mark reach the account', () => page.account(pdf.id, ({ spread, notes }) => spread > 0 && notes))
   await check('an EPUB becomes a book with its chapters', async () => {
     await page.visit(`/read/${epub.id}`)
     await page.reading(epub.id)
@@ -270,10 +299,7 @@ async function desktop() {
   })
   await check('a book that is taken off the shelf leaves the account', async () => {
     await page.inside(async (_window, folio, id) => folio.removeBook(folio.metas.find((meta) => meta.id === id)), txt.id)
-    const end = Date.now() + STEP_MS
-    let saved = {}
-    while (Date.now() < end && !(saved[txt.id]?.removed ?? false)) { await wait(500); saved = await page.records() }
-    return is(`the account has ${JSON.stringify(saved[txt.id])}`, saved[txt.id]?.removed)
+    return page.account(txt.id, ({ removed }) => removed)
   })
   tell('no errors on the desktop', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
@@ -294,6 +320,7 @@ async function phone() {
     return [outside, await looks(page, '.cap', '#tray'), await strangers(page)]
   })
   if (!opened) return page.close()
+  await check('another browser of the member has the same place and mark', () => page.inside((_window, folio) => [folio.reader.meta.spread > 0 ? '' : 'the place is missing', folio.reader.ink.marks.size ? '' : 'the mark is missing'].filter(Boolean)))
   await check('a tap on Back leads to the library', async () => {
     await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
     await page.until('the library', () => !document.querySelector('.reader[data-shown]'))

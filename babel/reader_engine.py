@@ -42,6 +42,7 @@ SPARE_SECONDS = 14 * 24 * 3600
 KEEP = "private, max-age=31536000, immutable"
 STYLE = re.compile(r"""<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*?\bhref=["']([\w./-]+)["']""")
 IMPORT_MAP = re.compile(r"""<script\b[^>]*\btype=["']importmap["'][^>]*>(.*?)</script>""", re.S)
+DECLARATION = re.compile(r"(?m)^(\s+[\w-]+\s*:[^;{}]*?)(?:\s*!important)?;$")
 IMPORT = re.compile(r"""(?:^|[;\n}])\s*(?:import|export)\b[^'"();]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|[;\n}])\s*import\s*['"]([^'"]+)['"]""")
 
 
@@ -52,6 +53,10 @@ class Unavailable(Exception):
 class File(NamedTuple):
     path: Path
     kind: str
+    body: bytes | None = None
+
+    def read(self) -> bytes:
+        return self.path.read_bytes() if self.body is None else self.body
 
 
 class Answer(NamedTuple):
@@ -139,6 +144,10 @@ def modules(folder: Path, bare: Mapping[str, str], first: str = MAIN) -> list[st
     return found
 
 
+def insist(styles: str) -> bytes:
+    return DECLARATION.sub(r"\1 !important;", styles).encode()
+
+
 def build_page(folder: Path) -> tuple[bytes, str]:
     source = (folder / "index.html").read_text(encoding="utf-8")
     body = re.search(r"(<body\b[^>]*>)(.*)</body>", source, re.S)
@@ -159,9 +168,8 @@ def build_page(folder: Path) -> tuple[bytes, str]:
         '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">',
         '<meta name="theme-color" content="#eef0f3">',
         "<title>Reader</title>",
-        *(f'<link rel="preload" href="{name}" as="style">' for name in styles),
-        "<style>" + "".join(f'@import url("{name}") layer(engine);' for name in styles) + "</style>",
-        '<link rel="stylesheet" href="library/skin.css">',
+        *(f'<link rel="preload" href="{name}" as="style">' for name in ("library/skin.css", *styles)),
+        '<style>@layer ours, engine;@import url("library/skin.css") layer(ours);' + "".join(f'@import url("{name}") layer(engine);' for name in styles) + "</style>",
         f'<script type="importmap">{import_map}</script>',
         *(f'<link rel="modulepreload" href="{name}">' for name in scripts),
         *(f'<link rel="preload" href="fonts/{path.name}" as="font" type="font/woff2" crossorigin>' for path in sorted((folder / "fonts").glob("*.woff2"))),
@@ -206,6 +214,8 @@ class ReaderEngine:
         paths = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*") if path.is_file() and path.suffix != ".gz"}
         paths |= {"library/" + name.removeprefix("reader/"): ROOT / name for name in OURS}
         self._files = {name: File(path, TYPES.get(path.suffix, "application/octet-stream")) for name, path in paths.items() if name != "index.html"}
+        skin = self._files["library/skin.css"]
+        self._files["library/skin.css"] = skin._replace(body=insist(skin.path.read_text(encoding="utf-8")))
         self._page, self._policy = build_page(folder)
         ours = hashlib.sha256(self._page + self._policy.encode() + b"".join((ROOT / name).read_bytes() for name in OURS)).hexdigest()
         self.version = f"{COMMIT[:7]}-{ours[:10]}"
@@ -221,7 +231,7 @@ class ReaderEngine:
             return Answer(304, b"", shared)
         shared["Content-Type"] = file.kind if file else "text/html; charset=utf-8"
         if not accepts_gzip(headers) or file and file.path.suffix not in PACKED:
-            return Answer(200, file.path.read_bytes() if file else self._page, shared)
+            return Answer(200, file.read() if file else self._page, shared)
         ready = file.path.with_name(file.path.name + ".gz") if file else None
-        body = ready.read_bytes() if ready and ready.is_file() else gzip.compress(file.path.read_bytes() if file else self._page, 6)
+        body = ready.read_bytes() if ready and ready.is_file() else gzip.compress(file.read() if file else self._page, 6)
         return Answer(200, body, {**shared, "Content-Encoding": "gzip"})

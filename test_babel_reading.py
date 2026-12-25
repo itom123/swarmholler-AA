@@ -166,9 +166,13 @@ class EngineTests(unittest.TestCase):
     def test_our_styles_win_over_every_style_of_the_engine(self):
         reader = self.served()
         page = reader.answer(f"{reader.version}/", {}).body.decode()
-        self.assertIn('<style>@import url("css/app.css") layer(engine);</style>', page)
-        self.assertEqual(re.findall(r'<link rel="stylesheet" href="([^"]+)"', page), ["library/skin.css"])
-        self.assertNotIn("@layer", (ROOT / "babel" / "reader" / "skin.css").read_text(encoding="utf-8"))
+        self.assertIn('<style>@layer ours, engine;@import url("library/skin.css") layer(ours);@import url("css/app.css") layer(engine);</style>', page)
+        self.assertNotIn('rel="stylesheet"', page)
+        skin = reader.answer(f"{reader.version}/library/skin.css", {}).body.decode()
+        self.assertEqual(gzip.decompress(reader.answer(f"{reader.version}/library/skin.css", {"Accept-Encoding": "gzip"}).body).decode(), skin)
+        declarations = re.findall(r"[\w-]+\s*:[^{};]+;", re.sub(r"(?m)^[^;]*\{$", "", skin))
+        self.assertGreater(len(declarations), 60)
+        self.assertEqual([one for one in declarations if not one.endswith(" !important;")], [])
 
     def test_the_reader_may_talk_to_the_library_only(self):
         reader = self.served()
