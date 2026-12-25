@@ -31,6 +31,7 @@ type Host = {
   details(id: string): void
   wall(paint: string, ink: string): void
   count(books: number): void
+  drawn(): void
   tooMuch(): void
 }
 
@@ -46,6 +47,7 @@ export type ReaderView = {
   share: number
   trouble: 'lost' | 'unreadable' | null
   count: number | null
+  drawn: boolean
 }
 
 const READABLE = new Set(['pdf', 'epub', 'txt'])
@@ -53,7 +55,7 @@ const IN_PIECES = 6e6
 const RIGHT_TO_LEFT = /^(?:ar|arabic|he|hebrew|fa|persian|farsi|ur|urdu|yi|yiddish)\b/i
 const LAST_MS = 2500
 const REST_MS = 10 * 60_000
-const SHUT: ReaderView = { address: null, ready: false, failed: false, arriving: null, share: 0, trouble: null, count: null }
+const SHUT: ReaderView = { address: null, ready: false, failed: false, arriving: null, share: 0, trouble: null, count: null, drawn: false }
 
 let view = SHUT
 let engine: Engine | null = null
@@ -99,6 +101,23 @@ function guestOf(item: Item): Guest {
   return { id: item.id, title: name, author: byline(meta.authors), ext: item.file.ext, name: item.file.name, size: item.file.size, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()) }
 }
 
+const LAST = (viewerId: number) => `library.last@${viewerId}`
+
+function keepLast(viewerId: number, id: string) {
+  try { localStorage.setItem(LAST(viewerId), id) } catch { }
+}
+
+function isOpen(id: string | null) {
+  openId = id
+  if (id && account !== null) keepLast(account, id)
+}
+
+export function lastRead(): Item | null {
+  const { items, viewerId } = current()
+  const id = viewerId === null ? null : localStorage.getItem(LAST(viewerId))
+  return items.find((item) => item.id === id && item.deletedAt === null) ?? null
+}
+
 const listOf = (key: string): string[] => { try { return JSON.parse(localStorage.getItem(key) ?? '[]') } catch { return [] } }
 
 function fetchAhead({ id, file }: Item) {
@@ -132,7 +151,7 @@ function hostFor(account: number): Host {
     },
     failed: () => set({ failed: true, arriving: null }),
     opened: (id) => {
-      openId = id
+      isOpen(id)
       if (!place.shown || (place.item?.id ?? null) === id || !id && view.arriving) return
       navigate(id ? `/read/${id}` : '/read', { replace: !id || !!place.item })
     },
@@ -147,6 +166,7 @@ function hostFor(account: number): Host {
       document.documentElement.style.setProperty('--wall-ink', ink)
     },
     count: (count) => set({ count }),
+    drawn: () => set({ drawn: true }),
     tooMuch: () => { toast.error(READER.tooMuch) },
   }
 }
@@ -196,6 +216,7 @@ export function go(next: { shown: boolean; item: Item | null }) {
   }
   engine.show(true)
   if (!next.item) {
+    openId = null
     set({ arriving: null, trouble: null })
     engine.shelf()
     return
@@ -206,7 +227,11 @@ export function go(next: { shown: boolean; item: Item | null }) {
   trip = journey
   set({ arriving: id, share: 0, trouble: null })
   engine.read({ ...guestOf(next.item), ahead: takeAhead(id) }, { step: (share) => { if (trip === journey) set({ share }) }, signal: journey.signal }).then(
-    () => { if (trip === journey) set({ arriving: null }) },
+    () => {
+      if (trip !== journey) return
+      isOpen(id)
+      set({ arriving: null })
+    },
     (failure: Error & { unreadable?: boolean }) => {
       if (trip !== journey) return
       console.error(failure)

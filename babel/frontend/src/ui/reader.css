@@ -93,10 +93,16 @@
 }
 
 .reader__cover {
-  width: min(56vw, 34dvh, 300px);
-  padding: 9% 8% 7% 11%;
+  --cover: min(56vw, 34dvh, 300px);
+  width: var(--cover);
+  padding: calc(var(--cover) * 0.13) calc(var(--cover) * 0.11) calc(var(--cover) * 0.1) calc(var(--cover) * 0.155);
   transform-origin: 0 0;
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 30px 60px -26px rgba(15, 18, 30, 0.6), 0 6px 16px rgba(15, 18, 30, 0.18);
+}
+
+.reader__cover--shelf {
+  --cover: min(49vw, 40dvh);
+  margin-top: 2dvh;
 }
 
 .reader__cover .cover__title {

@@ -175,7 +175,7 @@ class ReaderEngine:
                 self.load(install(home))
                 print(f"the reader is ready: {self.version}", flush=True)
                 return
-            except (OSError, Unavailable, zipfile.BadZipFile) as error:
+            except Exception as error:
                 print(f"the reader is not ready: {type(error).__name__}: {error}", flush=True)
             time.sleep(RETRY_SECONDS[min(tries, len(RETRY_SECONDS) - 1)])
             tries += 1

@@ -235,7 +235,9 @@ export async function shelf() {
   if (!shelfDrawn) await drawable(app)
   shelfDrawn = true
   endRehearsal()
-  if (!coming) raise()
+  if (coming) return
+  raise()
+  requestAnimationFrame(() => requestAnimationFrame(host.drawn))
 }
 
 export async function relabel() {

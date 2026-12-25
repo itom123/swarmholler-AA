@@ -177,6 +177,20 @@ class EngineTests(unittest.TestCase):
             with self.subTest(address=address):
                 self.assertIsNone(reader.answer(address, {}))
 
+    def test_a_failed_download_is_tried_again(self):
+        reader = self.engine.ReaderEngine()
+        good = self.engine.install(self.home, archive(ENGINE))
+        answers = [http.client.IncompleteRead(b""), self.engine.Unavailable("changed"), good]
+        with mock.patch.object(self.engine, "install", side_effect=answers), mock.patch.object(self.engine.time, "sleep") as sleep, mock.patch("builtins.print"):
+            reader._run(self.home)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [60, 300])
+        self.assertTrue(reader.version.startswith(self.engine.COMMIT[:7]))
+
+    def test_the_reader_can_be_switched_off(self):
+        with mock.patch.dict(os.environ, {"BABEL_READER": "0"}), mock.patch.object(self.engine.threading, "Thread") as thread:
+            self.engine.ReaderEngine().start(self.home)
+        thread.assert_not_called()
+
     def test_nothing_is_served_before_the_engine_is_there(self):
         reader = self.engine.ReaderEngine()
         self.assertIsNone(reader.version)

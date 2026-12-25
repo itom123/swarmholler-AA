@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { A, navigate } from '@/app/router'
 import { READER } from '@/copy/reader'
 import { clothOf } from '@/library/cloth'
 import { canPreview, downloadPath, previewPath } from '@/library/file-actions'
-import { byline, go, startReader, takeCover, tryAgain, useReader, type ReaderView } from '@/library/reader'
+import { byline, go, lastRead, startReader, takeCover, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { indexed } from '@/library/user-library'
 import { useStore, type Item } from '@/proto/store'
 import { BooksIcon, ChevronRightIcon, DownloadIcon } from './icons'
@@ -42,9 +42,22 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
   )
 }
 
+function Cover({ item, className = '', ref }: { item: Item; className?: string; ref?: Ref<HTMLDivElement> }) {
+  const { meta, name } = indexed(item)
+  return (
+    <div ref={ref} className={`cover reader__cover ${className}`} data-kind="book" data-cloth={clothOf(item.coverHue)}>
+      <span className="cover__title">{name}</span>
+      {meta.authors.length > 0 && <span className="cover__by">{byline(meta.authors)}</span>}
+    </div>
+  )
+}
+
 function Shelf({ view }: { view: ReaderView }) {
+  const [last] = useState(lastRead)
   useTitle(READER.shelf)
-  if (!view.failed && view.count !== 0) return null
+  if (!view.failed && view.count !== 0) {
+    return <div className="reader__arrival" data-gone={view.drawn || undefined} role="status" aria-label={READER.shelf}>{last && <Cover item={last} className="reader__cover--shelf" />}</div>
+  }
   return (
     <div className="reader__note">
       <Empty
@@ -57,7 +70,7 @@ function Shelf({ view }: { view: ReaderView }) {
 }
 
 function Arrival({ item, view, waiting }: { item: Item; view: ReaderView; waiting: boolean }) {
-  const { meta, name } = indexed(item)
+  const { name } = indexed(item)
   const cover = useRef<HTMLDivElement>(null)
   useTitle(name)
 
@@ -74,10 +87,7 @@ function Arrival({ item, view, waiting }: { item: Item; view: ReaderView; waitin
     <div className="reader__arrival" data-gone={(!waiting && !trouble) || undefined} role="status" aria-label={trouble || READER.arriving(name)}>
       <GlassButton size="md" className="more reader__back" aria-label={READER.back} title={READER.back} onClick={() => window.libraryReader?.leave()}><ChevronRightIcon className="size-6 rotate-180" /></GlassButton>
       <div className="reader__book">
-        <div ref={cover} className="cover reader__cover" data-kind="book" data-cloth={clothOf(item.coverHue)}>
-          <span className="cover__title">{name}</span>
-          {meta.authors.length > 0 && <span className="cover__by">{byline(meta.authors)}</span>}
-        </div>
+        <Cover ref={cover} item={item} />
         {trouble ? (
           <>
             <p className="reader__trouble">{trouble}</p>
