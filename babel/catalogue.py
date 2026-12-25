@@ -14,6 +14,7 @@ import metadata_quality
 NEEDED = ("title", "authors", "year", "publisher")
 EDITION = ("year", "publisher")
 WITNESSES = 2
+FIRST_ISBN_YEAR = 1967
 JUDGED_BY = {"title": "title", "authors": "authors", "year": "year", "isbn": "identifiers"}
 SAME_TITLE = 0.9
 FOUND_CONFIDENCE = 0.85
@@ -195,6 +196,27 @@ def agreed(field: str, values: list):
     return values[0] if len(distinct) == 1 else None
 
 
+def lacks_isbn(payload: dict) -> bool:
+    return not payload.get("isbn") and (payload.get("year") or FIRST_ISBN_YEAR) >= FIRST_ISBN_YEAR
+
+
+def years_in(filename: str) -> set[int]:
+    return {int(year) for year in re.findall(r"(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)", filename)}
+
+
+def named_edition(payload: dict, records: list[dict], filename: str) -> list[dict]:
+    if payload.get("year"):
+        return []
+    return [entry for entry in records if entry.get("year") in years_in(filename) and same_edition(payload, entry)]
+
+
+def isbn_of_edition(payload: dict, records: list[dict]) -> tuple[str, str] | None:
+    if not (lacks_isbn(payload) and payload.get("year") and payload.get("publisher")):
+        return None
+    found = [(entry["isbn"], entry["source"]) for entry in records if entry.get("isbn") and entry.get("publisher") and same_edition(payload, entry)]
+    return min(found, key=lambda pair: len(pair[0]) != 13) if found else None
+
+
 def fill(payload: dict, records: list[dict], gaps: list[str], exact: bool) -> tuple[dict, dict[str, str]]:
     fixed, sources = dict(payload), {}
     for field in gaps:
@@ -212,19 +234,27 @@ def fill(payload: dict, records: list[dict], gaps: list[str], exact: bool) -> tu
     return fixed, sources
 
 
-def complete(payload: dict, last_try: bool = True) -> tuple[dict, dict[str, str]]:
+def complete(payload: dict, last_try: bool = True, filename: str = "") -> tuple[dict, dict[str, str]]:
     gaps = missing(payload)
-    if not gaps or os.environ.get("BABEL_CATALOGUES_ENABLED", "1").lower() in ("0", "false", "no"):
+    if not (gaps or lacks_isbn(payload)) or os.environ.get("BABEL_CATALOGUES_ENABLED", "1").lower() in ("0", "false", "no"):
         return payload, {}
     fixed, sources = payload, {}
     try:
-        if fixed.get("isbn"):
+        for isbn in printed_isbns(filename) if not fixed.get("isbn") else []:
+            if any(fixed.get("title") and same_work(fixed, entry) and same_edition(fixed, entry) for entry in by_isbn(isbn)):
+                fixed, sources = {**fixed, "isbn": isbn}, {"isbn": "file name"}
+                break
+        if gaps and fixed.get("isbn"):
             records = [entry for entry in by_isbn(fixed["isbn"]) if not fixed.get("title") or same_title(fixed, entry)]
-            fixed, sources = fill(fixed, records, gaps, exact=True)
-        if missing(fixed) and fixed.get("title"):
-            records = [entry for entry in by_title(fixed["title"], fixed.get("authors") or []) if same_work(fixed, entry)]
-            fixed, more = fill(fixed, records, missing(fixed), exact=False)
+            fixed, more = fill(fixed, records, gaps, exact=True)
             sources = {**sources, **more}
+        if (missing(fixed) or lacks_isbn(fixed)) and fixed.get("title"):
+            records = [entry for entry in by_title(fixed["title"], fixed.get("authors") or []) if same_work(fixed, entry)]
+            for useful, exact in ((named_edition(fixed, records, filename), True), (records, False)):
+                fixed, more = fill(fixed, useful, missing(fixed), exact)
+                sources = {**sources, **more}
+            if found := isbn_of_edition(fixed, records):
+                fixed, sources = {**fixed, "isbn": found[0]}, {**sources, "isbn": found[1]}
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         pass
     except Unreachable:

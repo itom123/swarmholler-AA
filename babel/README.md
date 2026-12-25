@@ -108,7 +108,7 @@ No step needs a person unless the last one says so.
 3. **Find the imprint.** `imprint.py` finds the copyright, imprint or colophon pages, at the front or in the last pages, in several languages.
 4. **Describe.** The model service gets the opening text and the imprint. The order of authority is: title page, imprint, the rest of the text, data in the file, file name.
 5. **Check against the book.** For a book, a year or ISBN that is not printed in it is removed. An ISBN must have a correct check digit.
-6. **Complete.** `catalogue.py` looks for a title, author, year or publisher only when the book does not give it. It asks Open Library and Crossref, first by ISBN, then by title and author. For articles, `scholarly_lookup.py` asks Crossref by DOI, then by title.
+6. **Complete.** `catalogue.py` looks for a title, author, year, publisher or ISBN only when the book does not give it. The ISBN must belong to the edition of the same year and publisher. A year or ISBN in the file name can choose the edition, but only if a catalogue has that edition of the same work. It asks Open Library and Crossref, first by ISBN, then by title and author. For articles, `scholarly_lookup.py` asks Crossref by DOI, then by title.
 7. **Use.** `details.py` writes the details into the entry. It fills empty fields and replaces a title that came from the file name. It moves an article that was added as a book to the journals, and the other way round. A file name that has no word in common with the title becomes `Author - Title`; the old name stays searchable.
 
 What a person typed is never replaced. The entry stays private until its owner publishes it.
