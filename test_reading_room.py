@@ -163,6 +163,16 @@ class ReadingRoomImport(unittest.TestCase):
         self.assertEqual(named["working"]["title"], "Venus in Two Acts")
         self.assertEqual(named["working"]["authors"], ["Saidiya Hartman"])
         self.assertEqual(named["working"]["year"], 2008)
+        annex = reading_room.analyze_asset(
+            "Academic Library/The Reading Room/Example - Inquiry/VOL 12/VOL 12 - Annex 1- Subject 1583 to 1960.pdf",
+            "", "VOL 12 - Annex 1- Subject 1583 to 1960.pdf", "pdf",
+        )
+        self.assertIsNone(annex["working"]["year"])
+        post_conflict = reading_room.analyze_asset(
+            "Academic Library/The Reading Room/Example - Inquiry/VOL 11/VOL 11 - 14.2 Conclusions- Military equipment (post-conflict).pdf",
+            "", "VOL 11 - 14.2 Conclusions- Military equipment (post-conflict).pdf", "pdf",
+        )
+        self.assertEqual(post_conflict["working"]["authors"], [])
         media = reading_room.analyze_asset("Media/Recordings/Entanglement - 2021-05-27.mp4", "Entanglement Research Lab", "Entanglement - 2021-05-27.mp4", "mp4")
         self.assertEqual(media["kind"], "media")
         self.assertEqual(media["working"]["title"], "Entanglement - 2021-05-27")
