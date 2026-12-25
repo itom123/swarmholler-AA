@@ -4,7 +4,9 @@ import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
-import { indexed } from './user-library'
+import { retryArrival } from './file-actions'
+import { journey } from './journey'
+import { indexed, isArrival, itemNamed, readingName, type Book } from './user-library'
 
 type Theme = 'light' | 'dark'
 type Guest = {
@@ -35,13 +37,13 @@ type Engine = {
 type Host = {
   account: number
   theme: Theme
-  item(id: string): Guest | null
+  item(name: string): Guest | null
   connect(engine: Engine): void
   failed(error: Error & { unable?: boolean }): void
-  opened(id: string | null): void
-  choose(id: string): void
+  opened(name: string | null): void
+  choose(name: string): void
   leave(): void
-  details(id: string): void
+  details(name: string): void
   wall(paint: string, ink: string): void
   count(books: number): void
   drawn(): void
@@ -56,8 +58,9 @@ export type ReaderView = {
   address: string | null
   ready: boolean
   failed: boolean
+  open: string | null
   arriving: string | null
-  share: number
+  way: { walk: number; of: string | null; share: number | null }
   making: boolean
   trouble: 'lost' | 'unreadable' | null
   count: number | null
@@ -71,18 +74,23 @@ const START_MS = 45_000
 const LAST_MS = 2500
 const WAKE_MS = 5000
 const REST_MS = 10 * 60_000
-const SHUT: ReaderView = { address: null, ready: false, failed: false, arriving: null, share: 0, making: false, trouble: null, count: null, drawn: false }
+const NO_WAY = { walk: 0, of: null, share: 0 }
+const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, count: null, drawn: false }
+const NOWHERE: Place = { shown: false, id: null, book: null }
+
+type Place = { shown: boolean; id: string | null; book: Book | null }
 
 let view = SHUT
 let engine: Engine | null = null
-let trip: AbortController | null = null
-let openId: string | null = null
-let place: { shown: boolean; item: Item | null } = { shown: false, item: null }
+let trip: { name: string; stop: AbortController } | null = null
+let place = NOWHERE
+let walk = journey(false)
+let walks = 0
 let able: boolean | null = null
 let account: number | null = null
 let resting = 0
 let starting = 0
-let ahead: { id: string; answer: Promise<Response> } | null = null
+let ahead: { name: string; answer: Promise<Response> } | null = null
 const listeners = new Set<() => void>()
 const origins = new Map<string, DOMRect>()
 
@@ -102,7 +110,8 @@ function browserIsAble(): boolean {
 }
 
 export const useReaderVersion = () => useStore((s) => (s.settings.reader && browserIsAble() ? s.settings.reader : null))
-export const readPath = (item: Item) => `/read/${item.id}`
+export const readPath = (book: Book) => `/read/${book.id}`
+const itemIn = (book: Book | null) => (book && !isArrival(book) ? book : null)
 
 export function useCanRead(): (item: Item) => boolean {
   const version = useReaderVersion()
@@ -117,55 +126,58 @@ function guestOf(item: Item): Guest {
   const { meta, name } = indexed(item)
   const { ext, size, designed = null } = item.file
   return {
-    id: item.id, title: name, author: byline(meta.authors), ext, name: item.file.name, size, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
+    id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
     designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
   }
 }
 
 const LAST = (viewerId: number) => `library.last@${viewerId}`
 
-function keepLast(viewerId: number, id: string) {
-  try { localStorage.setItem(LAST(viewerId), id) } catch { }
+function keepLast(viewerId: number, name: string) {
+  try { localStorage.setItem(LAST(viewerId), name) } catch { }
 }
 
-function isOpen(id: string | null) {
-  openId = id
-  if (id && account !== null) keepLast(account, id)
+function isOpen(name: string | null) {
+  if (view.open !== name) set({ open: name })
+  if (name && account !== null) keepLast(account, name)
 }
 
 export function lastRead(): Item | null {
   const { items, viewerId } = current()
-  const id = viewerId === null ? null : localStorage.getItem(LAST(viewerId))
-  return items.find((item) => item.id === id && item.deletedAt === null) ?? null
+  const name = viewerId === null ? null : localStorage.getItem(LAST(viewerId))
+  return name === null ? null : itemNamed(name, items)
 }
 
 const kept = (name: string) => localStorage.getItem(`library.${name}@${current().viewerId}`)
 const booksHere = (): string[] => { try { return JSON.parse(kept('here') ?? '[]') } catch { return [] } }
-const opensInPages = ({ id, file }: Item) => !!file.designed || kept(`reading.${id}.pages`) !== null
+const opensInPages = (item: Item) => !!item.file.designed || kept(`reading.${readingName(item)}.pages`) !== null
 
 function fetchAhead(item: Item) {
   const { id, file } = item
-  if (ahead?.id === id || file.ext === 'pdf' && file.size > IN_PIECES || opensInPages(item) || booksHere().includes(id)) return
+  const name = readingName(item)
+  if (ahead?.name === name || file.ext === 'pdf' && file.size > IN_PIECES || opensInPages(item) || booksHere().includes(name)) return
   const answer = fetch(`/api/v2/items/${id}/download`, { credentials: 'same-origin' })
   answer.catch(() => {})
-  ahead = { id, answer }
+  ahead = { name, answer }
 }
 
-function takeAhead(id: string): Promise<Response> | undefined {
-  const answer = ahead?.id === id ? ahead.answer : undefined
+function takeAhead(name: string): Promise<Response> | undefined {
+  const answer = ahead?.name === name ? ahead.answer : undefined
   ahead = null
   return answer
 }
 
 const themeNow = (): Theme => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 
+const idOf = (name: string) => itemNamed(name, current().items)?.id ?? name
+
 function hostFor(account: number): Host {
   return {
     account,
     theme: themeNow(),
-    item: (id) => {
-      const item = current().items.find((entry) => entry.id === id && entry.deletedAt === null)
-      return item ? guestOf(item) : null
+    item: (name) => {
+      const item = itemNamed(name, current().items)
+      return item && guestOf(item)
     },
     connect: (made) => {
       clearTimeout(starting)
@@ -175,17 +187,15 @@ function hostFor(account: number): Host {
       go(place)
     },
     failed: ({ unable }) => (unable ? set({ failed: true, arriving: null }) : didNotStart()),
-    opened: (id) => {
-      isOpen(id)
-      if (!place.shown || (place.item?.id ?? null) === id || !id && view.arriving) return
-      navigate(id ? `/read/${id}` : '/read', { replace: !id || !!place.item })
+    opened: (name) => {
+      isOpen(name)
+      const item = itemIn(place.book)
+      if (!place.shown || (item && readingName(item)) === name || !name && view.arriving) return
+      navigate(name ? `/read/${idOf(name)}` : '/read', { replace: !name || !!place.book })
     },
-    choose: (id) => navigate(`/read/${id}`, { replace: !!place.item }),
-    leave: () => {
-      if (canGoBack()) history.back()
-      else navigate(place.item ? `/item/${place.item.id}` : '/', { replace: true })
-    },
-    details: (id) => navigate(`/item/${id}`),
+    choose: (name) => navigate(`/read/${idOf(name)}`, { replace: !!place.book }),
+    leave: () => leaveBook(),
+    details: (name) => navigate(`/item/${idOf(name)}`),
     wall: (paint, ink) => {
       document.documentElement.style.setProperty('--wall', paint)
       document.documentElement.style.setProperty('--wall-ink', ink)
@@ -196,6 +206,13 @@ function hostFor(account: number): Host {
   }
 }
 
+const homeOf = (book: Book | null) => (!book ? '/' : isArrival(book) ? '/me?focus=vault' : `/item/${book.id}`)
+
+export function leaveBook(home = homeOf(place.book)) {
+  if (canGoBack()) history.back()
+  else navigate(home, { replace: true })
+}
+
 function didNotStart() {
   putReaderDown()
   set({ trouble: 'lost' })
@@ -204,8 +221,8 @@ function didNotStart() {
 function putReaderDown() {
   clearTimeout(resting)
   clearTimeout(starting)
-  trip?.abort()
-  engine = trip = openId = account = null
+  trip?.stop.abort()
+  engine = trip = account = null
   delete window.libraryReader
   set(SHUT)
 }
@@ -219,7 +236,7 @@ export function startReader() {
   if (!settings.reader || viewerId === null || !browserIsAble()) return
   const address = `/reader/${settings.reader}/`
   readerBelongsTo(viewerId)
-  if (view.address && view.address !== address && !openId) putReaderDown()
+  if (view.address && view.address !== address && !view.open && !trip) putReaderDown()
   if (view.address) return
   account = viewerId
   window.libraryReader = hostFor(viewerId)
@@ -229,48 +246,70 @@ export function startReader() {
 
 new MutationObserver(() => engine?.theme(themeNow())).observe(document.documentElement, { attributeFilter: ['data-theme'] })
 
-export function go(next: { shown: boolean; item: Item | null }) {
+function setOut(far: boolean) {
+  walk = journey(far)
+  walks += 1
+}
+
+function follow({ shown, id, book }: Place) {
+  if (!shown || !book) {
+    if (view.way !== NO_WAY) set({ way: NO_WAY })
+    return
+  }
+  const { of } = view.way
+  const far = isArrival(book)
+  const part = far && book.state === 'coming' ? book.share : null
+  if (of !== id && of !== book.id || far && book.state === 'failed') setOut(far)
+  const share = far ? walk.toLibrary(part) : walk.intoReader(0)
+  set({ way: { walk: walks, of: book.id, share: far && part === null && !share ? null : share } })
+}
+
+export function go(next: Place) {
   place = next
   clearTimeout(resting)
+  const { shown, book } = next
+  const item = itemIn(book)
+  if (shown) startReader()
+  follow(next)
   if (!engine) {
-    if (next.shown && next.item) fetchAhead(next.item)
+    if (shown && item) fetchAhead(item)
     return
   }
-  trip?.abort()
+  if (shown) engine.show(true)
+  const name = item && readingName(item)
+  if (shown && name && (name === view.open || name === trip?.name)) return
+  trip?.stop.abort()
   trip = null
-  if (!next.shown) {
-    engine.putAway()
-    engine.show(false)
-    openId = null
-    resting = window.setTimeout(putReaderDown, REST_MS)
-    if (view.arriving || view.trouble) set({ arriving: null, trouble: null })
-    return
-  }
-  engine.show(true)
-  if (!next.item) {
-    openId = null
-    set({ arriving: null, trouble: null })
-    engine.shelf()
-    return
-  }
-  if (openId !== next.item.id) fetchBook(next.item)
+  if (shown && item) return fetchBook(item)
+  isOpen(null)
+  set({ arriving: null, making: false, trouble: null })
+  if (shown && !book) return engine.shelf()
+  engine.putAway()
+  if (shown) return
+  engine.show(false)
+  resting = window.setTimeout(putReaderDown, REST_MS)
 }
 
 function fetchBook(item: Item, asText = false) {
-  const { id } = item
-  trip?.abort()
-  const journey = new AbortController()
-  trip = journey
-  const tell = (patch: Partial<ReaderView>) => { if (trip === journey) set(patch) }
-  set({ arriving: id, share: 0, making: false, trouble: null })
-  engine?.read({ ...guestOf(item), asText, ahead: takeAhead(id) }, { step: (share) => tell({ share }), waits: (making) => tell({ making }), signal: journey.signal }).then(
+  const name = readingName(item)
+  const mine = { name, stop: new AbortController() }
+  trip?.stop.abort()
+  trip = mine
+  const tell = (patch: Partial<ReaderView>) => { if (trip === mine) set(patch) }
+  const step = (share: number) => tell({ way: { ...view.way, walk: walks, share: walk.intoReader(share) } })
+  isOpen(null)
+  set({ arriving: name, making: false, trouble: null })
+  step(0)
+  engine?.read({ ...guestOf(item), asText, ahead: takeAhead(name) }, { step, waits: (making) => tell({ making }), signal: mine.stop.signal }).then(
     () => {
-      if (trip !== journey) return
-      isOpen(id)
+      if (trip !== mine) return
+      trip = null
+      isOpen(name)
       set({ arriving: null, making: false })
     },
     (failure: Error & { unreadable?: boolean }) => {
-      if (trip !== journey) return
+      if (trip !== mine) return
+      trip = null
       console.error(failure)
       set({ arriving: null, making: false, trouble: failure.unreadable ? 'unreadable' : 'lost' })
     },
@@ -278,11 +317,16 @@ function fetchBook(item: Item, asText = false) {
 }
 
 export function readAsText() {
-  if (engine && place.item) fetchBook(place.item, true)
+  const item = itemIn(place.book)
+  if (!engine || !item) return
+  setOut(false)
+  fetchBook(item, true)
 }
 
 export function tryAgain() {
-  startReader()
+  const { book } = place
+  if (book && isArrival(book)) return void retryArrival(book)
+  setOut(false)
   go(place)
 }
 
@@ -297,15 +341,14 @@ export function takeCover(id: string): DOMRect | undefined {
   return origin
 }
 
-export function openBook(item: Item) {
-  noteCover(item.id)
-  navigate(readPath(item))
+export function openBook(book: Book) {
+  noteCover(book.id)
+  navigate(readPath(book))
 }
 
 export function openArrival(arrival: Arrival) {
   startReader()
-  noteCover(arrival.id)
-  navigate(`/read/${arrival.id}`)
+  openBook(arrival)
 }
 
 function hasEverything(account: number): boolean {
@@ -340,7 +383,7 @@ export async function endReading() {
   const { viewerId } = current()
   if (viewerId === null) return
   const safe = await sentEverything(viewerId)
-  place = { shown: false, item: null }
+  place = NOWHERE
   putReaderDown()
   if (!safe) return
   for (const name of ['library', 'pages', 'text']) indexedDB.deleteDatabase(`folio-${name}@${viewerId}`)

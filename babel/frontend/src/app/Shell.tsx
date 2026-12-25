@@ -4,9 +4,10 @@ import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, Gla
 import { GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { App } from '@/App'
 import { T } from '@/library/copy'
-import { endReading, readerBelongsTo, useReaderVersion } from '@/library/reader'
+import { endReading, leaveBook, readerBelongsTo, useReaderVersion } from '@/library/reader'
 import type { Adapter } from '@/library/types'
-import { actions, canSee, useStore, viewerOf, type Viewer } from '@/proto/store'
+import { bookAt, isArrival } from '@/library/user-library'
+import { actions, useStore, viewerOf, type Viewer } from '@/proto/store'
 import { BookIcon, PersonIcon, SearchIcon, ShieldIcon } from '@/ui/icons'
 import { Avatar } from '@/ui/kit'
 import { LensTabs, type LensTab } from '@/ui/LensTabs'
@@ -43,6 +44,11 @@ function Redirect({ to }: { to: string }) {
   return null
 }
 
+function Unread({ id = '' }: { id?: string }) {
+  const book = useStore((s) => bookAt(id, s))
+  return <Redirect to={!id ? '/' : book && isArrival(book) ? '/me?focus=vault' : `/item/${book?.id ?? id}`} />
+}
+
 function Page({ children }: { children: ReactNode }) {
   return <main className="page route-page"><div className="col">{children}</div></main>
 }
@@ -58,8 +64,12 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   const admin = place === 'admin' && role === 'admin'
   const canRead = useReaderVersion() !== null
   const bookId = place === 'reading' ? route.parts[1] ?? null : null
-  const known = useStore((s) => !bookId || canSee(s, s.items.find((item) => item.id === bookId)))
-  const reading = place === 'reading' && role !== 'visitor' && canRead && known
+  const book = useStore((s) => (bookId ? bookAt(bookId, s) : null))
+  const reading = place === 'reading' && role !== 'visitor' && canRead && (!bookId || !!book)
+  const onItsWay = useRef<string | null>(null)
+  if (role === 'visitor') onItsWay.current = null
+  else if (book && isArrival(book)) onItsWay.current = bookId
+  const takenAway = !!bookId && !book && onItsWay.current === bookId
   const address = route.path + (route.query.size ? `?${route.query}` : '')
   const section = useRef('overview')
   if (admin) section.current = route.parts[1] ?? 'overview'
@@ -69,6 +79,8 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   if (place) from.current = place
 
   useEffect(() => readerBelongsTo(viewer?.id ?? null), [viewer?.id])
+
+  useEffect(() => { if (takenAway) leaveBook('/me?focus=vault') }, [takenAway])
 
   const needsSignIn = loaded && role === 'visitor' && !PUBLIC.has(route.parts[0] ?? '')
   useEffect(() => {
@@ -108,7 +120,7 @@ export function Shell({ adapter }: { adapter: Adapter }) {
             <Kept show={profile}><Page><ProfileHome /></Page></Kept>
             <Kept show={admin}><Page><AdminArea section={section.current} /></Page></Kept>
             {viewer && <Reader shown={reading} id={bookId} />}
-            {!search && !profile && !admin && !reading && !needsSignIn && <Page><View route={route} role={role} /></Page>}
+            {!search && !profile && !admin && !reading && !takenAway && !needsSignIn && <Page><View route={route} role={role} /></Page>}
           </Fragment>
         )}
       </div>
@@ -135,7 +147,7 @@ function View({ route, role }: { route: Route; role: Viewer }) {
     case 'item':
       return b ? <ItemPage id={b} /> : <NotFound />
     case 'read':
-      return <Redirect to={b ? `/item/${b}` : '/'} />
+      return <Unread id={b} />
     case 'u':
       return b ? <PublicShelf handle={b} /> : <NotFound />
     case 'me':
