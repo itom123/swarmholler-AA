@@ -10,7 +10,8 @@ const { createPageCache } = await from('page-cache')
 const { languageName, plainTitle, shortAuthors, typeName } = await from('names')
 const { createJobPoll } = await from('jobs')
 const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line.ts', import.meta.url))
-const { bookAt, canAdd, indexed, isArrival, isEntry, itemNamed, onTheWay, readingName, searchUploads } = await from('user-library')
+const { bookAt, canAdd, indexed, isArrival, isEntry, itemNamed, labelOf, onTheWay, readingName, searchUploads } = await from('user-library')
+const { filterArrivals, NO_FILTER } = await from('item-filter')
 const { journey } = await from('journey')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
@@ -165,6 +166,21 @@ test('the vault shows the books on their way and the failed ones, and no offers'
   const again = coming('c')
   assert.deepEqual(putIn(list, again).map(({ id, state }) => [id, state]), [['a', 'coming'], ['b', 'offered'], ['c', 'coming'], ['d', 'ready']])
   assert.deepEqual(ids(putIn(list, coming('e'))), ['e', 'a', 'b', 'c', 'd'])
+})
+
+test('the finder of the vault also finds the books on their way', () => {
+  const list = [coming('a'), coming('b', { title: 'Notes on the Harbour', authors: ['Ines Varga'], kind: 'journal' })]
+  const found = (filter) => ids(filterArrivals(list, { ...NO_FILTER, ...filter }))
+  assert.deepEqual(found({}), ['a', 'b'])
+  assert.deepEqual(found({ q: 'popper cloud' }), ['a'])
+  assert.deepEqual(found({ kind: 'journal' }), ['b'])
+  assert.deepEqual(found({ format: 'pdf' }), [])
+})
+
+test('a cover has its title and its authors before the file is there', () => {
+  assert.deepEqual([labelOf(coming('a')).title, labelOf(coming('a')).authors], ['Of Clouds and Clocks', ['Karl Popper']])
+  const { title, authors } = labelOf(book('a'))
+  assert.deepEqual([title, authors], [indexed(book('a')).name, indexed(book('a')).meta.authors])
 })
 
 test('one bar leads to the library and into the reader, and never goes back', () => {
