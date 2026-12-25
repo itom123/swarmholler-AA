@@ -20,12 +20,13 @@ from served_page import accepts_gzip
 
 ROOT = Path(__file__).resolve().parent
 COMMIT = "ae8382f4341954528b775c9c6b29b1dff82cd0b4"
-ARCHIVE = f"https://codeload.github.com/proclus381/folio/zip/{COMMIT}"
 CONTENT = "6d1bd7c0f42141e419985456718eb5c685af6ba27ea409c0544b5a3bd8807eb8"
+ARCHIVES = "https://codeload.github.com/proclus381/folio/zip/"
 OURS = (
     "reader/realm.js", "reader/source.js", "reader/pdf.js", "reader/files.js", "reader/graphics.js", "reader/place.js", "reader/store.js",
-    "reader/books.js", "reader/boot.js", "reader/skin.css",
+    "reader/books.js", "reader/parts.js", "reader/boot.js", "reader/skin.css",
 )
+MAIN = "js/main.js"
 REPLACED = {"js/store.js": "library/store.js", "vendor/pdfjs/pdf.min.mjs": "library/pdf.js"}
 UNUSED = ("assets/catalogue/", "icons/", ".nojekyll", "manifest.webmanifest", "sw.js")
 TYPES = {
@@ -37,7 +38,10 @@ PACKED = (".js", ".mjs", ".css", ".txt")
 MOST_BYTES = 120_000_000
 FETCH_SECONDS = 60
 RETRY_SECONDS = (60, 300, 1800)
+SPARE_SECONDS = 14 * 24 * 3600
 KEEP = "private, max-age=31536000, immutable"
+STYLE = re.compile(r"""<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*?\bhref=["']([\w./-]+)["']""")
+IMPORT_MAP = re.compile(r"""<script\b[^>]*\btype=["']importmap["'][^>]*>(.*?)</script>""", re.S)
 IMPORT = re.compile(r"""(?:^|[;\n}])\s*(?:import|export)\b[^'"();]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|[;\n}])\s*import\s*['"]([^'"]+)['"]""")
 
 
@@ -56,8 +60,8 @@ class Answer(NamedTuple):
     headers: dict[str, str]
 
 
-def fetch(target: Path) -> None:
-    request = urllib.request.Request(ARCHIVE, headers={"User-Agent": "library-reader"})
+def fetch(target: Path, commit: str) -> None:
+    request = urllib.request.Request(ARCHIVES + commit, headers={"User-Agent": "library-reader"})
     with urllib.request.urlopen(request, timeout=FETCH_SECONDS) as answer, target.open("wb") as out:
         shutil.copyfileobj(answer, out, 1024 * 1024)
 
@@ -92,26 +96,36 @@ def pack(folder: Path) -> None:
         path.with_name(path.name + ".gz").write_bytes(gzip.compress(path.read_bytes(), mtime=0))
 
 
-def install(home: Path, get: Callable[[Path], None] = fetch) -> Path:
-    ready = home / COMMIT[:12]
+def install(home: Path, get: Callable[[Path, str], None] = fetch, commit: str = "", content: str = "") -> Path:
+    commit, content = commit or COMMIT, content or CONTENT
+    ready = home / commit[:12]
     if ready.is_dir():
         return ready
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".incoming-", dir=home) as folder:
         archive, staged = Path(folder) / "engine.zip", Path(folder) / "engine"
-        get(archive)
+        get(archive, commit)
         unpack(archive, staged)
-        if content_of(staged) != CONTENT:
+        if content_of(staged) != content:
             raise Unavailable("the engine does not match its checksum")
         pack(staged)
         os.replace(staged, ready)
-    for old in home.iterdir():
-        if old != ready:
-            shutil.rmtree(old, ignore_errors=True)
     return ready
 
 
-def modules(folder: Path, first: str = "js/main.js") -> list[str]:
+def clear(home: Path, ready: Path) -> None:
+    for old in home.iterdir():
+        if old != ready and time.time() - old.stat().st_mtime > SPARE_SECONDS:
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def bare_imports(source: str, folder: Path) -> dict[str, str]:
+    found = IMPORT_MAP.search(source)
+    listed = json.loads(found.group(1)).get("imports", {}) if found else {}
+    return {name: to.removeprefix("./") for name, to in listed.items() if wanted(to.removeprefix("./")) and (folder / to).is_file()}
+
+
+def modules(folder: Path, bare: Mapping[str, str], first: str = MAIN) -> list[str]:
     found: list[str] = []
     pending = [first]
     while pending:
@@ -121,7 +135,7 @@ def modules(folder: Path, first: str = "js/main.js") -> list[str]:
         found.append(name)
         for match in IMPORT.finditer((folder / name).read_text(encoding="utf-8")):
             to = match.group(1) or match.group(2)
-            pending.append("vendor/three/three.module.min.js" if to == "three" else posixpath.normpath(posixpath.join(posixpath.dirname(name), to)))
+            pending.append(bare.get(to) or posixpath.normpath(posixpath.join(posixpath.dirname(name), to)))
     return found
 
 
@@ -130,17 +144,23 @@ def build_page(folder: Path) -> tuple[bytes, str]:
     body = re.search(r"(<body\b[^>]*>)(.*)</body>", source, re.S)
     if not body or 'id="stage"' not in body.group(2):
         raise Unavailable("the engine's page has changed")
+    lost = [name for name in (MAIN, *REPLACED) if not (folder / name).is_file()]
+    if lost:
+        raise Unavailable("the engine has no " + ", ".join(lost))
     parts = re.sub(r"<script\b[^>]*>.*?</script>", "", body.group(2), flags=re.S).strip()
-    imports = {"three": "./vendor/three/three.module.min.js", **{f"./{name}": f"./{ours}" for name, ours in REPLACED.items()}}
+    bare = bare_imports(source, folder)
+    imports = {**{name: f"./{to}" for name, to in bare.items()}, **{f"./{name}": f"./{ours}" for name, ours in REPLACED.items()}}
     import_map = json.dumps({"imports": imports}, separators=(",", ":"))
+    styles = [name for name in STYLE.findall(source) if wanted(name) and (folder / name).is_file()]
     scripts = ["library/" + name.removeprefix("reader/") for name in OURS if name.endswith(".js")]
-    scripts += [name + "?engine" if name in REPLACED else name for name in modules(folder)]
+    scripts += [name + "?engine" if name in REPLACED else name for name in modules(folder, bare)]
     head = [
         '<meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">',
         '<meta name="theme-color" content="#eef0f3">',
         "<title>Reader</title>",
-        '<link rel="stylesheet" href="css/app.css">',
+        *(f'<link rel="preload" href="{name}" as="style">' for name in styles),
+        "<style>" + "".join(f'@import url("{name}") layer(engine);' for name in styles) + "</style>",
         '<link rel="stylesheet" href="library/skin.css">',
         f'<script type="importmap">{import_map}</script>',
         *(f'<link rel="modulepreload" href="{name}">' for name in scripts),
@@ -172,7 +192,9 @@ class ReaderEngine:
         tries = 0
         while True:
             try:
-                self.load(install(home))
+                folder = install(home)
+                self.load(folder)
+                clear(home, folder)
                 print(f"the reader is ready: {self.version}", flush=True)
                 return
             except Exception as error:

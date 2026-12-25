@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 import zipfile
@@ -24,7 +25,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent
 MEMBER, OTHER, ADMIN = 1, 2, 3
 TOKEN = "reading-csrf-token-1234567890"
-PAGE = '<!doctype html><html><head><title>Made up</title></head><body data-theme="light"><canvas id="stage"></canvas><script type="module" src="js/main.js"></script></body></html>'
+PAGE = '<!doctype html><html><head><title>Made up</title><link rel="stylesheet" href="css/app.css"><link rel="icon" href="icons/a.png"><link rel="stylesheet" href="https://made-up.example/far.css"><script type="importmap">{"imports": {"three": "./vendor/three/three.module.min.js", "far": "https://made-up.example/far.js"}}</script></head><body data-theme="light"><canvas id="stage"></canvas><script type="module" src="js/main.js"></script></body></html>'
 ENGINE = {
     "index.html": PAGE,
     "css/app.css": "body { margin: 0 }",
@@ -54,7 +55,7 @@ def load(name: str, path: Path):
 
 
 def archive(files: dict[str, str], extra: dict[str, bytes] | None = None):
-    def write(target: Path) -> None:
+    def write(target: Path, commit: str) -> None:
         with zipfile.ZipFile(target, "w") as out:
             for name, text in files.items():
                 out.writestr(f"folio-made-up/{name}", text)
@@ -100,18 +101,33 @@ class EngineTests(unittest.TestCase):
     def test_the_engine_is_installed_once_without_what_it_does_not_need(self):
         calls = []
 
-        def get(target):
-            calls.append(target)
-            archive(ENGINE)(target)
+        def get(target, commit):
+            calls.append(commit)
+            archive(ENGINE)(target, commit)
 
-        old = self.home / "0123456789ab"
-        old.mkdir()
         folder = self.engine.install(self.home, get)
         self.assertEqual(self.engine.install(self.home, get), folder)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls, [self.engine.COMMIT])
         self.assertEqual([path.name for path in self.home.iterdir()], [folder.name])
         self.assertFalse((folder / "sw.js").exists() or (folder / "assets" / "catalogue").exists())
         self.assertEqual(gzip.decompress((folder / "js" / "main.js.gz").read_bytes()).decode(), ENGINE["js/main.js"])
+
+    def test_the_version_before_stays_for_two_weeks(self):
+        folder = self.engine.install(self.home, archive(ENGINE))
+        recent, old = self.home / "0123456789ab", self.home / "ba9876543210"
+        for spare, days in ((recent, 13), (old, 15), (folder, 90)):
+            spare.mkdir(exist_ok=True)
+            then = time.time() - days * 24 * 3600
+            os.utime(spare, (then, then))
+        with mock.patch("builtins.print"):
+            self.engine.ReaderEngine()._run(self.home)
+        self.assertEqual({path.name for path in self.home.iterdir()}, {folder.name, recent.name})
+
+    def test_an_engine_without_a_part_that_we_replace_is_refused(self):
+        folder = self.engine.install(self.home, archive(ENGINE))
+        (folder / "js" / "store.js").unlink()
+        with self.assertRaisesRegex(self.engine.Unavailable, "js/store.js"):
+            self.engine.build_page(folder)
 
     def test_a_changed_engine_is_refused_and_leaves_nothing_behind(self):
         with self.assertRaises(self.engine.Unavailable):
@@ -140,10 +156,19 @@ class EngineTests(unittest.TestCase):
         imports = json.loads(re.search(r'<script type="importmap">(.*?)</script>', page).group(1))["imports"]
         self.assertEqual(imports["./js/store.js"], "./library/store.js")
         self.assertEqual(imports["./vendor/pdfjs/pdf.min.mjs"], "./library/pdf.js")
+        self.assertEqual(imports["three"], "./vendor/three/three.module.min.js")
+        self.assertNotIn("made-up.example", page)
         preloads = re.findall(r'rel="modulepreload" href="([^"]+)"', page)
         for name in ("js/main.js", "js/a.js", "js/deep/x.js", "js/store.js?engine", "vendor/pdfjs/pdf.min.mjs?engine", "vendor/three/three.module.min.js", "library/place.js"):
             self.assertIn(name, preloads)
         self.assertNotIn("js/later.js", preloads)
+
+    def test_our_styles_win_over_every_style_of_the_engine(self):
+        reader = self.served()
+        page = reader.answer(f"{reader.version}/", {}).body.decode()
+        self.assertIn('<style>@import url("css/app.css") layer(engine);</style>', page)
+        self.assertEqual(re.findall(r'<link rel="stylesheet" href="([^"]+)"', page), ["library/skin.css"])
+        self.assertNotIn("@layer", (ROOT / "babel" / "reader" / "skin.css").read_text(encoding="utf-8"))
 
     def test_the_reader_may_talk_to_the_library_only(self):
         reader = self.served()

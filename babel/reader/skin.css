@@ -188,13 +188,14 @@ body[data-mode='shelf'] #bar-name {
   outline-color: var(--accent);
 }
 
+.find input:focus-visible,
+.card :is(input, select):focus-visible {
+  outline: none;
+}
+
 body[data-mode='shelf'] #find-btn,
 body[data-mode='reading'] #settings-btn,
-#add-btn,
-#drop,
-#empty,
 #st-keep,
-.line:has(> span > #st-save),
-.panel-body section:has(> .card > #f-title) {
+[data-held] {
   display: none !important;
 }

@@ -265,7 +265,7 @@ function linkToLibrary(meta) {
   const pane = document.querySelector('#panel-body [data-pane="book"]')
   if (!pane || !host.item(meta.id)) return
   const row = document.createElement('section')
-  row.innerHTML = `<button type="button" class="more">${ICON.shelf}<span>Show in library</span>${ICON.right}</button>`
+  row.innerHTML = `<button type="button" class="more" data-ours>${ICON.shelf}<span>Show in library</span>${ICON.right}</button>`
   row.firstChild.addEventListener('click', () => host.details(meta.id))
   pane.prepend(row)
 }

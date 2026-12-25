@@ -2,6 +2,7 @@ import { host, prepared, show, wait } from './realm.js'
 import { nameIt } from '../js/icons.js'
 import { WALLS } from '../js/palette.js'
 import * as books from './books.js'
+import { keepToOurs } from './parts.js'
 import * as place from './place.js'
 import * as store from './store.js'
 
@@ -38,6 +39,7 @@ function keepClear() {
 }
 
 async function start() {
+  keepToOurs()
   borrowType()
   keepClear()
   for (const wall of WALLS) if (PAINT[wall.key]) wall.bg = PAINT[wall.key]
