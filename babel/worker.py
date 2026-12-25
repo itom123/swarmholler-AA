@@ -627,7 +627,7 @@ def _run_job(conn, job, item, f, path: Path):
             on_paper = clean_document_text(extracted.get("imprint") or "")
             payload = catalogue.check_against_book(payload, f"{on_paper}\n{text}", on_paper)
             try:
-                payload, sources = catalogue.complete(payload, last_try=job["attempts"] + 1 >= job["max_attempts"])
+                payload, sources = catalogue.complete(payload, last_try=job["attempts"] + 1 >= job["max_attempts"], filename=f["original_filename"])
             except catalogue.Unreachable:
                 if retry_later(conn, job, item_id):
                     return

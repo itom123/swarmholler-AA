@@ -109,6 +109,31 @@ class CompletionTests(unittest.TestCase):
             fixed, sources = catalogue.complete(payload)
         return fixed, sources, (one.called, two.called)
 
+    def named(self, payload, filename, by_isbn=(), by_title=()):
+        with mock.patch.object(catalogue, "by_isbn", return_value=list(by_isbn)), mock.patch.object(catalogue, "by_title", return_value=list(by_title)):
+            return catalogue.complete(payload, filename=filename)
+
+    def test_the_isbn_of_the_printed_edition_is_found(self):
+        editions = [edition(1999, "Reprint House", "9780306406164"), edition(1988, "Invented Press", "0306406152"), edition(1988, "Invented Press Ltd", "9780306406157")]
+        fixed, sources = self.named(answer(year=1988, isbn=None), "", by_title=editions)
+        self.assertEqual((fixed["isbn"], sources), ("9780306406157", {"isbn": "open library"}))
+        self.assertIsNone(self.named(answer(year=1977, isbn=None), "", by_title=editions)[0]["isbn"])
+        self.assertIsNone(self.named(answer(year=1950, isbn=None), "", by_title=[edition(1950)])[0]["isbn"])
+
+    def test_the_year_in_a_file_name_chooses_the_edition(self):
+        editions = [edition(1988, "Invented Press"), edition(1999, "Reprint House", "9780306406164")]
+        blank = answer(year=None, publisher=None, isbn=None)
+        fixed, _ = self.named(blank, "Writer - Garden (1999).pdf", by_title=editions)
+        self.assertEqual((fixed["year"], fixed["publisher"], fixed["isbn"]), (1999, "Reprint House", "9780306406164"))
+        self.assertIsNone(self.named(blank, "Writer - Garden (2003).pdf", by_title=editions)[0]["year"])
+        self.assertEqual(self.named(answer(isbn=None), "Garden 1999.pdf", by_title=editions)[0]["year"], 1968)
+
+    def test_an_isbn_in_a_file_name_counts_only_for_the_same_work(self):
+        blank = answer(year=None, publisher=None, isbn=None)
+        fixed, sources = self.named(blank, "Garden -- 9780306406157 -- x.pdf", by_isbn=[edition(1988)])
+        self.assertEqual((fixed["isbn"], fixed["year"], sources["isbn"]), ("9780306406157", 1988, "file name"))
+        self.assertIsNone(self.named(blank, "Garden -- 9780306406157.pdf", by_isbn=[edition(title="Unrelated Handbook of Plumbing")])[0]["isbn"])
+
     def test_a_complete_book_is_not_looked_up(self):
         fixed, sources, called = self.complete(answer())
         self.assertEqual((fixed, sources, called), (answer(), {}, (False, False)))
