@@ -39,6 +39,13 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Job-store cleanup and remote worker lifecycle are designed for one trusted operator, not hostile local users.
 - Runtime payload jobs use the unprivileged `swarmholler-worker` forced-command key. The administrative `sg-01` alias still exists for explicit deploy/rollback operations and its credential should remain tightly controlled.
 
+## Scans in the Library of Babel
+
+- The OCR engine, the model and the PDF renderer are downloads with a fixed version and SHA-256. A file that does not match is deleted and never started.
+- PDF files from members are opened by the renderer in a separate process with a time limit. That process and the engine do not receive the settings or keys of the worker.
+- The engine listens on the loopback address only, on a random port, with a new random key at each start.
+- The model reads text from a file that a member supplied. This text is marked as untrusted for the model service, like all other document text.
+
 ## Z-Library live lookup
 
 - The CLI runs with fixed argument arrays (`shell=False`, no stdin); queries starting with `-` and malformed book ids are refused before any process starts.

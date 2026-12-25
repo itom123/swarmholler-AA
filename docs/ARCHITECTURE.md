@@ -17,6 +17,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `fsutil.py` — atomic publish (hard link → rename) and retrying removal.
 - `instance_lock.py` — per-queue OS lock.
 - `zlib_live.py` — Z-Library live lookup: bounded runner around the `heartleo/zlib` CLI, normaliser, cache-first search, quota/sign-in status, reconciliation, verified `zlive` downloads. Contract: [ZLIB_LIVE.md](ZLIB_LIVE.md).
+- `babel/ocr_queue.py`, `babel/ocr_engine.py`, `babel/ocr_render.py` — reading of scanned uploads on the local graphics card, with a durable queue. Contract: [babel/README.md](../babel/README.md#scans).
 - `babel/reading_room.py` — metadata-only import of the Reading Room manifest into The Library of Babel, with local Chicago-style naming recommendations and no book-body reads.
 - `babel/reading_room_sync.py` — scheduled Google Drive folder monitor: recursive metadata scan, baseline reconciliation, native exports, checksum-verified downloads, public item indexing, and local vault placement under `I:\The Reading Room\Incoming`.
 

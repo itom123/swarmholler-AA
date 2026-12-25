@@ -21,11 +21,12 @@ import jsonschema
 
 import chicago_style
 import metadata_quality
+import ocr_queue
 import scholarly_lookup
 import server
 
 server.load_env_file()
-VERSION = "babel-worker 0.4.0"
+VERSION = "babel-worker 0.5.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
@@ -36,6 +37,10 @@ EXTRACT_TIMEOUT = float(os.environ.get("BABEL_WORKER_EXTRACT_TIMEOUT", "90"))
 PDF_SCAN_PAGES = 30
 PDF_TEXT_PAGES = 15
 TEXT_CHARS = 60000
+MOST_LANES = 4
+RETRY_SECONDS = (60, 300)
+PASSING_TROUBLE = ("llm_timeout", "llm_rate_limited", "llm_unavailable")
+OCR: ocr_queue.Lane | None = None
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 
 
@@ -260,9 +265,9 @@ class Pulse:
             conn.close()
 
 
-def reclaim_orphans(conn) -> int:
+def reclaim_orphans(conn, silent_seconds: float = ORPHAN_SECONDS) -> int:
     now = server.now_iso()
-    stale = server.iso_after(seconds=-ORPHAN_SECONDS)
+    stale = server.iso_after(seconds=-silent_seconds)
     rows = conn.execute(
         "SELECT id,item_id,attempts,max_attempts FROM enrichment_jobs WHERE status='running' AND (worker_id IS NULL OR worker_id<>?) "
         "AND (last_heartbeat_at IS NULL OR last_heartbeat_at<?)",
@@ -463,6 +468,18 @@ def authors_from_filename(name: str) -> list[str]:
     return []
 
 
+def retry_later(conn, job, item_id: str) -> bool:
+    attempt = job["attempts"] + 1
+    if attempt >= job["max_attempts"]:
+        return False
+    now = server.now_iso()
+    wait = RETRY_SECONDS[min(attempt - 1, len(RETRY_SECONDS) - 1)]
+    conn.execute("UPDATE enrichment_jobs SET status='queued', phase='extract', progress=0, worker_id=NULL, lease_expires_at=NULL, available_at=? WHERE id=? AND status='running'", (server.iso_after(seconds=wait), job["id"]))
+    conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (now, item_id))
+    conn.commit()
+    return True
+
+
 def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, model: str | None, status: str, page_count=None):
     payload = chicago_style.apply(payload)
     payload = metadata_quality.normalise_kind_fields(payload, payload.get("detected_kind") or "book")
@@ -472,6 +489,7 @@ def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, mode
     state = "ready" if status == "succeeded" else ("review" if status == "needs_review" else "failed")
     conn.execute("UPDATE enrichment_jobs SET status=?, progress=100, phase='extract', finished_at=?, last_heartbeat_at=?, last_error_code=NULL, last_error_text=NULL, model=?, prompt_version=? WHERE id=?", (status, now, now, model, PROMPT_VERSION, job_id))
     conn.execute("UPDATE items SET metadata_state=?, updated_at=? WHERE id=?", (state, now, item_id))
+    ocr_queue.clear(conn, item_id)
     if page_count is not None:
         conn.execute("UPDATE item_files SET page_count=? WHERE item_id=?", (page_count, item_id))
 
@@ -493,6 +511,7 @@ def process_job(conn, job):
         try:
             now = server.now_iso()
             conn.execute("UPDATE enrichment_jobs SET status='failed', progress=100, finished_at=?, last_error_code='timeout', last_error_text='Details could not be fetched automatically.' WHERE id=?", (now, job_id))
+            ocr_queue.clear(conn, item_id)
             conn.execute("UPDATE items SET metadata_state='failed', updated_at=? WHERE id=?", (now, item_id)); conn.commit()
         except Exception:
             pass
@@ -514,8 +533,18 @@ def _run_job(conn, job, item, f, path: Path):
         now = server.now_iso()
         conn.execute("UPDATE enrichment_jobs SET status='failed', progress=100, finished_at=?, last_error_code=?, last_error_text=? WHERE id=?", (now, code, {"no_text_layer": "This file has no readable text. You can add details manually.", "unsupported_format": "This file type could not be read automatically."}.get(code, "This file has no readable text."), job_id))
         conn.execute("UPDATE items SET metadata_state='failed', updated_at=? WHERE id=?", (now, item_id)); conn.commit(); return
+    if not warnings and ocr_queue.needs_reading(f["extension"], extracted, PDF_SCAN_PAGES):
+        scan = ocr_queue.entry(conn, item_id)
+        if OCR and (not scan or scan["status"] in ("queued", "running")):
+            ocr_queue.park(conn, job_id, item_id)
+            return
+        if scan and len(scan["text"]) > len(extracted["text"]):
+            extracted = {**extracted, "text": clean_document_text(scan["text"])}
+            warnings.append("text_from_scan")
+        elif scan and scan["status"] == "failed":
+            warnings.append("scan_not_read")
     text = (extracted.get("text") or "").strip()
-    if len(text) < 20 and not warnings:
+    if len(text) < 20 and "extract_timeout" not in warnings:
         warnings.append("no_extractable_text")
     _progress(conn, job_id, 45)
     payload = None; source = "local"; model = None; status = "needs_review"
@@ -533,6 +562,8 @@ def _run_job(conn, job, item, f, path: Path):
             payload = None; status = "needs_review"
             warnings.append("model_output_invalid")
     if payload is None:
+        if warnings and warnings[-1] in PASSING_TROUBLE and retry_later(conn, job, item_id):
+            return
         payload = build_local_suggestion(item["kind"], extracted, False)
         if not payload.get("title"):
             payload["title"] = title_from_filename(f["original_filename"])
@@ -552,7 +583,43 @@ def _run_job(conn, job, item, f, path: Path):
     conn.commit()
 
 
+def claim_job(conn):
+    now = server.now_iso()
+    row = conn.execute(
+        f"{server.LAST_SERVED} SELECT j.* FROM enrichment_jobs j JOIN items i ON i.id=j.item_id LEFT JOIN served ON served.owner_id=i.owner_id "
+        "WHERE j.status='queued' AND j.available_at<=? ORDER BY served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
+    if not row:
+        return None
+    lease = server.iso_after(seconds=int(os.environ.get("BABEL_WORKER_LEASE_SECONDS", "300")))
+    cur = conn.execute("UPDATE enrichment_jobs SET status='running', phase='extract', progress=5, attempts=attempts+1, worker_id=?, started_at=COALESCE(started_at,?), last_heartbeat_at=?, lease_expires_at=? WHERE id=? AND status='queued'", (WORKER_ID, now, now, lease, row["id"]))
+    if cur.rowcount != 1:
+        conn.rollback()
+        return None
+    conn.execute("UPDATE items SET metadata_state='enriching', updated_at=? WHERE id=?", (now, row["item_id"]))
+    conn.commit()
+    return row
+
+
+def lanes_wanted(conn) -> int:
+    return max(1, min(MOST_LANES, int(server.setting(conn, "worker_concurrency", 1) or 1)))
+
+
+def extra_lane(number: int) -> None:
+    conn = server.db()
+    while True:
+        try:
+            row = claim_job(conn) if number < lanes_wanted(conn) else None
+            if row:
+                process_job(conn, row)
+                continue
+        except Exception:
+            sys.stderr.write(traceback.format_exc())
+            conn.rollback()
+        time.sleep(2.0)
+
+
 def main():
+    global OCR
     if len(sys.argv) >= 4 and sys.argv[1] == "--extract":
         sys.exit(_extract_child(sys.argv[2], sys.argv[3]))
     from logsetup import setup as setup_logs
@@ -562,6 +629,11 @@ def main():
     server.init_db()
     conn = server.db()
     print(f"{VERSION} {WORKER_ID} polling {server.DB_PATH}", flush=True)
+    reclaim_orphans(conn, silent_seconds=0)
+    OCR = ocr_queue.open_lane(conn)
+    print("scan reading is " + ("on" if OCR else "off"), flush=True)
+    for number in range(1, MOST_LANES):
+        threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()
     last_reclaim = 0.0
     while True:
         try:
@@ -569,15 +641,9 @@ def main():
             if time.monotonic() - last_reclaim >= 30:
                 last_reclaim = time.monotonic()
                 reclaim_orphans(conn)
-            row = conn.execute("SELECT * FROM enrichment_jobs WHERE status='queued' AND (available_at IS NULL OR available_at<=?) ORDER BY available_at, id LIMIT 1", (server.now_iso(),)).fetchone()
+            row = claim_job(conn)
             if not row:
                 time.sleep(1.0); continue
-            now = server.now_iso()
-            cur = conn.execute("UPDATE enrichment_jobs SET status='running', phase='extract', progress=5, attempts=attempts+1, worker_id=?, started_at=COALESCE(started_at,?), last_heartbeat_at=?, lease_expires_at=? WHERE id=? AND status='queued'", (WORKER_ID, now, now, server.iso_after(seconds=int(os.environ.get("BABEL_WORKER_LEASE_SECONDS", "300"))), row["id"]))
-            if cur.rowcount != 1:
-                conn.rollback(); continue
-            conn.execute("UPDATE items SET metadata_state='enriching', updated_at=? WHERE id=?", (now, row["item_id"]))
-            conn.commit()
             process_job(conn, row)
         except KeyboardInterrupt:
             try:

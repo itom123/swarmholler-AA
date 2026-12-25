@@ -64,7 +64,22 @@ SESSION_COOKIE = "babel_session"
 CSRF_COOKIE = "babel_csrf"
 SESSION_IDLE_HOURS = int(os.environ.get("BABEL_SESSION_IDLE_HOURS", "168"))
 SESSION_ABS_HOURS = int(os.environ.get("BABEL_SESSION_ABSOLUTE_HOURS", "720"))
-ARGON = PasswordHasher(time_cost=2, memory_cost=65536, parallelism=1, hash_len=32, salt_len=16)
+HASHING_AT_ONCE = 2
+
+
+class QueuedHasher(PasswordHasher):
+    _turn = threading.BoundedSemaphore(HASHING_AT_ONCE)
+
+    def hash(self, *args, **options):
+        with self._turn:
+            return super().hash(*args, **options)
+
+    def verify(self, *args, **options):
+        with self._turn:
+            return super().verify(*args, **options)
+
+
+ARGON = QueuedHasher(time_cost=2, memory_cost=65536, parallelism=1, hash_len=32, salt_len=16)
 MiB = 1024 * 1024
 GiB = 1024 * MiB
 RESERVED_USERNAMES = {"admin", "administrator", "api", "me", "login", "logout", "register", "waitlist", "library", "root", "support", "u", "item", "items", "static", "assets", "favicon.ico"}
@@ -463,6 +478,11 @@ def _refresh_reading_room_metadata(conn: sqlite3.Connection) -> dict[str, int]:
     if stats["updated"]:
         conn.commit()
     return stats
+
+
+LAST_SERVED = (
+    "WITH served AS (SELECT i.owner_id, MAX(j.finished_at) AS at FROM enrichment_jobs j JOIN items i ON i.id=j.item_id GROUP BY i.owner_id)"
+)
 
 
 def reconcile_enrichment_status(conn: sqlite3.Connection, item_id: str | None = None) -> int:
@@ -2091,7 +2111,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "invalid_request", "Unknown moderation action.")
             conn.commit(); row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone(); self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
         if method == "GET" and path == "/admin/worker":
-            self.send_json(200, {"worker": worker_health(conn), "counts": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM enrichment_jobs GROUP BY status")}, "recent_failures": [dict(r) for r in conn.execute("SELECT id,item_id,status,attempts,last_error_code,last_error_text,model,finished_at FROM enrichment_jobs WHERE status IN ('failed','needs_review') ORDER BY id DESC LIMIT 20")]}); return
+            self.send_json(200, {"worker": worker_health(conn), "counts": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM enrichment_jobs GROUP BY status")}, "scans": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM ocr_jobs GROUP BY status")}, "recent_failures": [dict(r) for r in conn.execute("SELECT id,item_id,status,attempts,last_error_code,last_error_text,model,finished_at FROM enrichment_jobs WHERE status IN ('failed','needs_review') ORDER BY id DESC LIMIT 20")]}); return
         if method == "POST" and re.fullmatch(r"/admin/worker/jobs/\d+/retry", path):
             jid = int(re.search(r"/jobs/(\d+)/", path).group(1))
             j = conn.execute("SELECT * FROM enrichment_jobs WHERE id=?", (jid,)).fetchone()
@@ -2254,6 +2274,7 @@ def claim_service(name: str):
 
 
 class LibraryServer(ThreadingHTTPServer):
+    request_queue_size = 200
     allow_reuse_address = sys.platform != "win32"
 
     def server_bind(self):

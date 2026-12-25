@@ -337,6 +337,21 @@ CREATE INDEX IF NOT EXISTS enrichment_claim
 CREATE INDEX IF NOT EXISTS enrichment_item_history
   ON enrichment_jobs(item_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS ocr_jobs (
+  item_id      TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+  status       TEXT NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TEXT NOT NULL,
+  text         TEXT NOT NULL DEFAULT '',
+  last_error   TEXT,
+  created_at   TEXT NOT NULL,
+  started_at   TEXT,
+  finished_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS ocr_jobs_claim ON ocr_jobs(status, available_at);
+
 CREATE TABLE IF NOT EXISTS enrichment_suggestions (
   item_id        TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
   job_id         INTEGER REFERENCES enrichment_jobs(id) ON DELETE SET NULL,

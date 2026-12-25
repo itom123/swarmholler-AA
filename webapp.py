@@ -367,6 +367,7 @@ class Application:
 
 
 class SwarmServer(ThreadingHTTPServer):
+    request_queue_size = 200
     daemon_threads = True
     allow_reuse_address = sys.platform != "win32"
 

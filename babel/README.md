@@ -79,9 +79,9 @@ The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and 
 
 `worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `pdfminer.six`, `ebooklib`, `beautifulsoup4`, XML for FB2), and stores an editable suggestion.
 
-**No OCR and no cover images** (operator decision #11): image-only PDFs end as unreadable with a neutral message; the UI keeps the original simple monogram/initials design.
+**No cover images** (operator decision #11): the UI keeps the original simple monogram/initials design. The same decision excluded OCR. The owner changed that part on 25 December 2026; see [Scans](#scans).
 
-Worker `0.4.0` uses prompt `metadata-v3`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
+Worker `0.5.0` uses prompt `metadata-v3`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
 
 For journal articles, the worker can complete missing masthead fields from a high-confidence Crossref title and author match. It fills only empty fields (`journal_name`, `issn`, `volume`, `issue`, `pages`, `doi`, `year`) and removes the resolved absence warnings. Set `BABEL_CROSSREF_ENABLED=0` to disable the lookup, or `BABEL_CROSSREF_URL` to use another endpoint. A failed lookup leaves the model result unchanged.
 
@@ -96,6 +96,43 @@ BABEL_LLM_API_KEY=
 Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format base URL `https://api.deepseek.com`, current models `deepseek-flash` (served by DeepSeek-V4.1-Flash-1214) or `deepseek-v4-pro`. Put the key from `https://platform.deepseek.com/api_keys` after `BABEL_LLM_API_KEY=`, then restart `Babel Enrichment Worker`. Until a key is present the worker runs in local-only mode (`source: local`, suggestions marked "Needs a look", fully editable manually). When configured it calls `https://api.deepseek.com/chat/completions` with JSON Output and thinking disabled, validates the response against `enrichment.schema.json`, and falls back to local suggestions on provider/schema failure. No key is stored in the DB, logs or frontend, and the worker reads this file itself - it does not use the DeepSeek Harness or its API connection. Never commit `secrets.env`.
 
 **Current status:** a DeepSeek key is saved. `/models` returned `deepseek-flash` and `deepseek-v4-pro`, and one real extraction through `worker.call_model()` returned validated metadata for a synthetic book in ~1.4 s. The worker was restarted after the key was saved and now advertises `deepseek-flash` with LLM enrichment enabled.
+
+### Scans
+
+A PDF with fewer than 50 characters of text per page is a scan. The worker reads its first 8 pages with [Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) on the graphics card of this PC. The text then goes through the same steps as the text of any other book. No page image leaves the PC. The text goes to the configured model service, like the text of any other book.
+
+| File | Role |
+|---|---|
+| `ocr_queue.py` | The waiting line for scans, in the table `ocr_jobs` |
+| `ocr_engine.py` | Installs, starts, uses and stops the engine |
+| `ocr_render.py` | Makes page images in a separate process and skips blank pages |
+
+**Installation is automatic.** The first scan starts a download of approximately 3.5 GB into `data/ocr/`. Each file has a fixed version and SHA-256. The feature is on when the PC runs Windows and has an NVIDIA card. `BABEL_OCR=0` in `.env` sets it to off.
+
+**The engine is version 1 of the model, 4-bit, in standard `llama.cpp`.** Version 2 needs a patch that `llama.cpp` has not accepted. On 14 book pages with known text, the 4-bit and the 8-bit files each found 98.3% of the words. The 4-bit file uses 4.9 GB of graphics memory, the 8-bit file 6.2 GB.
+
+**The prompt must be exact.** The chat endpoint of `llama.cpp` puts a line break between the image and the instruction. The model then invents a first sentence. `read_page` therefore uses `/completion` and starts the answer with `<|det|>`. Without that start, the 4-bit file returned nothing for 4 of the 14 pages.
+
+A scan takes 15 to 35 seconds. The engine stops after one minute without work, and Windows ends it if the worker dies.
+
+### Queues
+
+Both queues are tables in SQLite, so a restart loses nothing.
+
+| Event | Result |
+|---|---|
+| A scan waits | Its job is parked, and books with text continue |
+| One member adds many books | The member who was served least recently is next |
+| The graphics card is in use, or the engine cannot start | The scan waits without losing an attempt. After 4 hours without an engine, all waiting scans continue without their text |
+| A file breaks the engine | 3 attempts, then the file name supplies the details |
+| The model service is busy or does not answer | New attempts after 1 and 5 minutes, then the local suggestion |
+| The worker stops during a job | The next start takes the job again |
+
+`workerConcurrency` in the settings is the number of books that the worker reads at the same time, from 1 to 4. Scans are always read one at a time.
+
+The web server accepts 200 waiting connections. It checks two passwords at a time, because each check uses 64 MB of memory and a full processor core.
+
+`GET /api/v2/admin/worker` shows the waiting scans in `scans`.
 
 ## Cloudflare connector
 
@@ -127,6 +164,7 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
 | `library_feed.py` | The items in memory, and what changed since a cursor |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
+| `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
 | `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |
 | `mail_connector.py` | Outbox → Cloudflare Email Worker connector |
