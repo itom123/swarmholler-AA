@@ -207,7 +207,9 @@ def years_in(filename: str) -> set[int]:
 def named_edition(payload: dict, records: list[dict], filename: str) -> list[dict]:
     if payload.get("year"):
         return []
-    return [entry for entry in records if entry.get("year") in years_in(filename) and same_edition(payload, entry)]
+    named, years = words(filename), years_in(filename)
+    return [entry for entry in records if entry.get("year") in years and same_edition(payload, entry)
+            and (payload.get("publisher") or (words(entry.get("publisher")) - _COMMON) & named)]
 
 
 def isbn_of_edition(payload: dict, records: list[dict]) -> tuple[str, str] | None:

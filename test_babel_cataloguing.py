@@ -123,9 +123,11 @@ class CompletionTests(unittest.TestCase):
     def test_the_year_in_a_file_name_chooses_the_edition(self):
         editions = [edition(1988, "Invented Press"), edition(1999, "Reprint House", "9780306406164")]
         blank = answer(year=None, publisher=None, isbn=None)
-        fixed, _ = self.named(blank, "Writer - Garden (1999).pdf", by_title=editions)
+        fixed, _ = self.named(blank, "Writer - Garden -- 1999 -- Reprint House.pdf", by_title=editions)
         self.assertEqual((fixed["year"], fixed["publisher"], fixed["isbn"]), (1999, "Reprint House", "9780306406164"))
-        self.assertIsNone(self.named(blank, "Writer - Garden (2003).pdf", by_title=editions)[0]["year"])
+        for name in ("Writer - Garden (2003) Reprint House.pdf", "Writer - Garden -- 1999 -- Heraklion.pdf"):
+            self.assertIsNone(self.named(blank, name, by_title=editions)[0]["publisher"])
+        self.assertEqual(self.named(answer(year=None, isbn=None), "Garden 1988.pdf", by_title=editions)[0]["year"], 1988)
         self.assertEqual(self.named(answer(isbn=None), "Garden 1999.pdf", by_title=editions)[0]["year"], 1968)
 
     def test_an_isbn_in_a_file_name_counts_only_for_the_same_work(self):
