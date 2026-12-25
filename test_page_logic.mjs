@@ -10,6 +10,7 @@ const { createPageCache } = await from('page-cache')
 const { languageName, plainTitle, shortAuthors, typeName } = await from('names')
 const { createJobPoll } = await from('jobs')
 const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line.ts', import.meta.url))
+const { indexed, searchUploads } = await from('user-library')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
 const ids = (items) => items.map(({ id }) => id)
@@ -59,6 +60,28 @@ test('a long author list keeps the first names and the one that was asked for', 
   assert.equal(shortAuthors(line, ['five']), 'Ada One; Ben Two; Cy Three; Eve Five; et al.')
   assert.equal(shortAuthors(line, []), 'Ada One; Ben Two; Cy Three; et al.')
   assert.equal(shortAuthors('One, Ada; Two, Ben', ['ben']), 'One, Ada; Two, Ben')
+})
+
+const sparseBook = (overrides = {}) => ({
+  id: 'sparse', ownerId: 1, kind: 'book', visibility: 'public', deletedAt: null, createdAt: 1, updatedAt: 1,
+  meta: {
+    title: 'Of Clouds and Clocks', subtitle: '', authors: ['Karl Popper'], language: '', year: null,
+    publisher: '', isbn: '', journalName: '', issn: '', volume: '', issue: '', pages: '', doi: '',
+    abstract: '', keywords: [], subjects: [], description: '',
+  },
+  suggestion: null,
+  file: { name: 'Of Clouds and Clocks.pdf', ext: 'pdf', mime: 'application/pdf', size: 10, sha256: 'deadbeef', pages: null },
+  extra: { collection: 'The Reading Room', relative_path: 'Academic Library/The Reading Room/Popper/Of Clouds and Clocks.pdf', original_filename: 'Of Clouds and Clocks.pdf', asset_role: 'collection_file' },
+  ...overrides,
+})
+
+test('a sparse upload index uses its metadata and not storage provenance', () => {
+  const book = sparseBook()
+  assert.equal(indexed(book).subject.text, '')
+  assert.equal(searchUploads([book], 1, { q: 'clocks' }).length, 1)
+  assert.equal(searchUploads([book], 1, { q: 'popper' }).length, 1)
+  assert.equal(searchUploads([book], 1, { q: 'reading' }).length, 0)
+  assert.equal(searchUploads([book], 1, { q: 'pdf' }).length, 0)
 })
 
 test('a refresh asked for during another one runs after it, once', async () => {

@@ -1,4 +1,4 @@
-import { KIND_LABEL, type Item, type ItemMeta, type MetaField } from '@/proto/store'
+import type { Item, ItemMeta, MetaField } from '@/proto/store'
 
 export type UploadQuery = { q: string; title?: string; author?: string }
 export type UploadMatch = { item: Item; meta: ItemMeta; score: number }
@@ -14,6 +14,7 @@ export const normalizeUploadText = (value: unknown): string =>
   String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
 const compactForm = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, '')
+const fileStem = (value: unknown) => String(value ?? '').replace(/\.[A-Za-z0-9]{1,8}$/, '')
 
 export function haystack(...parts: unknown[]): Haystack {
   const text = normalizeUploadText(parts.join(' '))
@@ -73,19 +74,19 @@ export function indexed(item: Item): Indexed {
   if (ready) return ready
   const meta = uploadMeta(item)
   const extra = item.extra ?? {}
-  const found = [extra.collection, extra.relative_path, extra.original_filename, extra.asset_role]
+  const filenames = haystack(fileStem(item.file.name), fileStem(extra.original_filename))
   const entry: Indexed = {
     item,
     meta,
     name: meta.title || item.file.name,
     title: haystack(meta.title, meta.subtitle),
     author: haystack(...meta.authors),
-    subject: haystack(...meta.subjects, ...meta.keywords, ...found),
+    subject: haystack(...meta.subjects, ...meta.keywords),
     all: haystack(
       meta.title, meta.subtitle, ...meta.authors, ...meta.subjects, ...meta.keywords,
       meta.publisher, meta.isbn, meta.issn, meta.doi, meta.journalName, meta.volume, meta.issue, meta.pages,
       meta.language, meta.year ?? '', meta.description, meta.abstract,
-      item.file.name, item.file.ext, item.file.sha256, KIND_LABEL[item.kind] ?? item.kind, ...found,
+      filenames.text,
     ),
   }
   known.set(item, entry)
