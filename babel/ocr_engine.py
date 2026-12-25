@@ -97,7 +97,7 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fetch(part: Part, target: Path) -> None:
+def fetch(part: Part, target: Path, beat=lambda: None) -> None:
     if target.is_file() and digest(target) == part.sha256:
         return
     arriving = target.with_name(target.name + ".part")
@@ -106,6 +106,7 @@ def fetch(part: Part, target: Path) -> None:
         with arriving.open("wb") as out:
             for block in answer.iter_bytes(1024 * 1024):
                 out.write(block)
+                beat()
     if digest(arriving) != part.sha256:
         arriving.unlink()
         raise Unavailable(f"{part.name} does not match its checksum")
@@ -119,7 +120,7 @@ def unpack(archive: Path, folder: Path, wanted: str) -> None:
                 source.extract(entry, folder)
 
 
-def install(home: Path) -> Path:
+def install(home: Path, beat=lambda: None) -> Path:
     ready = home / RELEASE
     if ready.is_dir():
         return ready
@@ -129,10 +130,11 @@ def install(home: Path) -> Path:
         if shutil.disk_usage(staging).free < FREE_DISK_BYTES:
             raise Unavailable("not enough free disk space")
         for part in PARTS:
-            fetch(part, staging / part.name)
+            fetch(part, staging / part.name, beat)
         for part in PARTS:
             if part.folder:
                 unpack(staging / part.name, staging / part.folder, part.wanted)
+                beat()
         for part in PARTS:
             if part.folder:
                 (staging / part.name).unlink()
@@ -172,6 +174,18 @@ def end_with_this_process(child: subprocess.Popen) -> int:
     return job
 
 
+IO_PRIORITY, PAGE_PRIORITY = 33, 39
+NORMAL_IO, NORMAL_PAGE = 2, 5
+
+
+def give_normal_disk_access(child: subprocess.Popen) -> None:
+    system = ctypes.WinDLL("ntdll")
+    system.NtSetInformationProcess.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    for kind, level in ((IO_PRIORITY, NORMAL_IO), (PAGE_PRIORITY, NORMAL_PAGE)):
+        value = ctypes.c_uint32(level)
+        system.NtSetInformationProcess(int(child._handle), kind, ctypes.byref(value), ctypes.sizeof(value))
+
+
 def close_job(job: int) -> None:
     kernel = ctypes.WinDLL("kernel32")
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
@@ -197,6 +211,8 @@ def plain_text(answer: str) -> str:
 class Engine:
     def __init__(self, home: Path):
         self.home = home
+        self.beat = lambda: None
+        self.repaired = False
         self.process: subprocess.Popen | None = None
         self.job = 0
         self.client: httpx.Client | None = None
@@ -211,11 +227,27 @@ class Engine:
         for _ in range(STARTS):
             if self.running or self.become_ready():
                 return
+        self.repair()
         raise Unavailable("the engine did not become ready")
+
+    def repair(self) -> None:
+        ready = self.home / RELEASE
+        if self.repaired or not ready.is_dir():
+            return
+        self.repaired = True
+        damaged = [part.name for part in PARTS if not part.folder and digest(ready / part.name) != part.sha256]
+        self.beat()
+        if damaged:
+            print("the engine files are damaged and are downloaded again: " + ", ".join(damaged), flush=True)
+            shutil.rmtree(ready)
+
+    def interrupt(self) -> None:
+        if process := self.process:
+            process.kill()
 
     def become_ready(self) -> bool:
         self.stop()
-        place = install(self.home)
+        place = install(self.home, self.beat)
         free = free_gpu_mib()
         if free is None or free < FREE_GPU_MIB:
             raise Unavailable("the graphics card is in use")
@@ -229,12 +261,14 @@ class Engine:
                 self.process = subprocess.Popen(command, cwd=place, env={**bare_environment(), "LLAMA_API_KEY": key}, stdin=subprocess.DEVNULL,
                                                 stdout=log, stderr=log, creationflags=hidden())
             self.job = end_with_this_process(self.process)
+            give_normal_disk_access(self.process)
         except OSError as exc:
             self.stop()
             raise Unavailable(f"the engine did not start: {type(exc).__name__}") from exc
         self.client = httpx.Client(base_url=f"http://127.0.0.1:{port}", headers={"Authorization": f"Bearer {key}"}, timeout=PAGE_SECONDS, trust_env=False)
         deadline = time.monotonic() + START_SECONDS
         while self.running and time.monotonic() < deadline:
+            self.beat()
             try:
                 answer = self.client.get("/props", timeout=5)
                 if answer.status_code == 200:
@@ -268,7 +302,9 @@ class Engine:
             "temperature": 0, "n_predict": PAGE_TOKENS, "cache_prompt": False,
             "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 35, "dry_penalty_last_n": 128,
         }
+        self.beat()
         answer = self.client.post("/completion", json=body)
+        self.beat()
         answer.raise_for_status()
         return plain_text(BLOCK + answer.json()["content"])
 

@@ -357,6 +357,7 @@ CREATE TABLE IF NOT EXISTS reading_room_scans (
   status      TEXT NOT NULL DEFAULT 'queued'
               CHECK (status IN ('queued', 'done', 'has_text', 'unsure', 'skipped', 'failed')),
   attempts    INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  is_scan     INTEGER CHECK (is_scan IN (0, 1)),
   text        TEXT NOT NULL DEFAULT '',
   last_error  TEXT,
   finished_at TEXT

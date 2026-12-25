@@ -324,6 +324,7 @@ def init_db() -> None:
             )
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.commit()
+        _add_scan_mark(conn)
         _migrate_reading_room_schema(conn)
         _migrate_items_fts_trigger(conn)
         reconcile_enrichment_status(conn)
@@ -446,6 +447,17 @@ def _migrate_reading_room_schema(conn: sqlite3.Connection) -> None:
     if need_items:
         conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
         conn.commit()
+
+
+def _add_scan_mark(conn: sqlite3.Connection) -> None:
+    if any(column["name"] == "is_scan" for column in conn.execute("PRAGMA table_info(reading_room_scans)")):
+        return
+    try:
+        conn.execute("ALTER TABLE reading_room_scans ADD COLUMN is_scan INTEGER CHECK (is_scan IN (0, 1))")
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        if "duplicate column" not in str(exc):
+            raise
 
 
 def _migrate_items_fts_trigger(conn: sqlite3.Connection) -> None:
@@ -2111,7 +2123,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "invalid_request", "Unknown moderation action.")
             conn.commit(); row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone(); self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
         if method == "GET" and path == "/admin/worker":
-            self.send_json(200, {"worker": worker_health(conn), "counts": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM enrichment_jobs GROUP BY status")}, "scans": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM ocr_jobs GROUP BY status")}, "reading_room_scans": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM reading_room_scans GROUP BY status")}, "recent_failures": [dict(r) for r in conn.execute("SELECT id,item_id,status,attempts,last_error_code,last_error_text,model,finished_at FROM enrichment_jobs WHERE status IN ('failed','needs_review') ORDER BY id DESC LIMIT 20")]}); return
+            self.send_json(200, {"worker": worker_health(conn), "counts": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM enrichment_jobs GROUP BY status")}, "scans": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM ocr_jobs GROUP BY status")}, "reading_room_scans": {r["status"]: r["n"] for r in conn.execute("SELECT CASE WHEN status='queued' AND is_scan=1 THEN 'scan_waiting' ELSE status END AS status, COUNT(*) n FROM reading_room_scans GROUP BY 1")}, "recent_failures": [dict(r) for r in conn.execute("SELECT id,item_id,status,attempts,last_error_code,last_error_text,model,finished_at FROM enrichment_jobs WHERE status IN ('failed','needs_review') ORDER BY id DESC LIMIT 20")]}); return
         if method == "POST" and re.fullmatch(r"/admin/worker/jobs/\d+/retry", path):
             jid = int(re.search(r"/jobs/(\d+)/", path).group(1))
             j = conn.execute("SELECT * FROM enrichment_jobs WHERE id=?", (jid,)).fetchone()

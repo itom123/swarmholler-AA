@@ -110,7 +110,12 @@ class PassTests(unittest.TestCase):
     def status(self, item):
         return self.conn.execute("SELECT status FROM reading_room_scans WHERE item_id=?", (item,)).fetchone()[0]
 
+    def sort_all(self):
+        while self.task.sort_one(self.conn):
+            pass
+
     def run_all(self):
+        self.sort_all()
         while self.task.step(self.conn, self.engine):
             pass
 
@@ -129,6 +134,38 @@ class PassTests(unittest.TestCase):
         item = self.add(content="Readable words. " * 200)
         self.run_all()
         self.assertEqual((self.status(item), self.engine.reads, self.asked), ("has_text", 0, []))
+
+    def test_books_with_text_are_skipped_while_the_engine_is_away(self):
+        scan = self.add("Made-Up Garden.pdf")
+        books = [self.add(f"Readable {number}.pdf", content="Readable words. " * 200) for number in range(5)]
+        self.engine.result = ocr_engine.Unavailable("busy")
+        self.run_all()
+        self.assertEqual({self.status(book) for book in books}, {"has_text"})
+        self.assertEqual(self.status(scan), "queued")
+
+    def test_a_finished_book_is_never_opened_again(self):
+        self.add()
+        self.add("Readable.pdf", content="Readable words. " * 200)
+        self.run_all()
+        again = reading_room_scans.Pass(lambda *args: self.fail("opened again"), self.ask, lambda conn: True, 30)
+        self.assertFalse(again.sort_one(self.conn))
+        self.assertFalse(again.step(self.conn, self.engine))
+        self.assertEqual(self.engine.reads, 1)
+
+    def test_the_sorter_ends_when_every_book_is_sorted(self):
+        self.add(content="Readable words. " * 200)
+        sorter = reading_room_scans.Sorter(self.task)
+        sorter.start()
+        sorter.join(timeout=10)
+        self.assertTrue(sorter.finished)
+
+    def test_a_table_from_the_first_version_gets_the_new_column(self):
+        self.conn.executescript("ALTER TABLE reading_room_scans RENAME TO kept; CREATE TABLE reading_room_scans(item_id TEXT PRIMARY KEY, status TEXT, attempts INTEGER, text TEXT, last_error TEXT, finished_at TEXT);")
+        self.conn.execute("INSERT INTO reading_room_scans VALUES('made-up','has_text',1,'',NULL,NULL)")
+        server._add_scan_mark(self.conn)
+        server._add_scan_mark(self.conn)
+        self.assertEqual(tuple(self.conn.execute("SELECT status,is_scan FROM reading_room_scans").fetchone()), ("has_text", None))
+        self.conn.executescript("DROP TABLE reading_room_scans; ALTER TABLE kept RENAME TO reading_room_scans;")
 
     def test_an_edited_entry_is_never_touched(self):
         before, during = self.add("Made-Up Garden.pdf"), self.add("Made-Up Garden Two.pdf")
@@ -176,6 +213,7 @@ class PassTests(unittest.TestCase):
     def test_a_silent_model_service_keeps_the_text_and_the_attempts(self):
         item = self.add()
         self.answer = RuntimeError("llm_rate_limited")
+        self.sort_all()
         for _ in range(5):
             self.task.resume_at = 0
             self.task.step(self.conn, self.engine)
@@ -188,6 +226,7 @@ class PassTests(unittest.TestCase):
     def test_a_busy_card_or_a_missing_folder_only_delays_the_pass(self):
         item = self.add()
         self.engine.result = ocr_engine.Unavailable("busy")
+        self.sort_all()
         self.task.step(self.conn, self.engine)
         self.assertGreater(self.task.resume_at, time.monotonic())
         self.task.resume_at = 0
@@ -197,6 +236,7 @@ class PassTests(unittest.TestCase):
 
     def test_the_card_is_given_back_when_another_program_needs_it(self):
         item = self.add()
+        self.sort_all()
         with mock.patch.object(ocr_engine, "free_gpu_mib", return_value=100):
             self.task.step(self.conn, self.engine)
         self.assertEqual((self.status(item), self.engine.stops), ("done", 1))
@@ -221,6 +261,7 @@ class PassTests(unittest.TestCase):
         upload = self.add("Upload.pdf")
         self.conn.execute("INSERT INTO ocr_jobs(item_id,available_at,created_at) VALUES(?,'2000-01-01T00:00:00.000Z','2000-01-01T00:00:00.000Z')", (upload,))
         self.conn.commit()
+        self.sort_all()
         lane = ocr_queue.Lane(self.engine, self.task)
         lane.step(self.conn)
         self.assertEqual((ocr_queue.entry(self.conn, upload)["status"], self.asked), ("done", []))
