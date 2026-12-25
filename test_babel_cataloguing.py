@@ -24,6 +24,7 @@ import details  # noqa: E402
 import imprint  # noqa: E402
 import ocr_engine  # noqa: E402
 import ocr_queue  # noqa: E402
+import page_range  # noqa: E402
 import scholarly_lookup  # noqa: E402
 import server  # noqa: E402
 
@@ -233,6 +234,29 @@ class CompletionTests(unittest.TestCase):
         with mock.patch.object(scholarly_lookup, "_registered_article", return_value=article):
             fixed = scholarly_lookup.enrich_with_crossref(answer(detected_kind="journal", title="Made-Up Findings", doi="10.1/x", year=None), "journal")
         self.assertEqual((fixed["journal_name"], fixed["year"]), ("Invented Journal", 2002))
+
+
+class PageRangeTests(unittest.TestCase):
+    def test_a_range_that_ends_where_the_reading_stopped_is_noticed(self):
+        self.assertTrue(page_range.is_cut_short("693-707", 20, "ON RECONSTRUCTION 693"))
+        self.assertFalse(page_range.is_cut_short("693-712", 20, "ON RECONSTRUCTION 693"))
+        self.assertFalse(page_range.is_cut_short("693-707", 20, "Vol. 23, pp. 693–707"))
+        self.assertFalse(page_range.is_cut_short("693-707", None, ""))
+        self.assertFalse(page_range.is_cut_short("e12", 40, ""))
+        self.assertEqual(page_range.ends("1093-112"), (1093, 1112))
+
+    def test_the_last_printed_number_gives_the_end(self):
+        body = "invented words " * 60
+        edges = [page_range.edge(f"{head} {body}") for head in ("710 A. WRITER", "INVENTED TITLE 711", "712 A. WRITER")]
+        unreadable, notice = page_range.edge(f"INVENTED T1TLE {body} 1968"), page_range.edge("Downloaded from an archive in 2015")
+        self.assertEqual(page_range.from_last_page(693, 20, edges), "693-712")
+        self.assertEqual(page_range.from_last_page(693, 21, [*edges[1:], notice]), "693-712")
+        self.assertEqual(page_range.from_last_page(693, 21, [edges[1], unreadable, notice]), "693-712")
+        self.assertIsNone(page_range.from_last_page(693, 20, [notice, notice, unreadable]))
+
+    def test_the_isbn_of_an_e_book_reseller_is_not_used(self):
+        self.assertEqual(catalogue.best_isbn(["9781306918374", "9780306406157"]), "9780306406157")
+        self.assertIsNone(catalogue.best_isbn(["9780585041476"]))
 
 
 class UploadTests(unittest.TestCase):

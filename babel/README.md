@@ -115,7 +115,9 @@ What a person typed is never replaced. The entry stays private until its owner p
 
 An entry waits as **Needs review** only if the model is not sure of the title or the kind, if it reports two possible works, or if the file or the model service cannot be read.
 
-**Online details must belong to the same edition.** A record found by ISBN must have the same title and must not contradict the year or publisher that the book gives. Without an ISBN, the title and author must be the same and two catalogues must agree. In all other cases the field stays empty: a gap is better than a wrong detail. `items.extra.details_from` names the source of each such field. The catalogues receive only an ISBN, a DOI, or a title and author. `BABEL_CATALOGUES_ENABLED=0` sets the lookup for books to off.
+**Online details must belong to the same edition.** A record found by ISBN must have the same title and must not contradict the year or publisher that the book gives. Without an ISBN, the title and author must be the same and two catalogues must agree. In all other cases the field stays empty: a gap is better than a wrong detail. `items.extra.details_from` names the source of each such field. The catalogues receive only an ISBN, a DOI, or a title and author.
+
+**The pages of a long article** come from Crossref or from the number printed on its last page. The model reads only the first 15 pages, so a range that is shorter than the file and is not printed in the text is not used. `BABEL_CATALOGUES_ENABLED=0` sets the lookup for books to off.
 
 ### Scans
 

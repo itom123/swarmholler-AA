@@ -15,6 +15,7 @@ NEEDED = ("title", "authors", "year", "publisher")
 EDITION = ("year", "publisher")
 WITNESSES = 2
 FIRST_ISBN_YEAR = 1967
+RESELLER_ISBN = re.compile(r"978(?:0585|1306|1299|128[0-3])")
 JUDGED_BY = {"title": "title", "authors": "authors", "year": "year", "isbn": "identifiers"}
 SAME_TITLE = 0.9
 FOUND_CONFIDENCE = 0.85
@@ -109,7 +110,7 @@ def first_year(value) -> int | None:
 
 def best_isbn(values) -> str | None:
     clean = [re.sub(r"[^\dX]", "", str(value).upper()) for value in values or []]
-    good = [value for value in clean if valid_isbn(value)]
+    good = [value for value in clean if valid_isbn(value) and not RESELLER_ISBN.match(value)]
     return next((value for value in good if len(value) == 13), good[0] if good else None)
 
 
