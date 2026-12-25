@@ -143,9 +143,9 @@ function isOpen(name: string | null) {
 }
 
 export function lastRead(): Item | null {
-  const { items, viewerId } = current()
+  const { viewerId } = current()
   const name = viewerId === null ? null : localStorage.getItem(LAST(viewerId))
-  return name === null ? null : itemNamed(name, items)
+  return name === null ? null : itemNamed(name, current())
 }
 
 const kept = (name: string) => localStorage.getItem(`library.${name}@${current().viewerId}`)
@@ -169,14 +169,14 @@ function takeAhead(name: string): Promise<Response> | undefined {
 
 const themeNow = (): Theme => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 
-const idOf = (name: string) => itemNamed(name, current().items)?.id ?? name
+const idOf = (name: string) => itemNamed(name, current())?.id ?? name
 
 function hostFor(account: number): Host {
   return {
     account,
     theme: themeNow(),
     item: (name) => {
-      const item = itemNamed(name, current().items)
+      const item = itemNamed(name, current())
       return item && guestOf(item)
     },
     connect: (made) => {

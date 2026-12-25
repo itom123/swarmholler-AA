@@ -8,7 +8,7 @@ export type Indexed = { item: Item; meta: ItemMeta; name: string; all: Haystack;
 type Token = { text: string; compact: string }
 
 export type Book = Item | Arrival
-type Stock = { items: readonly Item[]; arrivals: readonly Arrival[] }
+type Stock = { items: readonly Item[]; arrivals: readonly Arrival[]; viewerId: number | null }
 
 const EMPTY = (value: unknown) => value === '' || value === null || value === undefined || (Array.isArray(value) && value.length === 0)
 const WORD = /[\p{L}\p{N}]+/gu
@@ -111,16 +111,19 @@ function entryOf(item: Item, items: readonly Item[]): Item | null {
   return items.find((other) => isHere(other) && isEntry(other) && sameFile(other, item) && (other.visibility === 'public' || other.ownerId === item.ownerId)) ?? null
 }
 
-export function itemNamed(name: string, items: readonly Item[]): Item | null {
+export function itemNamed(name: string, { items, viewerId }: Omit<Stock, 'arrivals'>): Item | null {
   const named = items.filter((item) => isHere(item) && isEntry(item) && readingName(item) === name)
-  return named.find((item) => item.id === name) ?? named[0] ?? null
+  const own = named.filter(({ ownerId }) => ownerId === viewerId)
+  const shared = named.filter(({ visibility }) => visibility === 'public')
+  const first = [own, shared].find((list) => list.length) ?? named
+  return first.find(({ id }) => id === name) ?? first[0] ?? null
 }
 
-export function bookAt(id: string, { items, arrivals }: Stock): Book | null {
+export function bookAt(id: string, { items, arrivals, viewerId }: Stock): Book | null {
   const item = items.find((entry) => entry.id === id)
   if (item) return entryOf(item, items)
   const arrival = arrivals.find((entry) => entry.id === id && entry.state !== 'offered')
-  if (!arrival) return itemNamed(id, items)
+  if (!arrival) return itemNamed(id, { items, viewerId })
   if (arrival.state !== 'ready') return arrival
   const made = items.find((entry) => entry.id === arrival.itemId)
   return made ? entryOf(made, items) : null
