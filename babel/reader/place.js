@@ -226,7 +226,7 @@ async function settle(record, before) {
   const inked = news && 'marks' in record && await joinMarks(record, pages)
   if (waits(id)) plan(LATER_MS)
   if (hand.isOpen(id)) {
-    if (changed || inked) void hand.show(id, { moved: !same(then, place()), inked })
+    if (changed || inked) void Promise.resolve(hand.show(id, { moved: !same(then, place()), inked })).catch((failure) => console.warn('book', failure.message))
     if (news && !('marks' in record)) void refresh(id).catch(() => {})
   }
   return changed || inked

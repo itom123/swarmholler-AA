@@ -34,7 +34,7 @@ export function noted() {
 }
 
 export function unsettle() {
-  try { localStorage.setItem(NOTED, crypto.randomUUID()) } catch { localStorage.removeItem(SETTLED) }
+  try { localStorage.setItem(NOTED, `${Date.now()} ${Math.random()}`) } catch { localStorage.setItem(SETTLED, 'no') }
 }
 
 export const isSettledNow = () => localStorage.getItem(NOTED) === localStorage.getItem(SETTLED)

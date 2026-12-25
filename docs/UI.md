@@ -248,7 +248,7 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **Page actions.** Put an action or a view switch for the full page at the right of the page title, for example "Invite" and "Library | Trash".
 - **Covers.** The page draws a cover from the title, the author and a cloth colour. It uses no cover images.
 - **Read.** "Read" is the main action of each file that the reader can open. It is one click, on each page that shows the file. Use `ui/ReadLink.tsx`, or `openBook` in a menu.
-- **The reader looks like the library.** `babel/reader/skin.css` gives the engine our type, glass, colours and column. Its frame is a different document, so the glass there is CSS. Do not change the files of the engine.
+- **The reader looks like the library.** `babel/reader/skin.css` gives the engine our type, glass, colours and column, and always wins over the engine's styles. `babel/reader/parts.js` lists the controls that we show; a new control of the engine stays hidden until it is on that list. Its frame is a different document, so the glass there is CSS. Do not change the files of the engine.
 - **Glass is for controls.** Panels are plain. Keep 8 px or more between glass buttons. Do not put glass on glass. Use one `GlassActionButton` for the main action of a screen.
 - **One kind of glass.** All controls use the `liquid` surface. Section 6 gives the reason.
 - **Focus.** A focus ring has the shape of its control. Do not set `border-radius` in a `:focus-visible` rule.

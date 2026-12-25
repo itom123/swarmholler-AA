@@ -42,7 +42,7 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 
 ## CI
 
-`.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, and the live adapter tests. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
+`.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, the live adapter tests, and [the reader in Chrome](READER.md#newer-versions-of-folio) if a change can touch it. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
 
 ## Owner approval
 
@@ -84,6 +84,7 @@ The scheduled task `Swarmholler AA - fixing agent` runs `tools\issues.py work` w
 | CI passed, but it waits for an approval or is not set to merge | Approves it and turns on auto-merge |
 
 3. **Queued issues**, described below.
+4. **A newer version of the reading engine**, if nothing else waits. It looks four times a day and opens a pull request. [READER.md](READER.md#newer-versions-of-folio) has the rules.
 
 - Another agent's branch is left alone until 15 minutes pass without a new commit. The fixing agent only adds commits. If the author pushes meanwhile, its repair is dropped.
 - **Draft pull requests are ignored.** Use a draft for work that is not ready.
