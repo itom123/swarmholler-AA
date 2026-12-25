@@ -676,12 +676,18 @@ export class WaveRenderer {
     return small
   }
 
-  /** A scratch target per size, kept for the next blur. */
+  /** A scratch target per size, kept for the next blur: the two a screen needs, near and far (ours:
+      a page whose window is resized would keep a pair for every size it has had). */
   private scratches = new Map<string, Target>()
   private scratch(w: number, h: number) {
     const key = `${w}x${h}`
     let t = this.scratches.get(key)
     if (!t) {
+      for (const [old, target] of this.scratches) {
+        if (this.scratches.size < 2) break
+        this.drop(target)
+        this.scratches.delete(old)
+      }
       t = this.target(w, h)
       this.scratches.set(key, t)
     }
@@ -711,7 +717,7 @@ export class WaveRenderer {
     } else {
       gl.bindTexture(gl.TEXTURE_2D, s.sharp)
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source)
       gl.generateMipmap(gl.TEXTURE_2D)
     }
     s.near = this.blurred(s.sharp, s.w, s.h, NEAR, s.near)

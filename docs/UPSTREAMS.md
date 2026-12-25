@@ -5,7 +5,7 @@ Audit date: 2026-12-21 (UTC). Machine-readable state: [upstreams.lock.json](../u
 | Upstream | Licence | How it is used | Version / pin at audit | Upstream state at audit |
 |---|---|---|---|---|
 | [heartleo/zlib](https://github.com/heartleo/zlib) | MIT | External CLI, not vendored. `zlib_live.py` runs `zlib version`, `profile --json`, `doctor --json`, `search --json`, `download --json --no-embed`. | Installed `v0.0.18` via winget (`heartleo.zlib`) | Latest release `v0.0.18` (published 2026-12-20T11:58:30Z). `main` at `fb692d64b1c671bf70df57b83d3e4d9161f798e7` (2026-12-21), one unreleased commit ahead: `feat(search): support article search by DOI`. |
-| [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) | MIT | Vendored React/WebGL controls, with local changes (see below), in two copies: `live-ui/src/components/liquid-glass/` and `babel/frontend/src/components/liquid-glass/` (40 files each). | Version `3.4.26`, commit `eb79ea775ff7f099145a2731c4468dc756337fbf`, directory tree `f1b4abf107391be99d7f13779335d2ecc3b1b0ea` | `main` is still `eb79ea7` (2026-12-15T21:38:09Z). All 40 vendored files in both copies match the pinned tree after LF normalisation; both `liquid-glass.LICENSE` copies are byte-identical to upstream `LICENSE` after LF normalisation. |
+| [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) | MIT | Vendored React/WebGL controls, with local changes (see below), in two copies: `live-ui/src/components/liquid-glass/` and `babel/frontend/src/components/liquid-glass/` (44 files each). | Version `4.0.3`, commit `38ed8b9b2792e80cc6878230f395318a9c1d4d61`, directory tree `0e25bc2dc9eabe7d45f521678cee5ca142fcf7ea`. Synced on 2026-12-25. | On 2026-12-25, `main` was `38ed8b9` (2026-12-23T23:02:47Z). All 44 files in both copies match the pinned tree after LF normalisation, except the local change below. Both `liquid-glass.LICENSE` copies are the same as upstream `LICENSE`. |
 
 ## One command to check drift
 
@@ -82,7 +82,27 @@ Make no other change in the kit directory.
 | --- | --- | --- |
 | `glass-popup.tsx` | For a `stretch` popup, the two canvases meet at the outline of the control's glass, not at its rectangle. The control's canvas draws no shadow while the popup's canvas draws. `morph` and `grow` popups work as upstream wrote them. | With the rectangle, a square box showed around the control while the popup opened or closed, most clearly in the light theme. |
 
+Version 4.0.3 still needs this change. A test without it showed the square box again, when a menu opened and when it closed.
+
 The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.json` records the blob of the changed file in `local_changes`. `tools/check_upstreams.py` and `test_vendored_kit.py` expect that blob, so they report a copy that lost the change.
+
+### From 3.4.26 to 4.0.3
+
+- Version 4 has three surfaces: `hybrid` (the new default), `liquid` and `frosted`. Our pages use `liquid`, which is the glass of 3.4.26. The other two need a shader program that is too slow on Windows. See [UI.md](UI.md) section 6.
+- Dialogs, menus and toasts have a new frame, which needs the same program. `ui/glass-line.ts` changes the frame to the thin line of 3.4.26.
+- Clear glass covers more of the page when there is text behind it.
+- Switches and checkboxes also show in a browser without WebGL2. In 3.4.26 they were invisible there.
+- Glass controls show a focus ring when the reader uses the keyboard.
+- `GlassActionButton` and `GlassSlideToConfirm` now use UI SDK. Both pages already had the correct version.
+
+### When upstream corrects the slow program
+
+[Pull request 186](https://github.com/bilalgursen/liquid-glass/pull/186) (version 4.0.4) divides the program into small parts and compiles them in the background. When it is in `main`:
+
+1. Do the sync steps. `test_the_kit_has_only_the_shader_programs_that_we_know` fails, because the kit starts its programs in a different way.
+2. Remove `ui/glass-line.ts` and the provider in `ui/GlassStart.tsx`. Find out if `ui/glass-start.ts` is still necessary.
+3. Measure a first visit on Windows with a new browser profile. Close the tab during the compile, and make sure that other tabs continue to work.
+4. Look at all pages with `hybrid` glass. The fields give their own `optics`, so they stay `liquid` until you remove `CONTROL_SHADOW` from `ui/GlassField.tsx`.
 
 ### Sync steps
 
@@ -102,16 +122,18 @@ The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.j
    git -C $scratch rev-parse "origin/main:src/components/liquid-glass"
    ```
 
-3. After review, copy the kit and licence into both applications (source files are LF in git; copy content, not CRLF line endings):
+3. After review, replace the kit and the licence in both applications. The archive keeps LF line endings, and the old folder goes first, so that a file that upstream removed does not stay:
 
    ```powershell
    $new = (git -C $scratch rev-parse origin/main).Trim()
    $tree = (git -C $scratch rev-parse "origin/main:src/components/liquid-glass").Trim()
-   git -C $scratch archive $new src/components/liquid-glass LICENSE | tar -x -C $scratch
+   git -C $scratch -c core.autocrlf=false archive --output="$scratch\kit.zip" $new src/components/liquid-glass LICENSE
+   Expand-Archive "$scratch\kit.zip" "$scratch\kit"
    foreach ($app in "live-ui", "babel\frontend") {
        $dst = Join-Path $app "src\components\liquid-glass"
-       Copy-Item "$scratch\src\components\liquid-glass\*" $dst -Recurse -Force
-       Copy-Item "$scratch\LICENSE" (Join-Path $app "src\components\liquid-glass.LICENSE") -Force
+       Remove-Item -Recurse -Force $dst
+       Copy-Item "$scratch\kit\src\components\liquid-glass" $dst -Recurse
+       Copy-Item "$scratch\kit\LICENSE" (Join-Path $app "src\components\liquid-glass.LICENSE") -Force
    }
    Write-Output "new commit=$new tree=$tree"
    ```
@@ -123,9 +145,9 @@ The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.j
    git hash-object babel\frontend\src\components\liquid-glass\glass-popup.tsx
    ```
 
-   Put the second result in `local_changes`. If the patch does not apply, upstream changed this code. Open and close a dropdown in the light theme, then make the patch again or remove it.
+   Put the second result in `local_changes`. If the patch does not apply, upstream changed this code. Open and close a dropdown in the light theme, then make the patch again or remove it. The box shows for less than 0.2 seconds, so compare pictures of single frames.
 
-4. Check the start of the glass. `vite.config.ts` and `ui/glass-start.ts` use `VERTEX`, `FRAGMENT`, `MIX`, `COHESION` and `getGlassEngine` of `engine.ts`. Run `python -m unittest test_babel_frontend_controls`. See [UI.md](UI.md) section 6.
+4. Check the start of the glass. `vite.config.ts` and `ui/glass-start.ts` use `VERTEX`, `FRAGMENT`, `MIX`, `COHESION` and `getGlassEngine` of `engine.ts`. Also look for new shader programs. A program that the page does not compile in the background stops a first visit, also when all names stay the same. Run `python -m unittest test_babel_frontend_controls`. See [UI.md](UI.md) section 6.
 
 5. Rebuild and verify both pages:
 
@@ -134,6 +156,6 @@ The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.j
    Push-Location babel\frontend; npm run typecheck; npm run build:live; Pop-Location
    ```
 
-   `live-ui` writes `live-ui/dist-live/index.html`; deploy it only with `python tools\deploy_ui.py`. `babel\frontend` writes `babel/frontend/dist-live/index.html`, which `babel/server.py` serves directly on the next request. Then update `pinned_commit`, `pinned_tree`, `version` and `watch.main_commit` in `upstreams.lock.json`, and run `python tools/check_upstreams.py` again. Expected: both vendor copies report `40/40 files`, `license=ok`, verdict `CURRENT`.
+   `live-ui` writes `live-ui/dist-live/index.html`; deploy it only with `python tools\deploy_ui.py`. `babel\frontend` writes `babel/frontend/dist-live/index.html`, which `babel/server.py` serves directly on the next request. Do not commit a built page: run `git restore babel/frontend/dist-live` after the check. Then update `pinned_commit`, `pinned_tree`, `version` and `watch.main_commit` in `upstreams.lock.json`, and run `python tools/check_upstreams.py` again. Expected: both vendor copies report all files (`44/44` for 4.0.3), `license=ok`, verdict `CURRENT`.
 
 Regression checks after either upstream changes: `node --test test_live_adapter.mjs test_page_logic.mjs`, `.venv\Scripts\python.exe -m unittest test_zlib_live test_babel_live`, and a browser load of both live URLs.

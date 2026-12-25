@@ -1,5 +1,6 @@
 import { Activity, useEffect, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { GlassSurfaceProvider } from '@/components/liquid-glass'
 import { glassReady, glassStarted } from './glass-start'
 
 export function GlassStart({ children }: { children: ReactNode }) {
@@ -18,5 +19,9 @@ export function GlassStart({ children }: { children: ReactNode }) {
     })
     return () => { here = false }
   }, [])
-  return <Activity mode={shown ? 'visible' : 'hidden'}>{children}</Activity>
+  return (
+    <GlassSurfaceProvider surface="liquid">
+      <Activity mode={shown ? 'visible' : 'hidden'}>{children}</Activity>
+    </GlassSurfaceProvider>
+  )
 }

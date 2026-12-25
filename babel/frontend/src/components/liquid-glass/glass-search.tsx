@@ -43,6 +43,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 
 import { getGlassEngine, stepSpring, type GlassTempo, type Spring } from './engine'
 import { GlassLayer, useGlassTempo, type GlassMaterial, type GlassOptics } from './glass-layer'
+import { DEFAULT_SURFACE, useGlassSurface, type GlassSurface } from './glass-surface'
 
 export type GlassSearchItem = {
   /** Identifies the result inside its layer. */
@@ -93,6 +94,8 @@ export type GlassSearchProps = {
   limit?: number
   /** Glass look. Default `clear`: frosts and bends what is behind. `tinted` takes the field's own `bg-*` class. */
   material?: GlassMaterial
+  /** Which glass (clear): `hybrid`, the kit's own `liquid` or the milky `frosted` (see glass-surface.tsx). Default: the nearest GlassSurfaceProvider's, else `hybrid` (`liquid` where you tint or tune the glass yourself). */
+  surface?: GlassSurface
   /** Clear glass: how much tint covers the backdrop (0–1, default 0.74). */
   tint?: number
   /** Clear glass: how much the backdrop is frosted, in px like CSS `blur()` (default 3.5). */
@@ -246,8 +249,9 @@ export function GlassSearch({
   empty = 'No results',
   limit = 50,
   material = 'clear',
-  tint = 0.74,
-  blur = 3.5,
+  surface,
+  tint: ownTint,
+  blur: ownBlur,
   optics,
   tempo,
   className = '',
@@ -256,6 +260,10 @@ export function GlassSearch({
   const quick = useGlassTempo(tempo) === 'quick'
   const time = quick ? SEARCH_QUICK : SEARCH
   // Yours over the field's own.
+  // (A tint, a frost or optics of yours are those of `liquid`.)
+  const made = useGlassSurface(surface, ownTint === undefined && ownBlur === undefined && !optics ? DEFAULT_SURFACE : 'liquid')
+  const tint = ownTint ?? 0.74
+  const blur = ownBlur ?? 3.5
   const glass = useMemo<GlassOptics>(() => ({ ...OPTICS, ...optics, dark: { ...OPTICS.dark, ...optics?.dark } }), [optics])
   const [controller] = useState(createCommandController)
   const [query, setQuery] = useState('')
@@ -556,7 +564,7 @@ export function GlassSearch({
         className={`group/glass absolute inset-x-0 top-0 h-12 cursor-text rounded-[24px] text-[16px] ${fallback[material]}`}
       >
         {/* The glass layer must be the host's first child. It is shaded for the field's height, however far it has opened. */}
-        <GlassLayer material={material} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />
+        <GlassLayer material={material} surface={made} tint={tint} blur={blur} swell={false} droplet={apart ? 'apart' : 'merged'} restHeight={HEIGHT} optics={glass} />
         <div ref={clip} className="absolute inset-x-0 top-0 h-12 overflow-hidden rounded-[inherit]">
           <div className="flex h-12 items-center gap-2.5 pl-4 transition-[padding] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none" style={{ paddingRight: apart ? room + 8 : 14, transitionDuration: `${apart ? time.rowMs : time.rowBackMs}ms` }}>
             <Lens />
@@ -566,7 +574,7 @@ export function GlassSearch({
                 aria-label={chosen.label}
                 aria-pressed="true"
                 onClick={() => pick(null)}
-                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-current/10 pr-2.5 pl-2 text-[13px] font-medium outline-none select-none hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] [&_svg]:size-3.5 [&_svg]:shrink-0"
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-current/10 pr-2.5 pl-2 text-[13px] font-medium outline-none select-none hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] [&_svg]:size-3.5 [&_svg]:shrink-0"
               >
                 {chosen.icon}
                 {chosen.label}
@@ -632,7 +640,7 @@ export function GlassSearch({
                     aria-pressed="false"
                     tabIndex={open ? 0 : -1}
                     onClick={() => pick(l.value)}
-                    className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-current/10 pr-2.5 pl-2 text-[13px] font-medium whitespace-nowrap outline-none select-none hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] [&_svg]:size-3.5 [&_svg]:shrink-0"
+                    className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-current/10 pr-2.5 pl-2 text-[13px] font-medium whitespace-nowrap outline-none select-none hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[#3291FF] [&_svg]:size-3.5 [&_svg]:shrink-0"
                   >
                     {l.icon}
                     {l.label}
@@ -679,7 +687,7 @@ export function GlassSearch({
             onClick={() => pick(l.value)}
             style={{ right: (droplets.length - 1 - i) * (HEIGHT + GAP), translate: 'var(--glass-drop-x, 0px) 0', scale: 'var(--glass-drop-size, 1)' }}
             // Without the glass nothing tells the button where it is: it is simply shown or not.
-            className={`absolute top-0 grid size-12 cursor-pointer place-items-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] [&_svg]:size-5 ${apart ? '' : 'pointer-events-none [[data-glass-host]:not([data-glass-ready])_&]:opacity-0'}`}
+            className={`absolute top-0 grid size-12 cursor-pointer place-items-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] [&_svg]:size-5 ${apart ? '' : 'pointer-events-none [[data-glass-host]:not([data-glass-ready])_&]:opacity-0'}`}
           >
             <span aria-hidden data-glass-fallback="" className="absolute inset-0 -z-10 rounded-full border border-black/10 bg-white/70 backdrop-blur-md dark:border-white/15 dark:bg-neutral-900/70" />
             <span aria-hidden className="grid place-items-center" style={{ opacity: `clamp(0, ${focus}, 1)`, scale: `calc(${SEARCH.iconScale} + ${1 - SEARCH.iconScale} * clamp(0, ${focus}, 1))`, filter: `blur(calc((1 - clamp(0, ${focus}, 1)) * ${SEARCH.iconBlur}px))` }}>

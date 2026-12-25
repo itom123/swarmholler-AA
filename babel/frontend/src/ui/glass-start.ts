@@ -1,4 +1,5 @@
 import * as kit from '@/components/liquid-glass/engine'
+import { frameToLine } from './glass-line'
 
 export * from '@/components/liquid-glass/engine'
 
@@ -11,7 +12,21 @@ kit.COHESION.on = false
 let ready = false
 
 export const glassReady = () => ready
-export const getGlassEngine = () => (ready ? kit.getGlassEngine() : null)
+
+const opened = new WeakSet<kit.GlassEngine>()
+
+export function getGlassEngine() {
+  const engine = ready ? kit.getGlassEngine() : null
+  if (!engine || opened.has(engine)) return engine
+  opened.add(engine)
+  const { add } = engine
+  engine.add = (view) => {
+    const { lens } = view
+    view.lens = (refresh) => frameToLine(lens(refresh))
+    add(view)
+  }
+  return engine
+}
 
 function compileAhead(): Promise<void> {
   const gl = document.createElement('canvas').getContext('webgl2', CONTEXT)

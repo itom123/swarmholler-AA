@@ -64,10 +64,13 @@ import { Children, useContext, type ComponentProps, type ReactElement, type Reac
 import { GlassCard } from './glass-card'
 import type { GlassTempo } from './engine'
 import { GlassPopupAnchor, GlassPopupContext, GlassPopupSurface, SURFACE_CARD, useGlassPopup } from './glass-popup'
+import type { GlassSurface } from './glass-surface'
 
 export type GlassMenuProps = MenuProps & {
   /** `quick`: it opens in 250 ms and shuts in 200 (Emil Kowalski's timings for a list that opens), the same motion played faster. Default: the page's tempo (`setGlassTempo`), else `default`, the time it was made with. */
   tempo?: GlassTempo
+  /** Which glass the control is made of: `hybrid`, the kit's own `liquid` or the milky `frosted` (see glass-surface.tsx). Default: the nearest GlassSurfaceProvider's, else `hybrid`. */
+  surface?: GlassSurface
 }
 
 export type GlassMenuTriggerProps = {
@@ -95,8 +98,8 @@ const SURFACE = 'min-w-44 rounded-3xl p-1.5 text-[15px] text-neutral-900 outline
 
 const icon = { 'aria-hidden': true, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
-export function GlassMenu({ children, tempo, ...options }: GlassMenuProps) {
-  const popup = useGlassPopup({ opening: 'grow', tempo })
+export function GlassMenu({ children, tempo, surface, ...options }: GlassMenuProps) {
+  const popup = useGlassPopup({ opening: 'grow', tempo, surface })
   return (
     <Menu {...options}>
       <GlassPopupContext.Provider value={popup}>{children}</GlassPopupContext.Provider>

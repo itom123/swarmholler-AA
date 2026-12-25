@@ -27,9 +27,9 @@
       "url": "https://github.com/bilalgursen/liquid-glass",
       "license": "MIT",
       "role": "Vendored React/WebGL glass controls (two identical copies: live-ui and babel/frontend)",
-      "version": "3.4.26",
-      "pinned_commit": "eb79ea775ff7f099145a2731c4468dc756337fbf",
-      "pinned_tree": "f1b4abf107391be99d7f13779335d2ecc3b1b0ea",
+      "version": "4.0.3",
+      "pinned_commit": "38ed8b9b2792e80cc6878230f395318a9c1d4d61",
+      "pinned_tree": "0e25bc2dc9eabe7d45f521678cee5ca142fcf7ea",
       "paths": [
         "live-ui/src/components/liquid-glass",
         "babel/frontend/src/components/liquid-glass"
@@ -39,11 +39,11 @@
         "babel/frontend/src/components/liquid-glass.LICENSE"
       ],
       "local_changes": {
-        "glass-popup.tsx": "846a93bd8c4b75ec4f2081d6bbdf155aa5dd8d4d"
+        "glass-popup.tsx": "c4f1ac26bea5215ce9ebff57e3e77627b55abade"
       },
       "watch": {
-        "main_commit": "eb79ea775ff7f099145a2731c4468dc756337fbf",
-        "main_commit_date": "2026-12-15T21:38:09Z"
+        "main_commit": "38ed8b9b2792e80cc6878230f395318a9c1d4d61",
+        "main_commit_date": "2026-12-23T23:02:47Z"
       },
       "sync_policy": "Re-vendor only on a reviewed upstream commit. Copy src/components/liquid-glass/ and LICENSE into both copies, apply docs/patches/liquid-glass-popup-seam.patch, record the new blob in local_changes, rebuild both frontends, run tools/check_upstreams.py, then update pinned_commit/pinned_tree/watch."
     }

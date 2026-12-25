@@ -8,7 +8,7 @@ import { useId, useRef, type ReactNode } from 'react'
 
 import { roundRect, scaleOptics } from './glass/draw'
 import { PRESS, pressedLens, saturate, sliderOptics, stepSpring, type Spring } from './glass/physics'
-import type { GlassTokens } from './glass/tokens'
+import { glassTokens, type GlassTokens } from './glass/tokens'
 import { useGlassCanvas } from './glass/useGlassCanvas'
 import { focusRing, useSyncedState, type Theme } from './shared'
 
@@ -46,6 +46,7 @@ export function useGlassCap({
   swell,
   color,
   drawMark,
+  mark,
 }: {
   box: number
   radius: number
@@ -54,12 +55,14 @@ export function useGlassCap({
   swell: number
   color?: string
   drawMark: (ctx: CanvasRenderingContext2D, progress: number, cx: number, cy: number, box: number, tokens: GlassTokens) => void
+  /** The mark of the plain CSS look, shown where there is no WebGL2. */
+  mark: ReactNode
 }) {
   const unit = box / BOX
   const sim = useRef({ fill: { x: on ? 1 : 0, v: 0 } as Spring, press: { x: 0, v: 0 } as Spring })
   const size = { width: (BOX + MARGIN.x * 2) * unit, height: (BOX + MARGIN.top + MARGIN.bottom) * unit }
 
-  const { canvasRef } = useGlassCanvas({
+  const { canvasRef, failed } = useGlassCanvas({
     ...size,
     unit,
     cursorLight: true,
@@ -102,12 +105,24 @@ export function useGlassCap({
   })
 
   const canvas: ReactNode = (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="pointer-events-none absolute"
-      style={{ left: -MARGIN.x * unit, top: -MARGIN.top * unit, ...size }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute"
+        style={{ left: -MARGIN.x * unit, top: -MARGIN.top * unit, ...size, visibility: failed ? 'hidden' : undefined }}
+      />
+      {/* Without WebGL2: the same box and mark in plain CSS. */}
+      {failed && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 border ${on ? 'border-transparent' : 'border-black/45 dark:border-white/45'}`}
+          style={{ borderRadius: (radius / BOX) * box, backgroundColor: on ? (color ?? glassTokens.light.accent) : undefined }}
+        >
+          {on && mark}
+        </span>
+      )}
+    </>
   )
   return canvas
 }
@@ -160,6 +175,11 @@ export function Checkbox({
       ctx.stroke()
       ctx.restore()
     },
+    mark: (
+      <svg viewBox="0 0 100 100" fill="none" stroke="#ffffff" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round" className="absolute -inset-px">
+        <path d="M23 52 42 70 79 30" />
+      </svg>
+    ),
   })
 
   return (

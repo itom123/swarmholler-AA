@@ -9,6 +9,7 @@ const { addressOf, hasTerms, termsOf } = await from('search-address')
 const { createPageCache } = await from('page-cache')
 const { languageName, plainTitle, shortAuthors, typeName } = await from('names')
 const { createJobPoll } = await from('jobs')
+const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line.ts', import.meta.url))
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
 const ids = (items) => items.map(({ id }) => id)
@@ -195,4 +196,30 @@ test('a hidden page rests unless a job runs, and catches up when shown', async (
   await settle()
   assert.deepEqual(asked, [true, true])
   poll.stop()
+})
+
+const FRAMES = { light: { hairlineCap: 0.3 }, dark: { hairlineCap: 0 } }
+
+test('glass without a frame is not changed', () => {
+  const lens = { width: 40, blob: { r: 4, material: { frost: 0.6 } } }
+  assert.equal(frameToLine(lens), lens)
+  assert.equal(frameToLine(null), null)
+})
+
+test('a framed dialog or toast gets a thin line, dark on light glass and light on dark glass', () => {
+  const light = frameToLine({ width: 40, borderAlpha: 0, frame: { ...FRAMES.light, body: 1 } })
+  assert.equal('frame' in light, false)
+  assert.deepEqual([light.width, light.border, light.borderAlpha, light.borderWidth], [40, [0, 0, 0], 0.08, 0.3])
+  const dark = frameToLine({ frame: { ...FRAMES.dark, body: 0.5 } })
+  assert.deepEqual([dark.border, dark.borderAlpha], [[1, 1, 1], 0.395])
+})
+
+test('the line of an opening menu is on the menu, not on its button', () => {
+  const blob = { r: 24, material: { frost: 0.6, blur: 10 } }
+  const lens = frameToLine({ blob, frame: { ...FRAMES.dark, body: 0 } })
+  assert.equal(lens.border, undefined)
+  assert.deepEqual(lens.blob, { r: 24, material: { frost: 0.6, blur: 10, borderAlpha: 0.79, borderWidth: 0.3, borderShade: 1 } })
+  assert.deepEqual(blob.material, { frost: 0.6, blur: 10 })
+  const plain = { r: 24 }
+  assert.equal(frameToLine({ blob: plain, frame: { ...FRAMES.light, body: 0 } }).blob, plain)
 })

@@ -184,6 +184,13 @@ class DesignRuleTests(unittest.TestCase):
         css = (FRONTEND / "app.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"input\[type='search'\]::-webkit-search-cancel-button \{\s*appearance: none;")
 
+    def test_a_focus_ring_keeps_the_shape_of_its_control(self):
+        for root in self.ROOTS:
+            for path in own_sources(root, ".css"):
+                css = re.sub(r"@layer base \{.*?\n\}", "", path.read_text(encoding="utf-8"), flags=re.S)
+                for rule in re.findall(r"focus-visible[^{}]*\{([^}]*)\}", css):
+                    self.assertNotIn("border-radius", rule, path.name)
+
     def test_no_effect_overwrites_what_the_reader_types(self):
         for name in ("views/admin/index.tsx", "views/member/index.tsx", "ui/LiveControls.tsx"):
             source = (FRONTEND / name).read_text(encoding="utf-8")
@@ -201,6 +208,31 @@ class DesignRuleTests(unittest.TestCase):
                     self.assertEqual(source, "./engine", path.name)
             self.assertIn("source === './engine'", (root.parent / "vite.config.ts").read_text(encoding="utf-8"))
             self.assertIn("<GlassStart>", (root / "main.tsx").read_text(encoding="utf-8"))
+
+    def test_the_kit_has_only_the_shader_programs_that_we_know(self):
+        for root in self.ROOTS:
+            engine = (root / "components" / "liquid-glass" / "engine.ts").read_text(encoding="utf-8")
+            self.assertEqual(engine.count("gl.createProgram()"), 3)
+            self.assertIn("const wanted = face || r?.tab || m.frame ? facedOf() : plain", engine)
+
+    def test_no_page_asks_for_the_slow_shader_program(self):
+        for root in self.ROOTS:
+            start = (root / "ui" / "glass-start.ts").read_text(encoding="utf-8")
+            self.assertIn("view.lens = (refresh) => frameToLine(lens(refresh))", start)
+            given = {
+                path.name: re.findall(r"\bsurface=\S+", path.read_text(encoding="utf-8"))
+                for path in own_sources(root, ".tsx")
+            }
+            self.assertEqual({name: found for name, found in given.items() if found}, {"GlassStart.tsx": ['surface="liquid">']})
+            for path in own_sources(root, ".ts", ".tsx"):
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"GlassTabBar|\.prepare\(", path.name)
+
+    def test_the_rim_line_knows_a_dark_frame(self):
+        for root in self.ROOTS:
+            surface = (root / "components" / "liquid-glass" / "glass-surface.tsx").read_text(encoding="utf-8")
+            caps = dict(re.findall(r"(?m)^  (light|dark): \{.*hairlineCap: ([\d.]+) \},$", surface))
+            self.assertEqual(float(caps["dark"]), 0)
+            self.assertGreater(float(caps["light"]), 0)
 
 
 class SharedPageTests(unittest.TestCase):

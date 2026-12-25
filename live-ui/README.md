@@ -16,7 +16,7 @@ Files that belong only to this page:
 - `src/HostSettings.tsx`, `src/host.css` - the live lookup settings. They show only on the host.
 - `src/main.tsx`, `index.html` - the entry. `index.html` carries `data-build="%MODE%"`, and the deploy gate checks it.
 
-The glass kit in `src/components/liquid-glass/` is [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) v3.4.26 (MIT).
+The glass kit in `src/components/liquid-glass/` is [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) v4.0.3 (MIT).
 Attribution and update steps: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md), [`../docs/UPSTREAMS.md`](../docs/UPSTREAMS.md).
 
 ## Service calls

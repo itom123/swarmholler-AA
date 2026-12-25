@@ -160,6 +160,19 @@ plain look. Then `ui/GlassStart.tsx` changes to full glass, and typed text and f
 - The kit files do not change. `vite.config.ts` sends the kit's `./engine` import to `ui/glass-start.ts`, and makes three constants of `engine.ts` readable.
 - If a new version of the kit renames these constants or moves the import, `test_babel_frontend_controls.py` fails.
 
+### The slow shader program of version 4
+
+Version 4 of the kit has a second, larger program (`FACE` in `engine.ts`). The `hybrid` and `frosted` surfaces use it,
+and also the frame of each dialog, menu and toast. On a fast Windows PC, Chrome needed 28 to 47 seconds to compile it.
+After a restart of the browser, Chrome compiled it again (20 seconds). If the reader closes the tab during this time,
+WebGL in other tabs stops until the compile ends (44 seconds in a test). Thus our pages do not use this program:
+
+- `ui/GlassStart.tsx` sets `<GlassSurfaceProvider surface="liquid">` for the full page. Do not give a control its own `surface`. Do not use `GlassTabBar`.
+- `ui/glass-line.ts` changes the frame to a thin line at the edge. `ui/glass-start.ts` does this for each glass that a page adds.
+- `test_babel_frontend_controls.py` fails if a page asks for the program, or if the kit gets one more program.
+
+[UPSTREAMS.md](UPSTREAMS.md) says what to do when upstream corrects this.
+
 ## 7. Automated checks
 
 Run from the repository root unless noted:
@@ -234,6 +247,8 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **Page actions.** Put an action or a view switch for the full page at the right of the page title, for example "Invite" and "Library | Trash".
 - **Covers.** The page draws a cover from the title, the author and a cloth colour. It uses no cover images.
 - **Glass is for controls.** Panels are plain. Keep 8 px or more between glass buttons. Do not put glass on glass. Use one `GlassActionButton` for the main action of a screen.
+- **One kind of glass.** All controls use the `liquid` surface. Section 6 gives the reason.
+- **Focus.** A focus ring has the shape of its control. Do not set `border-radius` in a `:focus-visible` rule.
 - **Colour.** Take button colours from `ui/tones.ts`.
 - **Source words.** Show titles, authors, types and languages through `library/names.ts`. The sources write "en", "book_unknown" and `<i>`. The reader sees "English", no type, and a clean title. A long author list shows three names, the name that was asked for, and "et al."
 
