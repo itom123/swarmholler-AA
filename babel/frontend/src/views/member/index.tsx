@@ -301,15 +301,12 @@ function UploadRow({ item, selection }: { item: Item; selection: Selection }) {
   )
 }
 
-function useDraft(start: ItemMeta, item: Item | null) {
-  const [edited, setEdited] = useState(start)
-  const [typed, setTyped] = useState<ReadonlySet<MetaField>>(new Set())
-  const meta = useMemo(() => mergeSuggestions(edited, item, typed), [edited, item, typed])
-  const change = (patch: Partial<ItemMeta>) => {
-    setTyped((fields) => new Set([...fields, ...(Object.keys(patch) as MetaField[])]))
-    setEdited((current) => ({ ...current, ...patch }))
-  }
-  return { meta, typed, change, replace: setEdited }
+function useDraft(item: Item | null) {
+  const [edits, setEdits] = useState<Partial<ItemMeta>>({})
+  const typed = useMemo<ReadonlySet<MetaField>>(() => new Set(Object.keys(edits) as MetaField[]), [edits])
+  const meta = useMemo(() => mergeSuggestions({ ...(item?.meta ?? EMPTY_META), ...edits }, item, typed), [edits, item, typed])
+  const change = (patch: Partial<ItemMeta>) => setEdits((current) => ({ ...current, ...patch }))
+  return { meta, typed, change }
 }
 
 type Draft = ReturnType<typeof useDraft>
@@ -326,28 +323,28 @@ export function UploadPage() {
   const route = useRoute()
   const maxMiB = useStore((s) => s.settings.maxFileMiB)
   const items = useStore((s) => s.items)
-  const [kind, setKind] = useState<Kind>(route.query.get('kind') === 'journal' ? 'journal' : 'book')
+  const [chosenKind, setKind] = useState<Kind | null>(null)
   const [file, setFile] = useState<Picked | null>(handoff?.file ?? null)
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
   const [created, setCreated] = useState<Item | null>(null)
   const item = (created && items.find((candidate) => candidate.id === created.id)) ?? created
+  const kind = chosenKind ?? item?.kind ?? (route.query.get('kind') === 'journal' ? 'journal' : 'book')
   const [visibility, setVisibility] = useState<Visibility>('private')
   const [discarding, setDiscarding] = useState(false)
-  const draft = useDraft(EMPTY_META, item)
+  const draft = useDraft(item)
 
-  const accept = async (chosen: Picked, chosenKind: Kind) => {
+  const accept = async (chosen: Picked, uploadKind: Kind) => {
     setFile(chosen)
     setError(null)
     setProgress(0)
-    const result = await actions.upload({ kind: chosenKind, file: chosen }, setProgress)
+    const result = await actions.upload({ kind: uploadKind, file: chosen }, setProgress)
     if (!result.ok) {
       setFile(null)
       setError(uploadError(result.error, maxMiB))
       return
     }
     setCreated(result.item)
-    draft.replace(result.item.meta)
   }
 
   useEffect(() => {
@@ -424,9 +421,10 @@ export function ItemEditPage({ id }: { id: string }) {
 }
 
 function ItemEditor({ item }: { item: Item }) {
-  const [kind, setKind] = useState(item.kind)
+  const [chosenKind, setKind] = useState<Kind | null>(null)
+  const kind = chosenKind ?? item.kind
   const [visibility, setVisibility] = useState(item.visibility)
-  const draft = useDraft(item.meta, item)
+  const draft = useDraft(item)
   const files = useFileActions(item, { onTrashed: () => navigate('/me'), editing: true })
   const save = async () => {
     await actions.updateItem(item.id, readyToSave(draft.meta), kind)

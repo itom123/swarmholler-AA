@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "babel"))
+
+_TMP = tempfile.mkdtemp(prefix="babel-cataloguing-test-")
+os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_LLM_API_KEY"] = ""
+os.environ["BABEL_OCR"] = "0"
+
+import catalogue  # noqa: E402
+import details  # noqa: E402
+import imprint  # noqa: E402
+import ocr_engine  # noqa: E402
+import ocr_queue  # noqa: E402
+import scholarly_lookup  # noqa: E402
+import server  # noqa: E402
+
+server.init_db()
+os.environ["BABEL_LLM_API_KEY"] = ""
+import worker  # noqa: E402
+
+os.environ["BABEL_LLM_API_KEY"] = ""
+
+IMPRINT = "First published 1968 by Invented Press Ltd\n© Ada Writer 1968\nAll rights reserved\nISBN 978-0-306-40615-7\nPrinted in Great Britain"
+
+
+def tearDownModule():
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+def answer(**changes):
+    fields = {
+        "schema_version": "1.0", "detected_kind": "book", "title": "The Made-Up Garden", "subtitle": None, "authors": ["Ada Writer"], "language": "en",
+        "year": 1968, "publisher": "Invented Press", "isbn": "9780306406157", "journal_name": None, "issn": None, "volume": None, "issue": None,
+        "pages": None, "doi": None, "abstract": None, "description": None, "keywords": [], "subjects": [], "warnings": [],
+        "confidence": {"kind": 0.95, "title": 0.95, "authors": 0.9, "language": 0.9, "year": 0.9, "identifiers": 0.9, "subjects": 0.8},
+    }
+    return {**fields, **changes}
+
+
+def edition(year=1968, publisher="Invented Press", isbn="9780306406157", title="The Made-Up Garden", authors=("Ada Writer",), source="open library"):
+    return catalogue.record(source, title, None, authors, year, publisher, isbn)
+
+
+class ImprintTests(unittest.TestCase):
+    def test_the_imprint_is_found_at_the_front_or_at_the_back(self):
+        story = "It was a quiet morning in the garden. " * 40
+        self.assertEqual(imprint.imprint(["The Made-Up Garden", IMPRINT, story]), IMPRINT)
+        self.assertEqual(imprint.imprint(["The Made-Up Garden", story, story, IMPRINT]), IMPRINT)
+        self.assertEqual(imprint.imprint(["The Made-Up Garden", story]), "")
+
+    def test_a_chinese_imprint_is_found(self):
+        page = "图书在版编目（CIP）数据\n虚构的花园\n虚构出版社出版发行\n1998年第1版\n定价：20元"
+        self.assertEqual(imprint.imprint(["虚构的花园", page]), page)
+
+    def test_the_back_pages_are_read_only_when_the_front_has_no_imprint(self):
+        engine = ocr_engine.Engine(Path(_TMP) / "none")
+        for front, wanted in ((IMPRINT, 2), ("Only a title", 4)):
+            seen = []
+
+            def render(command, **options):
+                for number in (1, 2, 299, 300):
+                    (Path(command[5]) / f"page-{number:06d}.png").write_bytes(str(number).encode())
+
+            def page(image):
+                seen.append(image)
+                return front if image == b"2" else "words"
+
+            with mock.patch.object(engine, "start"), mock.patch.object(ocr_engine.subprocess, "run", render), mock.patch.object(engine, "read_page", page):
+                text = engine.read(Path("book.pdf"))
+            self.assertEqual((len(seen), text.count("\f")), (wanted, wanted - 1))
+
+
+class AuthorityTests(unittest.TestCase):
+    def check(self, payload, text=IMPRINT, own=IMPRINT):
+        return catalogue.check_against_book(payload, text, own)
+
+    def test_printed_details_stay(self):
+        fixed = self.check(answer())
+        self.assertEqual((fixed["year"], fixed["isbn"]), (1968, "9780306406157"))
+
+    def test_a_year_that_is_not_in_the_book_is_removed(self):
+        self.assertIsNone(self.check(answer(year=1975))["year"])
+        self.assertEqual(self.check(answer(year=1968), "Copyright MCMLXVIII")["year"], 1968)
+
+    def test_a_misread_isbn_is_replaced_by_the_printed_one(self):
+        self.assertEqual(self.check(answer(isbn="9780306406158"))["isbn"], "9780306406157")
+
+    def test_an_isbn_from_an_advertisement_is_not_used(self):
+        advertisement = "Also available: One ISBN 0-306-40615-2. Two ISBN 0-8044-2957-X."
+        self.assertIsNone(self.check(answer(isbn=None), advertisement, "")["isbn"])
+
+
+class CompletionTests(unittest.TestCase):
+    def complete(self, payload, by_isbn=(), by_title=()):
+        with mock.patch.object(catalogue, "by_isbn", return_value=list(by_isbn)) as one, mock.patch.object(catalogue, "by_title", return_value=list(by_title)) as two:
+            fixed, sources = catalogue.complete(payload)
+        return fixed, sources, (one.called, two.called)
+
+    def test_a_complete_book_is_not_looked_up(self):
+        fixed, sources, called = self.complete(answer())
+        self.assertEqual((fixed, sources, called), (answer(), {}, (False, False)))
+
+    def test_the_isbn_finds_what_the_book_does_not_say(self):
+        fixed, sources, _ = self.complete(answer(year=None, publisher=None), by_isbn=[edition()])
+        self.assertEqual((fixed["year"], fixed["publisher"], sources), (1968, "Invented Press", {"year": "open library", "publisher": "open library"}))
+
+    def test_the_internet_never_replaces_the_book(self):
+        fixed, _, _ = self.complete(answer(publisher=None), by_isbn=[edition(authors=("Someone Else",))])
+        self.assertEqual((fixed["year"], fixed["authors"], fixed["publisher"]), (1968, ["Ada Writer"], "Invented Press"))
+
+    def test_an_isbn_that_belongs_to_another_book_is_ignored(self):
+        fixed, sources, _ = self.complete(answer(year=None), by_isbn=[edition(title="Unrelated Handbook of Plumbing")])
+        self.assertEqual((fixed["year"], sources), (None, {}))
+
+    def test_only_the_same_edition_supplies_edition_details(self):
+        editions = [edition(1968, "Invented Press"), edition(1968, "Invented Press", source="crossref"), edition(1999, "Reprint House")]
+        fixed, _, _ = self.complete(answer(year=None, isbn=None), by_title=editions)
+        self.assertEqual(fixed["year"], 1968)
+
+    def test_without_an_isbn_two_catalogues_must_agree(self):
+        fixed, sources, _ = self.complete(answer(year=None, isbn=None), by_title=[edition(), edition()])
+        self.assertEqual((fixed["year"], sources), (None, {}))
+
+    def test_an_isbn_record_that_contradicts_the_book_is_ignored(self):
+        fixed, sources, _ = self.complete(answer(publisher=None), by_isbn=[edition(year=1999, publisher="Reprint House")])
+        self.assertEqual((fixed["publisher"], sources), (None, {}))
+
+    def test_catalogues_that_disagree_about_an_isbn_leave_the_gap(self):
+        fixed, sources, _ = self.complete(answer(publisher=None), by_isbn=[edition(), edition(publisher="Reprint House", source="crossref")])
+        self.assertEqual((fixed["publisher"], sources), (None, {}))
+
+    def test_editions_that_disagree_leave_the_gap(self):
+        fixed, sources, _ = self.complete(answer(year=None, publisher=None, isbn=None), by_title=[edition(1968), edition(1999, "Reprint House")])
+        self.assertEqual((fixed["year"], fixed["publisher"], fixed["isbn"], sources), (None, None, None, {}))
+
+    def test_a_namesake_by_another_author_is_not_used(self):
+        fixed, _, _ = self.complete(answer(year=None, isbn=None), by_title=[edition(authors=("Bob Other",))])
+        self.assertIsNone(fixed["year"])
+
+    def test_no_connection_changes_nothing(self):
+        with mock.patch.object(catalogue, "PAUSES", (0, 0)), mock.patch.object(catalogue.httpx, "get", side_effect=catalogue.httpx.ConnectError("offline")) as get:
+            with self.assertRaises(catalogue.Unreachable):
+                catalogue.complete(answer(year=None), last_try=False)
+            self.assertEqual(get.call_count, 2)
+            fixed, sources = catalogue.complete(answer(year=None))
+        self.assertEqual((fixed["title"], fixed["year"], sources), ("The Made-Up Garden", None, {}))
+
+    def test_open_library_and_crossref_answers_are_understood(self):
+        def reply(url, **params):
+            if "openlibrary" in url:
+                return {"ISBN:9780306406157": {"title": "The Made-Up Garden", "authors": [{"name": "Ada Writer"}], "publishers": [{"name": "Invented Press"}], "publish_date": "April 2, 1968"}}
+            return {"message": {"items": [{"type": "book", "title": ["The Made-Up Garden"], "author": [{"given": "Ada", "family": "Writer"}], "publisher": "Invented Press", "issued": {"date-parts": [[1968, 4]]}},
+                                          {"type": "journal-article", "title": ["The Made-Up Garden"]}]}}
+
+        with mock.patch.object(catalogue, "ask", reply):
+            records = catalogue.by_isbn("9780306406157")
+        self.assertEqual([(entry["source"], entry["year"], entry["publisher"], entry["authors"]) for entry in records],
+                         [("open library", 1968, "Invented Press", ["Ada Writer"]), ("crossref", 1968, "Invented Press", ["Ada Writer"])])
+
+    def test_a_printed_doi_is_looked_up_directly(self):
+        article = {"type": "journal-article", "title": ["Made-Up Findings"], "container-title": ["Invented Journal"], "issued": {"date-parts": [[2002]]}}
+        with mock.patch.object(scholarly_lookup, "_registered_article", return_value=article):
+            fixed = scholarly_lookup.enrich_with_crossref(answer(detected_kind="journal", title="Made-Up Findings", doi="10.1/x", year=None), "journal")
+        self.assertEqual((fixed["journal_name"], fixed["year"]), ("Invented Journal", 2002))
+
+
+class UploadTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = server.db()
+        self.addCleanup(self.conn.close)
+        self.conn.execute("INSERT OR IGNORE INTO users(id,username,email,display_name,password_hash) VALUES(1,'member','m@example.invalid','Member','x')")
+        self.conn.commit()
+
+    def upload(self, filename="x7k2q.pdf", kind="book", title=None, model=None, extracted=None):
+        item, now, extension = str(uuid.uuid4()), server.now_iso(), filename.rsplit(".", 1)[-1]
+        key = f"uploads/{item}/original.{extension}"
+        (server.VAULT / key).parent.mkdir(parents=True)
+        (server.VAULT / key).write_bytes(b"made up")
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,metadata_state,created_at,updated_at) VALUES(?,1,?,?,'queued',?,?)", (item, kind, title or server.title_from_filename(filename), now, now))
+        self.conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,?,?,'application/octet-stream',7,?)", (str(uuid.uuid4()), item, key, filename, extension, hashlib.sha256(item.encode()).hexdigest()))
+        self.conn.execute("INSERT INTO enrichment_jobs(item_id,available_at,created_at) VALUES(?,'2000-01-01T00:00:00.000Z',?)", (item, now))
+        self.conn.commit()
+        found = {"title": None, "authors": [], "page_count": 9, "imprint": IMPRINT, "text": "The Made-Up Garden by Ada Writer. " * 40, "language": None, "year": None, **(extracted or {})}
+        with mock.patch.object(worker, "extract_isolated", return_value=found), mock.patch.object(worker, "llm_enabled", return_value=True), \
+                mock.patch.object(worker, "call_model", return_value=model or answer()), mock.patch.object(catalogue, "ask", return_value=None):
+            worker.process_job(self.conn, worker.claim_job(self.conn))
+        return item
+
+    def row(self, item):
+        return self.conn.execute("SELECT i.*, f.original_filename, s.accepted_at FROM items i JOIN item_files f ON f.item_id=i.id JOIN enrichment_suggestions s ON s.item_id=i.id WHERE i.id=?", (item,)).fetchone()
+
+    def test_a_randomly_named_file_becomes_a_finished_entry_without_a_click(self):
+        row = self.row(self.upload())
+        self.assertEqual((row["title"], json.loads(row["authors"]), row["year"], row["publisher"], row["isbn"]), ("The Made-Up Garden", ["Ada Writer"], 1968, "Invented Press", "9780306406157"))
+        self.assertEqual((row["metadata_state"], row["visibility"], row["original_filename"]), ("ready", "private", "Ada Writer - The Made-Up Garden.pdf"))
+        self.assertIsNotNone(row["accepted_at"])
+        self.assertEqual(json.loads(row["extra"])["original_filename"], "x7k2q.pdf")
+
+    def test_a_meaningful_file_name_stays(self):
+        self.assertEqual(self.row(self.upload("writer-garden-1968.pdf"))["original_filename"], "writer-garden-1968.pdf")
+
+    def test_what_a_person_wrote_is_kept(self):
+        row = self.row(self.upload(title="My own title"))
+        self.assertEqual((row["title"], row["year"]), ("My own title", 1968))
+
+    def test_an_article_added_as_a_book_moves_to_the_journals(self):
+        model = answer(detected_kind="journal", journal_name="Invented Journal", publisher=None, isbn=None, year=2002, warnings=["kind_conflict"])
+        row = self.row(self.upload(model=model))
+        self.assertEqual((row["kind"], row["journal_name"], row["metadata_state"]), ("journal", "Invented Journal", "ready"))
+
+    def test_a_gap_waits_while_the_catalogues_do_not_answer(self):
+        with mock.patch.object(catalogue, "complete", side_effect=catalogue.Unreachable("offline")):
+            item = self.upload(model=answer(year=None))
+        job = self.conn.execute("SELECT status,available_at FROM enrichment_jobs WHERE item_id=?", (item,)).fetchone()
+        self.assertEqual(job["status"], "queued")
+        self.assertGreater(job["available_at"], server.now_iso())
+        self.conn.execute("DELETE FROM items WHERE id=?", (item,))
+        self.conn.commit()
+
+    def test_a_doubtful_answer_is_left_for_a_person(self):
+        doubtful = answer(warnings=["multiple_candidates"])
+        row = self.row(self.upload(model=doubtful))
+        self.assertEqual((row["title"], row["metadata_state"], row["accepted_at"]), ("X7k2q", "review", None))
+
+    def test_unreadable_letters_count_as_a_scan(self):
+        broken = {"page_count": 3, "text": "(cid:12)(cid:7)~#0193 " * 200}
+        self.assertTrue(ocr_queue.needs_reading("pdf", broken, 30))
+        self.assertFalse(ocr_queue.needs_reading("pdf", {"page_count": 3, "text": "虚构的花园。" * 200}, 30))
+
+    def test_kindle_and_djvu_files_are_converted_first(self):
+        import ebook_convert
+        with mock.patch.object(ebook_convert, "converter_path", return_value="convert"), mock.patch.object(worker.subprocess, "run") as run, mock.patch.object(worker, "extract_epub", return_value={"text": "words"}):
+            for extension in ("mobi", "azw3", "djvu"):
+                self.assertEqual(worker.local_extract(Path(f"book.{extension}"), extension), {"text": "words"})
+        self.assertEqual(run.call_count, 3)
+        with mock.patch.object(ebook_convert, "converter_path", return_value=None), self.assertRaises(ValueError):
+            worker.local_extract(Path("book.mobi"), "mobi")
+
+
+if __name__ == "__main__":
+    unittest.main()

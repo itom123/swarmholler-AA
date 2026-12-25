@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+
+import reading_room
+import server
+
+FIELDS = ("title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn", "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects")
+LISTS = ("authors", "keywords", "subjects")
+SURE_OF_KIND = 0.85
+
+
+def is_placeholder(title: str | None, filename: str) -> bool:
+    return not title or title == server.title_from_filename(filename)
+
+
+def says_nothing(filename: str, title: str) -> bool:
+    def parts(value):
+        return set(re.findall(r"[^\W\d_]{3,}", value.lower()))
+
+    return not parts(re.sub(r"\.[^.]+$", "", filename)) & parts(title)
+
+
+def right_kind(item: sqlite3.Row, extension: str, payload: dict) -> str:
+    found = payload.get("detected_kind")
+    sure = (payload.get("confidence") or {}).get("kind") or 0
+    allowed = server.ALLOWED_EXT.get(found, ())
+    return found if found != item["kind"] and sure >= SURE_OF_KIND and extension in allowed and item["kind"] in server.ALLOWED_EXT else item["kind"]
+
+
+def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str, str]) -> None:
+    item = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    stored = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
+    if not item or not stored or not stored["storage_key"].startswith(server.UPLOAD_KEY_PREFIX):
+        return
+    fresh_title = is_placeholder(item["title"], stored["original_filename"])
+    taken = {}
+    for field in FIELDS:
+        value = payload.get(field)
+        blank = item[field] in (None, "", "[]") and (field != "subtitle" or fresh_title)
+        if value and (blank or field == "title" and fresh_title):
+            taken[field] = value
+    extra = json.loads(item["extra"] or "{}")
+    if sources:
+        extra["details_from"] = {**extra.get("details_from", {}), **{field: source for field, source in sources.items() if field in taken}}
+    now = server.now_iso()
+    columns = "".join(f"{field}=?, " for field in taken)
+    values = [json.dumps(value, ensure_ascii=False) if field in LISTS else value for field, value in taken.items()]
+    conn.execute(f"UPDATE items SET {columns}extra=?, updated_at=? WHERE id=?", (*values, json.dumps(extra, ensure_ascii=False), now, item_id))
+    conn.execute("UPDATE enrichment_suggestions SET accepted_at=?, accepted_fields=? WHERE item_id=?", (now, json.dumps(sorted(taken)), item_id))
+    if "title" in taken and says_nothing(stored["original_filename"], taken["title"]):
+        extra.setdefault("original_filename", stored["original_filename"])
+        author = (payload.get("authors") or [""])[0]
+        name = reading_room.safe_filename(f"{author} - {taken['title']}" if author else taken["title"])
+        conn.execute("UPDATE item_files SET original_filename=? WHERE item_id=?", (f"{name}.{stored['extension']}", item_id))
+        conn.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps(extra, ensure_ascii=False), item_id))

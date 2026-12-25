@@ -83,7 +83,7 @@ The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and 
 
 **No cover images** (operator decision #11): the UI keeps the original simple monogram/initials design. The same decision excluded OCR. The owner changed that part on 25 December 2026; see [Scans](#scans).
 
-Worker `0.6.0` uses prompt `metadata-v3`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
+Worker `0.7.0` uses prompt `metadata-v4`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
 
 For journal articles, the worker can complete missing masthead fields from a high-confidence Crossref title and author match. It fills only empty fields (`journal_name`, `issn`, `volume`, `issue`, `pages`, `doi`, `year`) and removes the resolved absence warnings. Set `BABEL_CROSSREF_ENABLED=0` to disable the lookup, or `BABEL_CROSSREF_URL` to use another endpoint. A failed lookup leaves the model result unchanged.
 
@@ -99,9 +99,27 @@ Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format
 
 **Current status:** a DeepSeek key is saved. `/models` returned `deepseek-flash` and `deepseek-v4-pro`, and one real extraction through `worker.call_model()` returned validated metadata for a synthetic book in ~1.4 s. The worker was restarted after the key was saved and now advertises `deepseek-flash` with LLM enrichment enabled.
 
+### What happens to an upload
+
+No step needs a person unless the last one says so.
+
+1. **Read.** PDF, EPUB, TXT and FB2 are read directly. MOBI, AZW3 and DjVu are converted with Calibre first. A DjVu file without a text layer cannot be read.
+2. **Recognise.** A PDF with a usable text layer skips this step. A scan, or a text layer that is mostly not letters, goes to the [OCR engine](#scans).
+3. **Find the imprint.** `imprint.py` finds the copyright, imprint or colophon pages, at the front or in the last pages, in several languages.
+4. **Describe.** The model service gets the opening text and the imprint. The order of authority is: title page, imprint, the rest of the text, data in the file, file name.
+5. **Check against the book.** For a book, a year or ISBN that is not printed in it is removed. An ISBN must have a correct check digit.
+6. **Complete.** `catalogue.py` looks for a title, author, year or publisher only when the book does not give it. It asks Open Library and Crossref, first by ISBN, then by title and author. For articles, `scholarly_lookup.py` asks Crossref by DOI, then by title.
+7. **Use.** `details.py` writes the details into the entry. It fills empty fields and replaces a title that came from the file name. It moves an article that was added as a book to the journals, and the other way round. A file name that has no word in common with the title becomes `Author - Title`; the old name stays searchable.
+
+What a person typed is never replaced. The entry stays private until its owner publishes it.
+
+An entry waits as **Needs review** only if the model is not sure of the title or the kind, if it reports two possible works, or if the file or the model service cannot be read.
+
+**Online details must belong to the same edition.** A record found by ISBN must have the same title and must not contradict the year or publisher that the book gives. Without an ISBN, the title and author must be the same and two catalogues must agree. In all other cases the field stays empty: a gap is better than a wrong detail. `items.extra.details_from` names the source of each such field. The catalogues receive only an ISBN, a DOI, or a title and author. `BABEL_CATALOGUES_ENABLED=0` sets the lookup for books to off.
+
 ### Scans
 
-A PDF with fewer than 50 characters of text per page is a scan. The worker reads its first 8 pages with [Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) on the graphics card of this PC. The text then goes through the same steps as the text of any other book. No page image leaves the PC. The text goes to the configured model service, like the text of any other book.
+A PDF with fewer than 50 characters of text per page is a scan. The worker reads its first 8 pages, and the last 3 if no imprint is among them, with [Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) on the graphics card of this PC. The text then goes through the same steps as the text of any other book. No page image leaves the PC. The text goes to the configured model service, like the text of any other book.
 
 | File | Role |
 |---|---|
@@ -115,7 +133,7 @@ A PDF with fewer than 50 characters of text per page is a scan. The worker reads
 
 **The prompt must be exact.** The chat endpoint of `llama.cpp` puts a line break between the image and the instruction. The model then invents a first sentence. `read_page` therefore uses `/completion` and starts the answer with `<|det|>`. Without that start, the 4-bit file returned nothing for 4 of the 14 pages.
 
-A scan takes 15 to 35 seconds. The engine stops after one minute without work, and Windows ends it if the worker dies.
+A scan takes 15 to 35 seconds. The engine gets 5 minutes to load, because the first start after other disk work can take more than 90 seconds. It stops after one minute without work, and Windows ends it if the worker dies.
 
 ### Scans in the Reading Room
 
@@ -182,6 +200,7 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 | `library_feed.py` | The items in memory, and what changed since a cursor |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
+| `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
 | `reading_room_scans.py` | The one-time pass over the [scans in the Reading Room](#scans-in-the-reading-room) |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
 | `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |

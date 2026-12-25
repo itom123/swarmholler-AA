@@ -303,7 +303,7 @@ class WorkerTests(unittest.TestCase):
         }
         response = mock.Mock(status_code=200)
         response.json.return_value = {"message": {"items": [record]}}
-        with mock.patch.object(scholarly_lookup.httpx, "get", return_value=response):
+        with mock.patch.object(scholarly_lookup.catalogue.httpx, "get", return_value=response):
             enriched = scholarly_lookup.enrich_with_crossref(payload, "journal")
         self.assertEqual(enriched["journal_name"], "China Information")
         self.assertEqual(enriched["issn"], "0920-203X")

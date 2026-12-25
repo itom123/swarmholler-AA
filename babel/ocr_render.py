@@ -35,20 +35,21 @@ def picture(page, edge: int, **options) -> tuple[int, int, list[bytes]]:
     return bitmap.width, bitmap.height, [data[start:start + line] for start in range(0, bitmap.stride * bitmap.height, bitmap.stride)]
 
 
-def main(library: str, source: str, target: str, limit: int) -> int:
+def main(library: str, source: str, target: str, front: int, back: int) -> int:
     sys.path.insert(0, library)
     import pypdfium2
     import pypdfium2.raw as raw
 
     document = pypdfium2.PdfDocument(source)
-    for index in range(min(len(document), limit)):
+    count = len(document)
+    for index in [*range(min(count, front)), *range(max(front, count - back), count)]:
         page = document[index]
         if not has_ink(picture(page, GLANCE_EDGE, grayscale=True)[2]):
             continue
         image = png(*picture(page, LONG_EDGE, force_bitmap_format=raw.FPDFBitmap_BGR, rev_byteorder=True))
-        (Path(target) / f"page-{index + 1:03d}.png").write_bytes(image)
+        (Path(target) / f"page-{index + 1:06d}.png").write_bytes(image)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])))
+    raise SystemExit(main(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])))

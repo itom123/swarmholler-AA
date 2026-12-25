@@ -5,9 +5,9 @@ import os
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from urllib.parse import quote
 
-import httpx
-
+import catalogue
 import metadata_quality
 
 _JOURNAL_TYPES = {"journal-article", "proceedings-article", "posted-content"}
@@ -113,11 +113,24 @@ def merge_crossref(payload: dict, record: dict, item_kind: str = "journal") -> d
     return fixed
 
 
+def _registered_article(doi: str) -> dict | None:
+    url = os.environ.get("BABEL_CROSSREF_URL", "https://api.crossref.org/works").rstrip("/")
+    try:
+        record = (catalogue.ask(f"{url}/{quote(doi, safe='')}") or {}).get("message")
+    except Exception:
+        return None
+    return record if isinstance(record, dict) else None
+
+
 def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
     if item_kind != "journal" or os.environ.get("BABEL_CROSSREF_ENABLED", "1").lower() in ("0", "false", "no"):
         return payload
     if payload.get("journal_name") and payload.get("year") and (payload.get("doi") or payload.get("issn")):
         return payload
+    if payload.get("doi"):
+        registered = _registered_article(str(payload["doi"]))
+        if registered and (not payload.get("title") or max((_title_score(payload, str(name)) for name in registered.get("title") or [""]), default=0.0) >= 0.8):
+            return merge_crossref(payload, registered, item_kind)
     title = str(payload.get("title") or "").strip()
     if len(_norm(title)) < 8:
         return payload
@@ -128,15 +141,7 @@ def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
     query = " ".join(part for part in (title, subtitle if subtitle and subtitle.lower() not in title.lower() else "", author_hint) if part)
     url = os.environ.get("BABEL_CROSSREF_URL", "https://api.crossref.org/works")
     try:
-        response = httpx.get(
-            url,
-            params={"query.bibliographic": query, "rows": 5},
-            headers={"User-Agent": "SwarmhollerBabel/0.4"},
-            timeout=float(os.environ.get("BABEL_CROSSREF_TIMEOUT_SECONDS", "8")),
-        )
-        if response.status_code != 200:
-            return payload
-        records = response.json().get("message", {}).get("items", [])
+        records = (catalogue.ask(url, **{"query.bibliographic": query, "rows": 5}) or {}).get("message", {}).get("items", [])
     except Exception:
         return payload
     ours = _surnames(payload.get("authors") or [])

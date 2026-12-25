@@ -18,12 +18,16 @@ from typing import NamedTuple
 
 import httpx
 
+from imprint import imprint
+
 ROOT = Path(__file__).resolve().parent
 RENDERER = ROOT / "ocr_render.py"
 PAGES = 8
+BACK_PAGES = 3
+PAGE_BREAK = "\n\f\n"
 ENOUGH_CHARS = 20000
 RENDER_SECONDS = 120
-START_SECONDS = 90
+START_SECONDS = 300
 PAGE_SECONDS = 90
 PAGE_TOKENS = 3000
 CONTEXT_TOKENS = 8192
@@ -230,7 +234,7 @@ class Engine:
                     return
             except httpx.TransportError:
                 pass
-            time.sleep(0.3)
+            time.sleep(1)
         self.stop()
         raise Unavailable("the engine did not become ready")
 
@@ -261,13 +265,14 @@ class Engine:
         with tempfile.TemporaryDirectory(prefix="babel-ocr-") as folder:
             exe = Path(sys.executable)
             console = exe.with_name("python.exe")
-            subprocess.run([str(console if console.is_file() else exe), "-I", str(RENDERER), str(self.home / RELEASE / "pdfium"), str(path), folder, str(PAGES)],
+            subprocess.run([str(console if console.is_file() else exe), "-I", str(RENDERER), str(self.home / RELEASE / "pdfium"), str(path), folder, str(PAGES), str(BACK_PAGES)],
                            env=bare_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                            timeout=RENDER_SECONDS, check=True, creationflags=hidden())
             pages: list[str] = []
             for image in sorted(Path(folder).glob("page-*.png")):
+                at_back = int(image.stem.removeprefix("page-")) > PAGES
+                if at_back and imprint(pages) or not at_back and sum(map(len, pages)) >= ENOUGH_CHARS:
+                    continue
                 pages.append(self.read_page(image.read_bytes()))
-                if sum(map(len, pages)) >= ENOUGH_CHARS:
-                    break
         self.last_used = time.monotonic()
-        return "\n\n".join(page for page in pages if page)
+        return PAGE_BREAK.join(page for page in pages if page)
