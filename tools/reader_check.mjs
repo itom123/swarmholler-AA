@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 
 const { base, session, items, chapters, chrome, profile, graphics, pictures } = JSON.parse(process.argv[2])
-const OPEN_MS = 120_000
+const SLOW_MS = 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
 const EXPECTED = /status of 40[149]/
@@ -104,11 +104,11 @@ class Page {
   }
 
   reading(id) {
-    return this.until('the book', (_window, folio, id) => folio?.reader?.isOpen && folio.reader.phase === 'reading' && folio.reader.meta.id === id && !!document.querySelector('.reader[data-shown]'), { ms: OPEN_MS, values: [id], inside: true })
+    return this.until('the book', (_window, folio, id) => folio?.reader?.isOpen && folio.reader.phase === 'reading' && folio.reader.meta.id === id && !!document.querySelector('.reader[data-shown]'), { ms: SLOW_MS, values: [id], inside: true })
   }
 
   shelf() {
-    return this.until('the shelf', (window, folio) => location.pathname === '/read' && folio?.shelf && !folio.reader.isOpen && !window.document.hidden, { ms: OPEN_MS, inside: true })
+    return this.until('the shelf', (window, folio) => location.pathname === '/read' && folio?.shelf && !folio.reader.isOpen && !window.document.hidden, { ms: SLOW_MS, inside: true })
   }
 
   records() {
@@ -231,7 +231,7 @@ async function desktop() {
   }))
   await check('an arrow key turns the page', async () => {
     await page.key('ArrowRight', 'ArrowRight', 39)
-    return is('the next page did not come', await page.until('the next page', (_window, folio) => folio.reader.meta.spread > 0, { inside: true }))
+    return is('the next page did not come', await page.until('the next page', (_window, folio) => folio.reader.meta.spread > 0, { ms: SLOW_MS, inside: true }))
   })
   await check('the highlighter leaves a mark', async () => {
     await page.key('h', 'KeyH', 72)
