@@ -144,9 +144,20 @@ def _registered_article(doi: str) -> dict | None:
     return record if isinstance(record, dict) else None
 
 
+def _tidy_numbers(payload: dict) -> dict:
+    fixed = dict(payload)
+    for field in ("volume", "issue"):
+        if re.fullmatch(r"0+\d+", str(fixed.get(field) or "")):
+            fixed[field] = str(fixed[field]).lstrip("0") or None
+    if re.search(r"[-–]\s*$", str(fixed.get("pages") or "")):
+        fixed["pages"] = None
+    return fixed
+
+
 def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
     if item_kind != "journal" or os.environ.get("BABEL_CROSSREF_ENABLED", "1").lower() in ("0", "false", "no"):
         return payload
+    payload = _tidy_numbers(payload)
     if payload.get("doi"):
         registered = _registered_article(str(payload["doi"]))
         if registered and (not payload.get("title") or max((_title_score(payload, str(name)) for name in registered.get("title") or [""]), default=0.0) >= 0.8):

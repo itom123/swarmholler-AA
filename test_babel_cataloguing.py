@@ -190,6 +190,10 @@ class CompletionTests(unittest.TestCase):
         fixed = self.article("Journal of Invention: Conference Series", issn="1234-5678")
         self.assertEqual((fixed["volume"], fixed["issue"], fixed["pages"], fixed["doi"]), ("4", "9", "10-20", "10.1/x"))
 
+    def test_numbers_are_tidied_and_half_a_page_range_is_completed(self):
+        fixed = self.article("Annals of Gardens", volume="04", issue="09", pages="10-")
+        self.assertEqual((fixed["volume"], fixed["issue"], fixed["pages"]), ("4", "9", "10-20"))
+
     def test_an_article_of_another_year_is_not_used(self):
         self.assertIsNone(self.article(None, **{"doi": None})["issn"])
         record = {"type": "journal-article", "title": ["Made-Up Findings"], "container-title": ["Other"], "issued": {"date-parts": [[1980]]}}
