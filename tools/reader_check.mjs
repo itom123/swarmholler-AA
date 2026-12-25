@@ -310,6 +310,37 @@ async function desktop() {
   return page.close()
 }
 
+const LEAST_TYPE_PX = 11
+const PHONE_PAGES = 4
+const printHere = (window, { reader }, after = 0, below = Infinity) => {
+  const n = reader.pageHere()
+  const rests = !reader.flights.length && !reader.fan && !reader.riding && Math.abs(reader.zoom - reader.zoomTarget) < 0.004 && reader.pan.distanceTo(reader.panTarget) < 0.02
+  const lines = reader.text.words(n)?.lines
+  if (n === after || reader.zoom >= below || !rests || !lines?.length) return null
+  const [left, top] = reader.pagePx(n, Math.min(...lines.map(({ x0 }) => x0)), Math.min(...lines.map(({ y0 }) => y0)))
+  const [right, foot] = reader.pagePx(n, Math.max(...lines.map(({ x1 }) => x1)), Math.max(...lines.map(({ y1 }) => y1)))
+  const paper = reader.pageAt(reader.side, reader.zoom)
+  const type = lines.map(({ h }) => h).sort((a, b) => a - b)[lines.length >> 1] * paper.h
+  return { n, zoom: reader.zoom, type, isInside: left >= 0 && top >= 0 && right <= window.innerWidth && foot <= window.innerHeight, paper: paper.w <= window.innerWidth }
+}
+
+async function fillsThePhone(page) {
+  const seen = []
+  await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.d.pages * 0.4)))
+  for (let k = 0; k < PHONE_PAGES; k += 1) {
+    seen.push(await page.until('a page at rest', printHere, { ms: SLOW_MS, inside: true, values: [seen.at(-1)?.n ?? 0] }))
+    await page.inside((_window, folio) => folio.reader.step(1))
+  }
+  await page.until('the page after them', printHere, { ms: SLOW_MS, inside: true, values: [seen.at(-1).n] })
+  await page.inside((_window, { reader }) => { reader.zoomTarget = reader.zoom * 0.85; reader.settleView() })
+  const whole = await page.until('the whole paper', printHere, { inside: true, values: [0, seen[0].zoom - 0.01] })
+  return [
+    ...seen.flatMap(({ n, type, isInside }) => [...is(`the type of page ${n} has ${type.toFixed(1)} px`, type >= LEAST_TYPE_PX), ...is(`the print of page ${n} is cut`, isInside)]),
+    ...is(`the view jumps from page to page: ${seen.map(({ zoom }) => zoom.toFixed(2)).join(', ')}`, seen.every(({ zoom }) => Math.abs(zoom - seen[0].zoom) < 0.02)),
+    ...is('the whole paper does not come back into view', whole.paper),
+  ]
+}
+
 async function phone() {
   const page = await Page.open({ width: 390, height: 780, phone: true })
   const opened = await check('a phone opens a book and keeps every bar on the screen', async () => {
@@ -326,10 +357,19 @@ async function phone() {
   })
   if (!opened) return page.close()
   await check('another browser of the member has the same place and mark', () => page.inside((_window, folio) => [folio.reader.meta.spread > 0 ? '' : 'the place is missing', folio.reader.ink.marks.size ? '' : 'the mark is missing'].filter(Boolean)))
+  await check('the print of a PDF fills an upright phone', () => fillsThePhone(page))
   await check('a tap on Back leads to the library', async () => {
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
     await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
     await page.until('the library', () => !document.querySelector('.reader[data-shown]'))
     return []
+  })
+  await check('the print of an EPUB fills an upright phone', async () => {
+    await page.visit(`/read/${items.epub.id}`)
+    await page.reading(items.epub.id)
+    const wrong = await fillsThePhone(page)
+    await page.picture('phone-epub')
+    return wrong
   })
   tell('no errors on the phone', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()

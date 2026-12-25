@@ -35,6 +35,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `place.js` | Decides when a book is sent to the account and taken from it |
 | `account.js`, `ledger.js`, `merge.js` | Talk to the account, keep what it had last, and join two versions of a book |
 | `books.js` | Brings a book, dresses it and opens it |
+| `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
@@ -91,6 +92,15 @@ Folio's interface is not our interface. These rules hold for each version:
 - **Behaviour.** One click opens a book, and Back leads to the page before. Titles, authors and cloth colours come from the library. Import, backup and the catalogue of other libraries are switched off.
 
 **To show a new control of Folio:** add its selector to `parts.js`, give it our look in `skin.css`, and look at it on a computer and a phone, light and dark. [UI.md](UI.md) has the design rules.
+
+## On a phone
+
+An upright phone shows one page at a time. Folio fits the paper on the screen, and the margins leave letters of about 9 pixels. `frame.js` fits the print instead: about 12 to 13 pixels, and the full page is still on the screen. Nothing is typeset again, so page numbers and notes stay the same on all devices.
+
+- **One frame for the book.** The frame comes from the positions of the words on 20 pages, evenly over the book. Left and right pages have mirrored frames. Thus the view does not move from page to page. The browser keeps the frame, so the next opening knows it at once.
+- **Print is never cut.** A page with a wider table or picture shows all of it. The next page has the usual view again. Page numbers, running heads and footnotes are print.
+- **The paper is one step away.** Pinch out a little to see the whole paper with the notes in its margins, and further for both pages. Two taps go back to the print.
+- **A scan without words shows the paper.** So do wide screens, and tablets, whose letters are large enough.
 
 ## The first drawing
 
