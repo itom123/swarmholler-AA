@@ -206,11 +206,25 @@ The page then asks `GET /api/v2/client-state?since=<cursor>`: every 2.5 s while 
 - The cursor belongs to another person, another role or an older server process: the full state again.
 
 `library_feed.py` keeps the items in memory. SQLite's `data_version` tells it when any process wrote to the database, so the worker, the Reading Room sync and the Database page need no extra step.
-`gone` names an item only if this person could see it before. `test_babel_sync.py` checks this.
+`gone` names an item only if this page had it: the person could see it at the moment of the cursor, and can no longer see it. `test_babel_sync.py` checks this, also with random stories (`STORIES=200` for more of them).
+
+Each write to the database makes the next poll read all items again: about 50 ms for 4,000 items. Do not write progress there that changes each second. Keep it in memory.
 
 The client-side library search index (`user-library.ts`) uses metadata and the filename stem. It leaves out storage paths, collection folders, hashes, extensions and type labels, so a sparse record does not match every query for `PDF` or `Reading Room`.
 
 With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each poll took 112 ms and sent 4.2 MB.
+
+### One file, one entry
+
+The same file (SHA-256) can be in the library several times. Each person sees it once. The items have three more fields for this, only if they say something:
+
+| Field | Meaning |
+|---|---|
+| `shownAs` | The item that stands for this file in the lists of this person: the own one, or else the oldest public one. Lists and the search leave out each item with `shownAs`. |
+| `readsAs` | The [reading name](../docs/READER.md#one-file-one-place) of the file, if it is not the id of the item |
+| `found` | Own items only: the names of the search results that became this item |
+
+If an item appears or goes, these fields change on other items with the same file. Only the persons for whom they change get those items again. An item in the trash has no `shownAs` and no `found`.
 
 ## Files
 
