@@ -22,11 +22,12 @@ import jsonschema
 import chicago_style
 import metadata_quality
 import ocr_queue
+import reading_room_scans
 import scholarly_lookup
 import server
 
 server.load_env_file()
-VERSION = "babel-worker 0.5.0"
+VERSION = "babel-worker 0.6.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
@@ -630,7 +631,7 @@ def main():
     conn = server.db()
     print(f"{VERSION} {WORKER_ID} polling {server.DB_PATH}", flush=True)
     reclaim_orphans(conn, silent_seconds=0)
-    OCR = ocr_queue.open_lane(conn)
+    OCR = ocr_queue.open_lane(conn, reading_room_scans.Pass(extract_isolated, call_model, llm_enabled, PDF_SCAN_PAGES))
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()

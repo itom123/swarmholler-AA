@@ -813,6 +813,7 @@ _REFRESH_FIELDS = (
     "title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn",
     "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects",
 )
+SCAN_DETAILS = "scan_details"
 _REFRESH_LISTS = {"authors", "keywords", "subjects"}
 
 
@@ -834,9 +835,23 @@ def _suggested_field(payload: dict, field: str):
     return value if value not in ("", None) else None
 
 
+def details_from_scan(row) -> dict[str, Any]:
+    extra = row["extra"]
+    if not isinstance(extra, dict):
+        try:
+            extra = json.loads(extra or "{}")
+        except ValueError:
+            extra = {}
+    details = extra.get(SCAN_DETAILS) if isinstance(extra, dict) else None
+    return details if isinstance(details, dict) else {}
+
+
 def _unchanged_since_import(row, old: dict) -> bool:
+    scanned = details_from_scan(row)
     for field in _REFRESH_FIELDS:
         if field in ("title", "subtitle"):
+            continue
+        if field in scanned and _stored_field(row, field) == scanned[field]:
             continue
         if _stored_field(row, field) != _suggested_field(old, field):
             return False
@@ -878,7 +893,7 @@ def refresh_derived_metadata(conn, dry_run: bool = False) -> dict[str, int]:
             stats["skipped_edited"] += 1
             continue
         analysis = analyze_asset(row["relative_path"], row["collection"] or "", row["original_filename"], row["extension"])
-        working = analysis["working"]
+        working = {**analysis["working"], **details_from_scan(row)}
         suggestion = analysis["suggestion"]
         if dry_run:
             stats["updated"] += 1

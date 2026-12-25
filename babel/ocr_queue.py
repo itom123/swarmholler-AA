@@ -82,9 +82,10 @@ def recover(conn: sqlite3.Connection) -> None:
 
 
 class Lane(threading.Thread):
-    def __init__(self, engine: ocr_engine.Engine):
+    def __init__(self, engine: ocr_engine.Engine, background=None):
         super().__init__(name="ocr-lane", daemon=True)
         self.engine = engine
+        self.background = background
         self.halt = threading.Event()
         self.pauses = 0
         self.down_since: float | None = None
@@ -92,7 +93,7 @@ class Lane(threading.Thread):
     def step(self, conn: sqlite3.Connection) -> bool:
         row = claim(conn)
         if not row:
-            return False
+            return bool(self.background and self.background.step(conn, self.engine))
         started = time.monotonic()
         try:
             text = self.engine.read(Path(server.resolve_storage_path(row["storage_key"])))
@@ -122,14 +123,12 @@ class Lane(threading.Thread):
 
     def run(self) -> None:
         conn = server.db()
-        last_work = time.monotonic()
         while not self.halt.is_set():
             try:
-                if self.step(conn):
-                    last_work = time.monotonic()
-                    continue
-                if self.engine.running and time.monotonic() - last_work > IDLE_SECONDS:
+                if self.engine.running and time.monotonic() - self.engine.last_used > IDLE_SECONDS:
                     self.engine.stop()
+                if self.step(conn):
+                    continue
             except Exception:
                 sys.stderr.write(traceback.format_exc())
                 conn.rollback()
@@ -138,11 +137,11 @@ class Lane(threading.Thread):
         conn.close()
 
 
-def open_lane(conn: sqlite3.Connection) -> Lane | None:
+def open_lane(conn: sqlite3.Connection, background=None) -> Lane | None:
     recover(conn)
     if not ocr_engine.supported():
         settle_waiting(conn, "scan reading is off")
         return None
-    lane = Lane(ocr_engine.Engine(server.DATA_DIR / "ocr"))
+    lane = Lane(ocr_engine.Engine(server.DATA_DIR / "ocr"), background)
     lane.start()
     return lane

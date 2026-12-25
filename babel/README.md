@@ -48,7 +48,7 @@ No visitor features. Anonymous visitors can only see the invitation/sign-in entr
 
 ## The Reading Room collection
 
-The operator's `I:\The Reading Room` snapshot is indexed into `items` and `item_files` by `reading_room.py`. The import is metadata-only: it reads `00_Manifests/asset_manifest.csv` and file names, does not open book bodies, calls no model, and uses no LLM tokens. `reading_room.analyze_asset()` derives working titles and authors from the collection folder and filename, then stores a Chicago-styled naming recommendation in `enrichment_suggestions` (`source='local'`, `prompt_version='reading-room-filename-v1'`) and in `items.extra.naming`. The recommendation includes a suggested filename such as `Ludwig Wittgenstein - On Certainty.pdf`.
+The operator's `I:\The Reading Room` snapshot is indexed into `items` and `item_files` by `reading_room.py`. The import is metadata-only: it reads `00_Manifests/asset_manifest.csv` and file names, does not open book bodies, calls no model, and uses no LLM tokens. Only the [pass over the scans](#scans-in-the-reading-room) reads pages. `reading_room.analyze_asset()` derives working titles and authors from the collection folder and filename, then stores a Chicago-styled naming recommendation in `enrichment_suggestions` (`source='local'`, `prompt_version='reading-room-filename-v1'`) and in `items.extra.naming`. The recommendation includes a suggested filename such as `Ludwig Wittgenstein - On Certainty.pdf`.
 
 **Collection rule:** The Reading Room indexes books and journals only. PDF, EPUB, TXT, MOBI, AZW3, FB2 and DjVu are eligible; images, recordings, office documents, spreadsheets, slide decks, ZIPs and shortcuts are not. Administrative/teaching/student-work collections (`____PAINTING HANDBOOK`, `____PHD - Official Admin`, `___MFA - Synthetic Encounters`, `Gramsci_s Democratic Theory`, `The Stack`), research proposals and research questions, theses, standalone abstracts/contents/indexes/notes/covers, and recording posters/screenshots are filtered out. Near-duplicate works are collapsed by normalized title and author, keeping the best-quality PDF/EPUB copy. The cleanup for the initial snapshot lives in `reading_room_cleanup.py` (`--apply` required to write; dry-run by default).
 
@@ -81,7 +81,7 @@ The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and 
 
 **No cover images** (operator decision #11): the UI keeps the original simple monogram/initials design. The same decision excluded OCR. The owner changed that part on 25 December 2026; see [Scans](#scans).
 
-Worker `0.5.0` uses prompt `metadata-v3`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
+Worker `0.6.0` uses prompt `metadata-v3`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
 
 For journal articles, the worker can complete missing masthead fields from a high-confidence Crossref title and author match. It fills only empty fields (`journal_name`, `issn`, `volume`, `issue`, `pages`, `doi`, `year`) and removes the resolved absence warnings. Set `BABEL_CROSSREF_ENABLED=0` to disable the lookup, or `BABEL_CROSSREF_URL` to use another endpoint. A failed lookup leaves the model result unchanged.
 
@@ -114,6 +114,21 @@ A PDF with fewer than 50 characters of text per page is a scan. The worker reads
 **The prompt must be exact.** The chat endpoint of `llama.cpp` puts a line break between the image and the instruction. The model then invents a first sentence. `read_page` therefore uses `/completion` and starts the answer with `<|det|>`. Without that start, the 4-bit file returned nothing for 4 of the 14 pages.
 
 A scan takes 15 to 35 seconds. The engine stops after one minute without work, and Windows ends it if the worker dies.
+
+### Scans in the Reading Room
+
+The owner decided on 25 December 2026 that the worker also reads the scans that were in the Reading Room on that day. `reading_room_scans.py` does this one time, when no uploaded scan waits.
+
+1. The first start makes a list of all PDF files of the collection in the table `reading_room_scans`. PDF files that arrive later are not added.
+2. A book with a text layer gets the status `has_text`. Nothing is sent and nothing changes.
+3. For a scan, the text of the first 8 pages goes to the model service.
+4. The answer fills empty fields only: authors, language, year, publisher, identifiers, keywords and subjects. Title and description do not change.
+
+A detail is stored only if the model is sure of it and if it is printed in the text that was read. An ISBN must also have a correct check digit. If the title in the answer is a different one, nothing is stored (`unsure`). An entry that a person changed is not touched (`skipped`).
+
+The stored details are also in `items.extra.scan_details`. With them, a later refresh of the file names keeps the details, and all of them can be removed again.
+
+The entries stay public and ready during the pass. They are not in `enrichment_jobs`, because the go-live tool waits for that queue. If the graphics card, the model service or the folder is not available, the pass waits 15 minutes and loses no attempt. `GET /api/v2/admin/worker` shows the progress in `reading_room_scans`.
 
 ### Queues
 
@@ -165,6 +180,7 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 | `library_feed.py` | The items in memory, and what changed since a cursor |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
+| `reading_room_scans.py` | The one-time pass over the [scans in the Reading Room](#scans-in-the-reading-room) |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
 | `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |
 | `mail_connector.py` | Outbox → Cloudflare Email Worker connector |
