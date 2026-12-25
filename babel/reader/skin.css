@@ -8,12 +8,30 @@ body {
 
 body {
   --panel: #fcfcfd;
+  --raised: #fff;
+  --fill: color-mix(in srgb, var(--fg) 6%, transparent);
+  --fill2: color-mix(in srgb, var(--fg) 14%, transparent);
+  --text2: color-mix(in srgb, var(--fg) 63%, transparent);
   --glass: color-mix(in srgb, #fff 66%, transparent);
   --glass-deep: color-mix(in srgb, #fcfcfd 84%, transparent);
   --rim: inset 0 0 0 1px rgb(255 255 255 / 0.55), inset 0 1.5px 1px rgb(255 255 255 / 0.95), inset 0 -2px 3px rgb(29 29 31 / 0.05);
   --lift: var(--rim), 0 0 0 0.5px rgb(29 29 31 / 0.1), 0 12px 30px -14px rgb(29 29 31 / 0.36), 0 2px 6px rgb(29 29 31 / 0.06);
   font-size: 15px;
+  font-weight: 400;
   letter-spacing: -0.005em;
+}
+
+body,
+#bar,
+#tray,
+#finder,
+#panel,
+#toast,
+.pop,
+button,
+input,
+select {
+  font-family: var(--ui);
 }
 
 body[data-theme='dark'],
@@ -21,6 +39,10 @@ body[data-theme='color'],
 body[data-night] {
   --accent: #3291ff;
   --panel: color-mix(in srgb, var(--bg) 82%, #fff);
+  --raised: color-mix(in srgb, var(--fg) 22%, var(--panel));
+  --fill: color-mix(in srgb, var(--fg) 9%, transparent);
+  --fill2: color-mix(in srgb, var(--fg) 20%, transparent);
+  --text2: color-mix(in srgb, var(--fg) 67%, transparent);
   --glass: color-mix(in srgb, color-mix(in srgb, var(--bg) 78%, #fff) 60%, transparent);
   --glass-deep: color-mix(in srgb, color-mix(in srgb, var(--bg) 88%, #fff) 84%, transparent);
   --rim: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1.5px 1px rgb(255 255 255 / 0.16), inset 0 -2px 3px rgb(0 0 0 / 0.18);
@@ -61,6 +83,11 @@ body[data-mode='reading'] #bar-name,
     --glass: var(--panel);
     --glass-deep: var(--panel);
   }
+}
+
+.cap,
+.ib {
+  border-radius: 23px;
 }
 
 .ib svg {

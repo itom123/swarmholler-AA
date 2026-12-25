@@ -205,13 +205,18 @@ async function desktop() {
     return [await looks(page, 'light', '.cap', '#tray', '#rb-pages'), await letters(page, '#bar, #tray'), await strangers(page)]
   })
   await check('our look stays, however hard the engine insists on its own', async () => {
-    await page.inside((window) => {
-      const loud = '{ border-radius: 1px !important; font-size: 40px !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: red !important; --accent: red !important }'
-      window.document.head.insertAdjacentHTML('beforeend', `<style id="loud">@layer engine { :is(#bar, #tray, #panel, body, html):is(#bar, #tray, #panel, body, html), .cap.cap.cap, #tray #rb-pages ${loud} } :is(#tray, .cap.cap) ${loud}</style>`)
+    await page.inside((window, folio) => {
+      const loud = '{ border-radius: 1px !important; font: 700 40px "Made Up" !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: red !important }'
+      const names = ':is(html, body):is(html, body) { --ui: "Made Up" !important; --accent: red !important; --panel: red !important; --glass: red !important }'
+      const many = ':is(html, body, .cap, #tray, #rb-pages, #panel, #bar-name)'
+      window.document.head.insertAdjacentHTML('beforeend', `<style id="loud">@layer engine { ${many}${many}${many} ${loud} ${names} } ${many}${many} ${loud} ${names}</style>`)
       window.document.getElementById('tray').style.setProperty('border-radius', '2px')
+      folio.ui.openSettings()
     })
-    const wrong = await looks(page, 'light', '.cap', '#tray', '#rb-pages')
-    await page.inside((window) => { window.document.getElementById('loud').remove(); window.document.getElementById('tray').style.removeProperty('border-radius') })
+    await wait(300)
+    await page.picture('loud')
+    const wrong = [...await looks(page, 'light', '.cap', '#tray', '#rb-pages', '#panel'), ...await letters(page, '#bar, #tray, #panel .line, #panel h3')]
+    await page.inside((window, folio) => { window.document.getElementById('loud').remove(); window.document.getElementById('tray').style.removeProperty('border-radius'); folio.ui.closePanel() })
     return wrong
   })
   await check('a control that is not on our list stays hidden', () => page.inside(async (window, folio) => {
