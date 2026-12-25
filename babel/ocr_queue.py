@@ -9,6 +9,7 @@ from pathlib import Path
 
 import ocr_engine
 import server
+from watchdog import Watched
 
 PARKED = "9999-12-31T23:59:59.000Z"
 MAX_ATTEMPTS = 3
@@ -88,10 +89,11 @@ def recover(conn: sqlite3.Connection) -> None:
         try_later(conn, row, "the worker stopped", counted=True)
 
 
-class Lane(threading.Thread):
+class Lane(Watched):
     def __init__(self, engine: ocr_engine.Engine, background=None):
-        super().__init__(name="ocr-lane", daemon=True)
+        super().__init__("ocr-lane")
         self.engine = engine
+        self.engine.beat = self.beat
         self.background = background
         self.halt = threading.Event()
         self.pauses = 0
@@ -126,11 +128,22 @@ class Lane(threading.Thread):
         pause = PAUSE_SECONDS[min(self.pauses, len(PAUSE_SECONDS) - 1)]
         self.pauses += 1
         print(f"scan reading waits {pause}s: {reason}", flush=True)
-        self.halt.wait(pause)
+        self.rest(self.halt, pause)
+
+    def interrupt(self) -> None:
+        self.engine.interrupt()
 
     def run(self) -> None:
         conn = server.db()
+        try:
+            self.serve(conn)
+        finally:
+            self.engine.stop()
+            conn.close()
+
+    def serve(self, conn: sqlite3.Connection) -> None:
         while not self.halt.is_set():
+            self.beat()
             try:
                 if self.engine.running and time.monotonic() - self.engine.last_used > IDLE_SECONDS:
                     self.engine.stop()
@@ -140,15 +153,20 @@ class Lane(threading.Thread):
                 sys.stderr.write(traceback.format_exc())
                 conn.rollback()
             self.halt.wait(1)
-        self.engine.stop()
-        conn.close()
 
 
-def open_lane(conn: sqlite3.Connection, background=None) -> Lane | None:
+def is_on(conn: sqlite3.Connection) -> bool:
+    if ocr_engine.supported():
+        return True
     recover(conn)
-    if not ocr_engine.supported():
-        settle_waiting(conn, "scan reading is off")
-        return None
-    lane = Lane(ocr_engine.Engine(server.DATA_DIR / "ocr"), background)
-    lane.start()
-    return lane
+    settle_waiting(conn, "scan reading is off")
+    return False
+
+
+def make_lane(background=None) -> Lane:
+    conn = server.db()
+    try:
+        recover(conn)
+    finally:
+        conn.close()
+    return Lane(ocr_engine.Engine(server.DATA_DIR / "ocr"), background)

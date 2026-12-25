@@ -44,6 +44,17 @@ def tearDownModule():
     shutil.rmtree(_TMP, ignore_errors=True)
 
 
+LOW_PRIORITY = """
+import ctypes, time
+system = ctypes.WinDLL("ntdll")
+for kind, level in ((33, 0), (39, 1)):
+    value = ctypes.c_uint32(level)
+    system.NtSetInformationProcess(ctypes.c_void_p(-1), kind, ctypes.byref(value), 4)
+print("ready", flush=True)
+time.sleep(60)
+"""
+
+
 class FakeEngine:
     def __init__(self, answer="A made-up title page\nby A. Writer"):
         self.answer = answer
@@ -60,6 +71,9 @@ class FakeEngine:
 
     def stop(self):
         self.stops += 1
+
+    def interrupt(self):
+        pass
 
 
 class QueueTests(unittest.TestCase):
@@ -216,7 +230,7 @@ class QueueTests(unittest.TestCase):
     def test_switching_scan_reading_off_leaves_nothing_waiting(self):
         scan = self.add()
         self.work()
-        self.assertIsNone(ocr_queue.open_lane(self.conn))
+        self.assertFalse(ocr_queue.is_on(self.conn))
         self.work()
         self.assertEqual(self.job(scan)["status"], "needs_review")
 
@@ -396,6 +410,45 @@ class StartTests(unittest.TestCase):
             "http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),Reply).serve_forever()\n")
         self.assertEqual((self.started, engine.marker, engine.running), (2, "<m>", True))
         self.assertIn("stuck", (self.home / "engine-failed.log").read_text())
+
+    def test_the_engine_gets_normal_disk_and_memory_priority(self):
+        import ctypes
+        system = ctypes.WinDLL("ntdll")
+        system.NtSetInformationProcess.argtypes = system.NtQueryInformationProcess.argtypes = None
+        system.NtQueryInformationProcess.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+        child = subprocess.Popen([sys._base_executable, "-c", LOW_PRIORITY], stdout=subprocess.PIPE)
+        self.addCleanup(child.stdout.close)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        child.stdout.readline()
+
+        def levels():
+            found = []
+            for kind in (ocr_engine.IO_PRIORITY, ocr_engine.PAGE_PRIORITY):
+                value = ctypes.c_uint32()
+                system.NtQueryInformationProcess(int(child._handle), kind, ctypes.byref(value), 4, None)
+                found.append(value.value)
+            return found
+
+        self.assertEqual(levels(), [0, 1])
+        ocr_engine.give_normal_disk_access(child)
+        self.assertEqual(levels(), [2, 5])
+
+    def test_damaged_engine_files_are_downloaded_again_once(self):
+        home = Path(tempfile.mkdtemp(dir=_TMP))
+        model = home / ocr_engine.RELEASE / "model.gguf"
+        engine = ocr_engine.Engine(home)
+        parts = [ocr_engine.Part("model.gguf", "", hashlib.sha256(b"good").hexdigest())]
+        with mock.patch.object(ocr_engine, "PARTS", parts), contextlib.redirect_stdout(io.StringIO()):
+            for content, kept in ((b"damaged", False), (b"damaged", True)):
+                model.parent.mkdir(exist_ok=True)
+                model.write_bytes(content)
+                engine.repair()
+                self.assertEqual(model.exists(), kept)
+            engine.repaired = False
+            model.write_bytes(b"good")
+            engine.repair()
+            self.assertTrue(model.exists())
 
     def test_an_engine_that_never_starts_is_given_up(self):
         with self.assertRaises(ocr_engine.Unavailable):

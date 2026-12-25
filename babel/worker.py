@@ -29,10 +29,11 @@ import ocr_queue
 import reading_room_scans
 import scholarly_lookup
 from imprint import imprint
+from watchdog import Watchdog
 import server
 
 server.load_env_file()
-VERSION = "babel-worker 0.7.0"
+VERSION = "babel-worker 0.8.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
@@ -50,7 +51,7 @@ TEXT_CHARS = 60000
 MOST_LANES = 4
 RETRY_SECONDS = (60, 300)
 PASSING_TROUBLE = ("llm_timeout", "llm_rate_limited", "llm_unavailable")
-OCR: ocr_queue.Lane | None = None
+OCR = False
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 
 
@@ -684,7 +685,10 @@ def main():
     conn = server.db()
     print(f"{VERSION} {WORKER_ID} polling {server.DB_PATH}", flush=True)
     reclaim_orphans(conn, silent_seconds=0)
-    OCR = ocr_queue.open_lane(conn, reading_room_scans.Pass(extract_isolated, call_model, llm_enabled, PDF_SCAN_PAGES))
+    OCR = ocr_queue.is_on(conn)
+    if OCR:
+        background = reading_room_scans.Pass(extract_isolated, call_model, llm_enabled, PDF_SCAN_PAGES)
+        Watchdog({"scan reading": lambda: ocr_queue.make_lane(background), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}).start()
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()

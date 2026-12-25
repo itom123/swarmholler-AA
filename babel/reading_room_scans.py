@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import sys
+import threading
 import time
 import traceback
 import unicodedata
@@ -17,6 +18,7 @@ import ocr_engine
 import ocr_queue
 import reading_room
 import server
+from watchdog import Watched
 
 MAX_ATTEMPTS = 3
 PAUSE_SECONDS = 300
@@ -112,10 +114,15 @@ def save(conn: sqlite3.Connection, item_id: str, answer: dict, text: str) -> str
     return "done"
 
 
+def book_path(row: sqlite3.Row) -> Path:
+    return Path(server._long_path(server.resolve_storage_path(row["storage_key"])))
+
+
 class Pass:
     def __init__(self, extract, ask, model_on, scanned_pages: int):
         self.extract, self.ask, self.model_on, self.scanned_pages = extract, ask, model_on, scanned_pages
         self.resume_at = 0.0
+        self.listing = threading.Lock()
         self.listed = False
 
     def later(self, reason: str) -> None:
@@ -123,6 +130,11 @@ class Pass:
         print(f"Reading Room scans wait {PAUSE_SECONDS}s: {reason}", flush=True)
 
     def make_list(self, conn: sqlite3.Connection) -> None:
+        with self.listing:
+            if not self.listed:
+                self.write_list(conn)
+
+    def write_list(self, conn: sqlite3.Connection) -> None:
         conn.execute(
             "INSERT INTO reading_room_scans(item_id) SELECT i.id FROM items i JOIN item_files f ON f.item_id=i.id "
             "WHERE f.extension='pdf' AND f.storage_key LIKE 'reading-room/%' AND i.deleted_at IS NULL "
@@ -134,14 +146,35 @@ class Pass:
         conn.execute("UPDATE reading_room_scans SET status=?, text='', last_error=?, finished_at=? WHERE item_id=?", (status, error, server.now_iso(), item_id))
         conn.commit()
 
+    def sort_one(self, conn: sqlite3.Connection) -> bool:
+        self.make_list(conn)
+        row = conn.execute(
+            "SELECT r.item_id, f.storage_key FROM reading_room_scans r JOIN item_files f ON f.item_id=r.item_id "
+            "WHERE r.status='queued' AND r.is_scan IS NULL ORDER BY r.rowid LIMIT 1").fetchone()
+        if not row:
+            return False
+        status = "failed"
+        if not untouched(stored_item(conn, row["item_id"])):
+            status = "skipped"
+        else:
+            try:
+                extracted = self.extract(book_path(row), "pdf")
+                status = "scan" if ocr_queue.needs_reading("pdf", extracted, self.scanned_pages) else "has_text"
+            except (TimeoutError, ValueError):
+                pass
+        if status == "scan":
+            conn.execute("UPDATE reading_room_scans SET is_scan=1 WHERE item_id=?", (row["item_id"],))
+            conn.commit()
+        else:
+            self.settle(conn, row["item_id"], status, "the file cannot be opened" if status == "failed" else None)
+        return True
+
     def step(self, conn: sqlite3.Connection, engine) -> bool:
         if time.monotonic() < self.resume_at:
             return False
-        if not self.listed:
-            self.make_list(conn)
         row = conn.execute(
             "SELECT r.*, f.storage_key FROM reading_room_scans r JOIN item_files f ON f.item_id=r.item_id "
-            "WHERE r.status='queued' ORDER BY r.attempts, r.rowid LIMIT 1").fetchone()
+            "WHERE r.status='queued' AND r.is_scan=1 ORDER BY r.attempts, r.rowid LIMIT 1").fetchone()
         if not row:
             return False
         if not server.READING_ROOM_ROOT.is_dir():
@@ -174,17 +207,11 @@ class Pass:
         item = stored_item(conn, row["item_id"])
         if not untouched(item):
             return "skipped"
-        path = Path(server._long_path(server.resolve_storage_path(row["storage_key"])))
+        path = book_path(row)
         if not path.is_file():
             return "failed"
         text = row["text"]
         if not text:
-            try:
-                extracted = self.extract(path, "pdf")
-            except (TimeoutError, ValueError):
-                return "failed"
-            if not ocr_queue.needs_reading("pdf", extracted, self.scanned_pages):
-                return "has_text"
             text = engine.read(path)
             if not text:
                 return "unsure"
@@ -204,3 +231,26 @@ class Pass:
                 raise ModelAway(str(exc)) from exc
             raise
         return save(conn, row["item_id"], answer, text)
+
+
+class Sorter(Watched):
+    def __init__(self, background: Pass):
+        super().__init__("reading-room-sorter")
+        self.background = background
+        self.halt = threading.Event()
+
+    def run(self) -> None:
+        conn = server.db()
+        while not self.halt.is_set():
+            self.beat()
+            try:
+                if not server.READING_ROOM_ROOT.is_dir():
+                    self.rest(self.halt, PAUSE_SECONDS)
+                elif not self.background.sort_one(conn):
+                    self.finished = True
+                    break
+            except Exception:
+                sys.stderr.write(traceback.format_exc())
+                conn.rollback()
+                self.rest(self.halt, 5)
+        conn.close()

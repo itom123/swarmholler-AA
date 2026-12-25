@@ -140,7 +140,7 @@ A scan takes 15 to 35 seconds. The engine loads in 4 to 10 seconds. If it is not
 The owner decided on 25 December 2026 that the worker also reads the scans that were in the Reading Room on that day. `reading_room_scans.py` does this one time, when no uploaded scan waits.
 
 1. The first start makes a list of all PDF files of the collection in the table `reading_room_scans`. PDF files that arrive later are not added.
-2. A book with a text layer gets the status `has_text`. Nothing is sent and nothing changes.
+2. A separate task opens each book one time and looks for a text layer. A book with text gets the status `has_text`. Nothing is sent and nothing changes. This needs no graphics card, so it also continues when the engine is not available.
 3. For a scan, the text of the first 8 pages goes to the model service.
 4. The answer fills empty fields only: authors, language, year, publisher, identifiers, keywords and subjects. Title and description do not change.
 
@@ -168,6 +168,20 @@ Both queues are tables in SQLite, so a restart loses nothing.
 The web server accepts 200 waiting connections. It checks two passwords at a time, because each check uses 64 MB of memory and a full processor core.
 
 `GET /api/v2/admin/worker` shows the waiting scans in `scans`.
+
+### Watchdog
+
+`watchdog.py` keeps the reading of scans going. The tasks in the background give a sign of life after each page, each download block and each few seconds of a planned wait. Every 15 seconds the watchdog looks at them:
+
+| State | Action |
+|---|---|
+| A task has ended without having finished | It is started again |
+| No sign for 10 minutes | The engine is stopped, so the task continues with the next attempt |
+| No sign for 20 minutes | The worker ends with code 75. Its Windows task starts it again within 2 minutes, and the queues continue |
+| The engine does not load in 60 seconds | It is started again, 3 times at most |
+| All 3 starts fail | The model files are compared with their checksums, one time per start of the worker. Damaged files are downloaded again |
+
+Windows gives scheduled tasks a very low priority for disk and memory, and their child processes inherit it. The engine then read its model 6 times slower on a quiet disk, and did not load in 90 seconds on a busy one. `give_normal_disk_access` gives the engine the normal priority.
 
 ## Cloudflare connector
 
@@ -201,6 +215,7 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
+| `watchdog.py` | [Restarts](#watchdog) what stops or hangs |
 | `reading_room_scans.py` | The one-time pass over the [scans in the Reading Room](#scans-in-the-reading-room) |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
 | `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |
