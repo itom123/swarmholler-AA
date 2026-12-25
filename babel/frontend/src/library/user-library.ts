@@ -1,4 +1,4 @@
-import type { Item, ItemMeta, MetaField } from '@/proto/store'
+import type { Arrival, Item, ItemMeta, MetaField } from '@/proto/store'
 
 export type UploadQuery = { q: string; title?: string; author?: string }
 export type UploadMatch = { item: Item; meta: ItemMeta; score: number }
@@ -6,6 +6,9 @@ export type Haystack = { text: string; words: string[]; compact: string }
 export type Indexed = { item: Item; meta: ItemMeta; name: string; all: Haystack; title: Haystack; author: Haystack; subject: Haystack }
 
 type Token = { text: string; compact: string }
+
+export type Book = Item | Arrival
+type Stock = { items: readonly Item[]; arrivals: readonly Arrival[] }
 
 const EMPTY = (value: unknown) => value === '' || value === null || value === undefined || (Array.isArray(value) && value.length === 0)
 const WORD = /[\p{L}\p{N}]+/gu
@@ -93,6 +96,38 @@ export function indexed(item: Item): Indexed {
   return entry
 }
 
+const isHere = (item: Item) => item.deletedAt === null
+const sameFile = (a: Item, b: Item) => a.file.sha256 === b.file.sha256
+
+export const isEntry = (item: Item): boolean => !item.shownAs
+export const readingName = ({ id, readsAs }: Item): string => readsAs ?? id
+export const isArrival = (book: Book): book is Arrival => 'itemId' in book
+
+function entryOf(item: Item, items: readonly Item[]): Item | null {
+  if (isHere(item)) return items.find((other) => other.id === item.shownAs && isHere(other)) ?? item
+  return items.find((other) => isHere(other) && isEntry(other) && sameFile(other, item) && (other.visibility === 'public' || other.ownerId === item.ownerId)) ?? null
+}
+
+export function itemNamed(name: string, items: readonly Item[]): Item | null {
+  const named = items.filter((item) => isHere(item) && isEntry(item) && readingName(item) === name)
+  return named.find((item) => item.id === name) ?? named[0] ?? null
+}
+
+export function bookAt(id: string, { items, arrivals }: Stock): Book | null {
+  const item = items.find((entry) => entry.id === id)
+  if (item) return entryOf(item, items)
+  const arrival = arrivals.find((entry) => entry.id === id && entry.state !== 'offered')
+  if (!arrival) return itemNamed(id, items)
+  if (arrival.state !== 'ready') return arrival
+  const made = items.find((entry) => entry.id === arrival.itemId)
+  return made ? entryOf(made, items) : null
+}
+
+export const canAdd = (item: Item, items: readonly Item[], viewerId: number | null): boolean =>
+  viewerId !== null && isHere(item) && item.visibility === 'public' && !items.some((own) => own.ownerId === viewerId && isHere(own) && sameFile(own, item))
+
+export const onTheWay = (arrivals: readonly Arrival[]): Arrival[] => arrivals.filter(({ state }) => state === 'coming' || state === 'failed')
+
 export function searchUploads(items: readonly Item[], viewerId: number | null | undefined, query: UploadQuery): UploadMatch[] {
   if (viewerId == null) return []
   const q = tokenize(query.q)
@@ -105,7 +140,7 @@ export function searchUploads(items: readonly Item[], viewerId: number | null | 
   const matches: UploadMatch[] = []
 
   for (const item of items) {
-    if (item.deletedAt !== null || (item.ownerId !== viewerId && item.visibility !== 'public')) continue
+    if (!isHere(item) || !isEntry(item) || (item.ownerId !== viewerId && item.visibility !== 'public')) continue
     const entry = indexed(item)
     if (!q.every((token) => has(entry.all, token)) || !title.every((token) => has(entry.title, token)) || !author.every((token) => has(entry.author, token))) continue
     let score = 0

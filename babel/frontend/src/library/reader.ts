@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { canGoBack, navigate } from '@/app/router'
 import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
-import { current, useStore, type Item } from '@/proto/store'
+import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
 import { indexed } from './user-library'
 
@@ -64,7 +64,7 @@ export type ReaderView = {
   drawn: boolean
 }
 
-const READABLE = new Set(['pdf', 'epub', 'txt'])
+export const READABLE: ReadonlySet<string> = new Set(['pdf', 'epub', 'txt'])
 const IN_PIECES = 6e6
 const RIGHT_TO_LEFT = /^(?:ar|arabic|he|hebrew|fa|persian|farsi|ur|urdu|yi|yiddish)\b/i
 const START_MS = 45_000
@@ -300,6 +300,12 @@ export function takeCover(id: string): DOMRect | undefined {
 export function openBook(item: Item) {
   noteCover(item.id)
   navigate(readPath(item))
+}
+
+export function openArrival(arrival: Arrival) {
+  startReader()
+  noteCover(arrival.id)
+  navigate(`/read/${arrival.id}`)
 }
 
 function hasEverything(account: number): boolean {

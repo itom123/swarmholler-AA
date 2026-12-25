@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
 
 const from = (name) => import(new URL(`./babel/frontend/src/library/${name}.ts`, import.meta.url))
-const { applyAnswer, mergeItems, singleFlight } = await from('sync')
+const { applyAnswer, mergeItems, putIn, singleFlight } = await from('sync')
 const { authorsOf, citationOf } = await from('citation')
 const { currentSection, lensAt, pickSection, railStart, releasePick, seeSection } = await from('section-spy')
 const { addressOf, hasTerms, termsOf } = await from('search-address')
@@ -10,7 +10,8 @@ const { createPageCache } = await from('page-cache')
 const { languageName, plainTitle, shortAuthors, typeName } = await from('names')
 const { createJobPoll } = await from('jobs')
 const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line.ts', import.meta.url))
-const { indexed, searchUploads } = await from('user-library')
+const { bookAt, canAdd, indexed, isArrival, isEntry, itemNamed, onTheWay, readingName, searchUploads } = await from('user-library')
+const { journey } = await from('journey')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
 const ids = (items) => items.map(({ id }) => id)
@@ -82,6 +83,100 @@ test('a sparse upload index uses its metadata and not storage provenance', () =>
   assert.equal(searchUploads([book], 1, { q: 'popper' }).length, 1)
   assert.equal(searchUploads([book], 1, { q: 'reading' }).length, 0)
   assert.equal(searchUploads([book], 1, { q: 'pdf' }).length, 0)
+})
+
+const ME = 1
+const OTHER = 2
+const book = (id, overrides = {}) => {
+  const made = sparseBook({ id, ownerId: OTHER, ...overrides })
+  return { ...made, file: { ...made.file, sha256: overrides.sha256 ?? 'one-file' } }
+}
+const coming = (id, overrides = {}) => ({ id, found: `md5:${id}`, state: 'coming', kind: 'book', title: 'Of Clouds and Clocks', authors: ['Karl Popper'], coverHue: 120, share: 0.4, error: null, jobId: 'job', itemId: null, createdAt: 9, ...overrides })
+
+test('one file shows once in the search, and the own copy stands for it', () => {
+  const shared = book('shared', { shownAs: 'own' })
+  const own = book('own', { ownerId: ME, visibility: 'private', readsAs: 'shared' })
+  assert.deepEqual(searchUploads([own, shared], ME, { q: 'clocks' }).map(({ item }) => item.id), ['own'])
+  assert.deepEqual([isEntry(own), isEntry(shared)], [true, false])
+  assert.deepEqual([readingName(own), readingName(shared)], ['shared', 'shared'])
+})
+
+test('an address leads to the book that stands for its file', () => {
+  const shared = book('shared', { shownAs: 'own' })
+  const own = book('own', { ownerId: ME, visibility: 'private', readsAs: 'shared' })
+  const at = (id, items, arrivals = []) => bookAt(id, { items, arrivals })
+  assert.equal(at('shared', [own, shared]), own)
+  assert.equal(at('own', [own, shared]), own)
+  assert.equal(at('shared', [own]), own)
+  const trashed = { ...own, deletedAt: 5 }
+  const again = book('shared')
+  assert.equal(at('own', [trashed, again]), again)
+  assert.equal(at('shared', [trashed, again]), again)
+  assert.equal(at('own', [trashed]), null)
+  assert.equal(at('own', [trashed, book('hidden', { visibility: 'private' })]), null)
+  assert.equal(at('own', [trashed, book('else', { sha256: 'another-file' })]), null)
+  assert.equal(at('nowhere', [own, shared]), null)
+})
+
+test('the reader finds a book by the name under which it was read', () => {
+  const own = book('own', { ownerId: ME, visibility: 'private', readsAs: 'shared' })
+  const twin = book('twin', { readsAs: 'first' })
+  const first = book('first')
+  assert.equal(itemNamed('shared', [own]), own)
+  assert.equal(itemNamed('first', [twin, first]), first)
+  assert.equal(itemNamed('first', [twin]), twin)
+  assert.equal(itemNamed('own', [own]), null)
+  assert.equal(itemNamed('first', [{ ...first, deletedAt: 5 }]), null)
+})
+
+test('a book on its way has its address from the first moment', () => {
+  const at = (id, items, arrivals) => bookAt(id, { items, arrivals })
+  const way = coming('new')
+  assert.equal(at('new', [], [way]), way)
+  assert.ok(isArrival(way))
+  const failed = coming('new', { state: 'failed', error: 'no_space' })
+  assert.equal(at('new', [], [failed]), failed)
+  assert.equal(at('new', [], [coming('new', { state: 'offered' })]), null)
+  const item = book('new', { ownerId: ME, visibility: 'private' })
+  assert.equal(at('new', [item], [coming('new', { state: 'ready', itemId: 'new' })]), item)
+  assert.ok(!isArrival(item))
+  const older = book('older', { ownerId: ME, visibility: 'private' })
+  assert.equal(at('new', [older], [coming('new', { state: 'ready', itemId: 'older' })]), older)
+  assert.equal(at('new', [{ ...older, deletedAt: 5 }], [coming('new', { state: 'ready', itemId: 'older' })]), null)
+  assert.equal(at('new', [], []), null)
+})
+
+test('a book can be added while it is public and not in the own vault', () => {
+  const shared = book('shared')
+  assert.ok(canAdd(shared, [shared], ME))
+  assert.ok(!canAdd(shared, [shared], OTHER))
+  assert.ok(!canAdd(shared, [shared], null))
+  assert.ok(!canAdd({ ...shared, visibility: 'private' }, [shared], ME))
+  assert.ok(!canAdd({ ...shared, deletedAt: 5 }, [shared], ME))
+  const own = book('own', { ownerId: ME, visibility: 'private' })
+  assert.ok(!canAdd(shared, [own, shared], ME))
+  assert.ok(canAdd(shared, [{ ...own, deletedAt: 5 }, shared], ME))
+  assert.ok(canAdd(shared, [book('else', { ownerId: ME, sha256: 'another-file' }), shared], ME))
+})
+
+test('the vault shows the books on their way and the failed ones, and no offers', () => {
+  const list = [coming('a'), coming('b', { state: 'offered' }), coming('c', { state: 'failed', error: 'not_found' }), coming('d', { state: 'ready', itemId: 'd' })]
+  assert.deepEqual(ids(onTheWay(list)), ['a', 'c'])
+  const again = coming('c')
+  assert.deepEqual(putIn(list, again).map(({ id, state }) => [id, state]), [['a', 'coming'], ['b', 'offered'], ['c', 'coming'], ['d', 'ready']])
+  assert.deepEqual(ids(putIn(list, coming('e'))), ['e', 'a', 'b', 'c', 'd'])
+})
+
+test('one bar leads to the library and into the reader, and never goes back', () => {
+  const way = journey(true)
+  const steps = [way.toLibrary(null), way.toLibrary(0.5), way.toLibrary(0.2), way.toLibrary(null), way.toLibrary(1), way.intoReader(0), way.intoReader(0.5), way.intoReader(0.1), way.intoReader(1), way.intoReader(1.2)]
+  assert.equal(steps[0], 0)
+  for (let i = 1; i < steps.length; i += 1) assert.ok(steps[i] >= steps[i - 1], `${steps[i - 1]} to ${steps[i]}`)
+  assert.ok(steps[4] < 1)
+  assert.equal(steps[5], steps[4])
+  assert.equal(steps.at(-1), 1)
+  const near = journey(false)
+  assert.deepEqual([near.intoReader(0), near.intoReader(0.5), near.intoReader(0.25)], [0, 0.5, 0.5])
 })
 
 test('a refresh asked for during another one runs after it, once', async () => {
