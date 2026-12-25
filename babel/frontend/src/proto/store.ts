@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { FoundDetails, FoundResult } from '@/library/found-name'
 import { applyAnswer, singleFlight, type Answer } from '@/library/sync'
 import { uploadRefusal } from '@/library/upload-refusal'
 import { isBusy } from '@/library/worker-state'
@@ -125,6 +126,26 @@ export type Item = {
   moderatedAt: number | null
   deletedBy?: number | null
   purgeAfter?: number | null
+  shownAs?: string
+  readsAs?: string
+  found?: readonly string[]
+}
+
+export type ArrivalError = 'no_downloads_left' | 'not_found' | 'no_space' | 'too_large' | 'unreadable' | 'off' | 'interrupted' | 'unavailable'
+
+export type Arrival = {
+  id: string
+  found: string
+  state: 'offered' | 'coming' | 'ready' | 'failed'
+  kind: Kind
+  title: string
+  authors: string[]
+  coverHue: number
+  share: number | null
+  error: ArrivalError | null
+  jobId: string | null
+  itemId: string | null
+  createdAt: number
 }
 
 export type MailTemplate =
@@ -180,6 +201,7 @@ export type State = {
   users: User[]
   waitlist: WaitlistRequest[]
   items: Item[]
+  arrivals: Arrival[]
   outbox: Mail[]
   audit: AuditEntry[]
   settings: Settings
@@ -190,6 +212,7 @@ export type State = {
 
 export const MiB = 1024 * 1024
 export const GiB = 1024 * MiB
+const POLL_COMING_MS = 800
 const POLL_BUSY_MS = 2500
 const POLL_IDLE_MS = 10_000
 
@@ -231,7 +254,7 @@ const DEFAULT_SETTINGS: Settings = {
 }
 
 const EMPTY_STATE: State = {
-  loaded: false, viewerId: null, users: [], waitlist: [], items: [], outbox: [], audit: [],
+  loaded: false, viewerId: null, users: [], waitlist: [], items: [], arrivals: [], outbox: [], audit: [],
   settings: DEFAULT_SETTINGS,
   worker: { online: false, lastHeartbeat: 0, model: '', version: '' },
   backups: [],
@@ -294,7 +317,7 @@ const refreshState = singleFlight(async () => {
     if (answer.csrf_token) csrfToken = answer.csrf_token
     const next = applyAnswer(saved, answer)
     if (next !== saved) {
-      saved = { ...next, loaded: true }
+      saved = { ...next, arrivals: next.arrivals ?? [], loaded: true }
       cursor = answer.cursor ?? ''
     }
   } catch { }
@@ -317,17 +340,19 @@ const onUser = (id: number, patch: Partial<User>) => (s: State): State => ({ ...
 function keepFresh() {
   let timer = 0
   const working = () => saved.items.some((item) => item.deletedAt === null && isBusy(item.job.state))
+  const wait = () => (saved.arrivals.some(({ state }) => state === 'coming') ? POLL_COMING_MS : working() ? POLL_BUSY_MS : POLL_IDLE_MS)
   const turn = async () => {
     window.clearTimeout(timer)
     if (document.hidden) return
     await refreshState()
-    timer = window.setTimeout(turn, working() ? POLL_BUSY_MS : POLL_IDLE_MS)
+    timer = window.setTimeout(turn, wait())
   }
   document.addEventListener('visibilitychange', () => void turn())
   window.addEventListener('online', () => void turn())
   void turn()
+  return turn
 }
-if (typeof window !== 'undefined') keepFresh()
+const lookNow = typeof window === 'undefined' ? async () => {} : keepFresh()
 
 export const viewerOf = (s: State): User | null => s.users.find((u) => u.id === s.viewerId) ?? null
 export const userById = (s: State, id: number) => s.users.find((u) => u.id === id) ?? null
@@ -353,6 +378,11 @@ type RoleResult = { ok: true } | { ok: false; error: 'last_admin' }
 const invite = async (path: string, body: unknown = {}): Promise<Invite> => {
   const { link, mailSent, expiresAt } = await write(() => send(path, 'POST', body))
   return { link, mailSent: !!mailSent, expiresAt }
+}
+const arrive = async (body: unknown): Promise<Arrival> => {
+  const { arrival } = await send('/api/v2/arrivals', 'POST', body)
+  await lookNow()
+  return arrival
 }
 const lastAdmin = () => state.users.filter((user) => user.role === 'admin' && user.status === 'active').length <= 1
 
@@ -461,6 +491,11 @@ export const actions = {
       request.send(input.file.raw)
     })
   },
+
+  addFound: (result: FoundResult, details: FoundDetails) => arrive({ result, details }),
+  addJob: (job: string) => arrive({ job }),
+  dropArrival: (id: string) => write(() => send(`/api/v2/arrivals/${id}`, 'DELETE'), (s) => ({ ...s, arrivals: s.arrivals.filter((arrival) => arrival.id !== id) })),
+  copyItem: async (id: string): Promise<Item> => (await write(() => send(`/api/v2/items/${id}/copy`, 'POST', {}))).item,
 
   updateItem: (id: string, patch: Partial<ItemMeta>, kind?: Kind) =>
     write(() => send(`/api/v2/items/${id}`, 'PATCH', { ...patch, ...(kind ? { kind } : {}) }), onItem(id, (item) => ({ ...item, kind: kind ?? item.kind, meta: { ...item.meta, ...patch }, updatedAt: Date.now() }))),
