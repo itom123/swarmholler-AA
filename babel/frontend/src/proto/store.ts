@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { FoundDetails, FoundResult } from '@/library/found-name'
-import { applyAnswer, singleFlight, type Answer } from '@/library/sync'
+import { applyAnswer, putIn, singleFlight, type Answer } from '@/library/sync'
 import { uploadRefusal } from '@/library/upload-refusal'
 import { isBusy } from '@/library/worker-state'
 
@@ -311,7 +311,13 @@ async function api(path: string, options: { method?: string; body?: any; raw?: B
   return data ?? {}
 }
 
+let looks = 0
+let showFrom = 0
+let news: { arrival: Arrival; look: number }[] = []
+const withNews = (): State => (news.length ? { ...saved, arrivals: news.reduce((list, { arrival }) => putIn(list, arrival), saved.arrivals) } : saved)
+
 const refreshState = singleFlight(async () => {
+  const look = ++looks
   try {
     const answer: Answer<State> & { csrf_token?: string } = await api(`/api/v2/client-state${cursor && `?since=${encodeURIComponent(cursor)}`}`)
     if (answer.csrf_token) csrfToken = answer.csrf_token
@@ -320,8 +326,9 @@ const refreshState = singleFlight(async () => {
       saved = { ...next, arrivals: next.arrivals ?? [], loaded: true }
       cursor = answer.cursor ?? ''
     }
+    news = news.filter((entry) => entry.look >= look)
   } catch { }
-  if (!writes) show(saved)
+  if (!writes && look >= showFrom) show(withNews())
 })
 
 async function write<T>(work: () => Promise<T>, preview?: (s: State) => State): Promise<T> {
@@ -329,6 +336,7 @@ async function write<T>(work: () => Promise<T>, preview?: (s: State) => State): 
   if (preview) show(preview(state))
   try { return await work() } finally {
     writes -= 1
+    showFrom = looks + 1
     await refreshState()
   }
 }
@@ -380,8 +388,11 @@ const invite = async (path: string, body: unknown = {}): Promise<Invite> => {
   return { link, mailSent: !!mailSent, expiresAt }
 }
 const arrive = async (body: unknown): Promise<Arrival> => {
-  const { arrival } = await send('/api/v2/arrivals', 'POST', body)
-  await lookNow()
+  const { arrival } = (await send('/api/v2/arrivals', 'POST', body)) as { arrival: Arrival }
+  news.push({ arrival, look: looks })
+  if (!writes) show(withNews())
+  const looked = lookNow()
+  if (arrival.state === 'ready') await looked
   return arrival
 }
 const lastAdmin = () => state.users.filter((user) => user.role === 'admin' && user.status === 'active').length <= 1
@@ -494,6 +505,7 @@ export const actions = {
 
   addFound: (result: FoundResult, details: FoundDetails) => arrive({ result, details }),
   addJob: (job: string) => arrive({ job }),
+  retryArrival: (id: string) => write(() => arrive({ arrival: id }), (s) => ({ ...s, arrivals: s.arrivals.map((arrival) => (arrival.id === id ? { ...arrival, state: 'coming', share: null, error: null } : arrival)) })),
   dropArrival: (id: string) => write(() => send(`/api/v2/arrivals/${id}`, 'DELETE'), (s) => ({ ...s, arrivals: s.arrivals.filter((arrival) => arrival.id !== id) })),
   copyItem: async (id: string): Promise<Item> => (await write(() => send(`/api/v2/items/${id}/copy`, 'POST', {}))).item,
 
