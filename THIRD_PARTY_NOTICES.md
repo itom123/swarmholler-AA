@@ -138,3 +138,13 @@ SOFTWARE.
 ## The Library of Babel favicon
 
 The favicon adapts [Book](https://thenounproject.com/icon/book-2349051/) by scott desmond from [Noun Project](https://thenounproject.com/browse/icons/term/book/) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The adaptation simplifies the shapes for small sizes and adds colour.
+
+## Scan reading in The Library of Babel
+
+These files are not in this repository. The worker downloads them when it reads its first scan.
+
+| Component | Licence | Version |
+|---|---|---|
+| [baidu/Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) | MIT | GGUF files from [sabafallah/Unlimited-OCR-GGUF](https://huggingface.co/sabafallah/Unlimited-OCR-GGUF), revision `af78953` |
+| [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT | `b13710`, with the NVIDIA CUDA runtime libraries under the NVIDIA CUDA Toolkit EULA |
+| [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | BSD-3-Clause or Apache-2.0 | `5.16.0`, with PDFium |
