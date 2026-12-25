@@ -1,5 +1,6 @@
 import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
+import { languageName, plainTitle, typeName } from './names.ts'
 import { SECTION_PAGE_SIZE } from './page-size.ts'
 import type {
   Action,
@@ -146,16 +147,6 @@ const finite = (value: unknown, fallback = 0): number => {
   return Number.isFinite(n) ? n : fallback
 }
 
-function compactTitle(raw: unknown): string {
-  return (
-    String(raw ?? 'Untitled')
-      .replace(/<br\s*\/?>/gi, ' ')
-      .replace(/<\/?(?:sub|sup|i|b|em|strong|italic)\s*\/?>/gi, '')
-      .replace(/\s+/g, ' ')
-      .trim() || 'Untitled'
-  )
-}
-
 function fail(code: FailCode, message: string): LibraryError {
   const err = new Error(message) as LibraryError
   err.code = code
@@ -277,8 +268,8 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
   }
 
   const year = text(row.year)
-  const language = text(row.lang) || text(row.language)
-  const type = text(row.content_type).replace(/_/g, ' ')
+  const language = languageName(text(row.lang) || text(row.language))
+  const type = typeName(text(row.content_type))
   const batch = text(row.snapshot)
   const fileMapped = Boolean(row.has_file === true || hasFileAction || localUrl)
   const seederValue = Number(row.seeders)
@@ -288,7 +279,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
     key,
     source: origin,
     sources: selectedCode === 'D0' ? [origin] : undefined,
-    title: compactTitle(row.title),
+    title: plainTitle(text(row.title)) || 'Untitled',
     authors: author ? [author] : [],
     year: year && year !== '0' ? year : undefined,
     language: language || undefined,

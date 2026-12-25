@@ -1,5 +1,6 @@
 import { GlassButton } from '@/components/liquid-glass'
 import { A } from '@/app/router'
+import { languageName } from '@/library/names'
 import type { UploadMatch } from '@/library/user-library'
 import { usePaged } from '@/library/paging'
 import { pad, T } from '@/library/copy'
@@ -29,7 +30,7 @@ export function UploadedResults({ matches, words }: { matches: UploadMatch[]; wo
                 {item.file.ext && <li className="chip chip--format">{item.file.ext.toUpperCase()}</li>}
                 {item.kind !== 'book' && <li className="chip">{KIND_LABEL[item.kind] ?? item.kind}</li>}
                 {meta.year != null && <li className="chip">{meta.year}</li>}
-                {meta.language && <li className="chip">{meta.language}</li>}
+                {meta.language && <li className="chip">{languageName(meta.language)}</li>}
                 {item.file.pages != null && <li className="chip">{item.file.pages} pp</li>}
               </ul>
             </div>

@@ -7,6 +7,7 @@ import { FILES } from '@/copy/files'
 import { MB, memberFill } from '@/copy/member'
 import { canPreview, downloadPath, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
 import { useFileDrop } from '@/library/file-drop'
+import { languageName } from '@/library/names'
 import { usePaged } from '@/library/paging'
 import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
@@ -482,7 +483,7 @@ function ItemView({ item }: { item: Item }) {
   const known = (rows: [string, React.ReactNode][]) => rows.filter(([, value]) => value)
   return (
     <>
-      <PageHead title={meta.title} byline={joined([meta.authors.join(', '), meta.year, meta.language])} aside={item.visibility === 'private' && <VisibilityChip visibility="private" />} />
+      <PageHead title={meta.title} byline={joined([meta.authors.join(', '), meta.year, languageName(meta.language)])} aside={item.visibility === 'private' && <VisibilityChip visibility="private" />} />
       <Panel>
         <div className="mb-hero" {...files.rowProps}>
           <Monogram title={meta.title} hue={item.coverHue} size={150} />

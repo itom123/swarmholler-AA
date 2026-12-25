@@ -235,6 +235,7 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **Covers.** The page draws a cover from the title, the author and a cloth colour. It uses no cover images.
 - **Glass is for controls.** Panels are plain. Keep 8 px or more between glass buttons. Do not put glass on glass. Use one `GlassActionButton` for the main action of a screen.
 - **Colour.** Take button colours from `ui/tones.ts`.
+- **Source words.** Show titles, authors, types and languages through `library/names.ts`. The sources write "en", "book_unknown" and `<i>`. The reader sees "English", no type, and a clean title. A long author list shows three names, the name that was asked for, and "et al."
 
 The vendored kit stays identical to upstream, so both front ends also follow these rules in their own code.
 
