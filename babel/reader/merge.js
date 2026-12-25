@@ -1,4 +1,4 @@
-import { fromFor, fromOf, pagesFor, relay } from '../js/leaves.js'
+import { fromFor, pagesFor, relay } from '../js/leaves.js'
 import { pageTags, tagOf } from './account.js'
 
 const PLACE = ['spread', 'side', 'near', 'placeAt']
