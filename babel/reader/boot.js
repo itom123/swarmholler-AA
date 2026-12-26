@@ -4,6 +4,7 @@ import { WALLS } from '../js/palette.js'
 import * as books from './books.js'
 import { connect as offerForms } from './change.js'
 import { connect as frameThePrint } from './frame.js'
+import { keepKeys } from './keys.js'
 import { keepToOurs } from './parts.js'
 import * as place from './place.js'
 import * as store from './store.js'
@@ -53,10 +54,17 @@ function markOnce(reader) {
   }
 }
 
+function wear({ dress }, app) {
+  const undress = dress(app)
+  window.addEventListener('pagehide', ({ persisted }) => { if (!persisted) undress() })
+}
+
 async function start() {
   keepToOurs()
   borrowType()
   keepClear()
+  keepKeys()
+  const lent = host.glass?.(window)
   for (const wall of WALLS) if (PAINT[wall.key]) wall.bg = PAINT[wall.key]
   await Promise.all([prepared, store.ready])
   const pulled = place.pull().then((changed) => { books.heard(); return changed }, () => false)
@@ -93,6 +101,7 @@ async function start() {
   books.connect(app)
   offerForms(app)
   markOnce(app.reader)
+  if (lent) wear(lent, app)
 
   const { palette, ui } = app
   const paint = palette.update.bind(palette)

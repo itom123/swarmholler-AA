@@ -167,7 +167,8 @@ the page before needs about 5 seconds for this, and the page cannot answer durin
 plain look. Then `ui/GlassStart.tsx` changes to full glass, and typed text and focus stay.
 
 - The kit files do not change. `vite.config.ts` sends the kit's `./engine` import to `ui/glass-start.ts`, and makes three constants of `engine.ts` readable.
-- If a new version of the kit renames these constants or moves the import, `test_babel_frontend_controls.py` fails.
+- **The kit gets the finished program.** Chrome compiles a program one time for all drawing contexts of a page. Safari compiles it again for each context, and the page then stopped for 2 seconds. Thus `glass-start.ts` compiles in the canvas that the kit will use. When the kit starts, it asks for its first canvas and its first program, and gets the ones that are ready. After that one call, all functions of the browser are as before.
+- `test_reader_glass.mjs` tests this. If a new version of the kit renames the constants, moves the import or starts in another order, `test_babel_frontend_controls.py` fails.
 
 ### The slow shader program of version 4
 
@@ -260,7 +261,7 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **A download does not wait.** It starts at the click. The notice then has one button, "Add to vault" (`offerVault`). Ask before a download only if it uses the last one of the day.
 - **Progress.** One wait has one bar, and the bar never goes back. If the length is not known, the bar moves but shows no part. Use `library/journey.ts` for a wait with two parts.
 - **Errors.** An error takes the place of the progress, with "Try again" next to it. The row or the page keeps its size, so nothing below it moves. Only a reason of more than 28 characters gets its own line above the buttons when the window is narrower than 1200 px.
-- **The reader looks like the library.** `babel/reader/skin.css` gives the engine our type, glass, colours and column, and always wins over the engine's styles. `babel/reader/parts.js` lists the controls that we show; a new control of the engine stays hidden until it is on that list. Its frame is a different document, so the glass there is CSS. Do not change the files of the engine.
+- **The reader looks like the library.** `babel/reader/skin.css` gives the engine our type, glass, colours and column, and always wins over the engine's styles. `babel/reader/parts.js` lists the controls that we show; a new control of the engine stays hidden until it is on that list. The switches, sliders, choices and bars there are the library's own glass ([READER.md](READER.md#the-glass-of-the-controls)). Do not change the files of the engine.
 - **Glass is for controls.** Panels are plain. Keep 8 px or more between glass buttons. Do not put glass on glass. Use one `GlassActionButton` for the main action of a screen.
 - **One kind of glass.** All controls use the `liquid` surface. Section 6 gives the reason.
 - **Focus.** A focus ring has the shape of its control. Do not set `border-radius` in a `:focus-visible` rule. If the control that has the focus goes away, the focus goes to the control that takes its place (`useKeptFocus`).

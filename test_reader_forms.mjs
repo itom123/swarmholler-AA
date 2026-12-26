@@ -181,8 +181,9 @@ function begin(state = {}) {
     querySelector: (query) => (query.includes('data-forms') ? seen.row : { prepend: ({ firstChild }) => { seen.row = firstChild } }),
     createElement: () => ({
       set innerHTML(html) {
-        const children = [...html.matchAll(/data-form="([^"]+)"/g)].map(([, form]) => buttonFor(form))
-        this.firstChild = { on: {}, children, dataset: { forms: html.match(/data-forms="([^"]+)"/)[1] }, contains: (one) => children.includes(one), querySelector: () => children.find((one) => one['aria-checked'] === 'true'), addEventListener(name, job) { this.on[name] = job } }
+        const buttons = [...html.matchAll(/data-form="([^"]+)"/g)].map(([, form]) => buttonFor(form))
+        const lens = { dataset: {} }
+        this.firstChild = { on: {}, children: [lens, ...buttons], dataset: { forms: html.match(/data-forms="([^"]+)"/)[1] }, contains: (one) => buttons.includes(one), querySelector: () => buttons.find((one) => one['aria-checked'] === 'true'), querySelectorAll: (query) => (query === '[data-form]' ? buttons : []), addEventListener(name, job) { this.on[name] = job } }
       },
     }),
   }
@@ -249,10 +250,10 @@ test('a choice that is taken back while the form changes leaves a control that w
   const { reader, seen, press, chosen } = begin()
   const reopen = reader.reopen
   reader.reopen = async () => { press('a'); reader.reopen = reopen; await reopen.call(reader) }
-  seen.row.children[0].focus()
+  seen.row.children[1].focus()
   press('a.pages')
   await until(() => seen.row.dataset.forms === 'a.pages')
-  assert.deepEqual([reader.meta.id, chosen(), seen.activeElement], ['a.pages', ['a.pages'], seen.row.children[1]])
+  assert.deepEqual([reader.meta.id, chosen(), seen.activeElement], ['a.pages', ['a.pages'], seen.row.children[2]])
   press('a')
   await until(() => seen.row.dataset.forms === 'a')
   assert.deepEqual([reader.meta.id, chosen(), made.told], ['a', ['a'], []])
@@ -343,7 +344,7 @@ test('a form that is not here cannot be fetched without its item', async () => {
 
 test('keys on the control stay with it, but Escape goes on', () => {
   const { seen } = begin()
-  const [text, pages] = seen.row.children
+  const [, text, pages] = seen.row.children
   const stopped = []
   const press = (key, target) => seen.row.on.keydown({ key, target, currentTarget: seen.row, stopPropagation: () => stopped.push(key) })
   press('ArrowRight', text)

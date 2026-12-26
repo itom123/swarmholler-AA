@@ -62,17 +62,19 @@ test('a refused piece fails at once and can be asked for again', async () => {
   assert.deepEqual(await source.read(0, 10), whole.slice(0, 10))
 })
 
-test('a download that began early is used, and a failed one is not', async () => {
+test('a download that began early is used once, and a failed one is not', async () => {
   const answer = (text) => new Response(text, { headers: { 'Content-Length': String(text.length) } })
   const asked = []
   globalThis.fetch = async (url) => { asked.push(url); return answer('fresh') }
   const shares = []
   const text = async (ahead) => (await download('/book', 5, (share) => shares.push(share), { ahead })).text()
-  assert.equal(await text(Promise.resolve(answer('early'))), 'early')
+  const early = Promise.resolve(answer('early'))
+  assert.equal(await text(early), 'early')
   assert.deepEqual([asked, shares.at(-1)], [[], 1])
+  assert.equal(await text(early), 'fresh')
   assert.equal(await text(Promise.reject(new Error('offline'))), 'fresh')
   assert.equal(await text(undefined), 'fresh')
-  assert.equal(asked.length, 2)
+  assert.equal(asked.length, 3)
 })
 
 test('marks survive the way to the account and back, and equal marks have one tag', async () => {

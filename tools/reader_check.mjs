@@ -76,12 +76,12 @@ class Page {
     throw new Error(`${what} did not happen in ${ms / 1000} s (${JSON.stringify(last)}). The page says: ${await this.run(() => document.body?.innerText.slice(0, 160).replace(/\s+/g, ' '))}. Problems: ${this.problems.slice(-3).join(' | ') || 'none'}`)
   }
 
-  async none(job) {
-    const end = Date.now() + STEP_MS
-    let left = await this.inside(job)
+  async none(job, { ms = STEP_MS, values = [] } = {}) {
+    const end = Date.now() + ms
+    let left = await this.inside(job, ...values)
     while (left.length && Date.now() < end) {
       await wait(LOOK_AGAIN_MS)
-      left = await this.inside(job)
+      left = await this.inside(job, ...values)
     }
     return left
   }
@@ -169,8 +169,8 @@ async function check(name, job) {
 const LOOK = {
   light: { '--accent': '#0a6cff', '--panel': '#fcfcfd' },
   dark: { '--accent': '#3291ff' },
-  '.cap': { 'backdrop-filter': 'blur(18px) saturate(1.7)', 'border-top-left-radius': '23px' },
-  '#tray': { 'backdrop-filter': 'blur(18px) saturate(1.7)', 'border-top-left-radius': '31px' },
+  '.cap': { 'background-color': 'rgba(0, 0, 0, 0)', 'border-top-left-radius': '23px' },
+  '#tray': { 'background-color': 'rgba(0, 0, 0, 0)', 'border-top-left-radius': '31px' },
   '#rb-pages': { 'font-size': '15px', 'font-weight': '500' },
   '#panel': { 'backdrop-filter': 'blur(30px) saturate(1.8)', 'border-top-left-radius': '28px' },
   '#light-pop': { 'backdrop-filter': 'blur(30px) saturate(1.8)', 'border-top-left-radius': '24px' },
@@ -180,6 +180,37 @@ const looks = async (page, ...parts) => Object.entries(await page.inside((window
   const style = el && window.getComputedStyle(el)
   return [part, Object.keys(wanted).map((name) => (style ? style.getPropertyValue(name).trim() : 'not on the screen'))]
 })), parts.map((part) => [part, LOOK[part]]))).flatMap(([part, found]) => Object.entries(LOOK[part]).flatMap(([name, wanted], k) => same(`${name} of ${part}`, found[k], wanted)))
+
+const GLASS = '.cap, #tray, #bar-name, #panel-close, .switch, .tick, input[type="range"]'
+const inGlass = (page, within, glass = GLASS) => page.none((window, folio, within, glass) => {
+  const { document } = window
+  const isDrawn = (canvas) => canvas.width > 1 && canvas.height > 1 && canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((value) => value > 0)
+  const isThere = (el) => { const { top, bottom } = el.getBoundingClientRect(); return el.checkVisibility() && bottom > 0 && top < window.innerHeight }
+  const hasGlass = (el) => [...(el.matches('input') ? el.parentElement : el).children].some((child) => child.tagName === 'CANVAS' && isDrawn(child))
+  folio.ui.pokeChrome()
+  const parts = [...document.querySelectorAll(within)].flatMap((part) => [part, ...part.querySelectorAll(glass)]).filter((el) => el.matches(glass) && isThere(el))
+  const wrong = parts.filter((el) => !hasGlass(el)).map((el) => `${el.id || el.dataset.k || el.className || el.type} is not drawn in glass`)
+  if (!parts.length) wrong.push(`nothing in ${within} takes glass`)
+  if (![...document.querySelectorAll('#library .behind')].some(isDrawn)) wrong.push('the glass does not show the page behind it')
+  return wrong
+}, { ms: SLOW_MS, values: [within, glass] })
+
+const tooBig = (page, part) => page.inside((window, _folio, part) => {
+  const whole = window.document.querySelector(part)
+  const body = whole.querySelector('.panel-body') ?? whole
+  const wrong = body.scrollWidth > body.clientWidth ? [`${part} can be moved sideways`] : []
+  return body === whole && whole.scrollHeight > whole.clientHeight ? [...wrong, `${part} scrolls although everything fits`] : wrong
+}, part)
+
+const BARS = '#bar > .cap, #bar-name, #finder, #tray, #tray-mini, #flag-tip, #toast'
+const oldPictures = (page) => page.none((window, folio, bars) => {
+  const { document } = window
+  folio.draw()
+  const glass = [...document.querySelectorAll(bars)].filter((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((el) => el.getBoundingClientRect())
+  const isUsed = ({ left, top, right, bottom }) => glass.some((box) => box.left >= left && box.right <= right && box.top >= top && box.bottom <= bottom)
+  const pictures = [...document.querySelectorAll('.behind')].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect())
+  return pictures.filter((box) => !isUsed(box)).map(({ left, top }) => `an old picture of the page stands behind the glass at ${left}, ${top}`)
+}, { values: [BARS] })
 
 const strangers = (page) => page.inside((window, _folio, known, places) => {
   const shown = [...window.document.querySelectorAll('button, input, select, textarea, a, summary, [role="button"], [contenteditable]')].filter((el) => el.checkVisibility())
@@ -198,6 +229,10 @@ const letters = (page, within) => page.inside((window, _folio, within) => {
   return [...wrong]
 }, within)
 
+const isOpen = (page, part) => page.until(`${part} at rest`, (window, _folio, part) => {
+  const el = window.document.querySelector(part)
+  return el.checkVisibility() && !el.getAnimations().length
+}, { ms: SLOW_MS, inside: true, values: [part] })
 const atRest = (page) => page.until('the end of the jump', (_window, { reader }) => !reader.fan && !reader.flights.length, { ms: SLOW_MS, inside: true })
 
 async function desktop() {
@@ -212,10 +247,10 @@ async function desktop() {
     return [same('the address', await page.run(() => location.pathname), `/read/${pdf.id}`), same('the title', await page.inside((window) => window.document.getElementById('bar-name').textContent), pdf.title)]
   })
   if (!opened) return page.close()
-  await check('the bars have our look', async () => {
-    await page.inside((_window, folio) => folio.ui.pokeChrome())
+  await check('the bars are our glass', async () => {
+    const plain = await inGlass(page, '#bar, #tray')
     await page.picture('pdf')
-    return [await looks(page, 'light', '.cap', '#tray', '#rb-pages'), await letters(page, '#bar, #tray'), await strangers(page)]
+    return [plain, await looks(page, 'light', '.cap', '#tray', '#rb-pages'), await letters(page, '#bar, #tray'), await strangers(page)]
   })
   await check('our look stays, however hard the engine insists on its own', async () => {
     await page.inside((window, folio) => {
@@ -287,13 +322,16 @@ async function desktop() {
     await page.send('Input.insertText', { text: 'e' })
     await page.until('the marks on the pages', (_window, { reader }) => [...reader.ink.finds.values()].filter((marks) => marks.length > 100).length > 2, { ms: SLOW_MS, inside: true })
     await page.picture('search')
-    const rounds = await page.inside((window, { reader, ui }) => {
+    const found = await letters(page, '#f-finds')
+    const [rounds, isOver] = await page.inside((window, { reader, ui }) => {
       delete reader.ink.setFinds
-      reader.endSearch()
       ui.closePanel()
-      return window.rounds
+      ui.pokeChrome()
+      return [window.rounds, window.document.getElementById('find-what').checkVisibility()]
     })
-    return is(`the pages were marked ${rounds} times for one letter`, rounds < 40)
+    const over = await letters(page, '#finder')
+    await page.inside((_window, { reader }) => reader.endSearch())
+    return [found, is('the word does not stand over the page', isOver), over, is(`the pages were marked ${rounds} times for one letter`, rounds < 40)]
   })
   await check('each panel of a book has our look and our controls', async () => {
     const wrong = []
@@ -302,12 +340,61 @@ async function desktop() {
       await wait(400)
       await page.picture(open)
       wrong.push(...is(`${open} shows nothing`, await page.inside((window, _folio, part) => window.document.querySelector(part).checkVisibility(), part)))
-      wrong.push(...await strangers(page))
+      wrong.push(...await strangers(page), ...await letters(page, part), ...await inGlass(page, part), ...await tooBig(page, part))
       if (open === 'toggleLightPop') wrong.push(...await looks(page, '#light-pop'))
       if (open === 'openDetails') wrong.push(...is('“Show in library” is missing', await page.inside((window) => /Show in library/.test(window.document.getElementById('panel').textContent))))
     }
     await page.inside((_window, folio) => { folio.ui.closePanel(); folio.ui.closePopovers() })
     return wrong
+  })
+  await check('a message leaves nothing behind in the glass', async () => {
+    await page.inside((_window, { ui }) => { ui.pokeChrome(); ui.toast('Copied', 600_000) })
+    await page.until('the glass of the message', (window) => {
+      const box = window.document.getElementById('toast').getBoundingClientRect()
+      return [...window.document.querySelectorAll('.behind')].some((el) => { const at = el.getBoundingClientRect(); return at.left < box.left && at.right > box.right && at.top < box.top && at.bottom > box.bottom })
+    }, { inside: true })
+    await page.inside((_window, { ui }) => ui.toast('Copied', 1))
+    await page.until('the end of the message', (window) => !window.document.getElementById('toast').checkVisibility({ opacityProperty: true }), { inside: true })
+    return oldPictures(page)
+  })
+  await check('the lens stands on the choice', async () => {
+    await page.inside((window, { ui }) => { ui.closePopovers(); ui.toggleLightPop(true); window.document.querySelector('#lp-lights .pic').click() })
+    await isOpen(page, '#light-pop')
+    const choice = (window, _folio, nth) => [...window.document.querySelectorAll('#light-pop .seg')].find((el) => el.checkVisibility())?.querySelectorAll('[role="radio"]')[nth]
+    await page.tap('the last choice', choice, { inside: true, values: [3] })
+    const wrong = await page.none((window) => {
+      const group = [...window.document.querySelectorAll('#light-pop .seg')].find((el) => el.checkVisibility())
+      const [chosen, ...more] = group.querySelectorAll('.chosen')
+      const isOn = chosen?.closest('[role="radio"]')?.getAttribute('aria-checked') === 'true'
+      return isOn && !more.length && [...group.children].some((el) => el.tagName === 'CANVAS') ? [] : ['the lens is not on the choice']
+    })
+    await page.picture('lens')
+    await page.inside((window, { ui }) => { window.document.querySelector('#lp-lights .pic').click(); ui.closePopovers() })
+    return wrong
+  })
+  await check('the switches and sliders are our glass, and work', async () => {
+    const kinds = () => page.inside((window) => [...window.document.querySelectorAll('#ty-more .switch')].map((el) => el.getAttribute('aria-checked')))
+    const turned = (what, before, after) => is(`${what} did not turn one switch once`, after.filter((on, k) => on !== before[k]).length === 1)
+    await page.inside((window, { ui }) => { ui.openType(); window.document.getElementById('ty-more').open = true })
+    await isOpen(page, '#panel')
+    const plain = await inGlass(page, '#panel')
+    await page.picture('type')
+    const start = await kinds()
+    await page.tap('a switch', (window) => { const el = window.document.querySelector('#ty-more .switch'); el.scrollIntoView({ block: 'center' }); return el }, { inside: true })
+    await page.until('the switch', (window, _folio, was) => window.document.querySelector('#ty-more .switch').getAttribute('aria-checked') !== was, { inside: true, values: [start[0]] })
+    await wait(600)
+    const tapped = await kinds()
+    await page.key('Tab', 'Tab', 9)
+    const spread = await page.inside((window, { reader }) => { window.document.querySelector('#ty-more .switch').focus(); return reader.meta.spread })
+    await page.key(' ', 'Space', 32)
+    await page.until('the switch by key', (window, _folio, was) => window.document.querySelector('#ty-more .switch').getAttribute('aria-checked') === was, { inside: true, values: [start[0]] })
+    const pressed = await kinds()
+    const beside = await page.inside((window) => [...window.document.querySelectorAll('#panel input[type="range"]')].filter((el) => el.checkVisibility()).filter((el) => {
+      const [own, rail] = [el, el.parentElement].map((part) => part.getBoundingClientRect())
+      return Math.abs(own.left - rail.left) > 1 || Math.abs(own.right - rail.right) > 1
+    }).map((el) => `the glass of ${el.dataset.k} is beside the slider`))
+    const left = await page.inside((window, { reader, ui }) => { ui.closePanel(); return reader.meta.spread })
+    return [plain, turned('a tap', start, tapped), turned('Space', tapped, pressed), same('the page after Space', left, spread), beside]
   })
   await check('a text becomes a book', async () => {
     await page.visit(`/read/${txt.id}`)
@@ -335,10 +422,10 @@ async function desktop() {
   await check('the reader follows the dark look', async () => {
     await page.scheme('dark')
     await page.until('the dark room', (window) => window.document.body.dataset.theme === 'dark', { inside: true })
-    await page.inside((_window, folio) => folio.ui.pokeChrome())
-    await wait(900)
+    const plain = await inGlass(page, '#bar, #tray')
+    await page.until('the dark glass', (window) => window.document.getElementById('tray').dataset.glassTone === 'dark', { inside: true })
     await page.picture('dark')
-    return looks(page, 'dark', '.cap', '#tray')
+    return [plain, await looks(page, 'dark', '.cap', '#tray')]
   })
   await check('a book that is taken off the shelf leaves the account', async () => {
     await page.inside(async (_window, folio, id) => folio.removeBook(folio.metas.find((meta) => meta.id === id)), txt.id)
@@ -475,9 +562,9 @@ async function phone() {
         return box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1
       }).map((el) => `${el.id || el.className} is outside the screen`)
     })
-    await wait(500)
+    const plain = await inGlass(page, '#bar, #tray')
     await page.picture('phone')
-    return [outside, await looks(page, '.cap', '#tray'), await strangers(page)]
+    return [outside, plain, await looks(page, '.cap', '#tray'), await strangers(page)]
   })
   if (!opened) return page.close()
   await check('another browser of the member has the same place and mark', () => page.inside((_window, folio) => [folio.reader.meta.spread > 0 ? '' : 'the place is missing', folio.reader.ink.marks.size ? '' : 'the mark is missing'].filter(Boolean)))

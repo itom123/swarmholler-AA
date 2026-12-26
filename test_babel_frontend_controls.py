@@ -209,6 +209,32 @@ class DesignRuleTests(unittest.TestCase):
             self.assertIn("source === './engine'", (root.parent / "vite.config.ts").read_text(encoding="utf-8"))
             self.assertIn("<GlassStart>", (root / "main.tsx").read_text(encoding="utf-8"))
 
+    def test_the_kit_starts_with_the_canvas_and_the_program_that_we_make_ahead(self):
+        for root in self.ROOTS:
+            engine = (root / "components" / "liquid-glass" / "engine.ts").read_text(encoding="utf-8")
+            start = (root / "ui" / "glass-start.ts").read_text(encoding="utf-8")
+            begin = engine[engine.index("function createEngine()"):]
+            begin = begin[:begin.index("  gl.useProgram(program)\n")]
+            options = re.search(r"CONTEXT: WebGLContextAttributes = (\{[^}]*\})", start).group(1)
+            self.assertIn(f"  const glCanvas = document.createElement('canvas')\n  const gl = glCanvas.getContext('webgl2', {options})\n", begin)
+            self.assertEqual(begin.count("document.createElement("), 1)
+            steps = re.findall(r"compile\(gl\.\w+, (\w+)\)|gl\.(\w+Program|attachShader)\(([^)]*)\)", begin)
+            self.assertEqual([" ".join(filter(None, step)) for step in steps], ["VERTEX", "FRAGMENT", "createProgram", "attachShader program, vs", "attachShader program, fs", "linkProgram program"])
+            self.assertIn("if (engine === undefined) engine = createEngine()", engine)
+
+    def test_the_reader_stands_in_for_each_part_that_its_borrowed_controls_import(self):
+        config = (FRONTEND.parent / "vite.config.ts").read_text(encoding="utf-8")
+        stands_in = re.search(r"const STANDS_IN = /(.*)/\n", config).group(1).replace("\\/", "/")
+        adopted = (FRONTEND / "reader-glass" / "adopt.tsx").read_text(encoding="utf-8")
+        given = set(re.findall(r"\w+ as (\w+)", adopted[adopted.index("export { "):]))
+        wanted = set()
+        for name in ("Switch", "Checkbox", "RangeSlider"):
+            source = (FRONTEND / "components" / "liquid-glass" / "controls" / f"{name}.tsx").read_text(encoding="utf-8")
+            for names, module in re.findall(r"(?m)^import \{ ([^}]*) \} from '((?:@ui-sdk/react|\.\.)/[^']+)'", source):
+                self.assertRegex(module, stands_in, name)
+                wanted |= {part.split(" as ")[0] for part in names.split(", ")}
+        self.assertEqual(wanted, given)
+
     def test_the_kit_has_only_the_shader_programs_that_we_know(self):
         for root in self.ROOTS:
             engine = (root / "components" / "liquid-glass" / "engine.ts").read_text(encoding="utf-8")
@@ -273,7 +299,7 @@ class SharedPageTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js is not installed")
-        for tests in ("test_page_logic.mjs", "test_found_books.mjs"):
+        for tests in ("test_page_logic.mjs", "test_found_books.mjs", "test_reader_glass.mjs"):
             with self.subTest(tests):
                 done = subprocess.run([node, "--no-warnings", "--test", tests], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
                 if "ERR_UNKNOWN_FILE_EXTENSION" in done.stdout + done.stderr:

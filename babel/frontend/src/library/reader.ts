@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import lend from 'virtual:lent-glass'
 import { canGoBack, navigate } from '@/app/router'
 import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
@@ -47,6 +48,7 @@ type Host = {
   count(books: number): void
   drawn(): void
   tooMuch(): void
+  glass(page: Window): ReturnType<typeof lend>
 }
 
 declare global {
@@ -202,6 +204,7 @@ function hostFor(account: number): Host {
     count: (count) => set({ count }),
     drawn: () => set({ drawn: true }),
     tooMuch: () => { toast.error(READER.tooMuch) },
+    glass: lend,
   }
 }
 

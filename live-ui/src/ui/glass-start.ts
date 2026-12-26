@@ -7,16 +7,37 @@ const { VERTEX, FRAGMENT, MIX } = kit as unknown as Record<'VERTEX' | 'FRAGMENT'
 const CONTEXT: WebGLContextAttributes = { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false }
 const LOOK_AGAIN_MS = 30
 
+type Compiled = { gl: WebGL2RenderingContext; canvas: HTMLCanvasElement; program: WebGLProgram }
+
 kit.COHESION.on = false
 
 let ready = false
+let compiled: Compiled | null = null
 
 export const glassReady = () => ready
 
 const opened = new WeakSet<kit.GlassEngine>()
 
+function engineOfKit() {
+  const made = compiled
+  compiled = null
+  if (!made || made.gl.isContextLost()) return kit.getGlassEngine()
+  const { gl, canvas, program } = made
+  const instead = { createProgram: () => program, attachShader: () => {}, linkProgram: () => { giveBack() } }
+  const giveBack = () => { for (const name of Object.keys(instead)) Reflect.deleteProperty(gl, name) }
+  Object.assign(gl, instead)
+  document.createElement = () => {
+    Reflect.deleteProperty(document, 'createElement')
+    return canvas
+  }
+  try { return kit.getGlassEngine() } finally {
+    Reflect.deleteProperty(document, 'createElement')
+    giveBack()
+  }
+}
+
 export function getGlassEngine() {
-  const engine = ready ? kit.getGlassEngine() : null
+  const engine = ready ? engineOfKit() : null
   if (!engine || opened.has(engine)) return engine
   opened.add(engine)
   const { add } = engine
@@ -28,10 +49,11 @@ export function getGlassEngine() {
   return engine
 }
 
-function compileAhead(): Promise<void> {
-  const gl = document.createElement('canvas').getContext('webgl2', CONTEXT)
+function compileAhead(): Promise<Compiled | null> {
+  const canvas = document.createElement('canvas')
+  const gl = canvas.getContext('webgl2', CONTEXT)
   const parallel = gl?.getExtension('KHR_parallel_shader_compile')
-  if (!gl || !parallel) return Promise.resolve()
+  if (!gl || !parallel) return Promise.resolve(null)
   const shader = (type: number, source: string) => {
     const made = gl.createShader(type)!
     gl.shaderSource(made, source)
@@ -47,11 +69,18 @@ function compileAhead(): Promise<void> {
     gl.linkProgram(program)
     return program
   })
-  const done = () => gl.isContextLost() || programs.every((program) => gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR))
+  const done = () => programs.every((program) => gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR))
   return new Promise((resolve) => {
-    const look = () => { if (done()) resolve(); else setTimeout(look, LOOK_AGAIN_MS) }
+    const look = () => {
+      if (gl.isContextLost()) resolve(null)
+      else if (done()) resolve({ gl, canvas, program: programs[0] })
+      else setTimeout(look, LOOK_AGAIN_MS)
+    }
     look()
   })
 }
 
-export const glassStarted: Promise<void> = compileAhead().catch(() => {}).then(() => { ready = true })
+export const glassStarted: Promise<void> = compileAhead().catch(() => null).then((made) => {
+  compiled = made
+  ready = true
+})

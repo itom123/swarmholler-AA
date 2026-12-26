@@ -188,10 +188,16 @@ class EngineTests(unittest.TestCase):
     def test_our_styles_win_over_every_style_of_the_engine(self):
         reader = self.served()
         page = reader.answer(f"{reader.version}/", {}).body.decode()
-        self.assertIn('<style>@layer ours, engine;@import url("library/skin.css") layer(ours);@import url("css/app.css") layer(engine);</style>', page)
+        self.assertIn('<style>@layer ours, components, engine;@import url("library/skin.css") layer(ours);@import url("css/app.css") layer(engine);</style>', page)
         self.assertNotIn('rel="stylesheet"', page)
         skin = reader.answer(f"{reader.version}/library/skin.css", {}).body.decode()
         self.assertEqual(gzip.decompress(reader.answer(f"{reader.version}/library/skin.css", {"Accept-Encoding": "gzip"}).body).decode(), skin)
+        steps = re.findall(r"@keyframes [\w-]+ \{\n(?:  .*\n)*\}\n", skin)
+        self.assertGreater(len(steps), 0)
+        self.assertNotIn("!important", "".join(steps))
+        for one in steps:
+            skin = skin.replace(one, "")
+        self.assertNotIn("@keyframes", skin)
         declarations = re.findall(r"[\w-]+\s*:[^{};]+;", re.sub(r"(?m)^[^;]*\{$", "", skin))
         self.assertGreater(len(declarations), 60)
         self.assertEqual([one for one in declarations if not one.endswith(" !important;")], [])
