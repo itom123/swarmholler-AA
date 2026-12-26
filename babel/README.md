@@ -45,6 +45,7 @@ No visitor features. Anonymous visitors can only see the invitation/sign-in entr
 - Uploaded items never enter the legacy torrent/transfer pipeline. They have no auto-clear timer.
 - New uploads are private by default; owner can switch to public (all approved members) at any time. Delete is soft delete with 7-day grace; public access ends immediately.
 - File downloads require an approved session. Visitors receive `401`. Other members cannot see private items.
+- Found books, downloads and public books of other members come into the vault without an upload: [VAULT.md](../docs/VAULT.md).
 
 ## The Reading Room collection
 
@@ -231,6 +232,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | Path | Role |
 |---|---|
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
+| `vault.py`, `arrivals.py` | [The vault](../docs/VAULT.md): one function that stores each file, and the follower that brings found books |
 | `library_feed.py` | The items in memory, and what changed since a cursor |
 | `reader_engine.py`, `reading_shelf.py`, `reader/` | [The reader](../docs/READER.md): its engine, the shelf of each member, and our modules in the reader page |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |

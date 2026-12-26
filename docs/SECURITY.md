@@ -55,6 +55,20 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Each request for the shelf names its account. The server refuses it if another member is signed in.
 - The database shows which books a member reads. [READER.md](READER.md) has the details.
 
+## The vault in the Library of Babel
+
+[VAULT.md](VAULT.md) describes the parts.
+
+- Each new item is private. Only its owner or an administrator can make it public.
+- A member reads and changes only their own arrivals. For an arrival of another member, the answer is the same as for one that does not exist.
+- A member does not learn that another member has a private file. If two members have the same file, each one has an item of their own, and the answers have no hint of the other one. The server takes a book from another member only if that item is public.
+- The browser gives the name of a result, never an address or a path. The server compares the name with fixed patterns and gets the file only from the job service on this PC.
+- The title, the authors and the other details of a found book come from the browser. The server keeps them as text without control characters and with a limit for the length. The path of a stored file has only the id of the item and the file type.
+- Each file has the same checks as an upload: type, size and space. The checks for the space and the new item are in one transaction, so two files at the same time cannot go over the limit.
+- The daily limit of the member also applies here. A member can have 100 books on their way at most.
+- A copy of an uploaded book is a hard link, so two items share the same bytes. No code writes into a stored file. To delete one item removes only its own name of the file.
+- The log has the id of an arrival, not its title. The database shows which books a member asked for.
+
 ## Z-Library live lookup
 
 - The CLI runs with fixed argument arrays (`shell=False`, no stdin); queries starting with `-` and malformed book ids are refused before any process starts.
