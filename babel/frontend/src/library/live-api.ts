@@ -1,7 +1,9 @@
 import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
 import { languageName, plainTitle } from './names.ts'
+import type { FoundDetails } from './found-name'
 import type { LiveApi, LiveBook, LiveError, LiveErrorCode, LiveNotice, LiveRow, LiveSearchResult, LiveStatus } from './live-types'
+import type { QueueResult } from './types'
 
 const ZLIVE_ID = /^[0-9]{1,12}:[0-9a-f]{4,64}$/
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
@@ -88,6 +90,16 @@ function rowFrom(raw: unknown): LiveRow | null {
   return { ...book, local: { state, md5: text(l.md5) || null, source_id: text(l.source_id) || null, job_id: text(l.job_id) || null } }
 }
 
+async function queueJob(result: Record<string, unknown>, row: LiveRow, details?: FoundDetails): Promise<QueueResult> {
+  const data = await request('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...result, title: row.title, client: CLIENT_ID, ...(details && { details }) }) }, 30000) as Record<string, unknown>
+  const job = data.job && typeof data.job === 'object' ? data.job as Record<string, unknown> : {}
+  const id = text(job.id)
+  if (!id) throw liveError('bad_output', 200)
+  const already = data.reused === true || (text(job.status) === 'ready' && job.available !== false)
+  const file = already ? text(job.file_url) : ''
+  return { job_id: id, already, ...(file && { file_url: file }) }
+}
+
 export function createLiveApi({ host = false } = {}): LiveApi {
   return {
     async status(): Promise<LiveStatus> {
@@ -147,23 +159,13 @@ export function createLiveApi({ host = false } = {}): LiveApi {
       if (!row) throw liveError('bad_output', 200)
       return row
     },
-    async queueLive(row: LiveRow): Promise<{ job_id: string; already?: boolean }> {
+    async queueLive(row: LiveRow, details): Promise<QueueResult> {
       if (!ZLIVE_ID.test(row.id)) throw liveError('invalid_id', 400)
-      const data = await request('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'zlive', id: row.id, confirm: true, title: row.title, client: CLIENT_ID }) }, 30000) as Record<string, unknown>
-      const job = data.job && typeof data.job === 'object' ? data.job as Record<string, unknown> : {}
-      const id = text(job.id)
-      if (!id) throw liveError('bad_output', 200)
-      return { job_id: id, already: data.reused === true || (text(job.status) === 'ready' && job.available !== false) }
+      return queueJob({ mode: 'zlive', id: row.id, confirm: true }, row, details)
     },
-    async queueLocal(row: LiveRow): Promise<{ job_id: string; already?: boolean }> {
-      if (row.local.source_id && row.local.md5) {
-        const data = await request('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'file', md5: row.local.md5, id: row.local.source_id, title: row.title, client: CLIENT_ID }) }, 30000) as Record<string, unknown>
-        const job = data.job && typeof data.job === 'object' ? data.job as Record<string, unknown> : {}
-        const id = text(job.id)
-        if (!id) throw liveError('bad_output', 200)
-        return { job_id: id, already: text(job.status) === 'ready' && job.available !== false }
-      }
-      return this.queueLive(row)
+    async queueLocal(row: LiveRow, details): Promise<QueueResult> {
+      const { md5, source_id } = row.local
+      return source_id && md5 ? queueJob({ mode: 'file', md5, id: source_id }, row, details) : this.queueLive(row, details)
     },
     async openSaved(row: LiveRow): Promise<boolean> {
       if (!row.local.job_id) return false

@@ -1,5 +1,6 @@
 import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
+import { becomesEpub } from './found.ts'
 import { languageName, plainTitle, typeName } from './names.ts'
 import { SECTION_PAGE_SIZE } from './page-size.ts'
 import type {
@@ -23,15 +24,9 @@ import type {
 const PAGE_SIZE = SECTION_PAGE_SIZE
 const REMOTE_LIMIT = 60
 const REQUEST_TIMEOUT_MS = 8000
-const LEGACY_FORMATS = new Set(['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'])
 
 type RawRow = Record<string, unknown>
 type RawJob = Record<string, unknown>
-type QueuePayload =
-  | { mode: 'file'; md5: string; id: string }
-  | { mode: 'open'; doi: string }
-  | { mode: 'scimag'; doi: string; md5: string }
-
 type SourceDef = Omit<Source, 'optional'> & { optional?: boolean }
 
 const SOURCE_DEFS: Record<string, SourceDef> = {
@@ -166,8 +161,6 @@ function timed(ms = REQUEST_TIMEOUT_MS): { signal: AbortSignal; done: () => void
   return { signal: controller.signal, done: () => clearTimeout(timer) }
 }
 
-const actionPayloads = new Map<string, QueuePayload>()
-
 function originCode(row: RawRow): string {
   const sid = row.source_id
   if (typeof sid === 'number') return 'D2'
@@ -194,10 +187,6 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
   const rawId = text(row.record_id) || text(row.md5) || text(row.source_id) || String(position)
   const key = `${selectedCode}:${position}:${rawId}`.replace(/\s+/g, '').slice(0, 190)
   const actions: Action[] = []
-  const register = (action: Action, payload: QueuePayload): void => {
-    actionPayloads.set(`${key}|${action.id}`, payload)
-    actions.push(action)
-  }
 
   const author = text(row.author)
   const doi = text(row.doi)
@@ -206,49 +195,42 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
   const downloadId = text(row.download_id) || text(row.source_id)
   const name = text(row.name)
   const formatRaw = text(row.format)
-  const legacy = LEGACY_FORMATS.has(formatRaw.toLowerCase())
 
   let hasDownload = false
   const hasFileAction = Boolean(name && digest && (btih || downloadId))
   if (hasFileAction) {
-    register(
-      {
-        id: 'file',
-        kind: 'queue',
-        variant: 'primary',
-        label: legacy ? 'Download as EPUB' : 'Download',
-        mode: 'File',
-      },
-      { mode: 'file', md5: digest, id: downloadId },
-    )
+    actions.push({
+      id: 'file',
+      kind: 'queue',
+      variant: 'primary',
+      label: becomesEpub(formatRaw) ? 'Download as EPUB' : 'Download',
+      mode: 'File',
+      result: { mode: 'file', md5: digest, id: downloadId },
+    })
     hasDownload = true
   }
 
   if (doi) {
-    register(
-      {
-        id: 'open',
-        kind: 'queue',
-        variant: hasDownload ? 'ghost' : 'primary',
-        label: 'Open-access copy',
-        mode: 'Open file',
-      },
-      { mode: 'open', doi },
-    )
+    actions.push({
+      id: 'open',
+      kind: 'queue',
+      variant: hasDownload ? 'ghost' : 'primary',
+      label: 'Open-access copy',
+      mode: 'Open file',
+      result: { mode: 'open', doi },
+    })
     hasDownload = true
   }
 
   if (doi && digest && row.scimag_match === true) {
-    register(
-      {
-        id: 'alt',
-        kind: 'queue',
-        variant: 'secondary',
-        label: 'Alternate copy',
-        mode: 'Alternate',
-      },
-      { mode: 'scimag', doi, md5: digest },
-    )
+    actions.push({
+      id: 'alt',
+      kind: 'queue',
+      variant: 'secondary',
+      label: 'Alternate copy',
+      mode: 'Alternate',
+      result: { mode: 'scimag', doi, md5: digest },
+    })
   }
 
   const links: RecordLink[] = []
@@ -285,6 +267,9 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
     language: language || undefined,
     format: formatRaw ? formatRaw.toUpperCase() : undefined,
     type: type || undefined,
+    doi: doi || undefined,
+    isbn: Array.isArray(row.isbns) ? row.isbns.map(text).join(' ') || undefined : undefined,
+    size: finite(row.filesize ?? row.filesize_reported) || undefined,
     batch: batch || undefined,
     fileMapped,
     checksum: digest || undefined,
@@ -547,16 +532,16 @@ export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter
       }
     },
 
-    async queue(record: LibraryRecord, action: Action): Promise<QueueResult> {
-      const payload = actionPayloads.get(record.key + '|' + action.id)
-      if (!payload) {
+    async queue(record: LibraryRecord, action: Action, details): Promise<QueueResult> {
+      if (!action.result) {
         throw fail('QUEUE_FAILED', 'This action is no longer available. Run the search again.')
       }
       const body: Record<string, unknown> = {
-        ...payload,
+        ...action.result,
         title: record.title,
         authors: record.authors.join('; '),
         client: CLIENT_ID,
+        ...(details && { details }),
       }
       let res: Response
       try {
@@ -583,7 +568,9 @@ export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter
       if (!job || typeof job.id !== 'string') {
         throw fail('QUEUE_FAILED', 'The library service did not return a job.')
       }
-      return { job_id: job.id, already: job.status === 'ready' && job.available !== false }
+      const already = job.status === 'ready' && job.available !== false
+      const file = already ? text(job.file_url) : ''
+      return { job_id: job.id, already, ...(file && { file_url: file }) }
     },
 
     async jobs(options?: { full?: boolean }): Promise<{ jobs: Job[] }> {

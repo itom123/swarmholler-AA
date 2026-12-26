@@ -1,14 +1,19 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
+import { T } from '@/library/copy'
+import { asksFirst, deedsFor, detailsOfRow, hasFile, isSaved, namesOfRow, resultOfRow, type Deed, type Place, type Vault } from '@/library/found'
 import { LZ } from '@/library/live-copy'
 import type { LiveRow } from '@/library/live-types'
+import type { Job, QueueResult } from '@/library/types'
+import { saveFile } from '@/library/useHandoff'
 import type { LiveLookup } from '@/library/useLiveZ'
 import { SECTION_PAGE_SIZE } from '@/library/paging'
 import { ageStamp } from '@/library/time'
 import { ConfirmDialog } from './ConfirmDialog'
+import { FoundActions, comingLabel, useRoom } from './FoundActions'
 import { AlertIcon, DownloadIcon, ExternalIcon, GlobeIcon } from './icons'
-import { Chip, Facts } from './parts'
+import { Chip, Facts, Meter } from './parts'
 import { revealSection } from './ListPager'
 import { Pager } from './Results'
 import { SectionHead } from './SectionHead'
@@ -18,9 +23,19 @@ const LIVE_PAGE_SIZE = SECTION_PAGE_SIZE
 const ZLIB_BTN = 'bg-[#0a84ff] text-white sz-btn-glow'
 const ZLIB_PAGER = 'bg-[#0a84ff]/[0.10] text-[#0a3d86] dark:bg-[#0a84ff]/20 dark:text-[#eaf5ff]'
 
-type Props = { lookup: LiveLookup; alone: boolean; onQueued: (jobId: string, title: string, already?: boolean) => void }
+type Props = { lookup: LiveLookup; alone: boolean; vault?: Vault; jobs: readonly Job[]; onQueued: (made: QueueResult, title: string, offer?: boolean) => void }
 
-const isLocal = (row: LiveRow) => row.local.state === 'verified'
+type Desk = {
+  place: Place
+  deeds: Deed[]
+  off: boolean
+  busy: boolean
+  trouble?: string
+  run: (deed: Deed) => unknown
+  press: (deed: Deed) => unknown
+  again: () => unknown
+}
+
 const sizeOf = (row: LiveRow) => row.size_text || (row.size_bytes == null ? '' : `${(row.size_bytes / 1048576).toFixed(1)} MB`)
 
 function savedAge(value: string | null | undefined): string {
@@ -57,7 +72,7 @@ function laneGate(lookup: LiveLookup): string | null {
   return null
 }
 
-const rowGate = (row: LiveRow) => (!isLocal(row) && /^\.?zip$/i.test(row.extension ?? '') ? LZ.zipUnsupported : null)
+const rowGate = (row: LiveRow) => (!isSaved(row) && /^\.?zip$/i.test(row.extension ?? '') ? LZ.zipUnsupported : null)
 
 function queueErrorText(code: string): string {
   switch (code) {
@@ -69,13 +84,40 @@ function queueErrorText(code: string): string {
   }
 }
 
-export function LiveZ({ lookup, alone, onQueued }: Props) {
+function whyNot(code: string): string {
+  switch (code) {
+    case 'quota_exhausted': case 'client_cap': return LZ.why.none
+    case 'signed_out': return LZ.why.signedOut
+    case 'busy': return LZ.why.busy
+    case 'disabled': return LZ.why.off
+    default: return LZ.why.silent
+  }
+}
+
+function deskOf(row: LiveRow, vault: Vault, { lookup, jobs, onQueued }: Pick<Props, 'lookup' | 'jobs' | 'onQueued'>): Desk {
+  const place = vault.place(namesOfRow(row))
+  const deeds = deedsFor(row.extension, 'book', vault)
+  const details = detailsOfRow(row)
+  const order = lookup.orders[row.id]
+  const free = isSaved(row) || (place.at === 'failed' && place.kept) || (place.at === 'nowhere' && jobs.some((job) => job.id === place.jobId && hasFile(job)))
+  const trouble = order && order !== 'busy' ? whyNot(order.code) : undefined
+  const run = (deed: Deed) => {
+    if (deed === 'download') return lookup.fetchNow(row, details).then((made) => { if (made) onQueued(made, row.title, deeds.includes('add') && place.at !== 'here') })
+    lookup.mark(row)
+    return vault[deed](resultOfRow(row), details).then(lookup.lookAgain)
+  }
+  const press = (deed: Deed) => (asksFirst(free, lookup.status?.allowance) ? lookup.askFetch(row, deed) : run(deed))
+  return { place, deeds, off: !free && !!laneGate(lookup), busy: order === 'busy', trouble, run, press, again: () => press(trouble ? 'download' : 'add') }
+}
+
+export function LiveZ({ lookup, alone, vault, jobs, onQueued }: Props) {
   const previousQueue = useRef<string | null>(null)
   useEffect(() => {
     if (!lookup.queued || lookup.queued.job_id === previousQueue.current) return
     previousQueue.current = lookup.queued.job_id
-    onQueued(lookup.queued.job_id, lookup.queued.title, lookup.queued.already)
+    onQueued(lookup.queued, lookup.queued.title)
   }, [lookup.queued, onQueued])
+  const desk = vault && ((row: LiveRow) => deskOf(row, vault, { lookup, jobs, onQueued }))
 
   return (
     <>
@@ -85,15 +127,16 @@ export function LiveZ({ lookup, alone, onQueued }: Props) {
           <GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.dismissPrivacy}>{LZ.gotIt}</GlassButton>
         </aside>
       )}
-      {lookup.started && <LivePanel lookup={lookup} alone={alone} />}
-      {lookup.selected && <DetailDialog lookup={lookup} row={lookup.selected} />}
-      {lookup.confirming && <ConfirmDownload lookup={lookup} row={lookup.confirming} />}
+      {lookup.started && <LivePanel lookup={lookup} alone={alone} desk={desk} onWarm={vault?.warm} />}
+      {lookup.selected && <DetailDialog lookup={lookup} row={lookup.selected} desk={desk?.(lookup.selected)} />}
+      {lookup.confirming && <ConfirmFetch lookup={lookup} {...lookup.confirming} desk={desk?.(lookup.confirming.row)} />}
     </>
   )
 }
 
-function LivePanel({ lookup, alone }: { lookup: LiveLookup; alone: boolean }) {
+function LivePanel({ lookup, alone, desk, onWarm = () => {} }: { lookup: LiveLookup; alone: boolean; desk?: (row: LiveRow) => Desk; onWarm?: () => void }) {
   const { result, rows } = lookup
+  const room = useRoom()
   const message = statusMessage(lookup)
   const gate = laneGate(lookup)
   const count = rows.length
@@ -133,7 +176,17 @@ function LivePanel({ lookup, alone }: { lookup: LiveLookup; alone: boolean }) {
       )}
       {count > 0 && (
         <ol className="recs" data-paging={lookup.paging ? 'true' : 'false'} aria-busy={lookup.paging}>
-          {rows.map((row, i) => <LiveRowCard key={row.id} row={row} n={from + i + 1} width={width} lookup={lookup} gate={gate} />)}
+          {rows.map((row, i) => {
+            const own = desk?.(row)
+            const reason = !own || own.place.at === 'nowhere' ? rowGate(row) : null
+            return (
+              <LiveRowCard key={row.id} row={row} n={from + i + 1} width={width} lookup={lookup}>
+                {reason ? <span className="rec__reason">{reason}</span>
+                  : own ? <FoundActions {...own} title={row.title} tone={ZLIB_BTN} room={room} onDeed={own.press} onAgain={own.again} onWarm={onWarm} />
+                  : <LiveAction row={row} lookup={lookup} gate={gate} />}
+              </LiveRowCard>
+            )
+          })}
         </ol>
       )}
       {result && result.total_pages > 1 && (
@@ -146,7 +199,7 @@ function LivePanel({ lookup, alone }: { lookup: LiveLookup; alone: boolean }) {
 }
 
 function LiveAction({ row, lookup, gate }: { row: LiveRow; lookup: LiveLookup; gate: string | null }) {
-  const local = isLocal(row)
+  const local = isSaved(row)
   return (
     <GlassButton
       size="md"
@@ -162,8 +215,7 @@ function LiveAction({ row, lookup, gate }: { row: LiveRow; lookup: LiveLookup; g
   )
 }
 
-function LiveRowCard({ row, n, width, lookup, gate }: { row: LiveRow; n: number; width: number; lookup: LiveLookup; gate: string | null }) {
-  const reason = rowGate(row)
+function LiveRowCard({ row, n, width, lookup, children }: { row: LiveRow; n: number; width: number; lookup: LiveLookup; children: ReactNode }) {
   const size = sizeOf(row)
   return (
     <li className="rec rec--zlib" data-source="ZLIB">
@@ -182,23 +234,21 @@ function LiveRowCard({ row, n, width, lookup, gate }: { row: LiveRow; n: number;
           {LZ.localLabel[row.local.state] && <li className="chip chip--file">{LZ.localLabel[row.local.state]}</li>}
         </ul>
       </div>
-      <div className="rec__side">
-        {reason ? <span className="rec__reason">{reason}</span> : <LiveAction row={row} lookup={lookup} gate={gate} />}
-      </div>
+      <div className="rec__side">{children}</div>
     </li>
   )
 }
 
-function ConfirmDownload({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) {
+function ConfirmFetch({ lookup, row, deed, desk }: { lookup: LiveLookup; row: LiveRow; deed: Deed; desk?: Desk }) {
   const allowance = lookup.status?.allowance
   const waiting = lookup.slotRetrying ? LZ.slotRetrying : lookup.status?.download_active ? LZ.queueBehind : ''
   const cost = lookup.status?.quota === 'unknown' ? LZ.quotaUnknown : allowance ? LZ.allowanceUse(allowance) : ''
   return (
     <ConfirmDialog
-      title={LZ.confirmTitle(row.title)}
+      title={LZ.confirmTitle[deed](row.title)}
       text={[row.extension, sizeOf(row), cost].filter(Boolean).join(' · ')}
-      confirm={LZ.download}
-      onConfirm={lookup.confirmFetch}
+      confirm={T.vault[deed]}
+      onConfirm={desk ? () => void desk.run(deed) : lookup.confirmFetch}
       onClose={lookup.cancelFetch}
     >
       {waiting && <p className="file-note" role="status">{waiting}</p>}
@@ -206,9 +256,7 @@ function ConfirmDownload({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) 
   )
 }
 
-function DetailDialog({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) {
-  const local = isLocal(row)
-  const blocked = rowGate(row) ?? (local ? null : laneGate(lookup))
+function DetailDialog({ lookup, row, desk }: { lookup: LiveLookup; row: LiveRow; desk?: Desk }) {
   const rows: [string, string][] = [
     [LZ.publisher, row.publisher ?? ''],
     [LZ.year, row.year == null ? '' : String(row.year)],
@@ -224,12 +272,63 @@ function DetailDialog({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) {
         <GlassDialogTitle>{row.title}</GlassDialogTitle>
         {row.authors.length > 0 && <GlassDialogDescription>{row.authors.join(' · ')}</GlassDialogDescription>}
         <div className="file-info" aria-busy={lookup.detailLoading}><Facts rows={rows.filter(([, value]) => value)} /></div>
-        {blocked && <p className="file-note">{blocked}</p>}
-        <GlassDialogFooter>
-          <GlassDialogClose>{LZ.close}</GlassDialogClose>
-          {!blocked && <GlassDialogClose variant="solid" onClick={() => { if (local) void lookup.openLocal(row); else lookup.askFetch(row) }}>{local ? LZ.open : LZ.download}</GlassDialogClose>}
-        </GlassDialogFooter>
+        {desk ? <FoundAnswers lookup={lookup} row={row} desk={desk} /> : <LiveAnswers lookup={lookup} row={row} />}
       </GlassDialogContent>
     </GlassDialog>
+  )
+}
+
+function LiveAnswers({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) {
+  const local = isSaved(row)
+  const blocked = rowGate(row) ?? (local ? null : laneGate(lookup))
+  return (
+    <>
+      {blocked && <p className="file-note">{blocked}</p>}
+      <GlassDialogFooter>
+        <GlassDialogClose>{LZ.close}</GlassDialogClose>
+        {!blocked && <GlassDialogClose variant="solid" onClick={() => { if (local) void lookup.openLocal(row); else lookup.askFetch(row) }}>{local ? LZ.open : LZ.download}</GlassDialogClose>}
+      </GlassDialogFooter>
+    </>
+  )
+}
+
+function FoundAnswers({ lookup, row, desk }: { lookup: LiveLookup; row: LiveRow; desk: Desk }) {
+  const { place, deeds, off, trouble, press, again } = desk
+  const close = <GlassDialogClose key="close">{LZ.close}</GlassDialogClose>
+  const answer = (label: string, onClick: () => unknown, main = false) => (
+    <GlassDialogClose key={label} variant={main ? 'solid' : 'quiet'} onClick={() => void onClick()}>{label}</GlassDialogClose>
+  )
+  if (place.at === 'coming') {
+    return (
+      <>
+        <Meter label={comingLabel(row.title)} share={place.share} />
+        <GlassDialogFooter>{close}{place.stop && answer(T.vault.cancel, place.stop)}</GlassDialogFooter>
+      </>
+    )
+  }
+  if (place.at === 'here') {
+    return (
+      <GlassDialogFooter>
+        {close}
+        {answer(T.vault.download, () => saveFile(place.file), !place.link)}
+        {place.link && answer(T.vault.read, place.open, true)}
+      </GlassDialogFooter>
+    )
+  }
+  const failed = trouble ?? (place.at === 'failed' ? place.why : null)
+  const blocked = (place.at === 'nowhere' ? rowGate(row) : null) ?? (off ? laneGate(lookup) : null)
+  const note = blocked ?? failed
+  const [main, ...rest] = failed ? [] : deeds
+  const others = failed ? deeds.filter((deed) => (deed === 'download') === !trouble) : rest
+  const buttons = others.map((deed) => answer(T.vault[deed], () => press(deed)))
+  return (
+    <>
+      {note && <p className="file-note" role="status">{note}</p>}
+      <GlassDialogFooter>
+        {close}
+        {!blocked && (buttons.length > 1 ? <div key="others" className="found-pair">{buttons}</div> : buttons)}
+        {!blocked && (main ? answer(T.vault[main], () => press(main), true) : answer(T.vault.again, again, true))}
+      </GlassDialogFooter>
+    </>
   )
 }

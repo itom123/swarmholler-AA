@@ -37,6 +37,13 @@ export const LZ = {
   zipUnsupported: 'ZIP not supported',
   queueBehind: 'Another live download is running. Yours starts right after it.',
   slotRetrying: 'Waiting for the other live download to finish…',
+  why: {
+    none: 'No downloads left today',
+    off: 'Downloads are turned off',
+    busy: 'The source is busy',
+    signedOut: 'The source needs a new sign-in',
+    silent: 'The source did not answer',
+  },
   localLabel: { verified: '', catalogue: 'In local catalogue', possible: 'Possible local edition', none: '' } satisfies Record<LiveLocalMatchState, string>,
   left: (a: LiveAllowance) => {
     if (!a.unlimited) return `${a.remaining} left`
@@ -50,7 +57,11 @@ export const LZ = {
     const left = a.unlimited ? a.pool_remaining : a.remaining
     return left == null ? '' : left === 1 ? 'uses the last live download today' : `uses 1 of ${left} left today`
   },
-  confirmTitle: (title: string) => `Download “${title}”?`,
+  confirmTitle: {
+    read: (title: string) => `Read “${title}”?`,
+    add: (title: string) => `Add “${title}” to your vault?`,
+    download: (title: string) => `Download “${title}”?`,
+  },
   host: {
     lookup: 'Live lookup',
     search: 'Live search',

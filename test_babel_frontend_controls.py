@@ -241,14 +241,38 @@ class SharedPageTests(unittest.TestCase):
 
         self.assertEqual(shared_ui.different(), [], "Run: python tools/shared_ui.py")
 
+    def test_only_the_member_page_has_a_vault(self):
+        direct = (ROOT / "live-ui" / "src" / "App.tsx").read_text(encoding="utf-8")
+        member = (FRONTEND / "App.tsx").read_text(encoding="utf-8")
+        self.assertIn("<SearchScreen adapter={adapter} liveApi={liveApi} />", direct)
+        self.assertRegex(member, r"<SearchScreen [^\n]*vault=\{vault\}")
+
+    def test_the_direct_page_keeps_its_button_and_its_question(self):
+        live = (FRONTEND / "ui" / "LiveZ.tsx").read_text(encoding="utf-8")
+        screen = (FRONTEND / "ui" / "SearchScreen.tsx").read_text(encoding="utf-8")
+        self.assertIn("const desk = vault && ", live)
+        self.assertIn(": <LiveAction row={row} lookup={lookup} gate={gate} />", live)
+        self.assertIn(": <LiveAnswers lookup={lookup} row={row} />", live)
+        self.assertIn(": lookup.confirmFetch}", live)
+        for name in ("LiveAction", "LiveAnswers"):
+            body = live[live.index("function %s(" % name):]
+            body = body[:body.index("\n}\n")]
+            self.assertIn("if (local) void lookup.openLocal(row); else lookup.askFetch(row)", body)
+            self.assertIn("{local ? LZ.open : LZ.download}", body)
+        plain = screen[screen.index("if (!vault) {"):]
+        plain = plain[:plain.index("return")]
+        self.assertIn("toast(already ? T.note.already : T.toast.queued, { description: title, action: show })", plain)
+
     def test_page_logic(self):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js is not installed")
-        done = subprocess.run([node, "--no-warnings", "--test", "test_page_logic.mjs"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
-        if "ERR_UNKNOWN_FILE_EXTENSION" in done.stdout + done.stderr:
-            self.skipTest("Node.js cannot run TypeScript")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for tests in ("test_page_logic.mjs", "test_found_books.mjs"):
+            with self.subTest(tests):
+                done = subprocess.run([node, "--no-warnings", "--test", tests], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+                if "ERR_UNKNOWN_FILE_EXTENSION" in done.stdout + done.stderr:
+                    self.skipTest("Node.js cannot run TypeScript")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

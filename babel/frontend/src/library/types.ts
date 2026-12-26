@@ -1,3 +1,5 @@
+import type { FoundDetails, FoundResult } from './found-name'
+
 export type SourceKind = 'aggregate' | 'local' | 'remote'
 
 export type Source = {
@@ -21,6 +23,7 @@ export type Action = {
   label: string
   mode?: JobMode
   href?: string
+  result?: FoundResult
 }
 
 export type RecordLink = { label: string; href: string; external: boolean }
@@ -35,6 +38,9 @@ export type LibraryRecord = {
   language?: string
   format?: string
   type?: string
+  doi?: string
+  isbn?: string
+  size?: number
   batch?: string
   seeders?: number
   fileMapped: boolean
@@ -87,7 +93,7 @@ export type SearchResult = {
   ahead: LibraryRecord[]
 }
 
-export type QueueResult = { job_id: string; already?: boolean }
+export type QueueResult = { job_id: string; already?: boolean; file_url?: string }
 
 export type RemoteOptions = { collection: string[]; format: string[] }
 
@@ -100,7 +106,7 @@ export type SpellSuggestion = { q: string; title: string; author: string; text: 
 export type Adapter = {
   sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions }>
   search(req: SearchRequest): Promise<SearchResult>
-  queue(record: LibraryRecord, action: Action): Promise<QueueResult>
+  queue(record: LibraryRecord, action: Action, details?: FoundDetails): Promise<QueueResult>
   jobs(options?: { full?: boolean }): Promise<{ jobs: Job[] }>
   clearJobs(ids: string[]): Promise<ClearResult>
   cancelJob(id: string): Promise<void>
