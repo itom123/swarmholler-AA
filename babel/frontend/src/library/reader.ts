@@ -236,6 +236,7 @@ export function go(next: { shown: boolean; item: Item | null }) {
     if (next.shown && next.item) fetchAhead(next.item)
     return
   }
+  if (trip && next.shown && next.item && view.arriving === next.item.id) return
   trip?.abort()
   trip = null
   if (!next.shown) {

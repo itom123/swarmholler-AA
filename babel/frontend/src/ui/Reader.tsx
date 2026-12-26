@@ -35,7 +35,7 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
   const waiting = !view.ready || view.arriving !== null || view.trouble !== null
   return (
     <section className="reader" data-view={id ? 'book' : 'shelf'} data-shown={shown || undefined} inert={!shown}>
-      {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" />}
+      {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!!id && waiting} />}
       {shown && item && <Arrival key={item.id} item={item} view={view} waiting={waiting} />}
       {shown && !id && <Shelf view={view} />}
     </section>
@@ -99,7 +99,7 @@ function Arrival({ item, view, waiting }: { item: Item; view: ReaderView; waitin
           </>
         ) : (
           <>
-            <span className="reader__meter" style={{ '--p': view.share } as React.CSSProperties} aria-hidden />
+            <span className="reader__meter" style={{ '--p': view.share } as React.CSSProperties} role="progressbar" aria-label={READER.arriving(name)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(view.share * 100)} />
             {view.making && <GlassButton size="lg" className="reader__instead" onClick={readAsText}>{READER.asText}</GlassButton>}
           </>
         )}

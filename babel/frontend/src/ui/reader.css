@@ -157,6 +157,25 @@
   gap: 10px;
 }
 
+@media (max-height: 480px) {
+  .reader__book {
+    gap: 18px;
+  }
+
+  .reader__cover {
+    --cover: min(56vw, 27dvh);
+  }
+
+  .reader__cover .cover__title {
+    font-size: 13px;
+    -webkit-line-clamp: 5;
+  }
+
+  .reader .reader__instead {
+    top: calc(100% + 16px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .reader__arrival,
   .reader__meter::after {

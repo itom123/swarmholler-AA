@@ -12,9 +12,10 @@ const STRAY = 0.025
 const LEAST = 0.25
 const NARROWEST = 0.2
 const MIRRORED = 0.04
-const SLACK = 0.018
+const SLACK = 0.007
 const FEW_LINES = 3
 const PATIENCE_MS = 4000
+const AT_ONCE = 5
 const GRID = 128
 const REACH = 7
 const INK = 0.86
@@ -23,6 +24,7 @@ const EDGE = 1.5
 const HAIR = 0.002
 const STILL = { scale: 0.005, far: 0.05 }
 const MOST_KEPT = 200
+const LATE = Symbol('the words did not come in time')
 const KEPT = `library.print@${host.account}`
 
 const clamp = (x, low, high) => Math.min(high, Math.max(low, x))
@@ -214,9 +216,10 @@ export function connect({ reader }) {
   }
 
   const wordsOn = (n) => new Promise((done) => {
-    const words = reader.text.words(n, done)
-    if (words) done(words)
-    else setTimeout(done, PATIENCE_MS)
+    const limit = setTimeout(done, PATIENCE_MS, LATE)
+    const tell = (words) => { clearTimeout(limit); done(words) }
+    const words = reader.text.words(n, tell)
+    if (words) tell(words)
   })
 
   async function study() {
@@ -224,12 +227,19 @@ export function connect({ reader }) {
     const here = (studied = reader.visit)
     const { leaves } = reader.d
     const spreads = new Set(Array.from({ length: SPREADS }, (_, k) => Math.round(((k + 0.5) / SPREADS) * leaves)))
+    const wanted = [...spreads].flatMap((s) => Object.values(reader.spreadPages(s))).filter(Boolean)
     const pages = []
-    for (const n of [...spreads].flatMap((s) => Object.values(reader.spreadPages(s))).filter(Boolean)) {
-      pages.push({ n, print: printOf(await wordsOn(n)) })
+    let isLate = false
+    while (pages.length < wanted.length) {
+      const next = wanted.slice(pages.length, pages.length + AT_ONCE)
+      const found = await Promise.all(next.map(wordsOn))
       if (reader.visit !== here) return
+      isLate ||= found.includes(LATE)
+      pages.push(...next.map((n, k) => ({ n, print: found[k] === LATE ? null : printOf(found[k]) })))
     }
-    take(frameOf(pages))
+    const made = frameOf(pages)
+    if (made || !isLate) take(made)
+    else studied = null
   }
 
   reader.measureView = () => {
@@ -246,7 +256,7 @@ export function connect({ reader }) {
     void study()
   }
 
-  reader.setRest = () => {
+  function layRest() {
     if (measuring) return setRest()
     reader.alone = paper
     const z = whole ? 0 : printZoom()
@@ -264,10 +274,18 @@ export function connect({ reader }) {
     return reader.rest
   }
 
+  reader.setRest = () => {
+    const { zoomed } = reader
+    const rest = layRest()
+    if (!zoomed) reader.zoomTarget = Math.min(reader.zoomTarget, rest.z)
+    return rest
+  }
+
   reader.settleView = () => {
     const print = printZoom()
     const z = reader.zoomTarget
     if (!print || reader.both || z <= 1 + 0.6 * (paper - 1)) {
+      reader.alone = paper
       settleView()
       if (reader.both) whole = false
       return
@@ -299,5 +317,6 @@ export function connect({ reader }) {
     if (paper && frame !== null && !pictures.has(n)) pictures.set(n, { image: small(canvas), scanned: !reader.press || canvas.typed === 0 })
     showPage(n, canvas, height)
     if (frame) refit(n)
+    else void study()
   }
 }

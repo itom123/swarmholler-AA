@@ -151,6 +151,17 @@ test('a page with a wider table shows all of it, and the next page is as before'
   near(reader.rest.z, usual, 1e-9)
 })
 
+test('on an upright tablet, a page with one more line than the others shows that line', async () => {
+  const column = (count) => ({ lines: Array.from({ length: count }, (_, k) => line(0.3, 0.7, 0.2 + k * 0.0145, 0.008)) })
+  for (const [width, height] of [[744, 1133], [820, 1180], [1032, 1376]]) {
+    const { reader, onScreen, paper } = await opened((n) => column(n === 25 ? 41 : 40), { width, height })
+    assert.ok(reader.rest.z > paper * 1.06)
+    Object.assign(reader, { s: 12, side: 1 })
+    reader.home()
+    assert.ok(onScreen(0.5, 0.2 + 40 * 0.0145 + 0.008)[1] <= height - 4)
+  }
+})
+
 test('a picture beyond the print counts, but not the edges of a scan that has its words', async () => {
   const stripes = sheet((u, v) => (u > 0.02 && v > 0.3 && v < 0.5 && Math.floor(v * 60) % 2 ? 40 : 250))
   for (const [typed, isSeen] of [[900, true], [0, false]]) {
@@ -202,6 +213,23 @@ test('pinching out shows the paper and then both pages, two taps go back to the 
   assert.ok(reader.closer[0] > 1.2)
 })
 
+test('words that come too late are asked for again at the next page, and nothing is kept until then', async (t) => {
+  kept.clear()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pass = async (rounds) => { for (let k = 0; k < rounds; k += 1) { await new Promise(setImmediate); t.mock.timers.tick(4000) } }
+  let areHere = false
+  const { reader, paper } = readerOf((n) => (areHere ? onPage(n) : null))
+  await pass(25)
+  near(reader.rest.z, paper, 1e-9)
+  assert.equal(kept.size, 0)
+  areHere = true
+  picture = sheet(() => 250)
+  reader.showPage(21, { width: 100, height: 150, typed: 900 }, 150)
+  await pass(3)
+  assert.ok(reader.rest.z > paper * 1.25)
+  assert.equal(kept.size, 1)
+})
+
 test('the next opening knows the frame before the file is there', async () => {
   const first = await opened(onPage)
   const again = readerOf(() => null, { doc: null })
@@ -209,4 +237,21 @@ test('the next opening knows the frame before the file is there', async () => {
   kept.set('library.print@7', JSON.stringify({ a: ['another file', null] }))
   const other = readerOf(() => null, { doc: null })
   near(other.reader.rest.z, other.paper, 1e-9)
+})
+
+test('the view goes with the leaf to a page that needs more room', async () => {
+  const { reader } = await opened((n) => (n === 22 ? words(0.02, 0.97) : onPage(n)))
+  Object.assign(reader, { s: 11, side: 0 })
+  reader.setRest()
+  assert.equal(reader.zoomed, false)
+  assert.equal(reader.zoomTarget, reader.rest.z)
+})
+
+test('from both pages, two fingers lead to the print at the same zoom as to the paper', async () => {
+  const { reader, paper } = await opened(onPage)
+  Object.assign(reader, { both: true, zoomTarget: 1 + 0.62 * (paper - 1) })
+  let asked = 0
+  Object.defineProperty(reader, 'both', { get: () => true, set() { asked = reader.alone } })
+  reader.settleView()
+  near(asked, paper)
 })
