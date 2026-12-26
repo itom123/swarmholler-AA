@@ -797,6 +797,19 @@ input[type='range']:active {
   cursor: grabbing;
 }
 
+body[data-tool] #stage {
+  cursor: var(--nib, crosshair);
+}
+
+#nib {
+  position: fixed;
+  z-index: 5;
+  top: 0;
+  left: 0;
+  background: center no-repeat;
+  pointer-events: none;
+}
+
 :is(.tk:not(.wedge), .goto-track) > input:not([style*='--tr']) {
   --tr: linear-gradient(90deg, var(--blue) calc(24.75px + (100% - 49.5px) * var(--v, 0)), var(--rail) 0);
 }
