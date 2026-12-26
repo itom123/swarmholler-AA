@@ -2,22 +2,28 @@ import { forwardRef, useMemo, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
 import { copyWithToast } from '@/library/clipboard'
 import { T, fill, pad } from '@/library/copy'
+import { deedsFor, detailsOfRecord, formatOf, kindOf, namesOfRecord, type Deed, type Vault } from '@/library/found'
+import { foundAs } from '@/library/found-name'
 import { shortAuthors } from '@/library/names'
 import type { Action, LibraryRecord, Source } from '@/library/types'
 import type { ActState, Library } from '@/library/useLibrary'
 import { usePaged } from '@/library/paging'
 import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
+import { FoundActions, useRoom } from './FoundActions'
 import { Hit, wordsOf } from './Hit'
 import { ListPager } from './ListPager'
 import { MoreMenu, type MenuEntry } from './MoreMenu'
 import { SectionHead } from './SectionHead'
 import { INK, SOFT } from './tones'
 
+type Queue = (rec: LibraryRecord, a: Action, offer?: boolean) => Promise<void>
+
 type Props = {
   lib: Library
   stale: boolean
   onTry: (q: string) => void
-  onQueue: (rec: LibraryRecord, a: Action) => void
+  onQueue: Queue
+  vault?: Vault
   onLocal: () => void
   onClear: () => void
   uploadedSlot: ReactNode
@@ -29,8 +35,9 @@ type Props = {
   refreshing: boolean
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, onLocal, onClear, uploadedSlot, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
   const { view, src } = lib
+  const room = useRoom()
   const remote = usePaged(view.remote ? view.items : [], view.shownKey ?? '')
   const items = view.remote ? remote.items : view.items
   const from = view.remote ? remote.from : (view.page - 1) * view.pageSize
@@ -64,7 +71,7 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
             <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index} id="index-title" from={from} count={items.length} />
             <ol className="recs" data-paging={view.paging && !view.early ? 'true' : 'false'} aria-busy={view.paging}>
               {items.map((rec, i) => (
-                <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} onQueue={onQueue} />
+                <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} onQueue={onQueue} found={vault && { vault, room, onForget: lib.forget }} />
               ))}
             </ol>
             {paged && (
@@ -181,10 +188,12 @@ export function Pager({ label, ariaLabel, canPrev, canNext, busy, onPrev, onNext
   )
 }
 
+type Found = { vault: Vault; room: boolean; onForget: (rec: LibraryRecord) => void }
+
 export function RecordCard({
-  rec, n, width, words, acts, onQueue,
-}: { rec: LibraryRecord; n: number; width: number; words: string[]; acts: Record<string, ActState>; onQueue: (rec: LibraryRecord, a: Action) => void }) {
-  const note = rec.actions.map((a) => acts[rec.key + '|' + a.id]).find((s) => s?.note)
+  rec, n, width, words, acts, onQueue, found,
+}: { rec: LibraryRecord; n: number; width: number; words: string[]; acts: Record<string, ActState>; onQueue: Queue; found?: Found }) {
+  const note = found ? undefined : rec.actions.map((a) => acts[rec.key + '|' + a.id]).find((s) => s?.note)
   const st = (a: Action) => acts[rec.key + '|' + a.id]
   const open = (href: string | undefined, external = true) => {
     if (!href) return
@@ -193,7 +202,10 @@ export function RecordCard({
   }
   const authors = rec.authors.join(' · ')
   const [first, ...others] = rec.actions
-  const run = (a: Action) => (a.kind === 'open' ? open(a.href) : onQueue(rec, a))
+  const run = (a: Action) => {
+    if (a.kind === 'open') open(a.href)
+    else void onQueue(rec, a, found && offered(rec, a, found.vault))
+  }
   const entries: MenuEntry[] = [
     ...others.map((a): MenuEntry => ({ label: a.label, onSelect: () => run(a), disabled: st(a)?.state === 'busy' })),
     '-',
@@ -201,6 +213,7 @@ export function RecordCard({
     ...(rec.checksum ? [{ label: T.copy, onSelect: () => void copyWithToast(rec.checksum!, T.copied) }] : []),
   ]
   const busy = first && st(first)?.state === 'busy'
+  const own = found && first?.result && <FoundRecord {...found} rec={rec} first={first} st={st} entries={entries.length > 1 ? entries : []} onQueue={onQueue} />
 
   return (
     <li className="rec" data-source={rec.source}>
@@ -224,7 +237,7 @@ export function RecordCard({
         )}
       </div>
       <div className="rec__side">
-        {first && (
+        {own || first && (
           <GlassButton
             size="md"
             material="tinted"
@@ -239,8 +252,45 @@ export function RecordCard({
             {first.label}
           </GlassButton>
         )}
-        {entries.length > 1 && <MoreMenu label={fill(T.moreA11y, { title: rec.title })} entries={entries} row={!first} />}
+        {!own && entries.length > 1 && <MoreMenu label={fill(T.moreA11y, { title: rec.title })} entries={entries} row={!first} />}
       </div>
     </li>
+  )
+}
+
+const deedsOf = (rec: LibraryRecord, action: Action, vault: Vault) => deedsFor(formatOf(rec, action), kindOf(rec, action), vault)
+const offered = (rec: LibraryRecord, action: Action, vault: Vault) => deedsOf(rec, action, vault).includes('add') && !['here', 'coming'].includes(vault.place(namesOfRecord(rec)).at)
+
+function FoundRecord({ rec, first, st, entries, vault, room, onQueue, onForget }: Found & {
+  rec: LibraryRecord; first: Action; st: (a: Action) => ActState | undefined; entries: MenuEntry[]; onQueue: Queue
+}) {
+  const place = vault.place(namesOfRecord(rec))
+  const slip = rec.actions.find((a) => st(a)?.state === 'error')
+  const press = (deed: Deed, action = first) => {
+    if (deed === 'download') return onQueue(rec, action, offered(rec, action, vault))
+    if (!action.result) return
+    onForget(rec)
+    return vault[deed](action.result, detailsOfRecord(rec, action))
+  }
+  const again = () => {
+    if (slip) return press('download', slip)
+    press('add', rec.actions.find(({ result }) => result && place.at === 'failed' && foundAs(result) === place.found))
+  }
+  return (
+    <FoundActions
+      row
+      title={rec.title}
+      tone={INK}
+      place={place}
+      deeds={deedsOf(rec, first, vault)}
+      room={room}
+      busy={st(first)?.state === 'busy'}
+      trouble={slip && st(slip)?.note}
+      entries={entries}
+      entryBusy={rec.actions.some((a) => a !== first && st(a)?.state === 'busy')}
+      onDeed={press}
+      onAgain={again}
+      onWarm={vault.warm}
+    />
   )
 }

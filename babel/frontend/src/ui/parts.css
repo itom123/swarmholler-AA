@@ -364,6 +364,16 @@ html {
   [data-slot='segmented-control-item']::after {
     inset: -8px 0;
   }
+
+  :is(.found, .job__acts) [data-glass-host]::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: 44px;
+    translate: -50% -50%;
+  }
 }
 
 .skip {

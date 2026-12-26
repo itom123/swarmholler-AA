@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { A } from '@/app/router'
@@ -89,6 +89,15 @@ export function Empty({ icon, title, action }: { icon?: ReactNode; title: string
       <p className="empty__title">{title}</p>
       {action}
     </div>
+  )
+}
+
+export function Meter({ label, share, ...rest }: { label: string; share: number | null } & HTMLAttributes<HTMLSpanElement>) {
+  const known = share !== null
+  return (
+    <span className="meter" data-mode={known ? 'determinate' : 'indeterminate'} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(share * 100) : undefined} style={{ '--p': share ?? 0 } as CSSProperties} {...rest}>
+      <span className="meter__fill" />
+    </span>
   )
 }
 

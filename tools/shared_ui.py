@@ -41,6 +41,7 @@ SHARED = (
     "src/library/useLiveZ.ts",
     "src/ui/ConfirmDialog.tsx",
     "src/ui/Downloads.tsx",
+    "src/ui/FoundActions.tsx",
     "src/ui/GlassField.tsx",
     "src/ui/GlassStart.tsx",
     "src/ui/glass-line.ts",

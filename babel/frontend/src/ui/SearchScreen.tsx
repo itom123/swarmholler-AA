@@ -3,12 +3,13 @@ import { GlassButton } from '@/components/liquid-glass'
 import { navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { T, fill } from '@/library/copy'
+import { detailsOfRecord, type Vault } from '@/library/found'
 import { addressOf, hasTerms, termsOf, type SearchTerms } from '@/library/search-address'
-import type { Action, Adapter, LibraryError, LibraryRecord, SpellSuggestion } from '@/library/types'
+import type { Action, Adapter, LibraryError, LibraryRecord, QueueResult, SpellSuggestion } from '@/library/types'
 import { useLiveZ } from '@/library/useLiveZ'
 import type { LiveApi } from '@/library/live-types'
 import { isActive } from '@/library/jobs'
-import { useHandoff } from '@/library/useHandoff'
+import { saveFile, useHandoff } from '@/library/useHandoff'
 import { useLibrary, type Library } from '@/library/useLibrary'
 import { Downloads } from './Downloads'
 import { CheckIcon, DownloadIcon } from './icons'
@@ -20,6 +21,7 @@ import { SearchBar, SearchTop } from './SearchArea'
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 const NOWHERE = '/'
+const OFFER_MS = 8000
 
 export type LocalMatches = { count: number; list: ReactNode }
 
@@ -28,9 +30,10 @@ type Props = {
   liveApi: LiveApi
   find?: (terms: SearchTerms) => LocalMatches
   shelf?: ReactNode
+  vault?: Vault
 }
 
-export function SearchScreen({ adapter, liveApi, find, shelf }: Props) {
+export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   const lib = useLibrary(adapter)
   const { params, view, fill: fillForm } = lib
   const live = useLiveZ(liveApi, params.q || [params.title, params.author].filter(Boolean).join(' '))
@@ -137,34 +140,45 @@ export function SearchScreen({ adapter, liveApi, find, shelf }: Props) {
   const onSource = (code: string) => { if (lib.selectSource(code)) pressSearch() }
   const onTry = (q: string) => search({ source: params.source, q, title: '', author: '' })
 
-  const announceQueued = useCallback((title: string, already?: boolean) => {
-    toast(already ? T.note.already : T.toast.queued, { description: title, action: { label: T.toast.show, onAction: showDownloads } })
-  }, [showDownloads])
-
   const expectFile = useHandoff(lib.jobs)
-  const onQueue = (rec: LibraryRecord, action: Action) => {
-    lib.queue(rec, action).then(
-      (res) => {
-        if (!res.already) expectFile(res.job_id)
-        announceQueued(rec.title, res.already)
-      },
-      (err: LibraryError) => toast.error(T.toast.notQueued, { description: err?.message }),
+  const announce = useCallback(({ job_id, already, file_url }: QueueResult, title: string, offer = false) => {
+    const show = { label: T.toast.show, onAction: showDownloads }
+    const add = async () => {
+      const why = await vault?.addJob(job_id)
+      if (why) toast.error(why, { description: title })
+    }
+    if (!vault) {
+      if (!already) expectFile(job_id)
+      toast(already ? T.note.already : T.toast.queued, { description: title, action: show })
+      return
+    }
+    if (file_url) saveFile(file_url)
+    else expectFile(job_id)
+    vault.look()
+    toast(file_url ? T.toast.ready : T.toast.queued, { description: title, ...(offer ? { duration: OFFER_MS, action: { label: T.vault.add, onAction: add } } : { action: show }) })
+  }, [expectFile, showDownloads, vault])
+
+  const onQueue = (rec: LibraryRecord, action: Action, offer?: boolean) =>
+    lib.queue(rec, action, vault && detailsOfRecord(rec, action)).then(
+      (made) => announce(made, rec.title, offer),
+      (err: LibraryError) => { if (!vault) toast.error(T.toast.notQueued, { description: err?.message }) },
     )
-  }
 
   const { poll, clearJobs, cancelJob } = lib
-  const onLiveQueued = useCallback((jobId: string, title: string, already?: boolean) => {
-    if (!already) expectFile(jobId)
+  const onLiveQueued = useCallback((made: QueueResult, title: string, offer?: boolean) => {
     void poll()
-    announceQueued(title, already)
-  }, [expectFile, poll, announceQueued])
+    announce(made, title, offer)
+  }, [poll, announce])
 
   const seen = useRef<Record<string, string>>({})
+  const vaultNow = useRef(vault)
+  vaultNow.current = vault
   useEffect(() => {
     for (const job of lib.jobs) {
       const before = seen.current[job.id]
       if (before && before !== job.status) {
-        if (job.status === 'ready') toast.success(T.toast.ready, { description: job.title })
+        const place = vaultNow.current?.placeOfJob(job.id).at
+        if (job.status === 'ready' && place !== 'coming' && place !== 'here') toast.success(T.toast.ready, { description: job.title })
         if (job.status === 'failed') toast.error(T.toast.failed, { description: job.title })
       }
       seen.current[job.id] = job.status
@@ -224,7 +238,7 @@ export function SearchScreen({ adapter, liveApi, find, shelf }: Props) {
       <div ref={sentinel} className="sentinel" aria-hidden />
       <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />
       <div className="page-band">
-        {hasJobs && <Downloads ref={downloads} jobs={lib.jobs} open={jobsOpen} onToggle={() => setJobsOpen((open) => !open)} onClearJobs={onClearJobs} onCancelJob={onCancelJob} />}
+        {hasJobs && <Downloads ref={downloads} jobs={lib.jobs} vault={vault} open={jobsOpen} onToggle={() => setJobsOpen((open) => !open)} onClearJobs={onClearJobs} onCancelJob={onCancelJob} />}
         <div className="railed col">
           <SectionRail sections={sections}>
             {hasJobs && (
@@ -239,12 +253,13 @@ export function SearchScreen({ adapter, liveApi, find, shelf }: Props) {
             stale={!lib.empty && lib.settled && !lib.lit}
             onTry={onTry}
             onQueue={onQueue}
+            vault={vault}
             onLocal={() => onSource('D0')}
             onClear={() => search({ source: params.source, q: '', title: '', author: '' })}
             shelf={shelf}
             uploadedSlot={matches > 0 && local?.list}
             othersShown={matches > 0 || (live.started && (live.rows.length > 0 || live.loading))}
-            liveSlot={<LiveZ lookup={live} alone={view.phase === 'none' && !matches} onQueued={onLiveQueued} />}
+            liveSlot={<LiveZ lookup={live} alone={view.phase === 'none' && !matches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
             onPage={onPage}
             onRefresh={onRefresh}
             refreshing={view.paging || live.refreshing || live.paging}

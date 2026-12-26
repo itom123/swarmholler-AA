@@ -360,7 +360,7 @@ function keepFresh() {
   void turn()
   return turn
 }
-const lookNow = typeof window === 'undefined' ? async () => {} : keepFresh()
+export const lookNow = typeof window === 'undefined' ? async () => {} : keepFresh()
 
 export const viewerOf = (s: State): User | null => s.users.find((u) => u.id === s.viewerId) ?? null
 export const userById = (s: State, id: number) => s.users.find((u) => u.id === id) ?? null
