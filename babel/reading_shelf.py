@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import time
 import zlib
+from collections import defaultdict
 from datetime import datetime
 
 BOOK_BYTES = 64 * 1024
@@ -19,6 +20,8 @@ ENDINGS = {"book": "", "pages": ".pages"}
 MOST_BROWSERS = 64
 KEPT = ("revision", "writes", "removed", "book", "marks", "marks_tag", "updated_at")
 PLACE = ("spread", "side", "near", "placeAt")
+DAMAGED = (OSError, EOFError, ValueError, TypeError, zlib.error)
+NOT_KNOWN = {0}
 OF_ITEMS = "reading_shelf_of_items r JOIN item_files f ON f.item_id=r.item_id JOIN items i ON i.id=r.item_id JOIN users u ON u.id=r.user_id"
 LATEST_FIRST = "r.removed, r.updated_at DESC, r.item_id"
 STORED = "item_files f JOIN items i ON i.id=f.item_id"
@@ -28,6 +31,11 @@ NAMED = (
     f"SELECT f.sha256 FROM {STORED} WHERE i.id=:name AND (i.owner_id=:user OR i.visibility='public' OR i.published_at IS NOT NULL OR :admin)"
 )
 OWN_FIRST = "i.owner_id<>:user, i.visibility<>'public', i.created_at, i.id"
+MOST_EDITIONS = 100
+READ_AS = (
+    "WITH RECURSIVE line(sha256, step) AS (SELECT :read, 0 UNION SELECT e.next, step+1 FROM line JOIN file_editions e USING (sha256) WHERE step<:most) "
+    f"SELECT f.sha256 FROM line JOIN reading_names n ON n.sha256=line.sha256 AND n.user_id=:user JOIN {STORED} WHERE f.sha256=line.sha256 AND {VISIBLE} ORDER BY step LIMIT 1"
+)
 TABLES = re.compile(r"CREATE TABLE IF NOT EXISTS reading_(?:names|shelf) \(.*?\n\);", re.S)
 
 
@@ -70,7 +78,7 @@ def _joined(later: dict, earlier: dict) -> dict | None:
             for page, strokes in _pages(earlier["marks"]).items():
                 here = pages.setdefault(page, [])
                 here.extend([stroke for stroke in strokes if stroke not in here])
-        except (OSError, EOFError, ValueError, TypeError, zlib.error):
+        except DAMAGED:
             return None
         marks, tag = gzip.compress(json.dumps(sorted(pages.items()), ensure_ascii=False, separators=(",", ":")).encode("utf-8")), secrets.token_hex(8)
         if len(marks) > MARKS_BYTES:
@@ -79,6 +87,26 @@ def _joined(later: dict, earlier: dict) -> dict | None:
     writes = {by: max(known.get(by, 0), more.get(by, 0)) for by in {**more, **known}}
     writes = dict(sorted(writes.items(), key=lambda one: one[1])[-MOST_BROWSERS:])
     return {"book": json.dumps(both, ensure_ascii=False, separators=(",", ":")), "writes": json.dumps(writes), "marks": marks, "marks_tag": tag}
+
+
+def _noted_pages(book: dict, marks: bytes | None) -> set[int]:
+    count, first = book.get("turned") or book.get("pages") or 0, book.get("from") or 1
+    try:
+        marked = {int(page) for page, strokes in _pages(marks).items() if strokes} if marks else set()
+    except DAMAGED:
+        return NOT_KNOWN
+    flagged = {2 * spread + first - 1 + side for spread in book.get("bookmarks") or [] for side in (0, 1)}
+    pages = marked | {page for page in flagged if 1 <= page <= count}
+    return {count + 1 - page for page in pages} if book.get("rtl") else pages
+
+
+def noted(conn: sqlite3.Connection, item, sha256: str) -> dict[int, set[int]]:
+    readers: dict[int, set[int]] = defaultdict(set)
+    for row in conn.execute("SELECT user_id, book, marks FROM reading_shelf WHERE sha256=? AND removed=0 ORDER BY user_id", (sha256,)):
+        book = json.loads(row["book"])
+        if (row["marks"] or book.get("bookmarks")) and (row["user_id"] == item["owner_id"] or item["visibility"] == "public" and not item["deleted_at"]):
+            readers[row["user_id"]] |= _noted_pages(book, row["marks"])
+    return readers
 
 
 def _join_doubles(conn: sqlite3.Connection, form: str) -> bool:
@@ -139,32 +167,39 @@ def keep_name(conn: sqlite3.Connection, user_id: int, sha256: str) -> None:
     )
 
 
-def _key(conn: sqlite3.Connection, user, name: str) -> tuple[int, str]:
+def _file(conn: sqlite3.Connection, user, name: str, read: str | None) -> str | None:
     stored = file_named(conn, user, name)
-    if not stored:
+    if read and (not stored or stored["sha256"] != read):
+        stored = conn.execute(READ_AS, {**_who(user), "read": read, "most": MOST_EDITIONS}).fetchone() or stored
+    return stored and stored["sha256"]
+
+
+def _key(conn: sqlite3.Connection, user, name: str, read: str | None) -> tuple[int, str]:
+    sha256 = _file(conn, user, name, read)
+    if not sha256:
         raise Refused(404, "no_item", "This book is not in the library.")
-    return user["id"], stored["sha256"]
+    return user["id"], sha256
 
 
 def _record(name: str, row) -> dict:
     at = int(datetime.fromisoformat(row["updated_at"]).timestamp() * 1000)
-    return {"id": name + ENDINGS[row["form"]], "revision": row["revision"], "writes": json.loads(row["writes"]), "removed": bool(row["removed"]), "at": at, "book": json.loads(row["book"]), "marksTag": row["marks_tag"]}
+    return {"id": name + ENDINGS[row["form"]], "revision": row["revision"], "writes": json.loads(row["writes"]), "removed": bool(row["removed"]), "at": at, "book": json.loads(row["book"]), "marksTag": row["marks_tag"], "file": row["sha256"]}
 
 
-def books(conn: sqlite3.Connection, user, name: str | None = None) -> list[dict]:
-    stored = file_named(conn, user, name) if name else None
-    if name and not stored:
+def books(conn: sqlite3.Connection, user, name: str | None = None, read: str | None = None) -> list[dict]:
+    sha256 = _file(conn, user, name, read) if name else None
+    if name and not sha256:
         return []
     rows = conn.execute(
-        "SELECT n.book_id, r.form, r.revision, r.writes, r.removed, r.updated_at, r.book, r.marks_tag FROM reading_shelf r JOIN reading_names n USING (user_id, sha256) "
+        "SELECT n.book_id, r.sha256, r.form, r.revision, r.writes, r.removed, r.updated_at, r.book, r.marks_tag FROM reading_shelf r JOIN reading_names n USING (user_id, sha256) "
         f"WHERE r.user_id=:user AND (:sha256 IS NULL OR r.sha256=:sha256) AND EXISTS (SELECT 1 FROM {STORED} WHERE f.sha256=r.sha256 AND {VISIBLE}) ORDER BY n.book_id, r.form",
-        {**_who(user), "sha256": stored and stored["sha256"]},
+        {**_who(user), "sha256": sha256},
     )
     return [_record(name or row["book_id"], row) for row in rows]
 
 
-def book(conn: sqlite3.Connection, user, name: str, form: str) -> dict:
-    row = conn.execute("SELECT * FROM reading_shelf WHERE user_id=? AND sha256=? AND form=?", (*_key(conn, user, name), form)).fetchone()
+def book(conn: sqlite3.Connection, user, name: str, form: str, read: str | None = None) -> dict:
+    row = conn.execute("SELECT * FROM reading_shelf WHERE user_id=? AND sha256=? AND form=?", (*_key(conn, user, name, read), form)).fetchone()
     if not row:
         raise Refused(404, "not_found", "Nothing here.")
     return {**_record(name, row), "marks": None if row["marks"] is None else base64.b64encode(row["marks"]).decode("ascii")}
@@ -184,7 +219,7 @@ def _marks(sent) -> tuple[str | None, bytes | None]:
     return sent["tag"], data
 
 
-def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp: str) -> dict:
+def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp: str, read: str | None = None) -> dict:
     kept = body.get("book")
     base = body.get("base", 0)
     by = body.get("by", "")
@@ -198,11 +233,11 @@ def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp
     tag, marks = _marks(body.get("marks"))
     conn.execute("BEGIN IMMEDIATE")
     try:
-        file = _key(conn, user, name)
+        file = _key(conn, user, name, read)
         key = (*file, form)
         row = conn.execute("SELECT revision, writes FROM reading_shelf WHERE user_id=? AND sha256=? AND form=?", key).fetchone()
         if base != (row["revision"] if row else 0):
-            raise Refused(409, "changed", "This book was read elsewhere.", {"record": book(conn, user, name, form)})
+            raise Refused(409, "changed", "This book was read elsewhere.", {"record": book(conn, user, name, form, read)})
         revision = max(base + 1, _clock())
         writes = json.loads(row["writes"]) if row else {}
         if by:
@@ -221,12 +256,13 @@ def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp
     except BaseException:
         conn.rollback()
         raise
-    return {"id": known_as + ENDINGS[form], "revision": revision}
+    return {"id": known_as + ENDINGS[form], "revision": revision, "file": file[1]}
 
 
-def remove(conn: sqlite3.Connection, user, name: str, decided: str) -> bool:
-    files = f"user_id=:user AND removed=0 AND sha256 IN ({NAMED})"
-    asked = {**_who(user, name), "decided": decided, "now": _clock()}
+def remove(conn: sqlite3.Connection, user, name: str, decided: str, read: str | None = None) -> bool:
+    known = read and _file(conn, user, name, read)
+    files = f"user_id=:user AND removed=0 AND sha256 {'=:known' if known else f'IN ({NAMED})'}"
+    asked = {**_who(user, name), "decided": decided, "now": _clock(), "known": known}
     conn.execute("BEGIN IMMEDIATE")
     try:
         read_since = conn.execute(f"SELECT 1 FROM reading_shelf WHERE updated_at>:decided AND {files}", asked).fetchone()

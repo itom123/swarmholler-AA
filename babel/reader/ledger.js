@@ -12,6 +12,16 @@ export const browser = localStorage.getItem(BROWSER) ?? Math.random().toString(3
 try { localStorage.setItem(BROWSER, browser) } catch {}
 
 const nameOf = (id) => `${START}${id}${END}`
+const fileNameOf = (id) => `library.file.${id}${END}`
+
+export const fileOf = (id) => localStorage.getItem(fileNameOf(id))
+
+export function noteFile(id, sha256) {
+  try {
+    if (sha256) localStorage.setItem(fileNameOf(id), sha256)
+    else localStorage.removeItem(fileNameOf(id))
+  } catch {}
+}
 
 export function entryOf(id) {
   if (!entries.has(id)) {
@@ -22,6 +32,7 @@ export function entryOf(id) {
 
 export function write(id, entry) {
   entries.set(id, entry)
+  if (!entry) noteFile(id, null)
   try {
     if (entry) localStorage.setItem(nameOf(id), JSON.stringify(entry))
     else localStorage.removeItem(nameOf(id))

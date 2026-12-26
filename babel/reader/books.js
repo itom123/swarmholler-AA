@@ -9,7 +9,7 @@ import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
 import { drawable, rehearse } from './graphics.js'
 import { ticketOf } from './pdf.js'
 import * as place from './place.js'
-import { plain, sameFile } from './merge.js'
+import { plain, sameFile, setLike } from './merge.js'
 import { asPages, follow, isLooked, isOver, want } from './print.js'
 import { hold, host, isShown, wait, whenShown } from './realm.js'
 import { download, Source } from './source.js'
@@ -38,6 +38,7 @@ let trip = null
 let coming = null
 let heardAt = 0
 const heardOf = new Map()
+const drawn = new Map()
 const lines = new Map()
 let shelfDrawn = false
 let endRehearsal = () => {}
@@ -77,7 +78,7 @@ async function takeInPieces(item, since, source) {
     }
     if (fromFor(book) > 1) book.from = fromFor(book)
     if (item.rtl) turnAround(book)
-    await store.receive({ id: item.id, since, source, blob: null, dress: (made) => dress(made, item) }, () => store.addBook(book, null, picture))
+    await store.receive({ id: item.id, since, source, blob: null, file: item.file, dress: (made) => dress(made, item) }, () => store.addBook(book, null, picture))
   } finally {
     doc.destroy()
   }
@@ -98,7 +99,10 @@ function dress(book, item) {
   const known = before ?? place.bookOf(otherOf(item.id)) ?? {}
   for (const key of ACROSS) if (key in known) book[key] = known[key]
   dye(book, item)
-  if (before) place.readOnFrom(before, book)
+  if (!before) return
+  place.readOnFrom(before, book)
+  const { bookmarks, flagNames } = setLike(plain(before), book)
+  Object.assign(book, bookmarks && { bookmarks }, flagNames && { flagNames })
 }
 
 async function inStyle(choice, job) {
@@ -116,7 +120,7 @@ async function bring(item, since, step, signal) {
   const load = item.ext === 'pdf' ? 0.9 : 0.6
   const blob = await download(store.addressOf(item.id), item.size, (share) => step(share * load), { signal, ahead: item.ahead })
   const about = { title: item.title, author: item.author, sure: true, rtl: item.rtl }
-  const arrival = { id: item.id, since, source: null, blob, dress: (book) => dress(book, item) }
+  const arrival = { id: item.id, since, source: null, blob, file: item.file, dress: (book) => dress(book, item) }
   const importIt = () => {
     const { text } = place.bookOf(item.id) ?? {}
     return inStyle(text && (text.choice ?? {}), () => importFiles([new File([blob], nameOf(item))], [], (share) => step(Math.min(1, load + (1 - load) * Math.max(0, share))), { about }))
@@ -127,12 +131,26 @@ async function bring(item, since, step, signal) {
   } while (arrival.isLate)
 }
 
+async function renew(form, since, step, signal) {
+  const { id } = form
+  try {
+    const isRoom = await place.makeRoomFor(id, form.file)
+    if (!isRoom && store.isHere(id)) return
+    await bring(form, since, step, signal)
+    drawn.set(id, null)
+  } catch (failure) {
+    if (signal?.aborted || !store.isHere(id)) throw failure
+    console.warn('book', failure.message)
+  }
+}
+
 export function fetchForm(form, step, signal) {
   const { id } = form
   const since = place.moment()
   const fetched = (lines.get(id) ?? Promise.resolve()).then(() => {
     signal?.throwIfAborted()
-    return store.isHere(id) ? undefined : bring(form, since, step, signal)
+    if (store.isCurrent(id, form)) return undefined
+    return place.bookOf(id) ? renew(form, since, step, signal) : bring(form, since, step, signal)
   })
   lines.set(id, fetched.catch(() => {}))
   return fetched
@@ -148,12 +166,13 @@ async function lookedAt(item, step, signal) {
 async function formOf(item, { step, printed, waits = () => {}, signal }) {
   const inUse = place.formInUse(item.id)
   if (item.ext !== 'epub' || item.asText || (inUse ? !isPages(inUse) : item.designed === false)) return item
-  if (store.isHere(pagesOf(item.id))) return { ...item, id: pagesOf(item.id) }
+  const kept = store.isHere(pagesOf(item.id)) ? { ...item, id: pagesOf(item.id) } : item
+  if (kept !== item && store.isCurrent(kept.id, item)) return kept
   const now = await (inUse || item.designed ? want(item.id) : lookedAt(item, step, signal)).catch((failure) => { signal?.throwIfAborted(); console.warn('book', failure.message) })
-  if (!now) return item
+  if (!now) return kept
   const print = await follow(item.id, now, isOver, { say: (share) => { printed(share * PRINT); waits(true) }, signal })
   waits(false)
-  return print.state === 'ready' ? asPages(item, print) : item
+  return print.state === 'ready' ? asPages(item, print) : kept
 }
 
 async function arrive(item, trip) {
@@ -219,7 +238,7 @@ export const tell = (words) => whenShown(() => app.ui.toast(words || 'The book d
 
 export const soon = (job) => Promise.race([job.catch(() => {}), wait(NEWS_MS)])
 
-async function news(item) {
+async function hear(item) {
   if (Date.now() - Math.max(heardAt, heardOf.get(item) ?? 0) < FRESH_MS) return
   await soon(place.pull(item).then(() => { heardOf.set(item, Date.now()) }))
 }
@@ -246,7 +265,7 @@ export async function read(item, trip) {
   putAway()
   const here = (coming = {})
   try {
-    if ([item.id, pagesOf(item.id)].some(store.isHere)) await news(item.id)
+    if ([item.id, pagesOf(item.id)].some(store.isHere)) await hear(item.id)
     await openWith(item, trip, async (id) => {
       signal?.throwIfAborted()
       const entry = await stand(id)
@@ -313,13 +332,35 @@ export async function shelf() {
   requestAnimationFrame(() => requestAnimationFrame(host.drawn))
 }
 
+const labelOf = ({ title, author }) => `${title}\n${author}`
+
+export async function reload(arrange, how) {
+  await relabel()
+  await arrange(...how)
+  for (const book of app.metas) {
+    if (drawn.has(book.id) && drawn.get(book.id) !== labelOf(book)) app.shelf.refreshEntry(book)
+    drawn.set(book.id, labelOf(book))
+  }
+}
+
 export async function relabel() {
+  let changed = false
   for (const book of await store.listBooks()) {
     const item = host.item(itemOf(book.id))
-    if (!item || item.title === book.title && item.author === book.author) continue
+    if (!item || labelOf(item) === labelOf(book)) continue
+    changed = true
     Object.assign(book, { title: item.title, author: item.author })
     await store.putBook(book)
   }
+  return changed
+}
+
+export async function news() {
+  if (!await relabel()) return
+  const { reader, ui } = app
+  if (!reader.isOpen && !coming && !trip) return app.loadLibrary(app.currentMeta()?.id)
+  ui.syncName()
+  app.libraryDirty = true
 }
 
 async function show(id, { moved }) {
@@ -363,6 +404,7 @@ function linkToLibrary(meta) {
 export function connect(folio) {
   app = folio
   const { reader, ui } = app
+  for (const book of app.metas) drawn.set(book.id, labelOf(book))
   openBook = reader.open.bind(reader)
   shutBook = reader.close.bind(reader)
   const isOpen = (id) => reader.isOpen && reader.meta.id === id
@@ -385,7 +427,7 @@ export function connect(folio) {
 
   reader.open = (entry, how) => {
     const { id } = entry.meta
-    const isReady = reader.held || store.isHere(id) && !place.isTaken(id) && entry.meta === place.bookOf(id)
+    const isReady = reader.held || store.isCurrent(id, host.item(itemOf(id))) && !place.isTaken(id) && entry.meta === place.bookOf(id)
     if (!isReady) return void fetchThenOpen(entry, how)
     host.opened(itemOf(id))
     if (reader.held) return openBook(entry, how)

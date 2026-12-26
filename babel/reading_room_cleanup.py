@@ -9,6 +9,7 @@ from typing import Any
 
 import reading_room
 import server
+import vault
 
 EXTRA_NON_BOOK_ASSETS = {
     "DL00179": "non-book event lexicon",
@@ -95,6 +96,8 @@ def _count_reasons(removals: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def apply_cleanup(conn, plan: dict[str, Any]) -> dict[str, Any]:
+    for item in plan["removals"]:
+        vault.let_go(server, conn, item["record"]["item_id"])
     stamp = server.now_iso()
     deleted_items = 0
     for item in plan["removals"]:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 import threading
 from collections import defaultdict
+from datetime import datetime
 from operator import itemgetter
 from typing import Callable, NamedTuple
 
@@ -18,6 +20,7 @@ OF_ITEMS = (
 )
 NAMES = "SELECT user_id, sha256, book_id FROM reading_names"
 FOUND = "SELECT user_id, item_id, found FROM arrivals WHERE state='ready' AND item_id IS NOT NULL ORDER BY found"
+KEPT = "SELECT user_id, item_id, details, kept_at FROM kept_books"
 
 
 class Entry(NamedTuple):
@@ -52,6 +55,12 @@ class Changes(NamedTuple):
     gone: list[str]
 
 
+def as_kept(item: dict, kept) -> dict:
+    details = json.loads(kept["details"])
+    changed = {"meta": {**item["meta"], **details}} if details else {}
+    return {"keptAt": int(datetime.fromisoformat(kept["kept_at"]).timestamp() * 1000), **changed}
+
+
 def sees(viewer, one: Entry | Shown) -> bool:
     return one.public or viewer["role"] == "admin" or viewer["id"] == one.owner
 
@@ -72,6 +81,8 @@ class LibraryFeed:
         self._twice: set[str] = set()
         self._names: dict[int, dict[str, str]] = {}
         self._found: dict[int, dict[str, list[str]]] = {}
+        self._led_to: dict[str, list[str]] = {}
+        self._kept: dict[int, dict[str, sqlite3.Row]] = {}
         self._views: dict[tuple[int, str], View] = {}
 
     def changes(self, viewer, since: int | None = None) -> Changes:
@@ -111,10 +122,11 @@ class LibraryFeed:
     def _extras(self, viewer) -> dict[str, dict]:
         me = viewer["id"]
         names, extras = self._names.get(me, {}), defaultdict(dict)
+        kept = {item_id: row for item_id, row in self._kept.get(me, {}).items() if item_id in self._entries and self._entries[item_id].public}
         for sha256 in names.keys() | self._twice:
             entries = [entry for entry in self._files.get(sha256, ()) if sees(viewer, entry)]
             listed = [entry for entry in entries if entry.public or entry.owner == me and not entry.trashed]
-            first = min(listed, key=lambda entry: (entry.owner != me, not entry.public, entry.added, entry.id), default=None)
+            first = min(listed, key=lambda entry: (entry.owner != me, entry.id not in kept, not entry.public, entry.added, entry.id), default=None)
             for entry in listed:
                 if entry is not first:
                     extras[entry.id]["shownAs"] = first.id
@@ -125,6 +137,10 @@ class LibraryFeed:
             entry = self._entries.get(item_id)
             if entry and entry.owner == me and not entry.trashed:
                 extras[item_id]["found"] = found
+        for item_id, row in kept.items():
+            extras[item_id].update(as_kept(self._entries[item_id].item, row))
+            if item_id in self._led_to:
+                extras[item_id]["found"] = self._led_to[item_id]
         return dict(extras)
 
     def _sync(self) -> None:
@@ -143,12 +159,12 @@ class LibraryFeed:
         if not nested:
             connection.execute("BEGIN")
         try:
-            return [connection.execute(query).fetchall() for query in (FOUND, NAMES, *OF_ITEMS)]
+            return [connection.execute(query).fetchall() for query in (KEPT, FOUND, NAMES, *OF_ITEMS)]
         finally:
             if not nested:
                 connection.rollback()
 
-    def _take(self, arrived: list, named: list, items: list, *related: list) -> None:
+    def _take(self, kept: list, arrived: list, named: list, items: list, *related: list) -> None:
         version = self._version + 1
         by_item = [{row["item_id"]: row for row in rows} for rows in related]
         all_rows, entries, files = {}, {}, defaultdict(list)
@@ -164,12 +180,16 @@ class LibraryFeed:
         for item_id, entry in self._entries.items():
             if item_id not in entries or entries[item_id].shown_from == version:
                 self._before.append(Shown(item_id, entry.owner, entry.public, entry.shown_from, version))
-        names, found = defaultdict(dict), defaultdict(lambda: defaultdict(list))
+        names, found, led_to, of_members = defaultdict(dict), defaultdict(lambda: defaultdict(list)), defaultdict(set), defaultdict(dict)
         for row in named:
             names[row["user_id"]][row["sha256"]] = row["book_id"]
         for row in arrived:
             found[row["user_id"]][row["item_id"]].append(row["found"])
+            led_to[row["item_id"]].add(row["found"])
+        for row in kept:
+            of_members[row["user_id"]][row["item_id"]] = row
         self._rows, self._entries, self._files, self._names, self._found = all_rows, entries, files, names, found
+        self._led_to, self._kept = {item_id: sorted(results) for item_id, results in led_to.items()}, of_members
         self._twice = {sha256 for sha256, same in files.items() if len(same) > 1}
         self._version = version
 

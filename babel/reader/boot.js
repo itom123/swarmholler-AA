@@ -97,7 +97,7 @@ async function start() {
     import('../js/main.js').catch(failed)
     setTimeout(() => failed(new Error('The reader did not start.')), START_MS)
   })
-  app.loadLibrary = async (...how) => { await books.relabel(); return arrange(...how) }
+  app.loadLibrary = (...how) => books.reload(arrange, how)
   for (const name of NOT_HERE) app[name] = () => {}
   app.ui.openCatalogue = () => {}
   nameIt(document.getElementById('rb-close'), 'Back')
@@ -121,6 +121,7 @@ async function start() {
     read: books.read,
     shelf: books.shelf,
     putAway: books.putAway,
+    news: books.news,
     show,
     theme: (name) => follow(app, name),
     flush: async () => { app.saveNow(); return place.flush() },

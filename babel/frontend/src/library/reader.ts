@@ -7,7 +7,7 @@ import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
 import { journey } from './journey'
 import { drawSky, lightRoom, paintWall, recallRoom, type Room, type Theme } from './room'
-import { indexed, isArrival, itemNamed, readingName, type Book } from './user-library'
+import { indexed, isArrival, isMine, itemNamed, readingName, type Book } from './user-library'
 
 type Guest = {
   id: string
@@ -16,6 +16,7 @@ type Guest = {
   ext: string
   name: string
   size: number
+  file: string
   cloth: string
   rtl: boolean
   designed: boolean | null
@@ -29,6 +30,7 @@ type Engine = {
   read(guest: Guest, trip: Trip): Promise<void>
   shelf(): void
   putAway(): void
+  news?(): Promise<void>
   show(on: boolean): void
   theme(name: Theme): void
   leave(): Promise<boolean>
@@ -38,6 +40,7 @@ type Host = {
   account: number
   theme: Theme
   item(name: string): Guest | null
+  holds(file: string | null): boolean
   connect(engine: Engine): void
   failed(error: Error & { unable?: boolean }): void
   opened(name: string | null): void
@@ -129,9 +132,9 @@ export function byline(authors: readonly string[]): string {
 
 function guestOf(item: Item): Guest {
   const { meta, name } = indexed(item)
-  const { ext, size, designed = null } = item.file
+  const { ext, size, sha256, designed = null } = item.file
   return {
-    id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
+    id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
     designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
   }
 }
@@ -155,12 +158,13 @@ export function lastRead(): Item | null {
 
 const kept = (name: string) => localStorage.getItem(`library.${name}@${current().viewerId}`)
 const booksHere = (): string[] => { try { return JSON.parse(kept('here') ?? '[]') } catch { return [] } }
+const isHere = (name: string, { file }: Item) => booksHere().includes(name) && kept(`file.${name}`) === file.sha256
 const opensInPages = (item: Item) => !!item.file.designed || kept(`reading.${readingName(item)}.pages`) !== null
 
 function fetchAhead(item: Item) {
   const { id, file } = item
   const name = readingName(item)
-  if (ahead?.name === name || file.ext === 'pdf' && file.size > IN_PIECES || opensInPages(item) || booksHere().includes(name)) return
+  if (ahead?.name === name || file.ext === 'pdf' && file.size > IN_PIECES || opensInPages(item) || isHere(name, item)) return
   const answer = fetch(`/api/v2/items/${id}/download`, { credentials: 'same-origin' })
   answer.catch(() => {})
   ahead = { name, answer }
@@ -184,6 +188,7 @@ function hostFor(account: number): Host {
       const item = itemNamed(name, current())
       return item && guestOf(item)
     },
+    holds: (file) => current().items.some((item) => item.file.sha256 === file && item.deletedAt === null && (item.visibility === 'public' || isMine(item, account))),
     connect: (made) => {
       clearTimeout(starting)
       engine = made
@@ -299,6 +304,8 @@ export function go(next: Place) {
   engine.show(false)
   resting = window.setTimeout(putReaderDown, REST_MS)
 }
+
+export const tellReader = () => void engine?.news?.()
 
 function fetchBook(item: Item, asText = false) {
   const name = readingName(item)

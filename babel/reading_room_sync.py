@@ -17,8 +17,10 @@ from typing import Any
 import httpx
 
 import chicago_style
+import editions
 import reading_room
 import server
+import vault
 
 DRIVE_API = "https://www.googleapis.com/drive/v3"
 DRIVE_TOKEN_URL = os.environ.get("GOOGLE_DRIVE_OAUTH_TOKEN_URL", "https://oauth2.googleapis.com/token")
@@ -751,6 +753,7 @@ def process_pending_downloads(conn, client: DriveClient, root: Path, owner_id: i
             download = client.download_to(str(metadata["id"]), metadata, destination)
             temp_path = Path(download["temp"])
             if existing:
+                editions.make_room_for(server, conn, existing["item_id"], Path(long_path(temp_path)), download["sha256"])
                 actual_rel = str(existing["relative_path"])
                 final_path = root / actual_rel
             else:
@@ -769,7 +772,7 @@ def process_pending_downloads(conn, client: DriveClient, root: Path, owner_id: i
                     "UPDATE reading_room_assets SET relative_path=?,original_filename=?,extension=?,bytes=?,sha256=?,md5=?,remote_modified_time=?,remote_version=?,updated_at=? WHERE asset_id=?",
                     (actual_rel, existing["original_filename"], extension, download["bytes"], download["sha256"], download["md5"], remote.get("modified_time"), remote.get("version"), stamp, asset_id),
                 )
-                conn.execute("UPDATE item_files SET storage_key=?,extension=?,mime_type=?,size_bytes=?,sha256=? WHERE item_id=?", (f"reading-room/{actual_rel}", extension, mime, download["bytes"], download["sha256"], item_id))
+                conn.execute("UPDATE item_files SET storage_key=?,extension=?,mime_type=?,size_bytes=?,sha256=?,page_count=? WHERE item_id=?", (f"reading-room/{actual_rel}", extension, mime, download["bytes"], download["sha256"], editions.page_count(Path(long_path(final_path)), extension), item_id))
                 item_row = conn.execute("SELECT extra FROM items WHERE id=?", (item_id,)).fetchone()
                 try:
                     extra = json.loads(item_row["extra"] or "{}")
@@ -861,6 +864,8 @@ def run_once(*, baseline: bool = False, download: bool = True, limit_downloads: 
             (owner_id, "database.write", "reading_room", "monitor", json.dumps(summary, ensure_ascii=False), server.now_iso()),
         )
         conn.commit()
+        if downloads["downloaded"] or downloads["updated"]:
+            vault.tidy(server, conn)
         return summary
     finally:
         conn.close()

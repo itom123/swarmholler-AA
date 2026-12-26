@@ -101,7 +101,7 @@ The Library of Babel is for members. Each book that you find has these actions. 
 Your **vault** is on your profile page. It holds the books that you added and the files that you uploaded.
 
 - **Private and public.** Each book starts as private: only you and the administrators can see it. The switch in its row makes it public for all members, or private again, at any time. The menu and the page of the book can also do this.
-- **Public books of other members.** You can read or download them at once. "Add to vault" makes your own private copy. Your place and your notes go with it, and the copy stays if the other member removes the book.
+- **Public books of other members.** You can read or download them at once. "Add to vault" keeps the book in your vault without using your space. Corrections in the library, such as a better title or a better file, reach your book by themselves. If you change the details, only you see your changes. If the other member removes the book, you keep your own private copy, with your place and your notes.
 - **Books on their way** are at the top of the vault. If a book does not arrive, it stays there with the reason and "Try again".
 - **Formats.** The reader opens PDF, EPUB and text. MOBI, AZW3, LIT and FB2 arrive as EPUB. You can add or download other formats, but not read them here.
 - **Devices.** Your place and your notes are the same on all your devices.

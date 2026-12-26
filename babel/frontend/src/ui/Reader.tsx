@@ -5,7 +5,7 @@ import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
 import { clothOf } from '@/library/cloth'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
-import { byline, go, lastRead, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tryAgain, useReader, type ReaderView } from '@/library/reader'
+import { byline, go, lastRead, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
 import { useStore } from '@/proto/store'
 import { BooksIcon, ChevronRightIcon, DownloadIcon } from './icons'
@@ -21,6 +21,7 @@ const RISE: KeyframeAnimationOptions = { duration: 340, easing: EASING }
 export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
   const view = useReader()
   const book = useStore((s) => (id ? bookAt(id, s) : null))
+  const items = useStore((s) => s.items)
   const frame = useRef<HTMLIFrameElement>(null)
   const latest = useRef(book)
   latest.current = book
@@ -37,6 +38,7 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
     go({ shown, id, book })
     if (item && item.id !== id) navigate(readPath(item), { replace: true, keep: true })
   }, [shown, id, book?.id, stage])
+  useEffect(() => { if (shown && view.ready) tellReader() }, [shown, view.ready, items])
   useLayoutEffect(() => {
     if (!shown) return
     startReader()

@@ -6,14 +6,14 @@ import { toast } from '@/app/toast'
 import { ARRIVAL } from '@/copy/arrival'
 import { FILES } from '@/copy/files'
 import { MB, memberFill } from '@/copy/member'
-import { addToVault, canPreview, downloadPath, dropArrival, offerVault, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
+import { addToVault, canManage, canPreview, downloadPath, dropArrival, offerVault, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
 import { useFileDrop } from '@/library/file-drop'
 import { filterArrivals } from '@/library/item-filter'
 import { languageName } from '@/library/names'
 import { usePaged } from '@/library/paging'
 import { openBook, useCanRead, useReaderVersion } from '@/library/reader'
 import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
-import { canAdd, onTheWay } from '@/library/user-library'
+import { canAdd, isKept, isMine, onTheWay } from '@/library/user-library'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Arrival, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
@@ -236,7 +236,9 @@ export function ProfileHome() {
   const [filter, setFilter] = useState<Shown>('all')
   const [passwordOpen, setPasswordOpen] = useState(false)
   const inTrash = filter === 'trash'
-  const source = useMemo(() => items.filter((item) => item.ownerId === viewer?.id && (item.deletedAt !== null) === inTrash), [items, viewer?.id, inTrash])
+  const source = useMemo(() => items
+    .filter((item) => isMine(item, viewer?.id ?? null) && (item.deletedAt !== null) === inTrash)
+    .map((item) => ({ ...item, createdAt: item.keptAt ?? item.createdAt })), [items, viewer?.id, inTrash])
   const shown = useMemo(() => source.filter((item) => inTrash || filter === 'all' || item.visibility === filter), [source, filter, inTrash])
   const finder = useItemFinder(shown, { resetKey: filter })
   const { paged } = finder
@@ -345,7 +347,7 @@ function VaultRow({ item, selection }: { item: Item; selection: Selection }) {
           <StateChip item={item} />
           <span className="mb-item__share">
             <VisibilityChip visibility={visibility} />
-            <Switch checked={visibility === 'public'} onChange={(next) => void setItemsVisibility([item], next ? 'public' : 'private')} label={memberFill(MB.profile.visibilityLabel, { title: item.meta.title, visibility: other.toLowerCase() })} color="#0a6cff" size="sm" />
+            {!isKept(item) && <Switch checked={visibility === 'public'} onChange={(next) => void setItemsVisibility([item], next ? 'public' : 'private')} label={memberFill(MB.profile.visibilityLabel, { title: item.meta.title, visibility: other.toLowerCase() })} color="#0a6cff" size="sm" />}
           </span>
         </div>
       )}
@@ -397,7 +399,9 @@ export function UploadPage() {
       setError(uploadError(result.error, maxMiB))
       return
     }
-    setCreated(result.item)
+    if (!isKept(result.item)) return setCreated(result.item)
+    toast.success(FILES.added(1))
+    navigate(`/item/${result.item.id}`, { replace: true })
   }
 
   useEffect(() => {
@@ -469,8 +473,34 @@ function Editor({ item, kind, draft, file, offer }: { item: Item; kind: Kind; dr
 export function ItemEditPage({ id }: { id: string }) {
   const item = useStore((s) => s.items.find((candidate) => candidate.id === id))
   const viewer = useStore(viewerOf)
-  if (!item || !viewer || (item.ownerId !== viewer.id && viewer.role !== 'admin') || item.deletedAt) return <NotFound />
-  return <ItemEditor item={item} />
+  if (!item || item.deletedAt) return <NotFound />
+  if (canManage(viewer, item)) return <ItemEditor item={item} />
+  return isKept(item) ? <KeptEditor item={item} /> : <NotFound />
+}
+
+function KeptEditor({ item }: { item: Item }) {
+  const plain = useMemo(() => ({ ...item, suggestion: null }), [item])
+  const draft = useDraft(plain)
+  const files = useFileActions(item, { editing: true })
+  const save = async () => {
+    const meta = readyToSave(draft.meta)
+    await actions.updateKept(item.id, Object.fromEntries([...draft.typed].map((field) => [field, meta[field]])))
+    toast.success(MB.toast.saved)
+    navigate(`/item/${item.id}`)
+  }
+  return (
+    <>
+      <PageHead title={MB.edit.title} aside={files.menu} />
+      <Panel>
+        <Editor item={plain} kind={item.kind} draft={draft} />
+        <div className="mb-actions">
+          <GlassButton size="lg" onClick={() => navigate(`/item/${item.id}`)}>{MB.common.cancel}</GlassButton>
+          <GlassActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{MB.edit.save}</GlassActionButton>
+        </div>
+      </Panel>
+      {files.dialogs}
+    </>
+  )
 }
 
 function ItemEditor({ item }: { item: Item }) {
@@ -511,11 +541,11 @@ export function ItemPage({ id }: { id: string }) {
 function useOwnCopy(item: Item): boolean {
   const viewerId = useStore((s) => s.viewerId)
   const free = useStore((s) => canAdd(item, s.items, s.viewerId))
-  const own = useStore((s) => s.items.find((other) => other.ownerId === viewerId && other.deletedAt === null && other.file.sha256 === item.file.sha256)?.id)
+  const own = useStore((s) => s.items.find((other) => isMine(other, viewerId) && other.deletedAt === null && other.file.sha256 === item.file.sha256)?.id)
   const wasFree = useRef<string | null>(null)
   useEffect(() => {
     if (free) wasFree.current = item.id
-    else if (own && wasFree.current === item.id) navigate(`/item/${own}`, { replace: true, keep: true })
+    else if (own && own !== item.id && wasFree.current === item.id) navigate(`/item/${own}`, { replace: true, keep: true })
   }, [free, own, item.id])
   return free
 }

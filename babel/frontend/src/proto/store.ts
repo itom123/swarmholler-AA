@@ -128,6 +128,7 @@ export type Item = {
   purgeAfter?: number | null
   shownAs?: string
   readsAs?: string
+  keptAt?: number
   found?: readonly string[]
 }
 
@@ -513,7 +514,11 @@ export const actions = {
   addJob: (job: string) => arrive({ job }),
   retryArrival: (id: string) => write(() => arrive({ arrival: id }), (s) => ({ ...s, arrivals: s.arrivals.map((arrival) => (arrival.id === id ? { ...arrival, state: 'coming', share: null, error: null } : arrival)) })),
   dropArrival: (id: string) => write(() => send(`/api/v2/arrivals/${id}`, 'DELETE'), (s) => ({ ...s, arrivals: s.arrivals.filter((arrival) => arrival.id !== id) })),
-  copyItem: async (id: string): Promise<Item> => (await write(() => send(`/api/v2/items/${id}/copy`, 'POST', {}))).item,
+  keepItem: async (id: string, details: Partial<ItemMeta> = {}): Promise<Item> => (await write(() => send(`/api/v2/items/${id}/keep`, 'POST', { details }))).item,
+  leaveItem: async (id: string): Promise<Partial<ItemMeta>> => (await write(() => send(`/api/v2/items/${id}/keep`, 'DELETE'), onItem(id, ({ keptAt: _, ...item }) => item))).details,
+
+  updateKept: (id: string, patch: Partial<ItemMeta>) =>
+    write(() => send(`/api/v2/items/${id}/keep`, 'PATCH', patch), onItem(id, (item) => ({ ...item, meta: { ...item.meta, ...patch } }))),
 
   updateItem: (id: string, patch: Partial<ItemMeta>, kind?: Kind) =>
     write(() => send(`/api/v2/items/${id}`, 'PATCH', { ...patch, ...(kind ? { kind } : {}) }), onItem(id, (item) => ({ ...item, kind: kind ?? item.kind, meta: { ...item.meta, ...patch }, updatedAt: Date.now() }))),

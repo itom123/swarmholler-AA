@@ -1,7 +1,10 @@
+import { drop as dropPages } from '../js/pagestore.js'
 import * as engine from '../js/store.js?engine'
+import { drop as dropWords } from '../js/textstore.js'
 import * as files from './files.js'
 import { isPages, itemOf } from './forms.js'
 import { isSetLike } from './merge.js'
+import { fileOf, noteFile } from './ledger.js'
 import { ticketOf } from './pdf.js'
 import { allOf, alone, begin, bookOf, dropFileWith, gone, inFront, isOffSince, know, note, noteMarks } from './place.js'
 import { host } from './realm.js'
@@ -19,6 +22,7 @@ let read = Promise.resolve()
 
 export const addressOf = (id) => `/api/v2/items/${itemOf(id)}/${isPages(id) ? 'pages.pdf' : 'download'}`
 export const isHere = (id) => here.has(id)
+export const isCurrent = (id, item) => isHere(id) && (!item?.file || fileOf(id) === item.file)
 
 function settleHere(id, there) {
   if (there) here.add(id)
@@ -57,7 +61,7 @@ export function receive(arrival, job) {
 
 export function addBook(book, file, cover, made) {
   const arrival = guest
-  const { id, since, source, blob } = arrival
+  const { id, since, source, blob, file: sha256 } = arrival
   return alone(id, async () => {
     if (isOffSince(id, since)) throw new Error('This book was taken off.')
     arrival.isLate = !isSetLike(bookOf(id) ?? {}, book)
@@ -66,6 +70,7 @@ export function addBook(book, file, cover, made) {
     begin(book)
     if (source) sources.set(id, source)
     else sources.delete(id)
+    if (sha256 && isHere(id)) await Promise.all([dropPages(id), dropWords(id)])
     const whole = made ? file : blob
     const add = (kept, picture, src) => engine.addBook(book, kept, picture, made && { ...made, src })
     await files.asFilesOrBytes([whole, cover, made?.src], add).catch((failure) => {
@@ -74,6 +79,7 @@ export function addBook(book, file, cover, made) {
       return add(null, null)
     })
     settleHere(id, !!bookOf(id))
+    if (bookOf(id)) noteFile(id, sha256)
   })
 }
 

@@ -358,7 +358,7 @@ class ShelfTests(unittest.TestCase):
         return self.req("PUT", f"/{item_id}", uid, {"base": base, "book": {"spread": base + 1}, **more})
 
     def saved(self, name, revision):
-        return 200, {"ok": True, "id": name, "revision": revision}
+        return 200, {"ok": True, "id": name, "revision": revision, "file": mock.ANY}
 
     def test_a_book_keeps_its_place_and_marks_for_its_reader_alone(self):
         item_id = self.item(visibility="public")
@@ -857,6 +857,49 @@ class ShelfTests(unittest.TestCase):
         for item_id, words in ((own, "Third edition"), (shared, "Fourth edition"), (other, "Fifth edition")):
             [name] = self.names(words)
             self.assertEqual((self.words(name), self.words(item_id)), (words, words))
+
+    def test_a_device_with_the_old_file_writes_to_the_record_of_the_old_file(self):
+        old, new = (hashlib.sha256(words.encode()).hexdigest() for words in ("Old print", "New print"))
+        shared = self.item(ADMIN, "public", "Old print")
+        self.keep(shared)
+        own = self.item(words="Old print")
+        self.replace_file(shared, "New print")
+        [name] = self.names("Old print")
+        self.assertEqual(self.req("PUT", f"/{shared}?file={old}", body={"base": 1, "book": {"spread": 2}}), self.saved(name, 2))
+        status, answer = self.req("PUT", f"/{shared}?file={old}", body={"base": 0, "book": {"spread": 9}})
+        self.assertEqual((status, answer["record"]["id"], answer["record"]["book"], answer["record"]["file"]), (409, shared, {"spread": 2}, old))
+        self.assertEqual(self.keep(shared), self.saved(shared, 1))
+        self.assertEqual([self.req("GET", f"/{shared}{hint}")[1]["book"]["spread"] for hint in ("", f"?file={old}", f"?file={new}", f"?file={'0' * 64}", "?file=x")], [1, 2, 1, 1, 1])
+        self.assertEqual([[(book["id"], book["file"]) for book in self.req("GET", f"?item={shared}{hint}")[1]["books"]] for hint in ("", f"&file={old}")], [[(shared, new)], [(shared, old)]])
+        self.assertEqual((self.place(own), self.words(shared)), (2, "New print"))
+        self.assertTrue(self.req("DELETE", f"/{shared}?file={old}")[1]["removed"])
+        self.assertEqual([self.req("GET", f"/{one}")[1]["removed"] for one in (own, shared)], [True, False])
+
+    def test_a_device_that_missed_editions_finds_the_one_with_its_notes(self):
+        editions = [f"{number} of a long line" for number in ("First", "Second", "Third", "Fourth")]
+        files = [hashlib.sha256(words.encode()).hexdigest() for words in editions]
+        shared = self.item(ADMIN, "public", editions[0])
+        self.keep(shared)
+        self.replace_file(shared, editions[1])
+        self.item(words=editions[1])
+        self.replace_file(shared, editions[2])
+        self.replace_file(shared, editions[3])
+        [name] = self.names(editions[1])
+        self.assertEqual([self.req("GET", f"/{shared}?file={file}")[1].get("file") for file in files], [files[1], files[1], None, None])
+        self.assertEqual(self.req("PUT", f"/{shared}?file={files[0]}", body={"base": 1, "book": {"spread": 2}}), self.saved(name, 2))
+        self.replace_file(shared, editions[0])
+        self.assertEqual(self.req("GET", f"/{shared}?file={files[0]}")[1]["error"]["code"], "not_found")
+
+    def test_the_file_that_a_device_names_tells_nothing_of_other_members(self):
+        hidden = self.item(OTHER, words="Hidden print")
+        self.keep(hidden, uid=OTHER)
+        old = hashlib.sha256(b"Hidden print").hexdigest()
+        item_id = self.item()
+        for uid in (MEMBER, ADMIN):
+            self.assertEqual(self.req("GET", f"/{item_id}?file={old}", uid)[1]["error"]["code"], "not_found")
+        self.assertEqual(self.req("PUT", f"/{item_id}?file={old}", body={"base": 0, "book": {"spread": 1}}), self.saved(item_id, 1))
+        self.assertEqual(self.req("GET", f"/{uuid.uuid4()}?file={old}")[1]["error"]["code"], "no_item")
+        self.assertEqual(self.place(hidden, OTHER), 1)
 
     def test_an_item_that_returns_with_another_file_takes_no_name(self):
         shared = self.item(OTHER, "public", "Sixth edition")

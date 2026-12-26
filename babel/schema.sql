@@ -248,6 +248,23 @@ CREATE TABLE IF NOT EXISTS item_files (
 CREATE INDEX IF NOT EXISTS item_files_sha256 ON item_files(sha256);
 CREATE INDEX IF NOT EXISTS item_files_item ON item_files(item_id);
 
+CREATE TABLE IF NOT EXISTS kept_books (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  details TEXT NOT NULL DEFAULT '{}'
+          CHECK (json_valid(details) AND json_type(details) = 'object'),
+  kept_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, item_id)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS kept_books_item ON kept_books(item_id);
+
+CREATE TABLE IF NOT EXISTS file_editions (
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+  next   TEXT NOT NULL CHECK (length(next) = 64),
+  PRIMARY KEY (sha256, next)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS reading_room_assets (
   asset_id         TEXT PRIMARY KEY,
   item_id          TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
@@ -677,6 +694,12 @@ BEGIN
   UPDATE reading_names
   SET book_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a' || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
   WHERE sha256 = OLD.sha256 AND book_id = NEW.item_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS file_has_a_new_edition AFTER UPDATE OF sha256 ON item_files
+WHEN NEW.sha256 <> OLD.sha256
+BEGIN
+  INSERT OR IGNORE INTO file_editions(sha256, next) VALUES (OLD.sha256, NEW.sha256);
 END;
 
 CREATE TRIGGER IF NOT EXISTS reading_name_of_an_item_that_returns AFTER INSERT ON item_files BEGIN

@@ -7,11 +7,11 @@ import { toast } from '@/app/toast'
 import { FILES } from '@/copy/files'
 import { copyWithToast } from '@/library/clipboard'
 import {
-  addToVault, canManage, canPreview, copyCitation, downloadItems, itemLink, previewPath, purgeItems, removedByAdmin, restoreItems,
+  addToVault, canManage, canPreview, copyCitation, downloadItems, itemLink, leaveItems, previewPath, purgeItems, removedByAdmin, restoreItems,
   setItemsVisibility, splitFileName, titleOf, trashItems, type Selection,
 } from '@/library/file-actions'
 import { openBook, useCanRead } from '@/library/reader'
-import { canAdd } from '@/library/user-library'
+import { canAdd, isKept } from '@/library/user-library'
 import { actions, formatSize, KIND_LABEL, useStore, userById, viewerOf, type Item } from '@/proto/store'
 import { ConfirmDialog } from './ConfirmDialog'
 import { GlassField } from './GlassField'
@@ -100,8 +100,10 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
   const free = useStore((s) => canAdd(item, s.items, s.viewerId))
   const trashed = item.deletedAt !== null
   const manage = canManage(viewer, item)
+  const kept = isKept(item) && !onModerate
   const locked = trashed && removedByAdmin(viewer, item)
   const trash = () => void (onModerate ? onModerate('remove') : trashItems([item])).then(onTrashed)
+  const leave = () => void leaveItems([item])
   const close = () => setDialog(null)
 
   const toggleVisibility = () => {
@@ -119,9 +121,9 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
     },
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
       const target = event.target as HTMLElement
-      if (!manage || trashed || !event.currentTarget.contains(target) || target.closest('input[type="text"],textarea')) return
-      if (event.key === 'F2') { event.preventDefault(); setDialog('rename') }
-      else if (event.key === 'Delete') { event.preventDefault(); trash() }
+      if (!(manage || kept) || trashed || !event.currentTarget.contains(target) || target.closest('input[type="text"],textarea')) return
+      if (event.key === 'F2' && manage) { event.preventDefault(); setDialog('rename') }
+      else if (event.key === 'Delete') { event.preventDefault(); (kept ? leave : trash)() }
     },
   }
 
@@ -145,10 +147,11 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
         { label: FILES.copyLink, onSelect: () => void copyWithToast(itemLink(item), item.visibility === 'public' ? FILES.linkCopied : FILES.privateLinkCopied) },
         '-',
         manage && { label: FILES.rename, onSelect: () => setDialog('rename') },
-        manage && !editing && { label: FILES.edit, onSelect: () => navigate(`/me/items/${item.id}`) },
+        (manage || kept) && !editing && { label: FILES.edit, onSelect: () => navigate(`/me/items/${item.id}`) },
         info,
         checksum,
         '-',
+        kept && { label: FILES.leave, onSelect: leave },
         manage && { label: visibilityLabel, onSelect: toggleVisibility },
         manage && { label: FILES.trash, onSelect: trash, destructive: true },
       ]
@@ -197,18 +200,21 @@ export function SelectionBar({ page, selection, trashed, onModerate, children }:
   const all = page.length > 0 && page.every((item) => selection.has(item.id))
   const usable = selected.filter((item) => !removedByAdmin(viewer, item))
   const then = (work: Promise<unknown>) => work.then(clear)
-  const publish = () => then(onModerate ? onModerate('restore_public', selected.filter((item) => item.visibility !== 'public')) : setItemsVisibility(selected, 'public'))
-  const unpublish = () => then(onModerate ? onModerate('unpublish', selected.filter((item) => item.visibility === 'public')) : setItemsVisibility(selected, 'private'))
-  const entries: MenuEntry[] = trashed
+  const kept = onModerate ? [] : selected.filter(isKept)
+  const own = selected.filter((item) => !kept.includes(item))
+  const publish = () => then(onModerate ? onModerate('restore_public', own.filter((item) => item.visibility !== 'public')) : setItemsVisibility(own, 'public'))
+  const unpublish = () => then(onModerate ? onModerate('unpublish', own.filter((item) => item.visibility === 'public')) : setItemsVisibility(own, 'private'))
+  const entries: (MenuEntry | false)[] = trashed
     ? [
         { label: FILES.restore, onSelect: () => void then(restoreItems(usable)), disabled: !usable.length },
         { label: FILES.purge, onSelect: () => setPurging(true), destructive: true, disabled: !usable.length },
       ]
     : [
-        { label: FILES.makePublic, onSelect: () => void publish() },
-        { label: FILES.makePrivate, onSelect: () => void unpublish() },
+        own.length > 0 && { label: FILES.makePublic, onSelect: () => void publish() },
+        own.length > 0 && { label: FILES.makePrivate, onSelect: () => void unpublish() },
         '-',
-        { label: FILES.trash, onSelect: () => void then(onModerate ? onModerate('remove', selected) : trashItems(selected)), destructive: true },
+        kept.length > 0 && { label: FILES.leave, onSelect: () => void then(leaveItems(kept)) },
+        own.length > 0 && { label: FILES.trash, onSelect: () => void then(onModerate ? onModerate('remove', own) : trashItems(own)), destructive: true },
       ]
   return (
     <div className="file-bar">

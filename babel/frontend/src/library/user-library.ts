@@ -100,6 +100,8 @@ const isHere = (item: Item) => item.deletedAt === null
 const sameFile = (a: Item, b: Item) => a.file.sha256 === b.file.sha256
 
 export const isEntry = (item: Item): boolean => !item.shownAs
+export const isKept = (item: Item): boolean => item.keptAt !== undefined
+export const isMine = (item: Item, viewerId: number | null): boolean => item.ownerId === viewerId || isKept(item)
 export const readingName = ({ id, readsAs }: Item): string => readsAs ?? id
 export const isArrival = (book: Book): book is Arrival => 'itemId' in book
 
@@ -113,7 +115,7 @@ function entryOf(item: Item, items: readonly Item[]): Item | null {
 
 export function itemNamed(name: string, { items, viewerId }: Omit<Stock, 'arrivals'>): Item | null {
   const named = items.filter((item) => isHere(item) && isEntry(item) && readingName(item) === name)
-  const own = named.filter(({ ownerId }) => ownerId === viewerId)
+  const own = named.filter((item) => isMine(item, viewerId))
   const shared = named.filter(({ visibility }) => visibility === 'public')
   const first = [own, shared].find((list) => list.length) ?? named
   return first.find(({ id }) => id === name) ?? first[0] ?? null
@@ -130,7 +132,7 @@ export function bookAt(id: string, { items, arrivals, viewerId }: Stock): Book |
 }
 
 export const canAdd = (item: Item, items: readonly Item[], viewerId: number | null): boolean =>
-  viewerId !== null && isHere(item) && item.visibility === 'public' && !items.some((own) => own.ownerId === viewerId && isHere(own) && sameFile(own, item))
+  viewerId !== null && isHere(item) && item.visibility === 'public' && !items.some((own) => isMine(own, viewerId) && isHere(own) && sameFile(own, item))
 
 export const onTheWay = (arrivals: readonly Arrival[]): Arrival[] => arrivals.filter(({ state }) => state === 'coming' || state === 'failed')
 
