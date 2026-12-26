@@ -175,6 +175,17 @@
   }
 }
 
+@media (max-width: 1199.98px) {
+  .found:has(> .found__why[data-long]) {
+    flex-wrap: wrap;
+  }
+
+  .found__why[data-long] {
+    flex-basis: 100%;
+    -webkit-line-clamp: 3;
+  }
+}
+
 @media (min-width: 1200px) {
   .found {
     width: 444px;

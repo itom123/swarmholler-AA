@@ -53,6 +53,8 @@ function Page({ children }: { children: ReactNode }) {
   return <main className="page route-page"><div className="col">{children}</div></main>
 }
 
+const GOODBYE = 'signed-out'
+
 export function Shell({ adapter }: { adapter: Adapter }) {
   const route = useRoute()
   const viewer = useStore(viewerOf)
@@ -79,6 +81,7 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   if (place) from.current = place
 
   useEffect(() => readerBelongsTo(viewer?.id ?? null), [viewer?.id])
+  useEffect(() => (viewer ? () => { for (const { id } of toast.toasts()) if (id !== GOODBYE) toast.dismiss(id) } : undefined), [viewer?.id])
 
   useEffect(() => { if (takenAway) leaveBook('/me?focus=vault') }, [takenAway])
 
@@ -182,7 +185,7 @@ function Header({ route, place, addresses }: { route: Route; place: Place; addre
     await endReading()
     actions.signOut()
     navigate('/', { replace: true })
-    toast(S.signedOut)
+    toast(S.signedOut, { id: GOODBYE })
   }
 
   return (

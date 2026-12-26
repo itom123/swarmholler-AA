@@ -83,7 +83,7 @@ Two members can wait for the same job. If one of them cancels it, the job only g
 | The file of the job is gone | `interrupted` | A new job, 3 times at most |
 | The answer to the request was lost | The follower finds the job of this result in the list of the service (`result`) and uses it. If that job ended without a file: `interrupted`. If there is no job: the same request again | The same request again: the service gives back the job that it has |
 
-**A download of Z-Library uses the daily allowance.** Thus the follower never starts a second download for the same click. Only the member can do that, with "Try again".
+**A download of Z-Library uses the daily allowance.** Thus the follower never starts a second download for the same click. Only the member can do that, with "Try again". The page asks first if this uses the last download of the day.
 
 While an arrival waits, the follower writes nothing into the database, because each write makes the server read all items again for the next state request. The progress is only in memory.
 

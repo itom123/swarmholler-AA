@@ -11,7 +11,7 @@ export type Names = { own: readonly string[]; also?: readonly string[] }
 export type Place =
   | { at: 'nowhere'; jobId: string | null }
   | { at: 'coming'; share: number | null; stop?: () => void }
-  | { at: 'failed'; why: string; found: string | null; kept: boolean }
+  | { at: 'failed'; why: string; found: string | null; kept: boolean; again: 'read' | 'add' }
   | { at: 'here'; file: string; link: ReactElement | null; open: () => void }
 
 export type Vault = {
@@ -19,6 +19,7 @@ export type Vault = {
   takes: (format: string, kind: Kind) => boolean
   place: (names: Names) => Place
   placeOfJob: (jobId: string) => Place
+  waiting: (jobs: readonly Job[]) => number
   read: (result: FoundResult, details: FoundDetails) => Promise<void>
   add: (result: FoundResult, details: FoundDetails) => Promise<void>
   addJob: (jobId: string) => Promise<string | null>
@@ -50,9 +51,18 @@ export function deedsFor(format: string | null | undefined, kind: Kind, { reads,
   return reads(arrives) ? ['read', 'add', 'download'] : ['add', 'download']
 }
 
-const isLast = ({ remaining, unlimited, pool_known, pool_remaining }: LiveAllowance) => (unlimited ? pool_known && pool_remaining === 1 : remaining === 1)
+const leftOf = ({ remaining, unlimited, pool_known, pool_remaining }: LiveAllowance) => (unlimited ? (pool_known && pool_remaining) || 0 : remaining)
 
-export const asksFirst = (free: boolean, allowance: LiveAllowance | null | undefined) => !free && !!allowance && isLast(allowance)
+export function asksFirst(free: boolean, allowance: LiveAllowance | null | undefined, waiting = 0): boolean {
+  const left = allowance ? leftOf(allowance) : 0
+  return !free && left > 0 && left - waiting <= 1
+}
+
+export function zlibWaiting(jobs: readonly Job[], arrivals: readonly (Arriving & { share: number | null })[]): number {
+  const listed = new Set<string | null>(jobs.map(({ id }) => id))
+  return jobs.filter(({ mode, status }) => mode === 'Source Z live' && (status === 'queued' || status === 'preparing')).length
+    + arrivals.filter(({ found, state, share, jobId }) => found.startsWith('zlive:') && state === 'coming' && share === null && !listed.has(jobId)).length
+}
 
 export const isSaved = (row: LiveRow) => row.local.state === 'verified'
 

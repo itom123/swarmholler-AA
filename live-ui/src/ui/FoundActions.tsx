@@ -9,6 +9,7 @@ import { Meter } from './parts'
 import { SOFT } from './tones'
 import { useMedia } from './use-wide'
 
+const SHORT = 28
 const ICON: Record<Deed, ReactElement> = { read: <BookIcon />, add: <PlusIcon />, download: <DownloadIcon /> }
 
 export const useRoom = () => useMedia('(min-width: 1200px)')
@@ -31,8 +32,8 @@ type Props = {
   onWarm: () => void
 }
 
-export function useKeptFocus(state: string) {
-  const box = useRef<HTMLDivElement>(null)
+export function useKeptFocus<E extends HTMLElement = HTMLDivElement>(state: string) {
+  const box = useRef<E>(null)
   const held = useRef(false)
   useEffect(() => {
     if (held.current && document.activeElement === document.body) box.current?.querySelector<HTMLElement>('[data-main]')?.focus({ preventScroll: true })
@@ -61,7 +62,7 @@ export function FoundActions({ title, tone, place, deeds, room, row, off, busy, 
     return (
       <div className="found" {...box}>
         <Meter label={comingLabel(title)} share={place.share} tabIndex={-1} {...main} />
-        <GlassButton size="md" className="more" aria-label={fill(T.vault.cancelA11y, { title })} title={T.cancel} disabled={!place.stop} onClick={place.stop}><CloseIcon /></GlassButton>
+        <GlassButton key="stop" size="md" className="more" aria-label={fill(T.vault.cancelA11y, { title })} title={T.cancel} disabled={!place.stop} onClick={place.stop}><CloseIcon /></GlassButton>
         {more([])}
       </div>
     )
@@ -86,8 +87,8 @@ export function FoundActions({ title, tone, place, deeds, room, row, off, busy, 
   if (why) {
     return (
       <div className="found" {...box}>
-        <p id={reason} className="found__why" role="status" title={why}>{why}</p>
-        <GlassButton size="md" material="tinted" className={SOFT} disabled={off} aria-describedby={reason} onClick={onAgain} {...main}>{T.vault.again}</GlassButton>
+        <p id={reason} className="found__why" role="status" title={why} data-long={why.length > SHORT || undefined}>{why}</p>
+        <GlassButton key="again" size="md" material="tinted" className={SOFT} disabled={off} aria-describedby={reason} onClick={onAgain} {...main}>{T.vault.again}</GlassButton>
         {behind(deeds.filter((deed) => (deed === 'download') === !trouble))}
       </div>
     )

@@ -287,6 +287,10 @@ function readCookie(name: string): string {
 
 type ApiFailure = Error & { status?: number; code?: string; data?: any; fields?: Record<string, string> }
 
+const SILENT = 'The library service is offline.'
+const LIMIT_MS = 30_000
+const TAKES_LONG = /^\/api\/v2\/(admin\/|items\/[^/]+\/copy$)/
+
 async function api(path: string, options: { method?: string; body?: any; raw?: Blob; headers?: Record<string, string> } = {}): Promise<any> {
   const method = options.method ?? 'GET'
   const headers: Record<string, string> = { ...(options.headers ?? {}) }
@@ -297,14 +301,16 @@ async function api(path: string, options: { method?: string; body?: any; raw?: B
   let body: BodyInit | undefined
   if (options.raw !== undefined) { body = options.raw; headers['Content-Type'] = headers['Content-Type'] ?? 'application/octet-stream' }
   else if (options.body !== undefined) { body = JSON.stringify(options.body); headers['Content-Type'] = 'application/json' }
+  const limit = new AbortController()
+  const timer = options.raw !== undefined || TAKES_LONG.test(path) ? undefined : setTimeout(() => limit.abort(), LIMIT_MS)
   let res: Response
-  try { res = await fetch(path, { method, headers, body, credentials: 'same-origin', cache: 'no-store' }) }
-  catch { const e = new Error('The library service is offline.') as ApiFailure; e.code = 'network'; throw e }
   let data: any = null
-  const ct = res.headers.get('content-type') ?? ''
-  if (ct.includes('application/json')) { try { data = await res.json() } catch { data = null } }
+  try {
+    res = await fetch(path, { method, headers, body, credentials: 'same-origin', cache: 'no-store', signal: limit.signal }).finally(() => clearTimeout(timer))
+    if (res.headers.get('content-type')?.includes('application/json')) data = await res.json()
+  } catch { const e = new Error(SILENT) as ApiFailure; e.code = 'network'; throw e }
   if (!res.ok) {
-    const e = new Error(data?.error?.message ?? `HTTP ${res.status}`) as ApiFailure
+    const e = new Error(data?.error?.message ?? SILENT) as ApiFailure
     e.status = res.status; e.code = data?.error?.code; e.data = data; e.fields = data?.error?.fields
     throw e
   }
