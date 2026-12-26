@@ -19,6 +19,8 @@ WHERE i.deleted_at IS NULL AND (i.visibility='public' OR i.moderated_at IS NULL)
   SELECT item_id FROM arrivals WHERE found=:found
   UNION SELECT item_id FROM item_files WHERE sha256=:sha256
   UNION SELECT s.item_id FROM item_files s JOIN file_sums USING (sha256) WHERE md5 IN (SELECT value FROM json_each(:md5s))
+  UNION SELECT s.item_id FROM item_files s JOIN page_cuts c ON c.made=s.sha256 LEFT JOIN file_sums o ON o.sha256=c.sha256
+    WHERE c.sha256=:sha256 OR o.md5 IN (SELECT value FROM json_each(:md5s))
 ) ORDER BY i.visibility<>'public', substr(f.storage_key,1,8)<>'uploads/', i.created_at, i.id
 """
 

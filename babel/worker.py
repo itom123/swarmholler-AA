@@ -23,6 +23,7 @@ import jsonschema
 
 import catalogue
 import chicago_style
+import cut_lane
 import details
 import metadata_quality
 import ocr_engine
@@ -30,6 +31,7 @@ import ocr_queue
 import original_pages
 import page_range
 import pages_lane
+import plain_title
 import reading_room_scans
 import scholarly_lookup
 from imprint import imprint
@@ -512,7 +514,7 @@ def title_from_filename(name: str) -> str:
     base = re.sub(r"_+", " ", base)
     base = re.sub(r"\s{2,}", ": ", base.strip(), count=1)
     base = re.sub(r"\s+", " ", base).strip(" -_.:")
-    return base or server.title_from_filename(name)
+    return plain_title.plain(base)[0] or server.title_from_filename(name)
 
 
 def filename_looks_like_author(value: str) -> bool:
@@ -731,9 +733,12 @@ def main():
         lanes = {"scan reading": lambda: ocr_queue.make_lane(background), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
     if original_pages.is_on():
         lanes["original pages"] = pages_lane.make_lane
+    if cut_lane.is_on():
+        lanes["page cutting"] = cut_lane.make_lane
     if lanes:
         Watchdog(lanes).start()
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
+    print("page cutting is " + ("on" if "page cutting" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()

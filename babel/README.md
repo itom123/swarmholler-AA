@@ -110,7 +110,8 @@ No step needs a person unless the last one says so.
 4. **Describe.** The model service gets the opening text and the imprint. The order of authority is: title page, imprint, the rest of the text, data in the file, file name.
 5. **Check against the book.** For a book, a year or ISBN that is not printed in it is removed. An ISBN must have a correct check digit.
 6. **Complete.** `catalogue.py` looks for a title, author, year, publisher or ISBN only when the book does not give it. The ISBN must belong to the edition of the same year and publisher. A year in the file name can choose the edition if the publisher is known or is also in the file name, and an ISBN in the file name if a catalogue has it for the same work. It asks Open Library and Crossref, first by ISBN, then by title and author. For articles, `scholarly_lookup.py` asks Crossref by DOI, then by title.
-7. **Use.** `details.py` writes the details into the entry. It fills empty fields and replaces a title that came from the file name. It moves an article that was added as a book to the journals, and the other way round. A file name that has no word in common with the title becomes `Author - Title`; the old name stays searchable.
+7. **Use.** `details.py` writes the details into the entry. It fills empty fields and replaces a title that came from the file name. It moves an article that was added as a book to the journals, and the other way round. A file name that has no word in common with the title becomes `Author - Title`; the old name stays searchable. `plain_title.py` removes leftovers from each found title: the author, copy numbers, file endings and names of download sites. A mark such as `(excerpt)` or `(selected pages)` becomes the keyword `excerpt`.
+8. **Cut.** A scan with two pages on each sheet becomes a file with single pages. See [Two-page sheets](#two-page-sheets).
 
 **Books that the model refuses.** DeepSeek does not answer about some political subjects, for example the protests of 1989 or the Cultural Revolution. The worker then uses no model: it takes the printed DOI or ISBN and reads the details from Crossref or Open Library. The title of the record must be printed in the book. Without a printed number the entry waits under Needs review.
 
@@ -141,6 +142,19 @@ A PDF with fewer than 50 characters of text per page is a scan. The worker reads
 **The prompt must be exact.** The chat endpoint of `llama.cpp` puts a line break between the image and the instruction. The model then invents a first sentence. `read_page` therefore uses `/completion` and starts the answer with `<|det|>`. Without that start, the 4-bit file returned nothing for 4 of the 14 pages.
 
 A scan takes 15 to 35 seconds. The engine loads in 4 to 10 seconds. If it is not ready after 60 seconds, it is started again, 3 times at most; `data/ocr/engine-failed.log` then has the output of the last failed start. It stops after one minute without work, and Windows ends it if the worker dies.
+
+### Two-page sheets
+
+`cut_lane.py` looks one time at each new PDF, from an upload or from the Reading Room folder, after its details are ready. `page_cut.py` does the work in its own process with the PDF renderer of the [OCR engine](#scans).
+
+1. **Decide.** Most pages must be wide, and most of 12 sample sheets must have text on both sides of a clear gap near the middle. A file is left whole if it is not sure: picture books, slides, a wide page with columns, a fold that moves, and languages that can run from right to left.
+2. **Cut.** Each sheet becomes two pages that show the two sides of the same image. No pixel is changed or compressed again. The sides overlap by 0.8% of the sheet. The searchable text goes to the page on which it is printed. A sheet with a picture across the fold stays whole.
+3. **Check.** The two pages must be as dark as the sheet, and the number of pages must be correct. If not, the file does not change.
+4. **Exchange.** The original goes to `data/uncut-originals/<sha256>.pdf`. `items.extra.replaced_file` and the audit log name it. Notes of readers follow the [rules for a new edition](../docs/READER.md#a-new-edition-of-a-file).
+
+The table `page_cuts` has one row for each file: `cut`, `whole` with the reason, or `failed` after 3 attempts. It also knows the cut copy of an original, so the same upload does not make a second entry. Files that were in the library when the table was made are marked `whole` and are not touched.
+
+On 377 files that were sorted by eye, the decision had no wrong cut and found 9 of 10 two-page books. `BABEL_PAGE_CUT=0` sets it to off. It needs the OCR engine, so `BABEL_OCR=0` also stops it.
 
 ### Scans in the Reading Room
 
@@ -277,6 +291,8 @@ If an item appears or goes, these fields change on other items with the same fil
 | `reader_engine.py`, `reading_shelf.py`, `reader/` | [The reader](../docs/READER.md): its engine, the shelf of each member, and our modules in the reader page |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
+| `cut_lane.py`, `page_cut.py` | [Two-page sheets](#two-page-sheets) become single pages |
+| `plain_title.py` | Titles without the leftovers of file names |
 | `original_pages.py`, `pages_lane.py`, `epub_source.py`, `epub_print.py`, `closed_browser.py`, `press/` | The [original pages](#original-pages) of EPUB files |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
 | `watchdog.py` | [Restarts](#watchdog) what stops or hangs |
@@ -292,7 +308,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `.env` | Non-secret runtime config (public origin, ports, transport) |
 | `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
 | `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
-| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `ADMIN-CREDENTIALS.txt` |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `uncut-originals/` (originals of cut files), `ADMIN-CREDENTIALS.txt` |
 | `logs/` | Rotating service logs |
 
 ## Rebuild frontend
