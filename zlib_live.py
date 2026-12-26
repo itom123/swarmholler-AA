@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
 
 from data_home import data_root
+import library_files
 import zlib_accounts
 
 LOG = logging.getLogger(__name__)
@@ -670,11 +671,12 @@ class LiveCache:
 
 
 class ZlibLive:
-    def __init__(self, config: Config | None = None, *, runner: Runner | None = None, cache: LiveCache | None = None, local_search: Callable[..., Any] | None = None, accounts: zlib_accounts.AccountPool | None = None):
+    def __init__(self, config: Config | None = None, *, runner: Runner | None = None, cache: LiveCache | None = None, local_search: Callable[..., Any] | None = None, accounts: zlib_accounts.AccountPool | None = None, library: library_files.Library | None = None):
         self.config = config or Config()
         self.runner = runner or Runner(self.config.binary_path())
         self.cache = cache or LiveCache(self.config.cache_path)
         self.local_search = local_search
+        self.library = library
         self.accounts = accounts
         self._auto_probe_requested = False
         self._maybe_load_accounts()
@@ -1116,6 +1118,10 @@ class ZlibLive:
             return None
         return self._row(book, "cached", cached_at=book.get("last_seen"))
 
+    def held(self, book_id: str) -> library_files.Held | None:
+        fetched = self.cache.get_fetch(book_id) or {}
+        return self.library.find(found=f"zlive:{book_id}", sha256=fetched.get("sha256")) if self.library else None
+
     def reconcile(self, book: Mapping[str, Any]) -> dict[str, Any]:
         book_id = book["id"]
         fetched = self.cache.get_fetch(book_id)
@@ -1123,6 +1129,8 @@ class ZlibLive:
             path = Path(fetched.get("path") or "")
             if path.is_file() and not path.is_symlink():
                 return {"state": "verified", "md5": fetched.get("md5"), "source_id": None, "job_id": fetched.get("job_id")}
+        if self.held(book_id):
+            return {"state": "verified", "md5": None, "source_id": None, "job_id": None}
         candidates = []
         if self.local_search:
             try:
@@ -1286,11 +1294,13 @@ class ZlibLive:
         self._profile = profile
         return self.status(admin=True) | {"version": version.get("version"), "signed_in": signed, "last_doctor": {"working": doctor.get("working", 0), "checked_at": doctor.get("checked_at"), "error": doctor.get("error")}}
 
-    def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True, client_limit: int | str | None = None, pending: int = 0, owner: str | None = None, wait: float = 0.0, should_stop: Callable[[], bool] | None = None) -> dict[str, Any]:
+    def check_download_admission(self, book_id: str, client: str, *, confirm: bool, reserve_slot: bool = True, client_limit: int | str | None = None, pending: int = 0, owner: str | None = None, wait: float = 0.0, should_stop: Callable[[], bool] | None = None, from_library: bool = True) -> dict[str, Any]:
         self._maybe_load_accounts()
+        held = self.held(validate_book_id(book_id)) if from_library else None
+        if held:
+            return {"book": self.cache.get_book(book_id), "reused": True, "fetch": None, "held": held}
         if not self.config.flags.get("downloads_enabled"):
             raise LiveError("disabled")
-        validate_book_id(book_id)
         if not confirm:
             raise LiveError("confirm_required")
         book = self.cache.get_book(book_id)

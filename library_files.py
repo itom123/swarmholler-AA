@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import sqlite3
+from pathlib import Path
+from typing import Iterable, NamedTuple
+
+from data_home import data_root
+
+UPLOADS = "uploads/"
+READING_ROOM = "reading-room/"
+BLOCK_BYTES = 1024 * 1024
+HOLDERS = """
+SELECT i.*, f.storage_key, f.sha256, f.extension, f.size_bytes FROM items i JOIN item_files f ON f.item_id=i.id
+WHERE i.deleted_at IS NULL AND (i.visibility='public' OR i.moderated_at IS NULL) AND i.id IN (
+  SELECT item_id FROM arrivals WHERE found=:found
+  UNION SELECT item_id FROM item_files WHERE sha256=:sha256
+  UNION SELECT s.item_id FROM item_files s JOIN file_sums USING (sha256) WHERE md5 IN (SELECT value FROM json_each(:md5s))
+) ORDER BY i.visibility<>'public', substr(f.storage_key,1,8)<>'uploads/', i.created_at, i.id
+"""
+
+
+class Held(NamedTuple):
+    path: str
+    extension: str
+    size: int
+    sha256: str
+
+
+def holders(conn: sqlite3.Connection, *, found: str | None = None, sha256: str | None = None, md5s: Iterable[str | None] = ()) -> list[sqlite3.Row]:
+    return conn.execute(HOLDERS, {"found": found, "sha256": sha256, "md5s": json.dumps([md5.lower() for md5 in md5s if md5])}).fetchall()
+
+
+def on_disk(path: Path) -> str:
+    raw = os.path.abspath(path)
+    return "\\\\?\\" + raw if os.name == "nt" and len(raw) >= 240 and not raw.startswith("\\\\?\\") else raw
+
+
+def copy_whole(held: Held, target: Path) -> None:
+    digest = hashlib.sha256()
+    with open(held.path, "rb") as source, open(target, "wb") as out:
+        while block := source.read(BLOCK_BYTES):
+            digest.update(block)
+            out.write(block)
+    if digest.hexdigest() != held.sha256:
+        raise OSError("The file of the library is damaged.")
+
+
+def of_this_computer() -> Library:
+    home = os.environ.get("BABEL_DATA_DIR") or data_root() / "babel" / "data"
+    return Library(Path(home).resolve(), Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Reading Room")))
+
+
+class Library:
+    def __init__(self, home: Path, reading_room: Path):
+        self.database = home / "user-library.sqlite3"
+        self.folders = {UPLOADS: home / "vault" / "uploads", READING_ROOM: reading_room}
+
+    def find(self, **known) -> Held | None:
+        with contextlib.suppress(sqlite3.Error):
+            with contextlib.closing(sqlite3.connect(f"{self.database.as_uri()}?mode=ro", uri=True, timeout=1)) as conn:
+                conn.row_factory = sqlite3.Row
+                return next(filter(None, map(self._held, holders(conn, **known))), None)
+        return None
+
+    def _held(self, row: sqlite3.Row) -> Held | None:
+        for start, folder in self.folders.items():
+            if row["storage_key"].startswith(start):
+                path = on_disk(folder / row["storage_key"][len(start):])
+                if os.path.isfile(path) and os.path.getsize(path) == row["size_bytes"]:
+                    return Held(path, row["extension"].lower(), row["size_bytes"], row["sha256"])
+        return None

@@ -337,8 +337,9 @@ class VaultTests(unittest.TestCase):
             for folder in self.mod.UPLOADS.iterdir():
                 shutil.rmtree(folder, ignore_errors=True)
 
-    def start_follower(self):
+    def start_follower(self, sums=False):
         self.mod.FOLLOWER = self.arrivals.Follower(self.mod.HERE)
+        self.mod.FOLLOWER._has_no_sums = sums
         self.mod.FOLLOWER.start()
 
     def assert_tidy(self):
@@ -1041,24 +1042,18 @@ class VaultTests(unittest.TestCase):
         result = self.zlive()
         first = self.ask(result, OTHER, title="The title of the other member")
         source = self.arrived(first)
-        self.arrived(self.ask(result))
-        self.assertEqual([len(self.jobs.posts), self.jobs.downloads], [2, 1])
         same_book = self.file(self.path_of(source).read_bytes())
         self.arrived(self.ask(same_book, OTHER))
         self.req("PATCH", f"/items/{source['id']}", OTHER, {"visibility": "public"})
         self.jobs.lose_files()
         self.assertEqual(self.arrived(self.ask(result, ADMIN))["id"], source["id"])
-        self.assertEqual((self.arrived(self.ask(same_book, ADMIN))["id"], len(self.jobs.posts)), (source["id"], 3))
+        self.assertEqual((self.arrived(self.ask(same_book, ADMIN))["id"], len(self.jobs.posts)), (source["id"], 2))
         self.assertEqual(self.vault_of(ADMIN), [source["id"]])
 
     def test_a_result_with_the_checksum_of_a_reading_room_file_needs_no_download(self):
         result = self.file()
         source = self.make_item(ADMIN, room=True)
-        self.vault.put(self.conn, "reading_room_assets", {
-            "asset_id": source, "item_id": source, "source": "google_drive", "relative_path": f"{source}.pdf", "original_filename": "public.pdf",
-            "extension": "pdf", "bytes": 10, "sha256": self.item(source)["sha256"], "md5": result["md5"], "imported_at": "2026-12-20", "updated_at": "2026-12-20",
-        })
-        self.conn.commit()
+        self.has_sum(source, result["md5"])
         self.setting("user_quota_bytes", 10)
         self.assertEqual(self.arrived(self.ask(result, size=900))["id"], source)
         self.assertEqual((self.vault_of(), self.jobs.posts), ([source], []))
@@ -1273,6 +1268,117 @@ class VaultTests(unittest.TestCase):
         self.assertEqual((details, self.vault_of(), self.item(source)["deleted_at"]), ({"title": "My title"}, [], None))
         self.assertEqual(self.req("DELETE", f"/items/{source}/keep"), (200, {"ok": True, "details": {}}))
         self.assertEqual((self.keep(source, details=details)["meta"]["title"], self.vault_of()), ("My title", [source]))
+
+    def has_sum(self, item_id, md5):
+        self.change("INSERT OR REPLACE INTO file_sums(sha256,md5) VALUES(?,?)", self.item(item_id)["sha256"], md5)
+
+    def test_a_book_in_a_private_vault_reaches_the_next_member_without_a_download(self):
+        result = self.zlive()
+        first = self.arrived(self.ask(result, OTHER, title="The Title of the Result", authors=["A. Writer"]))
+        self.jobs.lose_files()
+        asked = len(self.jobs.posts)
+        second = self.arrived(self.ask(result, MEMBER, title="The Title of the Result", authors=["A. Writer"]))
+        self.assertEqual((second["owner_id"], second["visibility"], second["title"], second["sha256"], len(self.jobs.posts)), (MEMBER, "private", "The Title of the Result", first["sha256"], asked))
+        self.assertTrue(self.path_of(second).samefile(self.path_of(first)))
+        self.assertEqual((self.seen(first["id"]), self.seen(second["id"], OTHER), self.vault_of()), (None, None, [second["id"]]))
+        self.assertEqual(self.req("GET", "/me")[1]["usage"]["bytes"], second["size_bytes"])
+        self.req("DELETE", f"/items/{first['id']}", OTHER)
+        self.req("DELETE", f"/items/{first['id']}?permanent=1", OTHER)
+        self.assertEqual(self.raw("GET", f"/api/v2/items/{second['id']}/download")[0], 200)
+
+    def test_what_a_member_wrote_about_a_private_book_stays_with_them(self):
+        for change in ({"title": "My secret title", "description": "My notes"}, {"fileName": "my-secret-name.pdf"}):
+            with self.subTest(change=change):
+                result = self.zlive()
+                first = self.arrived(self.ask(result, OTHER, title="Of the Result"))
+                self.change("UPDATE items SET metadata_state='ready' WHERE id=?", first["id"])
+                self.assertEqual(self.req("PATCH", f"/items/{first['id']}", OTHER, change)[0], 200)
+                second = self.arrived(self.ask(result, title="Of the Result"))
+                self.assertEqual((second["title"], second["description"], second["original_filename"], second["metadata_state"]), ("Of the Result", None, "Of the Result.pdf", "queued"))
+                self.assertNotIn("secret", json.dumps(self.state()))
+
+    def test_details_that_the_library_found_are_not_looked_up_twice(self):
+        result = self.zlive()
+        first = self.arrived(self.ask(result, OTHER, title="Of the Result"))
+        self.change("UPDATE items SET metadata_state='ready', publisher='Found by the worker' WHERE id=?", first["id"])
+        self.change("UPDATE item_files SET page_count=77 WHERE item_id=?", first["id"])
+        second = self.arrived(self.ask(result, title="Of the Result"))
+        self.assertEqual((second["publisher"], second["metadata_state"], second["page_count"], self.rows("SELECT 1 FROM enrichment_jobs WHERE item_id=?", second["id"])), ("Found by the worker", "ready", 77, []))
+
+    def test_a_private_upload_is_found_by_the_checksum_of_the_catalogue(self):
+        source = self.make_item(OTHER, "private", title="How the owner calls it")
+        result = self.file()
+        self.has_sum(source, result["md5"])
+        second = self.arrived(self.ask(result, title="In the catalogue"))
+        self.assertEqual((second["title"], second["original_filename"], self.jobs.posts), ("In the catalogue", "In the catalogue.pdf", []))
+        self.assertTrue(self.path_of(second).samefile(self.path_of(self.item(source))))
+
+    def test_a_private_book_is_not_shared_if_it_was_taken_down_or_thrown_away_or_is_damaged(self):
+        ways = {
+            "taken down": lambda item: self.change("UPDATE items SET moderated_at='2026-12-26' WHERE id=?", item["id"]),
+            "thrown away": lambda item: self.req("DELETE", f"/items/{item['id']}", OTHER),
+            "damaged": lambda item: self.path_of(item).write_bytes(b"%PDF-" + b"x" * (item["size_bytes"] - 5)),
+            "lost": lambda item: self.path_of(item).unlink(),
+        }
+        for name, way in ways.items():
+            with self.subTest(way=name):
+                result = self.zlive()
+                first = self.arrived(self.ask(result, OTHER))
+                asked = len(self.jobs.posts)
+                way(first)
+                second = self.arrived(self.ask(result))
+                self.assertEqual((len(self.jobs.posts), hashlib.sha256(self.path_of(second).read_bytes()).hexdigest()), (asked + 1, first["sha256"]))
+                self.change("DELETE FROM items WHERE id=?", first["id"])
+                shutil.rmtree(self.path_of(first).parent, ignore_errors=True)
+
+    def test_a_shared_book_needs_room_in_the_vault(self):
+        result = self.zlive()
+        self.arrived(self.ask(result, OTHER))
+        self.setting("user_quota_bytes", 10)
+        self.assertEqual(self.end(self.ask(result)), ("failed", "no_space"))
+
+    def test_the_same_private_upload_of_two_members_is_one_file_on_the_disk(self):
+        data = pdf("two uploads")
+        both = [self.req("POST", "/items/upload?kind=book&filename=mine.pdf", uid, data)[1]["item"]["id"] for uid in (MEMBER, OTHER)]
+        self.assertTrue(self.path_of(self.item(both[0])).samefile(self.path_of(self.item(both[1]))))
+        self.assertEqual((self.seen(both[1]), self.vault_of()), (None, [both[0]]))
+        self.req("DELETE", f"/items/{both[0]}")
+        self.req("DELETE", f"/items/{both[0]}?permanent=1")
+        self.assertEqual(self.raw("GET", f"/api/v2/items/{both[1]}/download", OTHER), (200, data))
+
+    def test_a_damaged_file_is_not_given_to_the_next_upload(self):
+        data = pdf("damaged on the disk")
+        first = self.make_item(OTHER, "private", data)
+        self.path_of(self.item(first)).write_bytes(data[:-1] + b"?")
+        second = self.req("POST", "/items/upload?kind=book&filename=mine.pdf", body=data)[1]["item"]["id"]
+        self.assertEqual(self.path_of(self.item(second)).read_bytes(), data)
+
+    def test_each_file_gets_its_checksum_and_loses_it_with_the_last_item(self):
+        data = pdf("older than the checksums")
+        md5 = hashlib.md5(data).hexdigest()
+        sums = lambda: [row["md5"] for row in self.rows("SELECT md5 FROM file_sums WHERE sha256=?", hashlib.sha256(data).hexdigest())]
+        old = [self.make_item(OTHER, "private", data), self.make_item(ADMIN, "private", data)]
+        lost = self.make_item(ADMIN, "private")
+        self.path_of(self.item(lost)).unlink()
+        self.mod.FOLLOWER.stop()
+        self.start_follower(sums=True)
+        self.wait(lambda: sums() == [md5])
+        uploaded = self.req("POST", "/items/upload?kind=book&filename=mine.pdf", body=pdf("new"))[1]["item"]
+        self.assertEqual(self.rows("SELECT md5 FROM file_sums WHERE sha256=?", uploaded["file"]["sha256"])[0]["md5"], hashlib.md5(pdf("new")).hexdigest())
+        for left, item_id in zip(([md5], []), old):
+            for more in ("", "?permanent=1"):
+                self.assertEqual(self.req("DELETE", f"/items/{item_id}{more}", ADMIN)[0], 200)
+            self.assertEqual(sums(), left)
+        self.path_of(self.item(lost)).write_bytes(b"back")
+
+    def test_a_file_that_is_being_read_is_deleted_as_soon_as_it_is_free(self):
+        item_id = self.make_item(MEMBER, "private")
+        path = self.path_of(self.item(item_id))
+        self.req("DELETE", f"/items/{item_id}")
+        reader = path.open("rb")
+        threading.Timer(0.4, reader.close).start()
+        self.assertEqual(self.req("DELETE", f"/items/{item_id}?permanent=1")[0], 200)
+        self.assertFalse(path.parent.exists())
 
     def test_an_upload_that_the_library_has_already_is_stored_once(self):
         source = self.make_item(OTHER)

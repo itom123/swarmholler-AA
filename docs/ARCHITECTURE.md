@@ -28,7 +28,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 ## Stores
 
 - `*.db` SQLite catalogs and mappings; `archive_map.db` reverse member index (WAL); `swarmholler-jobs.db` operational queue; `manifests/` cached `.torrent` files; `aa-index/` pinned inputs/raw shards; `downloads/` final and staging media; `zlib_live.db` disposable live-lookup metadata cache (WAL) and `zlib_live.json` runtime flags; `logs/` rotating server log.
-- Babel stores `babel/data/user-library.sqlite3` (items, files, enrichment suggestions, `kept_books`, `file_editions`, `arrivals`, `member_jobs`, `reading_room_assets`, `reading_room_remote_files`, `reading_shelf`, `reading_names`, `original_pages`), keeps the printed pages in `babel/data/original-pages/` (derived files), serves the Reading Room snapshot from `I:\The Reading Room`, and places future Drive uploads in `I:\The Reading Room\Incoming`. `00_Manifests/google_drive_index.json` is the monitored remote index; `babel/logs/reading-room-sync.log` is the monitor log.
+- Babel stores `babel/data/user-library.sqlite3` (items, files, enrichment suggestions, `kept_books`, `file_editions`, `file_sums`, `arrivals`, `member_jobs`, `reading_room_assets`, `reading_room_remote_files`, `reading_shelf`, `reading_names`, `original_pages`), keeps the printed pages in `babel/data/original-pages/` (derived files), serves the Reading Room snapshot from `I:\The Reading Room`, and places future Drive uploads in `I:\The Reading Room\Incoming`. `00_Manifests/google_drive_index.json` is the monitored remote index; `babel/logs/reading-room-sync.log` is the monitor log.
 
 ## Request flow
 

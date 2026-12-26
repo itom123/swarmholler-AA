@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -680,6 +681,16 @@ def made_epub(*chapters, title="Invented", cover=b"one") -> bytes:
         for name, words in zip(names, chapters):
             book.writestr(name, f"<html><body><p>{words}</p></body></html>")
     return made.getvalue()
+
+
+class Scripts(unittest.TestCase):
+    def test_each_script_starts_without_the_search_path_of_the_tests(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"} | {"BABEL_DATA_DIR": folder}
+            for name in ("reading_room_sync.py", "reading_room_cleanup.py", "reading_room_scans.py"):
+                with self.subTest(name=name):
+                    done = subprocess.run([sys.executable, "-B", str(ROOT / "babel" / name), "--help"], cwd=folder, env=env, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(done.returncode, 0, done.stderr[-600:])
 
 
 class ComparedEditions(unittest.TestCase):

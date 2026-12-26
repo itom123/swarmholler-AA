@@ -17,9 +17,9 @@ from typing import Any
 import httpx
 
 import chicago_style
-import editions
 import reading_room
 import server
+import editions
 import vault
 
 DRIVE_API = "https://www.googleapis.com/drive/v3"
@@ -789,6 +789,7 @@ def process_pending_downloads(conn, client: DriveClient, root: Path, owner_id: i
                 asset_id = record["asset_id"]
                 conn.execute("UPDATE reading_room_assets SET md5=?,remote_modified_time=?,remote_version=?,updated_at=? WHERE asset_id=?", (download["md5"], remote.get("modified_time"), remote.get("version"), stamp, asset_id))
                 stats["downloaded"] += 1
+            conn.execute("INSERT OR IGNORE INTO file_sums(sha256,md5) VALUES(?,?)", (download["sha256"], download["md5"]))
             stats["bytes"] += int(download["bytes"])
             conn.execute("UPDATE reading_room_remote_files SET local_asset_id=?,state='indexed',last_synced_at=?,last_error=NULL WHERE drive_file_id=?", (asset_id, stamp, file_id))
             conn.commit()

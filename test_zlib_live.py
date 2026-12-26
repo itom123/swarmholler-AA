@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import hashlib
 import http.client
 import json
@@ -13,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import download_jobs
+import library_files
 import webapp
 import zlib_live
 
@@ -632,7 +634,27 @@ class ZlibJobTests(unittest.TestCase):
             "per_client_daily_downloads": 5,
         }), encoding="utf-8")
 
-    def make_live(self, **kwargs):
+    def make_library(self, data=EPUB_BYTES, extension="epub", found=f"zlive:{BOOK_ID}", md5=None, **item):
+        home = self.root / "library"
+        path = home / "vault" / "uploads" / "one" / f"original.{extension}"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+        sha256 = hashlib.sha256(data).hexdigest()
+        with contextlib.closing(sqlite3.connect(home / "user-library.sqlite3")) as db:
+            db.executescript((Path(__file__).resolve().parent / "babel" / "schema.sql").read_text(encoding="utf-8"))
+            db.execute("INSERT INTO users(id,username,email,display_name,password_hash) VALUES(1,'a','a@example.invalid','A','x')")
+            values = {"id": "one", "owner_id": 1, "kind": "book", "title": "What the owner calls it", **item}
+            db.execute(f"INSERT INTO items({','.join(values)}) VALUES({','.join('?' * len(values))})", tuple(values.values()))
+            db.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES('f','one',?,'secret name','" + extension + "','x',?,?)", (f"uploads/one/original.{extension}", len(data), sha256))
+            if found:
+                db.execute("INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at) VALUES('r',1,?,'{}','{\"kind\":\"book\"}','ready','one','2026-12-26')", (found,))
+            if md5:
+                db.execute("INSERT INTO file_sums(sha256,md5) VALUES(?,?)", (sha256, md5))
+            db.commit()
+        self.held_path = path
+        return library_files.Library(home, self.root / "room")
+
+    def make_live(self, library=None, **kwargs):
         config = zlib_live.Config(
             root=self.root,
             flags_path=self.flags,
@@ -645,6 +667,7 @@ class ZlibJobTests(unittest.TestCase):
             config,
             runner=self.fake.runner(),
             cache=zlib_live.LiveCache(self.cache),
+            library=library,
         )
         book = zlib_live.normalize_book({
             "id": BOOK_ID,
@@ -783,6 +806,70 @@ class ZlibJobTests(unittest.TestCase):
         second = self.submit(manager, title="Same title again")
         self.assertEqual(second["id"], first["id"])
         self.assertEqual(self.fake.calls("download"), 1)
+
+    def test_a_book_of_the_library_uses_no_allowance_and_no_live_source(self):
+        live = self.make_live(self.make_library(visibility="private"))
+        self.flags.write_text(json.dumps({"search_enabled": True, "downloads_enabled": False, "per_client_daily_downloads": 0}), encoding="utf-8")
+        live.config.reload_flags()
+        self.assertEqual(live.book(BOOK_ID)["local"], {"state": "verified", "md5": None, "source_id": None, "job_id": None})
+        self.assertTrue(live.check_download_admission(BOOK_ID, CLIENT, confirm=True, reserve_slot=False, pending=9)["reused"])
+        manager = self.make_manager(live)
+        ready = self.wait_terminal(manager, self.submit(manager)["id"])
+        self.assertEqual((ready["status"], ready["filename"], self.fake.calls("download"), live.client_usage()), ("ready", "The Contract Book — A. Author.epub", 0, {}))
+        delivered = self.downloads / ready["filename"]
+        self.assertEqual(delivered.read_bytes(), self.EPUB_BYTES)
+        self.assertFalse(delivered.samefile(self.held_path))
+        self.assertEqual([path.name for path in self.downloads.iterdir()], [ready["filename"]])
+
+    def test_a_book_that_was_fetched_once_is_known_by_its_checksum(self):
+        live = self.make_live(self.make_library(found=None))
+        self.assertEqual(live.book(BOOK_ID)["local"]["state"], "none")
+        live.cache.remember_fetch(BOOK_ID, path=str(self.root / "gone.epub"), verified=1, sha256=hashlib.sha256(self.EPUB_BYTES).hexdigest(), md5="0" * 32)
+        self.assertEqual(live.book(BOOK_ID)["local"]["state"], "verified")
+        manager = self.make_manager(live)
+        self.assertEqual(self.wait_terminal(manager, self.submit(manager)["id"])["status"], "ready")
+        self.assertEqual((live.cache.get_fetch(BOOK_ID)["md5"], self.fake.calls("download")), ("0" * 32, 0))
+
+    def test_a_damaged_book_of_the_library_is_downloaded_within_the_allowance(self):
+        live = self.make_live(self.make_library())
+        self.held_path.write_bytes(self.EPUB_BYTES[:-1] + b"?")
+        self.valid_scenario()
+        manager = self.make_manager(live)
+        ready = self.wait_terminal(manager, self.submit(manager)["id"])
+        self.assertEqual((ready["status"], self.fake.calls("download"), live.client_usage()[CLIENT]["used"]), ("ready", 1, 1))
+        self.assertEqual((self.downloads / ready["filename"]).read_bytes(), self.EPUB_BYTES)
+
+    def test_a_book_of_the_library_does_not_wait_for_a_live_download(self):
+        live = self.make_live(self.make_library())
+        self.add_second_book(live)
+        self.valid_scenario(sleep=1.5)
+        manager = self.make_manager(live)
+        slow = self.submit(manager, id=self.SECOND_ID)
+        quick = self.wait_terminal(manager, self.submit(manager)["id"], timeout=1.2)
+        self.assertEqual((quick["status"], manager.get_job(slow["id"])["status"] in ("ready", "failed")), ("ready", False))
+        self.wait_terminal(manager, slow["id"])
+
+    def test_a_catalogue_file_and_an_open_paper_come_from_the_library_too(self):
+        md5 = "ab" * 16
+        library = self.make_library(b"%PDF-1.4 made-up", "pdf", found="doi:10.1000/made-up", md5=md5)
+        manager = self.make_manager(None, library=library)
+        for asked in ({"mode": "file", "md5": md5, "id": "made-up:1", "title": 'A / "Title"'}, {"mode": "open", "doi": "10.1000/made-up", "title": "A paper"}):
+            ready = self.wait_terminal(manager, manager.submit(asked, CLIENT)["id"])
+            self.assertEqual((ready["status"], ready["error"]), ("ready", None))
+            self.assertEqual((self.downloads / ready["filename"]).read_bytes(), b"%PDF-1.4 made-up")
+        self.assertEqual({path.name for path in self.downloads.iterdir()}, {"A _ _Title_.pdf", "A paper.pdf"})
+
+    def test_what_is_thrown_away_or_taken_down_or_not_there_is_not_offered(self):
+        for number, item in enumerate(({"deleted_at": "2026-12-26"}, {"moderated_at": "2026-12-26"})):
+            with self.subTest(item=item):
+                self.assertIsNone(self.make_library(**item).find(found=f"zlive:{BOOK_ID}"))
+                (self.root / "library").rename(self.root / f"library-{number}")
+        library = self.make_library(moderated_at="2026-12-26", visibility="public")
+        self.assertIsNotNone(library.find(found=f"zlive:{BOOK_ID}"))
+        self.held_path.unlink()
+        self.assertIsNone(library.find(found=f"zlive:{BOOK_ID}"))
+        self.assertIsNone(library_files.Library(self.root / "nowhere", self.root).find(found=f"zlive:{BOOK_ID}"))
+        self.assertFalse((self.root / "nowhere").exists())
 
     SECOND_ID = "24119346:05b24d"
 
