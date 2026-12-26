@@ -75,6 +75,16 @@ class Page {
     throw new Error(`${what} did not happen in ${ms / 1000} s (${JSON.stringify(last)}). The page says: ${await this.run(() => document.body?.innerText.slice(0, 160).replace(/\s+/g, ' '))}. Problems: ${this.problems.slice(-3).join(' | ') || 'none'}`)
   }
 
+  async none(job) {
+    const end = Date.now() + STEP_MS
+    let left = await this.inside(job)
+    while (left.length && Date.now() < end) {
+      await wait(LOOK_AGAIN_MS)
+      left = await this.inside(job)
+    }
+    return left
+  }
+
   async visit(path) {
     await this.send('Page.navigate', { url: base + path })
     await this.until(`the page ${path}`, (path) => location.pathname === path && document.querySelector('#root')?.children.length > 0, { values: [path.split('?')[0]] })
@@ -344,8 +354,12 @@ async function twoForms() {
   if (!opened) return page.close()
   let words = ''
   const changed = await check('the control for the type changes to the original pages, at the same words', async () => {
+    for (let turns = 0; turns < 3; turns += 1) {
+      await page.key('ArrowRight', 'ArrowRight', 39)
+      await wait(900)
+    }
     await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.d.pages * 0.4)))
-    await wait(1500)
+    await page.until('the end of the jump', (_window, { reader }) => !reader.fan && !reader.flights.length, { ms: SLOW_MS, inside: true })
     words = bare(await printOf(page))
     await page.inside((_window, folio) => folio.ui.openType())
     const before = await layouts()
@@ -425,13 +439,15 @@ async function phone() {
   const opened = await check('a phone opens a book and keeps every bar on the screen', async () => {
     await page.visit(`/read/${items.pdf.id}`)
     await page.reading(items.pdf.id)
-    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    const outside = await page.none((window, folio) => {
+      folio.ui.pokeChrome()
+      return ['.cap', '#tray'].flatMap((part) => [...window.document.querySelectorAll(part)]).filter((el) => el.checkVisibility()).filter((el) => {
+        const box = el.getBoundingClientRect()
+        return box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1
+      }).map((el) => `${el.id || el.className} is outside the screen`)
+    })
     await wait(500)
     await page.picture('phone')
-    const outside = await page.inside((window) => ['.cap', '#tray'].flatMap((part) => [...window.document.querySelectorAll(part)]).filter((el) => el.checkVisibility()).filter((el) => {
-      const box = el.getBoundingClientRect()
-      return box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1
-    }).map((el) => `${el.id || el.className} is outside the screen`))
     return [outside, await looks(page, '.cap', '#tray'), await strangers(page)]
   })
   if (!opened) return page.close()
