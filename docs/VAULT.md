@@ -22,6 +22,8 @@ A book comes into the vault in four ways:
 | `babel/editions.py` | Compares two editions of a file before the Reading Room sync replaces one |
 | `babel/arrivals.py` | The rows of the found books, and the follower that brings them |
 | `babel/server.py` | The routes, and the proxy to the job service on port 8743 |
+| `library_files.py` | Finds a book that is already on the server. The download service uses it too |
+| Table `file_sums` | The MD5 of each file |
 | Table `kept_books` | One row for each member and each public book that they keep, with the details that they changed |
 | Table `arrivals` | One row for each member and each result |
 | Table `member_jobs` | The jobs of a member: hidden from Downloads or not, started for the vault or not |
@@ -63,7 +65,7 @@ The follower is part of the server process. It needs no open page and no worker,
 
 For each arrival, it does these steps:
 
-1. It looks for a public item that came from the same result, or for a file of the Reading Room with the same MD5. If there is one, the vault keeps it. No download and no space are necessary.
+1. It looks for the book in the library: an item that came from the same result, or a file with the MD5 of the result. If there is one, [no download is necessary](#one-download-for-all-members).
 2. It sends `POST /api/jobs` in the name of the member, with the daily limit of the member and the audit entry. The job service gives back a job that it already has.
 3. It asks for the state of the job until the file is there.
 4. It gets the file and stores it.
@@ -129,7 +131,31 @@ This own item takes a hard link if a file in `uploads/` has the same bytes: a se
 
 `tidy` runs at the start of the server, after each change of visibility, and after each Reading Room sync that brought files.
 
-**Two private items with the same file stay two items.** Nobody learns that another member has the same file.
+**Two private items with the same file stay two items,** because each member has their own details. On the disk they are one file: the second item gets a hard link. This is also true for uploads. The old file is compared with its checksum first, so nobody gets a damaged one.
+
+## One download for all members
+
+**A book that is on the server is not downloaded again,** also if it is only in the private vault of another member. This applies to **Read**, **Add to vault** and **Download**, and to all sources. It uses no allowance of Z-Library, and it also works while the source is off or the allowance is used up.
+
+The server finds the book in three ways (`library_files.py`):
+
+| Way | Table |
+| --- | --- |
+| An item came from the same result | `arrivals.found` |
+| The download service fetched this result before, and an item has the file with this checksum | `live_fetches.sha256` of the service |
+| An item has the file with the MD5 of the catalogue | `file_sums` |
+
+- **A public book** becomes a reference, as with **Add to vault**.
+- **A private book of another member** becomes an own private item with a hard link to the same file. It needs room in the vault, as each own item does.
+- **A download to a device** gets a copy in the folder of the download service. This folder is open to the programs of the computer, so it never has a link to a file of a vault.
+
+**What the next member gets is the book, and nothing about its owner.** Title, authors and file name come from the result that this member clicked. If no person changed the first item, the details that the worker found go along, so that no book is looked up twice. If a person changed them, the worker looks at the book again for the next member.
+
+The page does not say who has a book. A member can notice only that a book is on the server, because it arrives at once and costs nothing.
+
+**Not given to others:** an item in the trash, an item that an administrator took down, and a file that is lost or damaged. The service then downloads the book as before.
+
+`file_sums` has the MD5 of each file. New files get it when they are stored. The follower calculates it for older files when it has nothing else to do, for 20 seconds at a time.
 
 ## If something is wrong
 

@@ -201,6 +201,7 @@ class Application:
         allow_nets=None,
         status_ttl=600.0,
         live=None,
+        library=None,
     ):
         self.search = search
         self.downloads = Path(downloads_dir).resolve()
@@ -208,7 +209,7 @@ class Application:
         self.bind_host = bind_host
         self.timeout = int(timeout)
         self.workers = int(workers)
-        self.live = live or zlib_live.ZlibLive(local_search=search)
+        self.live = live or zlib_live.ZlibLive(local_search=search, library=library)
         start_auto_probe = getattr(self.live, "start_auto_probe", None)
         if callable(start_auto_probe):
             start_auto_probe()
@@ -223,6 +224,7 @@ class Application:
             retention_seconds=retention_seconds,
             cleanup_interval=cleanup_interval,
             live=self.live,
+            library=library,
         )
         self.local_url = ""
         self.lan_urls = []
@@ -1035,6 +1037,7 @@ def build_server(
     allow_nets=None,
     status_ttl=600.0,
     live=None,
+    library=None,
 ):
     downloads = Path(downloads_dir or ROOT / "downloads").resolve()
     db_path = Path(jobs_db or ROOT / "swarmholler-jobs.db").resolve()
@@ -1052,6 +1055,7 @@ def build_server(
             allow_nets=allow_nets,
             status_ttl=status_ttl,
             live=live,
+            library=library,
         )
     except BaseException:
         server.server_close()

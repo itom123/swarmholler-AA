@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator
 
 import doi_form
+import library_files
 import vault
 
 STARTED = time.time()
@@ -44,6 +45,7 @@ CALL_SECONDS = 15.0
 ASK_SECONDS = 30.0
 FILE_SECONDS = 60.0
 SILENCE_SECONDS = 30 * 60.0
+SUM_SECONDS = 20.0
 
 ZLIVE_ID = re.compile(r"[0-9]{1,12}:[0-9a-f]{4,64}")
 MD5 = re.compile(r"[0-9a-f]{32}")
@@ -83,10 +85,6 @@ SHOWN = (
     f"a.state IN ('coming','failed') OR a.state='ready' AND a.changed_at>:news AND {IN_THE_VAULT} "
     "OR a.changed_at>:since AND EXISTS (SELECT 1 FROM member_jobs m WHERE m.user_id=a.user_id AND m.job_id=a.job_id AND m.hidden=0)"
     ") ORDER BY a.created_at DESC, a.id"
-)
-PUBLIC_FROM = (
-    f"SELECT i.id FROM items i WHERE {vault.PUBLIC} AND i.id IN (SELECT item_id FROM arrivals WHERE found=:found "
-    "UNION SELECT item_id FROM reading_room_assets WHERE 'md5:'||md5=:found) ORDER BY i.created_at, i.id"
 )
 STARTED_FOR_THE_VAULT_ALONE = (
     "SELECT u.* FROM member_jobs m JOIN users u ON u.id=m.user_id WHERE m.user_id=? AND m.job_id=? AND m.hidden=1 AND m.started=1 "
@@ -164,6 +162,11 @@ def hue_of(found: str) -> float:
     return vault.colour(hashlib.sha256(found.encode("utf-8")).hexdigest())
 
 
+def _holders(conn: sqlite3.Connection, found: str) -> list[sqlite3.Row]:
+    kind, _, name = found.partition(":")
+    return library_files.holders(conn, found=found, md5s=[name] if kind == "md5" else [])
+
+
 def _own(conn: sqlite3.Connection, user_id: int, column: str, value: str) -> sqlite3.Row | None:
     return conn.execute(f"SELECT * FROM arrivals WHERE user_id=? AND {column}=? ORDER BY created_at DESC", (user_id, value)).fetchone()
 
@@ -221,7 +224,7 @@ def _still_there(api, conn: sqlite3.Connection, user, row: sqlite3.Row) -> bool:
 def _begin(api, conn, user_id: int, found: str, result: dict, details: dict, earlier: sqlite3.Row | None, by_name: bool) -> None:
     if conn.execute("SELECT COUNT(*) FROM arrivals WHERE user_id=? AND state='coming'", (user_id,)).fetchone()[0] >= MOST_COMING:
         raise api.ApiError(429, "too_many", "Too many books are on their way. Wait until some of them are there.")
-    is_public = conn.execute(PUBLIC_FROM, {"found": found}).fetchone()
+    is_public = any(item["visibility"] == "public" for item in _holders(conn, found))
     error = None if is_public else _no_room(api, conn, user_id, found, details.get("size", 1))
     state = earlier["state"] if earlier else None
     stamp = api.now_iso()
@@ -405,6 +408,8 @@ class Follower:
         self._full: dict[int, float] = {}
         self._cancels: set[tuple[int, str]] = set()
         self._is_untidy = True
+        self._has_no_sums = True
+        self._unreadable: set[str] = set()
 
     def start(self) -> None:
         self._spawn(self._lead)
@@ -475,6 +480,9 @@ class Follower:
                     way = self._ways[arrival_id]
                     way.busy = True
                     return functools.partial(self._follow, arrival_id, way)
+                if self._has_no_sums:
+                    self._has_no_sums = False
+                    return self._note_sums
                 self._bell.wait(min(pause, IDLE_SECONDS) if arrival_id else IDLE_SECONDS)
         return None
 
@@ -576,9 +584,14 @@ class Follower:
         return done
 
     def _from_the_library(self, conn: sqlite3.Connection, user, row: sqlite3.Row) -> bool:
-        for item in conn.execute(PUBLIC_FROM, {"found": row["found"]}).fetchall():
+        for item in _holders(conn, row["found"]):
             with contextlib.suppress(OSError, self.api.ApiError):
-                vault.keep(self.api, conn, user, item["id"], self._arrived(row))
+                if item["visibility"] == "public" or item["owner_id"] == user["id"]:
+                    vault.keep(self.api, conn, user, item["id"], self._arrived(row))
+                else:
+                    details = json.loads(row["details"])
+                    name = self._file_name(details, f"book.{item['extension']}")
+                    vault.share(self.api, conn, user, row["id"], item, name, self._first_values(row, details, name), self._arrived(row))
                 return True
         return False
 
@@ -710,6 +723,14 @@ class Follower:
             "kind": kind, "title": details.get("title") or self.api.title_from_filename(name),
             "authors": json.dumps(details.get("authors", []), ensure_ascii=False), "extra": json.dumps({"hue": hue_of(row["found"])}),
         }
+
+    def _note_sums(self) -> None:
+        end = time.monotonic() + SUM_SECONDS
+        with contextlib.closing(self.api.db()) as conn:
+            has_more = vault.note_sums(self.api, conn, self._unreadable, lambda: self._stopped.is_set() or time.monotonic() >= end)
+        with self._bell:
+            self._has_no_sums = has_more
+            self._bell.notify_all()
 
     def _tidy(self) -> None:
         with contextlib.closing(self.api.db()) as conn:

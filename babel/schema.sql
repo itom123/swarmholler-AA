@@ -259,6 +259,13 @@ CREATE TABLE IF NOT EXISTS kept_books (
 
 CREATE INDEX IF NOT EXISTS kept_books_item ON kept_books(item_id);
 
+CREATE TABLE IF NOT EXISTS file_sums (
+  sha256 TEXT PRIMARY KEY CHECK (length(sha256) = 64),
+  md5    TEXT NOT NULL CHECK (length(md5) = 32)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS file_sums_md5 ON file_sums(md5);
+
 CREATE TABLE IF NOT EXISTS file_editions (
   sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
   next   TEXT NOT NULL CHECK (length(next) = 64),
@@ -694,6 +701,12 @@ BEGIN
   UPDATE reading_names
   SET book_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a' || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
   WHERE sha256 = OLD.sha256 AND book_id = NEW.item_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS file_sums_go_with_the_last_file AFTER DELETE ON item_files
+WHEN NOT EXISTS (SELECT 1 FROM item_files WHERE sha256 = OLD.sha256)
+BEGIN
+  DELETE FROM file_sums WHERE sha256 = OLD.sha256;
 END;
 
 CREATE TRIGGER IF NOT EXISTS file_has_a_new_edition AFTER UPDATE OF sha256 ON item_files

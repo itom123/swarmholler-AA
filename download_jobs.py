@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 import federation
@@ -20,6 +20,7 @@ import ebook_convert
 import fsutil
 import instance_lock
 import job_progress
+import library_files
 import open_papers
 import retrieval
 import scimag
@@ -252,8 +253,10 @@ class JobManager:
         retention_seconds=DEFAULT_RETENTION_SECONDS,
         cleanup_interval=DEFAULT_SWEEP_INTERVAL,
         live=None,
+        library=None,
     ):
         self.search = search
+        self.library = library
         self.downloads = Path(downloads_dir).resolve()
         self.downloads.mkdir(parents=True, exist_ok=True)
         self.db_path = Path(db_path).resolve()
@@ -981,8 +984,33 @@ class JobManager:
                     )
                 db.commit()
                 row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-        self._queue_for(mode).put(job_id)
+        (self._queue if self._held(params) else self._queue_for(mode)).put(job_id)
         return self._public(dict(row))
+
+    def _held(self, params):
+        if params["mode"] == "zlive":
+            return self.live.held(params["id"]) if self.live is not None else None
+        if self.library is None:
+            return None
+        if params["mode"] == "open":
+            return self.library.find(found=f"doi:{params['doi']}")
+        return self.library.find(found=f"md5:{params['md5']}", md5s=[params["md5"]])
+
+    def _take_from_library(self, held, target):
+        name = re.sub(r'[\x00-\x1f<>:"/\\|?*]+', "_", target["title"])[:150].strip(" .") or held.sha256[:12]
+        stage = self.downloads / f".swarmholler-held-{target['job_id']}"
+        stage.mkdir()
+        try:
+            library_files.copy_whole(held, stage / "file")
+            for published in (self.downloads / f"{name}.{held.extension}", self.downloads / f"{name} [{held.sha256[:12]}].{held.extension}"):
+                with suppress(FileExistsError):
+                    fsutil.publish(stage / "file", published)
+                    break
+        finally:
+            fsutil.remove_with_retry(stage, total_seconds=5.0)
+        target["held"] = held
+        target["path"] = published
+        return published
 
     def _queue_for(self, mode):
         if mode == "zlive" and self._live_queue is not None:
@@ -1087,7 +1115,7 @@ class JobManager:
             started_at=time.time(),
         )
         LOG.info("job %s started mode=%s", job_id[:8], params.get("mode"))
-        target = {"path": None, "intermediates": [], "intermediates_cleared": False, "job_id": job_id}
+        target = {"path": None, "intermediates": [], "intermediates_cleared": False, "job_id": job_id, "title": row["title"]}
         state = {
             "stage": None,
             "total": 0,
@@ -1128,12 +1156,12 @@ class JobManager:
                 raw_path = self._validated_path(str(raw_path))
                 if raw_path is None:
                     raise ValueError("Download did not produce a file in downloads")
-                delivered = self._prepare_delivery(raw_path, row["title"], params)
+                delivered = raw_path if target.get("held") else self._prepare_delivery(raw_path, row["title"], params)
                 delivered = self._validated_path(str(delivered))
                 if delivered is None:
                     raise ValueError("Converted EPUB was not written to downloads")
             zlive_published = False
-            if params.get("mode") == "zlive":
+            if params.get("mode") == "zlive" and not target.get("held"):
                 staged = delivered
                 published = self.downloads / delivered.name
                 fsutil.publish(staged, published)
@@ -1145,14 +1173,14 @@ class JobManager:
                 delivered = published.resolve(strict=True)
                 zlive_published = True
             if params.get("mode") == "zlive" and self.live is not None:
-                result = target.get("zlive_result") or {}
+                result = target.get("zlive_result") or self.live.cache.get_fetch(params["id"]) or {}
                 self.live.cache.remember_fetch(
                     params["id"],
                     job_id=job_id,
                     path=str(delivered),
-                    format=result.get("extension") or delivered.suffix.lower().lstrip("."),
+                    format=result.get("extension") or result.get("format") or delivered.suffix.lower().lstrip("."),
                     size_bytes=delivered.stat().st_size,
-                    sha256=result.get("sha256"),
+                    sha256=result.get("sha256") or (target["held"].sha256 if target.get("held") else None),
                     md5=result.get("md5"),
                     verified=1,
                     ambiguous=0,
@@ -1257,6 +1285,10 @@ class JobManager:
         mode = params["mode"]
         folder = self.downloads
         folder.mkdir(parents=True, exist_ok=True)
+        held = self._held(params)
+        if held:
+            with suppress(OSError):
+                return self._take_from_library(held, target), True
         if mode == "zlive":
             if self.live is None:
                 raise ValueError("Live source is not configured")
@@ -1267,6 +1299,7 @@ class JobManager:
                 client_limit=params.get("client_limit"),
                 owner=job_id, wait=LIVE_SLOT_WAIT_SECONDS,
                 should_stop=lambda: self._stopping.is_set() or job_id in self._cancelled,
+                from_library=False,
             )
             if admission.get("reused"):
                 fetch = admission.get("fetch") or {}

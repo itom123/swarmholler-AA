@@ -319,6 +319,7 @@ if __name__ == "__main__":
         parser.error("--jobs-db requires --serve or --open")
     if args.serve or args.open:
         from instance_lock import InstanceRunning
+        import library_files
         from webapp import build_server
 
         if args.keep_hours < 0:
@@ -334,6 +335,7 @@ if __name__ == "__main__":
                 timeout=args.timeout,
                 retention_seconds=args.keep_hours * 3600.0,
                 allow_nets=args.allow_net,
+                library=library_files.of_this_computer(),
             )
         except InstanceRunning as exc:
             print(
