@@ -263,6 +263,12 @@ class SharedPageTests(unittest.TestCase):
         plain = plain[:plain.index("return")]
         self.assertIn("toast(already ? T.note.already : T.toast.queued, { description: title, action: show })", plain)
 
+    def test_one_notice_follows_a_download_to_its_end(self):
+        screen = (FRONTEND / "ui" / "SearchScreen.tsx").read_text(encoding="utf-8")
+        self.assertIn("const notice = { id: job_id, description: title, ", screen)
+        self.assertIn("const notice = { description: job.title, ...(known && { id: job.id }) }", screen)
+        self.assertIn("toast.error(T.toast.failed, { ...notice, action: undefined })", screen)
+
     def test_page_logic(self):
         node = shutil.which("node")
         if not node:

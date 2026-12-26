@@ -132,6 +132,8 @@ export const spotOfJob = <I, A extends Arriving>(jobId: string, stock: Stock<I, 
 
 export const keepsFile = ({ error, jobId, createdAt }: Refused, now = Date.now()) => REFUSED_WITH_ITS_FILE.has(error ?? '') && jobId !== null && now - createdAt < FILE_MS
 
+export const isTaken = ({ at }: Place) => at === 'here' || at === 'coming'
+
 const isOver = ({ status }: Job) => status === 'failed' || status === 'expired'
 export const hasFile = (job: Job) => !isOver(job) && (job.status !== 'ready' || !!job.file_url)
 
@@ -140,4 +142,9 @@ export function offersVault(job: Job, place: Place, { takes }: Pick<Vault, 'take
   if ((place.at === 'nowhere' && !place.jobId) || !hasFile(job)) return false
   const format = arrivesAs(/\.([a-z0-9]+)$/i.exec(job.filename ?? '')?.[1])
   return !format || takes(format, 'book')
+}
+
+export function noticeAtEnd(job: Job, place: Place, vault: Pick<Vault, 'takes'>): 'quiet' | 'offer' | 'plain' {
+  if (isTaken(place)) return 'quiet'
+  return place.at === 'nowhere' && offersVault(job, place, vault) ? 'offer' : 'plain'
 }

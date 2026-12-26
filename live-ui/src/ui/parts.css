@@ -260,6 +260,10 @@
   height: 20px;
 }
 
+[data-theme='dark'] [data-glass-popup][data-glass-off] {
+  color: #fff;
+}
+
 .more-menu {
   --more-room: calc(var(--available-height, 100dvh) - 0.75rem);
 }
