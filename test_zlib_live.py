@@ -317,6 +317,10 @@ class ZlibLiveTests(unittest.TestCase):
         self.assertLess(elapsed, 4)
         self.assertEqual(self.fake.calls("profile"), 1)
 
+    def test_a_title_is_plain_text_also_if_the_source_writes_it_for_a_web_page(self):
+        book = zlib_live.normalize_book({"id": BOOK_ID, "name": "Tide &amp; Time&#10;&lt;i&gt;", "authors": ["Ren&eacute; Marsh", "&nbsp;"], "publisher": "Quay &amp; Sons", "extension": "epub"})
+        self.assertEqual((book.title, book.authors, book.publisher), ("Tide & Time <i>", ["René Marsh"], "Quay & Sons"))
+
     def test_normalizer_and_profile_never_leak_private_fields_or_urls(self):
         live = self.live()
         result = live.search("contract", client=CLIENT)
