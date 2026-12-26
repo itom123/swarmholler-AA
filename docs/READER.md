@@ -35,7 +35,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | --- | --- |
 | `realm.js` | One storage for each account. No service worker. The reader rests while it is not on the screen. |
 | `source.js`, `pdf.js` | A large PDF is read in pieces of 256 KB, so it opens before the full file is there. |
-| `store.js`, `files.js` | Stand between Folio and its database |
+| `store.js`, `files.js` | Stand between Folio and its database, and know which file each book was made from |
 | `place.js` | Decides when a book is sent to the account and taken from it |
 | `account.js`, `ledger.js`, `merge.js` | Talk to the account, keep what it had last, and join two versions of a book |
 | `books.js` | Brings a book, dresses it and opens it |
@@ -59,10 +59,10 @@ Folio marks all matches of a search again for each match on a page that it did n
 1. The pointer on **Read** starts the reader in a hidden frame.
 2. The click shows the cover at once. It flies from its place on the page to the middle.
 3. A PDF of more than 6 MB opens from its first pieces. The rest follows while the member reads, and no piece comes twice. Other files arrive in full first, and the page asks for them while the reader starts. The browser sets an EPUB or a text as a book. An EPUB that needs its [original pages](#original-pages) arrives as a PDF.
-4. The title, the author and the cloth colour come from the library, not from the file.
+4. The title, the author and the cloth colour come from the library, not from the file. If the title changes there, the shelf and an open book show the new one without a reload.
 5. The book opens at the last place, without the shelf behind it.
 
-The second time, the book is already in the browser and opens at once.
+The second time, the book is already in the browser and opens at once. If the library has [a new edition](#a-new-edition-of-a-file), the browser fetches it first. Without a connection, the edition that is there opens.
 
 ## Original pages
 
@@ -132,7 +132,7 @@ For the member it is one book:
 
 ## One file, one place
 
-A file can be in the library several times: for example, a public book and the member's own copy of it. For the member it is one book. Thus the record belongs to the file (its SHA-256) and not to the item. The table `reading_shelf` has the key member, file and form.
+A file can be in the library several times: for example, a public book and the member's own item with the same file. For the member it is one book. Thus the record belongs to the file (its SHA-256) and not to the item. The table `reading_shelf` has the key member, file and form.
 
 - **The reading name** is the id under which the reader of a member knows a file (table `reading_names`). It is written once: with the first record, or when an own copy is stored while a public item with this file is there. Then it is the id of the public item. The page gets it as [`readsAs`](../babel/README.md#one-file-one-entry).
 - **Thus nothing has to move.** The own copy, the public book, a copy in the trash and a restored one have the same place and notes. A device that was away can send its notes under the id that it knows.
@@ -140,8 +140,31 @@ A file can be in the library several times: for example, a public book and the m
 - **An address leads to a file.** `/api/v2/reading/<name>`, `/api/v2/items/<name>/download` and `/pages` take the reading name, or the id of an item that the member has or could see before. If the member can no longer see that item, they use another item with the same file that the member can see. If there is none, the answer is `no_item`.
 - **Nobody learns of a private item.** Two members with the same file have two names and two records. The id of an item that was never public leads other members to nothing.
 - **Deleted for good:** the records of a member go with the last item that has the file: an own one (also in the trash), a public one, or the one that gave the name. The database does this itself (trigger `reading_goes_with_the_last_item`), so each way to delete an item cleans up.
-- **An item gets another file** (the Reading Room sync): its records stay with the item. If the member has another item with the old file, the records stay with that file, and the file gets a new reading name. The same is true if an item goes away and returns with another file. A name must never lead to another file.
+- **An item gets another file:** see [the next section](#a-new-edition-of-a-file). The file that stays with the member gets a new reading name. The same is true if an item goes away and returns with another file. A name must never lead to another file.
 - **Limits:** if the member already reads the new file as another item, the records of the old file stay with the old file. They come back with that file. If an own copy is deleted for good, its id leads to nothing. Notes that a device made under this id and did not send go away with the copy.
+
+### A new edition of a file
+
+The Reading Room sync replaces the file of an item if it changed in Google Drive. **No note may move or get lost by this.** Thus the sync compares the two files before it replaces one (`editions.py`). It looks only at the pages on which a member has notes or bookmarks:
+
+| File | The pages are the same if |
+| --- | --- |
+| PDF | both files have the same number of pages, and each page with a note has the same size and the same words. A page without words (a scan) must have the same pictures. |
+| EPUB | all parts are the same, without the package data and the cover |
+| Text, and each file that cannot be compared | never |
+
+- **The pages are the same, or the member has only a place in the book:** the record goes to the new file. The next opening shows the new edition, with the same place and the same notes.
+- **The pages are others:** the member gets the old edition as an own private item before the new one arrives. The notes stay in it, on their pages. If the member kept the book in their vault, this item takes its place there. The new edition is in the library as usual, without notes.
+
+**The browser** notes the file of each book (`library.file.<id>`). If the library has another file, it asks the account first. If the record belongs to an edition that the member still has, the browser sends all notes there, removes the book, and starts the new edition without notes. If not everything can be sent, the old edition stays.
+
+**Each request names the file of its record** (`?file=<sha256>`). So a device that was away writes to the edition that it read, although the item has another file now. The table `file_editions` knows which file followed which one, also if the device missed several. The server uses this only for files that the member has a record of. It tells nothing about other files.
+
+**Limit:** the server can only protect notes that it has. A device can have the first notes of a book, not sent, while the edition changes. These notes go to the same page numbers of the new edition.
+
+`test_reading_room.py` checks the comparison and the sync, `test_reader_sync.mjs` and `test_babel_reading.py` the devices.
+
+### Records from before the vault
 
 Before the vault, each item had its own record. The first start with the new tables moves the records to the files (`move_to_files`). If a member has two records of one file, they become one: the notes and bookmarks of both, and the place that was read last. If the two do not fit together, the later one counts: the book was set with other pages, a record is damaged, or the notes of both are above the limit. Then the old table stays in the database as `reading_shelf_of_items`, so that nothing is thrown away.
 

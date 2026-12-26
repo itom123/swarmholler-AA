@@ -10,7 +10,7 @@ const { createPageCache } = await from('page-cache')
 const { languageName, plainTitle, shortAuthors, typeName } = await from('names')
 const { createJobPoll } = await from('jobs')
 const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line.ts', import.meta.url))
-const { bookAt, canAdd, indexed, isArrival, isEntry, itemNamed, labelOf, onTheWay, readingName, searchUploads } = await from('user-library')
+const { bookAt, canAdd, indexed, isArrival, isEntry, isKept, isMine, itemNamed, labelOf, onTheWay, readingName, searchUploads } = await from('user-library')
 const { filterArrivals, NO_FILTER } = await from('item-filter')
 const { journey } = await from('journey')
 const { isEcho } = await from('echo')
@@ -172,6 +172,16 @@ test('a book can be added while it is public and not in the own vault', () => {
   assert.ok(!canAdd(shared, [own, shared], ME))
   assert.ok(canAdd(shared, [{ ...own, deletedAt: 5 }, shared], ME))
   assert.ok(canAdd(shared, [book('else', { ownerId: ME, sha256: 'another-file' }), shared], ME))
+})
+
+test('a public book that a member keeps is their own book', () => {
+  const shared = book('shared')
+  const kept = book('shared', { keptAt: 5 })
+  assert.deepEqual([shared, kept, book('own', { ownerId: ME })].map((item) => [isKept(item), isMine(item, ME)]), [[false, false], [true, true], [false, true]])
+  assert.ok(!canAdd(kept, [kept], ME))
+  assert.ok(!canAdd(book('twin'), [kept, book('twin')], ME))
+  const twin = book('twin', { readsAs: 'first' })
+  assert.equal(itemNamed('first', { items: [twin, { ...kept, readsAs: 'first' }], viewerId: ME }).id, 'shared')
 })
 
 test('the vault shows the books on their way and the failed ones, and no offers', () => {

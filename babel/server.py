@@ -39,7 +39,7 @@ if str(ROOT) not in sys.path:
 import arrivals  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
-from library_feed import LibraryFeed  # noqa: E402
+from library_feed import LibraryFeed, as_kept  # noqa: E402
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import reading_shelf  # noqa: E402
@@ -880,6 +880,30 @@ def sniff_file(path: Path, ext: str) -> bool:
     return False
 
 
+def checked_details(said: dict) -> dict:
+    details = {}
+    for name, (_, kind) in META_FIELDS.items():
+        if name not in said:
+            continue
+        value = said[name]
+        if kind == "list":
+            if not isinstance(value, list):
+                raise ApiError(400, "invalid_request", f"{name} must be a list.")
+            details[name] = [str(one).strip()[:300] for one in value if str(one).strip()][:100]
+        elif kind == "year":
+            details[name] = None
+            if value not in (None, ""):
+                try:
+                    details[name] = int(value)
+                except (TypeError, ValueError):
+                    raise ApiError(400, "invalid_request", "Year must be a number.") from None
+                if not 1000 <= details[name] <= 2100:
+                    raise ApiError(400, "invalid_request", "Year must be between 1000 and 2100.")
+        else:
+            details[name] = str("" if value is None else value).strip()[:100000 if name in ("abstract", "description") else 1000] or None
+    return details
+
+
 def removed_by_other(user, row) -> bool:
     return user["role"] != "admin" and row["deleted_by"] not in (None, user["id"])
 
@@ -904,7 +928,13 @@ def item_from_row(conn: sqlite3.Connection, row) -> dict:
     )
 
 
-def item_object(row, frow, jobrow, srow, prow) -> dict:
+def item_for(conn: sqlite3.Connection, user, row) -> dict:
+    item = item_from_row(conn, row)
+    kept = vault.reference(conn, user["id"], row["id"]) if user["id"] != row["owner_id"] else None
+    return {**item, **as_kept(item, kept)} if kept else item
+
+
+def meta_of(row) -> dict:
     meta = {}
     for camel, (col, typ) in META_FIELDS.items():
         val = row[col]
@@ -920,6 +950,10 @@ def item_object(row, frow, jobrow, srow, prow) -> dict:
         else:
             val = "" if val is None else str(val)
         meta[camel] = val
+    return meta
+
+
+def item_object(row, frow, jobrow, srow, prow) -> dict:
     file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None, "designed": original_pages.designed(frow["extension"] if frow else "", prow), "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
     if jobrow:
         st = jobrow["status"]
@@ -960,7 +994,7 @@ def item_object(row, frow, jobrow, srow, prow) -> dict:
     if not isinstance(extra, dict):
         extra = {}
     hue = vault.cover_hue(extra, frow["sha256"] if frow else "aa")
-    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta, "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "deletedBy": row["deleted_by"], "purgeAfter": ms(row["purge_after"]), "moderatedAt": ms(row["moderated_at"])}
+    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta_of(row), "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "deletedBy": row["deleted_by"], "purgeAfter": ms(row["purge_after"]), "moderatedAt": ms(row["moderated_at"])}
 
 
 def invitation_obj(row) -> dict | None:
@@ -1875,8 +1909,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise storing_refusal(refused.reason, of_upload=True) from None
             if not kept.fresh:
                 self.send_json(409, {"error": "duplicate", "ok": False, "existing_id": kept.item_id, "existingId": kept.item_id}); return
-            row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
-            self.send_json(201, {"ok": True, "item": item_from_row(conn, row)})
+            if visibility == "public":
+                FOLLOWER.tidy()
+            row = conn.execute("SELECT * FROM items WHERE id=?", (kept.item_id,)).fetchone()
+            self.send_json(201, {"ok": True, "item": item_for(conn, u, row)})
             return
 
         if method == "POST" and path == "/arrivals":
@@ -1897,21 +1933,22 @@ class Handler(BaseHTTPRequestHandler):
             u, item_id, form = self.require_user(conn), m_reading.group(1), reading_shelf.FORMS[m_reading.group(2)]
             if self.headers.get("X-Library-Account") != str(u["id"]):
                 raise ApiError(403, "other_account", "This shelf belongs to another account.")
+            read = query["file"] if re.fullmatch(r"[0-9a-f]{64}", query.get("file", "")) else None
             if method == "GET":
-                self.send_json(200, reading_shelf.book(conn, u, item_id, form) if item_id else {"books": reading_shelf.books(conn, u, query.get("item"))}); return
+                self.send_json(200, reading_shelf.book(conn, u, item_id, form, read) if item_id else {"books": reading_shelf.books(conn, u, query.get("item"), read)}); return
             if method == "PUT" and item_id:
-                self.send_json(200, {"ok": True, **reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso())}); return
+                self.send_json(200, {"ok": True, **reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso(), read)}); return
             if method == "DELETE" and item_id:
                 since = re.fullmatch(r"\d{1,12}", query.get("since", "0"))
-                self.send_json(200, {"ok": True, "removed": reading_shelf.remove(conn, u, item_id, moment(-int(since[0]) if since else 0))}); return
+                self.send_json(200, {"ok": True, "removed": reading_shelf.remove(conn, u, item_id, moment(-int(since[0]) if since else 0), read)}); return
 
         m = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})", path)
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
         m_pages = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/pages(\.pdf)?", path)
         m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
-        m_copy = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/copy", path)
-        if m_copy and method == "POST":
-            self.copy_item(conn, m_copy.group(1)); return
+        m_keep = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(keep|copy)", path)
+        if m_keep and (method == "POST" or method in ("PATCH", "DELETE") and m_keep.group(2) == "keep"):
+            {"POST": self.keep_item, "PATCH": self.edit_kept_item, "DELETE": self.leave_item}[method](conn, m_keep.group(1)); return
         if m_dl and method == "GET":
             self.item_download(conn, m_dl.group(1), query.get("inline") == "1"); return
         if m_pages and (method == "GET" or method == "POST" and not m_pages.group(2)):
@@ -1921,7 +1958,7 @@ class Handler(BaseHTTPRequestHandler):
             row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
             if not row or (row["owner_id"] != u["id"] and u["role"] != "admin" and not (row["visibility"] == "public" and row["deleted_at"] is None)):
                 raise ApiError(404, "not_found", "Nothing here.")
-            self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+            self.send_json(200, {"ok": True, "item": item_for(conn, u, row)}); return
         if m and method == "PATCH":
             u = self.require_user(conn)
             row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
@@ -1929,28 +1966,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "not_found", "Nothing here.")
             body = self.read_json()
             new_name = self.checked_file_name(conn, row["id"], body["fileName"]) if "fileName" in body else None
-            sets, vals = [], []
             kind_changed = False
-            for camel, (col, typ) in META_FIELDS.items():
-                if camel not in body:
-                    continue
-                val = body[camel]
-                if typ == "list":
-                    if not isinstance(val, list): raise ApiError(400, "invalid_request", f"{camel} must be a list.")
-                    clean = [str(x).strip()[:300] for x in val if str(x).strip()][:100]
-                    sets.append(f"{col}=?"); vals.append(json.dumps(clean, ensure_ascii=False))
-                elif typ == "year":
-                    if val in (None, ""):
-                        sets.append(f"{col}=?"); vals.append(None)
-                    else:
-                        try: y = int(val)
-                        except Exception: raise ApiError(400, "invalid_request", "Year must be a number.")
-                        if y < 1000 or y > 2100: raise ApiError(400, "invalid_request", "Year must be between 1000 and 2100.")
-                        sets.append(f"{col}=?"); vals.append(y)
-                else:
-                    s = "" if val is None else str(val).strip()
-                    maxlen = 100000 if camel in ("abstract", "description") else 1000
-                    sets.append(f"{col}=?"); vals.append(s[:maxlen] if s else None)
+            changed = checked_details(body)
+            sets = [f"{META_FIELDS[name][0]}=?" for name in changed]
+            vals = [json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value for value in changed.values()]
             kind = body.get("kind")
             if kind in ALL_ITEM_KINDS and kind != row["kind"]:
                 swap = kind in ALLOWED_EXT and row["kind"] in ALLOWED_EXT
@@ -1961,9 +1980,11 @@ class Handler(BaseHTTPRequestHandler):
                 if swap or row["metadata_state"] in ("draft", "queued", "failed"):
                     sets.append("kind=?"); vals.append(kind)
                     kind_changed = True
-            if "visibility" in body and body["visibility"] in ("private", "public"):
-                vis = body["visibility"]
+            vis = body.get("visibility")
+            if vis in ("private", "public"):
                 if vis != row["visibility"]:
+                    if vis == "private":
+                        vault.let_go(HERE, conn, row["id"])
                     sets.append("visibility=?"); vals.append(vis)
                     if vis == "public" and not row["published_at"]:
                         sets.append("published_at=?"); vals.append(now_iso())
@@ -1977,14 +1998,18 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id=?", vals)
             if kind_changed:
                 reconcile_enrichment_status(conn, row["id"])
-            if any(k in body for k in META_FIELDS):
-                audit(conn, u["id"], "item.update", "item", row["id"])
+            if changed:
+                conn.execute("UPDATE kept_books SET details=json_remove(details, " + ",".join("?" * len(changed)) + ") WHERE user_id=? AND item_id=?", (*(f"$.{name}" for name in changed), u["id"], row["id"]))
+                before = checked_details(meta_of(row))
+                audit(conn, u["id"], "item.update", "item", row["id"], {"fields": [name for name, value in changed.items() if value != before[name]]})
             if "accept_fields" in body or "acceptFields" in body or body.get("accept_suggestions"):
                 conn.execute("UPDATE enrichment_suggestions SET accepted_at=COALESCE(accepted_at,?) WHERE item_id=?", (now_iso(), row["id"]))
                 audit(conn, u["id"], "item.suggestion.accept", "item", row["id"])
             conn.commit()
+            if vis in ("private", "public"):
+                FOLLOWER.tidy()
             row = conn.execute("SELECT * FROM items WHERE id=?", (row["id"],)).fetchone()
-            self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+            self.send_json(200, {"ok": True, "item": item_for(conn, u, row)}); return
         if m and method == "DELETE":
             u = self.require_user(conn)
             row = conn.execute("SELECT * FROM items WHERE id=?", (m.group(1),)).fetchone()
@@ -1995,11 +2020,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True}); return
             if row["deleted_at"] is not None:
                 self.send_json(200, {"ok": True}); return
+            vault.let_go(HERE, conn, row["id"])
             grace = int(setting(conn, "delete_grace_days", 7) or 0)
             purge_after = iso_after(days=grace) if grace > 0 else None
             conn.execute("UPDATE items SET deleted_at=?, deleted_by=?, visibility='private', purge_after=?, updated_at=? WHERE id=?", (now_iso(), u["id"], purge_after, now_iso(), row["id"]))
             audit(conn, u["id"], "item.delete", "item", row["id"])
-            conn.commit(); self.send_json(200, {"ok": True}); return
+            conn.commit(); FOLLOWER.tidy(); self.send_json(200, {"ok": True}); return
         if m_action and method == "POST":
             u = self.require_user(conn)
             item_id, action = m_action.group(1), m_action.group(2)
@@ -2233,6 +2259,8 @@ class Handler(BaseHTTPRequestHandler):
             item_id = m.group(1); body = self.read_json(); action = str(body.get("action", ""))
             row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
             if not row: raise ApiError(404, "not_found", "Item not found.")
+            if action in ("unpublish", "remove"):
+                vault.let_go(HERE, conn, item_id)
             if action == "unpublish":
                 conn.execute("UPDATE items SET visibility='private', moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.unpublish", "item", item_id)
             elif action == "restore_public":
@@ -2243,7 +2271,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE items SET visibility='private', deleted_at=?, deleted_by=?, purge_after=?, moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), u["id"], iso_after(days=grace) if grace > 0 else None, now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.remove", "item", item_id)
             else:
                 raise ApiError(400, "invalid_request", "Unknown moderation action.")
-            conn.commit(); row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone(); self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+            conn.commit(); FOLLOWER.tidy(); row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone(); self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
         if method == "GET" and path == "/admin/worker":
             self.send_json(200, {"worker": worker_health(conn), "counts": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM enrichment_jobs GROUP BY status")}, "scans": {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM ocr_jobs GROUP BY status")}, "reading_room_scans": {r["status"]: r["n"] for r in conn.execute("SELECT CASE WHEN status='queued' AND is_scan=1 THEN 'scan_waiting' ELSE status END AS status, COUNT(*) n FROM reading_room_scans GROUP BY 1")}, "recent_failures": [dict(r) for r in conn.execute("SELECT id,item_id,status,attempts,last_error_code,last_error_text,model,finished_at FROM enrichment_jobs WHERE status IN ('failed','needs_review') ORDER BY id DESC LIMIT 20")]}); return
         if method == "POST" and re.fullmatch(r"/admin/worker/jobs/\d+/retry", path):
@@ -2325,38 +2353,63 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_request", f"Keep the .{current['extension']} extension.")
         return None if name == current["original_filename"] else name
 
-    def copy_item(self, conn: sqlite3.Connection, item_id: str):
-        u = self.require_user(conn)
-        row = conn.execute("SELECT * FROM items WHERE id=? AND visibility='public' AND deleted_at IS NULL", (item_id,)).fetchone()
+    def public_item(self, conn: sqlite3.Connection, item_id: str) -> sqlite3.Row:
+        row = conn.execute(f"SELECT i.* FROM items i WHERE i.id=? AND {vault.PUBLIC}", (item_id,)).fetchone()
         if not row:
             raise ApiError(404, "not_found", "Nothing here.")
+        return row
+
+    def keep_item(self, conn: sqlite3.Connection, item_id: str):
+        u, body = self.require_user(conn), self.read_json()
+        self.public_item(conn, item_id)
         try:
-            kept = vault.copy(HERE, conn, u, row, done=lambda held, own_id: arrivals.name_copy(HERE, held, u["id"], item_id, own_id))
-        except vault.Refused as refused:
-            raise storing_refusal(refused.reason) from None
+            kept = vault.keep(HERE, conn, u, item_id)
         except OSError:
             raise ApiError(503, "unavailable", "This file cannot be read at the moment.") from None
-        self.send_json(200, {"ok": True, "item": item_from_row(conn, conn.execute("SELECT * FROM items WHERE id=?", (kept.item_id,)).fetchone())})
+        if kept.fresh and isinstance(body.get("details"), dict):
+            self.change_kept(conn, u, self.public_item(conn, kept.item_id), body["details"])
+        self.send_kept(conn, u, kept.item_id)
+
+    def edit_kept_item(self, conn: sqlite3.Connection, item_id: str):
+        u, body = self.require_user(conn), self.read_json()
+        row = self.public_item(conn, item_id)
+        if not vault.reference(conn, u["id"], item_id):
+            raise ApiError(404, "not_found", "Nothing here.")
+        self.change_kept(conn, u, row, body)
+        self.send_kept(conn, u, item_id)
+
+    def leave_item(self, conn: sqlite3.Connection, item_id: str):
+        u = self.require_user(conn)
+        kept = vault.reference(conn, u["id"], item_id)
+        conn.execute("DELETE FROM kept_books WHERE user_id=? AND item_id=?", (u["id"], item_id))
+        conn.commit()
+        self.send_json(200, {"ok": True, "details": json.loads(kept["details"]) if kept else {}})
+
+    def change_kept(self, conn: sqlite3.Connection, u, row, said: dict):
+        changed, shared = checked_details(said), meta_of(row)
+        with vault.writing(conn):
+            kept = vault.reference(conn, u["id"], row["id"])
+            details = {**json.loads(kept["details"] if kept else "{}"), **changed}
+            own = {name: value for name, value in details.items() if value and value != shared[name]}
+            conn.execute("UPDATE kept_books SET details=? WHERE user_id=? AND item_id=?", (json.dumps(own, ensure_ascii=False), u["id"], row["id"]))
+
+    def send_kept(self, conn: sqlite3.Connection, u, item_id: str):
+        self.send_json(200, {"ok": True, "item": item_for(conn, u, conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())})
 
     def purge_item(self, conn: sqlite3.Connection, u, row):
         if row["deleted_at"] is None:
             raise ApiError(409, "invalid_request", "Move the item to the trash first.")
         if removed_by_other(u, row):
             raise ApiError(403, "forbidden", "An admin removed this item. Only an admin can delete it.")
+        vault.let_go(HERE, conn, row["id"])
         stored = conn.execute("SELECT storage_key, sha256 FROM item_files WHERE item_id=?", (row["id"],)).fetchone()
         conn.execute("DELETE FROM items WHERE id=?", (row["id"],))
         audit(conn, u["id"], "item.delete", "item", row["id"], {"permanent": True})
         conn.commit()
         if stored:
             original_pages.forget(conn, DATA_DIR, stored["sha256"])
-        if not stored or not stored["storage_key"].startswith(f"uploads/{row['id']}/"):
-            return
-        target = _long_path(resolve_storage_path(stored["storage_key"]))
-        try:
-            os.remove(target)
-            os.rmdir(os.path.dirname(target))
-        except OSError as error:
-            self.log_message("purge left a file behind for item %s: %s", row["id"], type(error).__name__)
+        if stored and not vault.discard(HERE, row["id"], stored["storage_key"]):
+            self.log_message("purge left a file behind for item %s", row["id"])
 
     def readable_file(self, conn: sqlite3.Connection, item_id: str) -> sqlite3.Row:
         f = reading_shelf.file_named(conn, self.require_user(conn), item_id)

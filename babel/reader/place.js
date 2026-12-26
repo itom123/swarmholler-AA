@@ -2,7 +2,7 @@ import * as engine from '../js/store.js?engine'
 import { ask, packMarks, pageTags, tagOfMarks, unpackMarks } from './account.js'
 import * as files from './files.js'
 import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
-import { browser, change, entryOf, isSettledNow, noted, NOTHING, settleWith, unsettle, write } from './ledger.js'
+import { browser, change, entryOf, fileOf, isSettledNow, noted, NOTHING, settleWith, unsettle, write } from './ledger.js'
 import { alike, baseFor, isWhole, mergeBook, mergeMarks, plain, readAt, same, sameShare, setLike } from './merge.js'
 import { host } from './realm.js'
 
@@ -160,8 +160,15 @@ function plan(ms) {
   timer = setTimeout(() => { due = Infinity; void flush() }, ms)
 }
 
-const knownFrom = ({ revision, book, writes = {} }) => ({ revision, book, by: Object.keys(writes).find((who) => writes[who] === revision) })
+const knownFrom = ({ revision, book, file, writes = {} }) => ({ revision, book, of: file, by: Object.keys(writes).find((who) => writes[who] === revision) })
 const writerOf = (id) => `${browser}.${itemOf(id).slice(0, 8)}`
+const recordOf = (id) => entryOf(id)?.of ?? fileOf(id)
+const isApart = (id, file) => !!file && !!recordOf(id) && file !== recordOf(id) && !!host.holds?.(recordOf(id))
+const addressOf = (id, asked = {}) => {
+  const file = recordOf(id || asked.item) ?? (asked.item && recordOf(pagesOf(asked.item)))
+  const query = new URLSearchParams({ ...asked, ...(file && { file }) }).toString()
+  return `${id && `/${id}`}${query && `?${query}`}`
+}
 const isLost = ({ revision, by }, { writes = {} }) => !!by && !(writes[by] >= revision)
 const isNews = (id) => !entryOf(id)?.revision || !same(plain(books.get(id)), entryOf(id).book)
 
@@ -182,7 +189,7 @@ function isSettled(id) {
 
 const everyId = () => new Set([...books.keys(), ...noted()])
 const allSettled = () => [...everyId()].every(isSettled)
-const fromNothing = (id, patch) => write(id, { ...NOTHING, as: entryOf(id)?.as, marked: (entryOf(id)?.marked ?? 0) + 1, markedAt: entryOf(id)?.markedAt, ...patch })
+const fromNothing = (id, patch) => write(id, { ...NOTHING, as: entryOf(id)?.as, of: entryOf(id)?.of, marked: (entryOf(id)?.marked ?? 0) + 1, markedAt: entryOf(id)?.markedAt, ...patch })
 const instead = (id, revision) => fromNothing(id, { revision, tag: ANY })
 
 export function note(book, marked = false) {
@@ -206,11 +213,11 @@ export function noteMarks(id) {
 }
 
 export function gone(id) {
-  const { revision, as } = entryOf(id) ?? NOTHING
+  const { revision, as, of } = entryOf(id) ?? NOTHING
   books.delete(id)
   off.set(id, turn += 1)
   unsettle()
-  write(id, revision ? { revision, as, gone: Date.now() } : null)
+  write(id, revision ? { revision, as, of, gone: Date.now() } : null)
   if (revision) void inLine(id, () => send(id)).catch(() => plan(LATER_MS))
 }
 
@@ -369,7 +376,7 @@ async function look(id) {
   const { revision } = entryOf(id) ?? NOTHING
   if (!revision) return false
   try {
-    return await settle(await ask('GET', `/${id}`), revision)
+    return await settle(await ask('GET', addressOf(id)), revision)
   } catch (failure) {
     if (failure.code === 'no_item' && !hand.isOpen(id)) {
       await alone(id, () => forget(id))
@@ -383,6 +390,20 @@ async function look(id) {
 }
 
 export const refresh = (id) => inLine(id, () => look(id))
+
+export async function makeRoomFor(id, file) {
+  if (!file || recordOf(id) === file) return true
+  await pull(itemOf(id))
+  if (!isApart(id, file)) return true
+  await inLine(id, () => send(id))
+  const isGone = await alone(id, async () => {
+    if (hand.isOpen(id) || !isSettled(id)) return false
+    await forget(id)
+    return true
+  })
+  if (isGone) await pull(itemOf(id)).catch(() => {})
+  return isGone
+}
 
 export async function bringMarks(id) {
   if ((entryOf(id)?.wanted || apart.has(id)) && books.has(id)) await refresh(id)
@@ -401,7 +422,7 @@ async function send(id, tries = 0) {
   hand.save(id)
   const entry = { ...NOTHING, ...entryOf(id) }
   if (entry.gone) {
-    await ask('DELETE', `/${id}?since=${Date.now() - entry.gone}`)
+    await ask('DELETE', addressOf(id, { since: Date.now() - entry.gone }))
     offThere.set(id, turn += 1)
     if (entryOf(id)?.gone) write(id, null)
     return
@@ -420,15 +441,15 @@ async function send(id, tries = 0) {
   if (packed && !tooMany && packed.tag !== tag) body.marks = packed.data ? packed : null
   try {
     if (tooMany) throw Object.assign(new Error('There are too many notes for the account.'), { status: 413 })
-    const { id: name = id, revision } = await ask('PUT', `/${id}`, body)
+    const { id: name = id, revision, file: of } = await ask('PUT', addressOf(id), body)
     const as = name === id ? undefined : name
     if (isOffSince(id, since)) {
       if (books.has(id)) instead(id, revision)
-      else write(id, { revision, as, gone: Date.now() })
+      else write(id, { revision, as, of, gone: Date.now() })
       return send(id)
     }
     const now = { ...NOTHING, ...entryOf(id) }
-    write(id, { ...now, as, revision, by: body.by, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
+    write(id, { ...now, as, of, revision, by: body.by, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
   } catch (failure) {
     if (failure.status === 413 && (tooMany || 'marks' in body)) {
       if (!over) host.tooMuch()
@@ -478,7 +499,7 @@ export function lastWords() {
   for (const [id, book] of books) {
     if (!isNews(id) || apart.has(id) || !isKnownType(id)) continue
     const body = { base: entryOf(id)?.revision ?? 0, book: plain(book), by: writerOf(id) }
-    if (JSON.stringify(body).length < LAST_WORDS) void ask('PUT', `/${id}`, body, { keepalive: true }).catch(() => {})
+    if (JSON.stringify(body).length < LAST_WORDS) void ask('PUT', addressOf(id), body, { keepalive: true }).catch(() => {})
   }
 }
 
@@ -488,13 +509,13 @@ export async function pull(item = null) {
   const isMeant = (id) => !item || itemOf(id) === item
   const before = new Map(noted().filter(isMeant).map((id) => [id, entryOf(id)?.revision ?? 0]))
   const since = turn
-  const answer = await ask('GET', item ? `?item=${item}` : '')
+  const answer = await ask('GET', item ? addressOf('', { item }) : '')
   await knowTheRest()
   const there = new Set()
   let changed = false
   for (const record of answer.books) {
-    if (!item && entryOf(record.id)?.as) change(record.id, { as: undefined })
-    for (const id of [record.id, ...namesakes(record.id)]) {
+    if (!item && entryOf(record.id)?.as && !isApart(record.id, record.file)) change(record.id, { as: undefined })
+    for (const id of [record.id, ...namesakes(record.id)].filter((id) => !isApart(id, record.file))) {
       there.add(id)
       if (await inLine(id, () => !(offThere.get(id) > since) && settle({ ...record, id }, before.get(id) ?? 0))) changed = true
     }

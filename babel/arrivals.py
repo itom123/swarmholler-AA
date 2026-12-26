@@ -74,15 +74,19 @@ COMING = (
     "SELECT a.id, a.user_id, a.job_id, a.found LIKE 'zlive:%' AS live FROM arrivals a JOIN users u ON u.id=a.user_id "
     "WHERE a.state='coming' AND u.status='active' ORDER BY a.created_at, a.id"
 )
+IN_THE_VAULT = (
+    "EXISTS (SELECT 1 FROM items i WHERE i.id=a.item_id AND i.deleted_at IS NULL AND ("
+    "i.owner_id=a.user_id OR EXISTS (SELECT 1 FROM kept_books k WHERE k.item_id=i.id AND k.user_id=a.user_id)))"
+)
 SHOWN = (
-    "SELECT a.*, i.deleted_at FROM arrivals a LEFT JOIN items i ON i.id=a.item_id WHERE a.user_id=:user AND ("
-    "a.state IN ('coming','failed') OR a.state='ready' AND i.deleted_at IS NULL AND a.changed_at>:news "
+    f"SELECT a.*, a.state='ready' AND NOT {IN_THE_VAULT} AS is_gone FROM arrivals a WHERE a.user_id=:user AND ("
+    f"a.state IN ('coming','failed') OR a.state='ready' AND a.changed_at>:news AND {IN_THE_VAULT} "
     "OR a.changed_at>:since AND EXISTS (SELECT 1 FROM member_jobs m WHERE m.user_id=a.user_id AND m.job_id=a.job_id AND m.hidden=0)"
     ") ORDER BY a.created_at DESC, a.id"
 )
 PUBLIC_FROM = (
-    "SELECT i.* FROM arrivals a JOIN items i ON i.id=a.item_id WHERE a.found=? AND a.user_id<>? "
-    "AND i.visibility='public' AND i.deleted_at IS NULL ORDER BY i.created_at, i.id"
+    f"SELECT i.id FROM items i WHERE {vault.PUBLIC} AND i.id IN (SELECT item_id FROM arrivals WHERE found=:found "
+    "UNION SELECT item_id FROM reading_room_assets WHERE 'md5:'||md5=:found) ORDER BY i.created_at, i.id"
 )
 STARTED_FOR_THE_VAULT_ALONE = (
     "SELECT u.* FROM member_jobs m JOIN users u ON u.id=m.user_id WHERE m.user_id=? AND m.job_id=? AND m.hidden=1 AND m.started=1 "
@@ -201,11 +205,15 @@ def _still_there(api, conn: sqlite3.Connection, user, row: sqlite3.Row) -> bool:
     if row["state"] != "ready":
         return row["state"] == "coming"
     item = conn.execute("SELECT * FROM items WHERE id=?", (row["item_id"],)).fetchone()
-    if item["deleted_at"] is None:
+    is_own = item["owner_id"] == user["id"]
+    if item["deleted_at"] is None and (is_own or vault.reference(conn, user["id"], item["id"])):
         return True
-    if not vault.restorable(api, user, item):
+    if is_own and vault.restorable(api, user, item):
+        vault.restore(api, conn, user["id"], item["id"])
+    elif not is_own and item["visibility"] == "public":
+        vault.refer(api, conn, user["id"], item["id"])
+    else:
         return False
-    vault.restore(api, conn, user["id"], item["id"])
     conn.execute("UPDATE arrivals SET changed_at=? WHERE id=?", (api.now_iso(), row["id"]))
     return True
 
@@ -213,7 +221,8 @@ def _still_there(api, conn: sqlite3.Connection, user, row: sqlite3.Row) -> bool:
 def _begin(api, conn, user_id: int, found: str, result: dict, details: dict, earlier: sqlite3.Row | None, by_name: bool) -> None:
     if conn.execute("SELECT COUNT(*) FROM arrivals WHERE user_id=? AND state='coming'", (user_id,)).fetchone()[0] >= MOST_COMING:
         raise api.ApiError(429, "too_many", "Too many books are on their way. Wait until some of them are there.")
-    error = _no_room(api, conn, user_id, found, details.get("size", 1))
+    is_public = conn.execute(PUBLIC_FROM, {"found": found}).fetchone()
+    error = None if is_public else _no_room(api, conn, user_id, found, details.get("size", 1))
     state = earlier["state"] if earlier else None
     stamp = api.now_iso()
     conn.execute("DELETE FROM arrivals WHERE user_id=? AND found=?", (user_id, found))
@@ -238,16 +247,6 @@ def drop(api, conn: sqlite3.Connection, user_id: int, arrival_id: str) -> str | 
         else:
             conn.execute("DELETE FROM arrivals WHERE id=?", (arrival_id,))
         return row["job_id"]
-
-
-def name_copy(api, conn: sqlite3.Connection, user_id: int, source_id: str, item_id: str) -> None:
-    stamp = api.now_iso()
-    for row in conn.execute("SELECT found, result, details FROM arrivals WHERE item_id=? AND user_id<>?", (source_id, user_id)).fetchall():
-        conn.execute(
-            "INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at) VALUES(?,?,?,?,?,'ready',?,?) "
-            "ON CONFLICT(user_id,found) DO UPDATE SET state='ready', error=NULL, item_id=excluded.item_id, changed_at=excluded.created_at",
-            (str(uuid.uuid4()), user_id, row["found"], row["result"], row["details"], item_id, stamp),
-        )
 
 
 def note_job(conn: sqlite3.Connection, user_id: int, job_id: str, *, hidden: bool, started: bool) -> None:
@@ -314,7 +313,7 @@ def shown(api, row: sqlite3.Row, share: float | None = None) -> dict:
 def section(api, conn: sqlite3.Connection, user_id: int, share_of: Callable[[str], float | None]) -> list[dict]:
     since = {"news": api.moment(-NEWS_MINUTES * 60_000), "since": api.moment(-JOB_HOURS * 3_600_000)}
     return [
-        shown(api, row, share_of(row["id"]) if row["state"] == "coming" else None) if row["deleted_at"] is None
+        shown(api, row, share_of(row["id"]) if row["state"] == "coming" else None) if not row["is_gone"]
         else {**shown(api, row), "state": "offered", "itemId": None}
         for row in conn.execute(SHOWN, {"user": user_id, **since})
     ]
@@ -405,6 +404,7 @@ class Follower:
         self._ways: dict[str, Way] = {}
         self._full: dict[int, float] = {}
         self._cancels: set[tuple[int, str]] = set()
+        self._is_untidy = True
 
     def start(self) -> None:
         self._spawn(self._lead)
@@ -423,6 +423,11 @@ class Follower:
     def cancel(self, user_id: int, job_id: str) -> None:
         with self._bell:
             self._cancels.add((user_id, job_id))
+            self._bell.notify_all()
+
+    def tidy(self) -> None:
+        with self._bell:
+            self._is_untidy = True
             self._bell.notify_all()
 
     def share_of(self, arrival_id: str) -> float | None:
@@ -461,6 +466,9 @@ class Follower:
             while not self._stopped.is_set():
                 if self._cancels:
                     return functools.partial(self._cancel, *self._cancels.pop())
+                if self._is_untidy:
+                    self._is_untidy = False
+                    return self._tidy
                 due, arrival_id = self._next()
                 pause = due - time.monotonic()
                 if arrival_id and pause <= 0:
@@ -562,17 +570,15 @@ class Follower:
                 )
         return PAUSE_SECONDS
 
-    def _arrived(self, row: sqlite3.Row, source_id: str | None = None) -> vault.Done:
+    def _arrived(self, row: sqlite3.Row) -> vault.Done:
         def done(conn: sqlite3.Connection, item_id: str) -> None:
             self._still_wanted(conn, row, {"state": "ready", "item_id": item_id, "error": None, "sent_at": None, "changed_at": self.api.now_iso()})
-            if source_id:
-                name_copy(self.api, conn, row["user_id"], source_id, item_id)
         return done
 
     def _from_the_library(self, conn: sqlite3.Connection, user, row: sqlite3.Row) -> bool:
-        for item in conn.execute(PUBLIC_FROM, (row["found"], user["id"])).fetchall():
+        for item in conn.execute(PUBLIC_FROM, {"found": row["found"]}).fetchall():
             with contextlib.suppress(OSError, self.api.ApiError):
-                vault.copy(self.api, conn, user, item, item_id=row["id"], done=self._arrived(row, item["id"]))
+                vault.keep(self.api, conn, user, item["id"], self._arrived(row))
                 return True
         return False
 
@@ -704,6 +710,10 @@ class Follower:
             "kind": kind, "title": details.get("title") or self.api.title_from_filename(name),
             "authors": json.dumps(details.get("authors", []), ensure_ascii=False), "extra": json.dumps({"hue": hue_of(row["found"])}),
         }
+
+    def _tidy(self) -> None:
+        with contextlib.closing(self.api.db()) as conn:
+            vault.tidy(self.api, conn)
 
     def _cancel(self, user_id: int, job_id: str) -> None:
         with contextlib.closing(self.api.db()) as conn:

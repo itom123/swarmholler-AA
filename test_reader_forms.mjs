@@ -27,6 +27,7 @@ const FAKES = {
   place: `
     export const bookOf = (id) => made.books[id]
     export const moment = () => 0
+    export const makeRoomFor = (id, file) => made.makeRoomFor(id, file)
     export const bringMarks = async () => made.news?.()
     export const wayBack = () => null
     export const goOnIn = (next, before, spot) => Object.assign(next, spot)
@@ -38,8 +39,9 @@ const FAKES = {
     }`,
   store: `
     export const isHere = (id) => !!made.books[id] && !made.books[id].isFar
+    export const isCurrent = (id, item) => isHere(id) && (!item?.file || made.books[id].file === item.file)
     export const addressOf = (id) => id
-    export const receive = async ({ id }, job) => { const done = await job(); made.books[id] = {}; return done }
+    export const receive = async ({ id, file }, job) => { const done = await job(); made.books[id] = file ? { file } : {}; return done }
     export const getFile = async (id) => { made.look?.(); return { arrayBuffer: async () => id } }
     export const putBook = async () => { made.steps.push('kept') }
     export const marksRead = async () => { await null; made.steps.push('notes') }`,
@@ -331,6 +333,39 @@ test('a form that is here opens without a connection', async () => {
   press('a.pages')
   await until(() => made.steps.at(-1) === 'free')
   assert.deepEqual([reader.meta.id, made.told], ['a.pages', []])
+})
+
+function changed(more) {
+  const asked = []
+  Object.assign(made, { steps: [], makeRoomFor: async () => true, download: async (address) => { asked.push(address); return new Blob(['new']) }, books: { a: { file: 'old' } }, ...more })
+  return { asked, fetch: (file, signal) => fetchForm({ id: 'a', ext: 'epub', name: 'a.epub', size: 3, title: '', author: '', file }, () => {}, signal) }
+}
+
+test('a book whose file is the same is not fetched again, and one with a new file is, once', async () => {
+  const { asked, fetch } = changed()
+  await fetch('old')
+  await fetch(undefined)
+  assert.deepEqual(asked, [])
+  await Promise.all([fetch('new'), fetch('new')])
+  assert.deepEqual([asked, made.books], [['a'], { a: { file: 'new' } }])
+})
+
+test('the file that is here stays if the new one does not arrive, unless the reader left', async () => {
+  const { fetch } = changed({ download: async () => { throw new Error('No connection.') } })
+  await fetch('new')
+  assert.deepEqual(made.books, { a: { file: 'old' } })
+  await assert.rejects(fetch('new', { throwIfAborted() {}, aborted: true }), /No connection/)
+  made.books = {}
+  await assert.rejects(fetch('new'), /No connection/)
+})
+
+test('an edition with its own notes goes to the account before the new one takes its place', async () => {
+  const { asked, fetch } = changed({ makeRoomFor: async (id, file) => { asked.push(`room for ${file}`); delete made.books[id]; return true } })
+  await fetch('new')
+  assert.deepEqual([asked, made.books], [['room for new', 'a'], { a: { file: 'new' } }])
+  const waiting = changed({ makeRoomFor: async () => false })
+  await waiting.fetch('new')
+  assert.deepEqual([waiting.asked, made.books], [[], { a: { file: 'old' } }])
 })
 
 test('a form that is not here cannot be fetched without its item', async () => {

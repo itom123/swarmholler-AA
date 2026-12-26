@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import base64
 import csv
+import gzip
 import hashlib
 import http.client
+import io
 import json
 import os
 import shutil
@@ -11,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -21,9 +25,13 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT / "babel") not in sys.path:
     sys.path.insert(0, str(ROOT / "babel"))
 
+import editions
 import reading_room
+import reading_room_cleanup
 import reading_room_sync as sync
+import reading_shelf
 import server
+import vault
 
 
 def sha(data: bytes) -> str:
@@ -437,7 +445,7 @@ class MadeUpAuth:
         return "made-up-token"
 
 
-class ReadingRoomQueue(EmptyReadingRoom):
+class DriveQueue(EmptyReadingRoom):
     SEEN = "2026-12-20T00:00:00.000Z"
 
     def remote(self, index: int, data: bytes, version: str = "1", **changes) -> dict:
@@ -473,6 +481,8 @@ class ReadingRoomQueue(EmptyReadingRoom):
         self.assertEqual((self.row(index)["state"], self.row(index)["version"], self.row(index)["last_error"]), ("indexed", version, None))
         self.assertEqual(self.asset(index)["remote_version"], version)
 
+
+class ReadingRoomQueue(DriveQueue):
     def test_new_version_with_the_same_checksum_is_not_downloaded(self):
         data = b"%PDF-1.4 same\n"
         self.arrive(0, data)
@@ -628,6 +638,178 @@ class ReadingRoomQueue(EmptyReadingRoom):
         self.conn.commit()
         server.init_db()
         self.assertIn("resource_key", {column["name"] for column in self.conn.execute("PRAGMA table_info(reading_room_remote_files)")})
+
+
+def made_pdf(*pages, size=(300, 400), note="") -> bytes:
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for words in pages:
+        picture = isinstance(words, bytes)
+        layer = words[words.find(b"|") + 1:].decode() if picture and b"|" in words else "" if picture else words
+        drawn = f"BT /F1 12 Tf 20 200 Td ({layer}) Tj ET".encode() if layer else b""
+        resources = b"/Font << /F1 3 0 R >>"
+        if picture:
+            grey = hashlib.sha256(words.split(b"|")[0]).digest()[:16]
+            objects.append(b"<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 16 >>\nstream\n" + grey + b"\nendstream")
+            resources += b" /XObject << /Im0 %d 0 R >>" % len(objects)
+            drawn += b" q 300 0 0 400 0 0 cm /Im0 Do Q"
+        objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(drawn), drawn))
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << %s >> /Contents %d 0 R >>" % (*size, resources, len(objects)))
+        kids.append(len(objects))
+    objects[1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(kids), b" ".join(b"%d 0 R" % kid for kid in kids))
+    out, places = bytearray(b"%PDF-1.4\n%" + note.encode() + b"\n"), []
+    for number, body in enumerate(objects, 1):
+        places.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1) + b"".join(b"%010d 00000 n \n" % place for place in places)
+    return bytes(out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table))
+
+
+def made_epub(*chapters, title="Invented", cover=b"one") -> bytes:
+    names = [f"c{number}.xhtml" for number in range(len(chapters))]
+    items = "".join(f'<item id="i{number}" href="{name}" media-type="application/xhtml+xml"/>' for number, name in enumerate(names))
+    refs = "".join(f'<itemref idref="i{number}"/>' for number in range(len(names)))
+    package = f'<package xmlns="http://www.idpf.org/2007/opf"><metadata><title>{title}</title><meta name="cover" content="cover"/></metadata><manifest><item id="cover" href="cover.png" media-type="image/png"/>{items}</manifest><spine>{refs}</spine></package>'
+    made = io.BytesIO()
+    with zipfile.ZipFile(made, "w") as book:
+        book.writestr("mimetype", "application/epub+zip")
+        book.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+        book.writestr("book.opf", package)
+        book.writestr("cover.png", cover)
+        for name, words in zip(names, chapters):
+            book.writestr(name, f"<html><body><p>{words}</p></body></html>")
+    return made.getvalue()
+
+
+class ComparedEditions(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def same(self, before: bytes, after: bytes, *pages: int, extension: str = "pdf") -> bool:
+        old, new = self.folder / "old", self.folder / "new"
+        old.write_bytes(before)
+        new.write_bytes(after)
+        with self.assertNoLogs("editions") if before[:2] != b"no" else self.assertLogs("editions"):
+            return editions.keeps_its_pages(old, new, extension, [set(pages)]) == [True]
+
+    def test_only_the_pages_with_notes_must_be_the_same(self):
+        before = made_pdf("one", "two", "three")
+        for after, same in (
+            (made_pdf("one", "two", "three", note="saved again"), True), (made_pdf("ONE", "two", "three"), True),
+            (made_pdf("one", "2", "three"), False), (made_pdf("one", "two"), False), (made_pdf("new", "one", "two", "three"), False),
+            (made_pdf("one", "two", "three", size=(300, 420)), False),
+        ):
+            with self.subTest(after=after[-200:]):
+                self.assertIs(self.same(before, after, 2), same)
+        self.assertFalse(self.same(before, before, 0))
+
+    def test_a_scan_is_known_by_its_pictures(self):
+        before = made_pdf(b"scan of one", b"scan of two")
+        self.assertTrue(self.same(before, made_pdf(b"scan of one|words of one", b"scan of two|words of two"), 1, 2))
+        self.assertFalse(self.same(before, made_pdf(b"scan of one", b"a better scan of two"), 1, 2))
+        self.assertFalse(self.same(made_pdf(""), made_pdf("", note="blank"), 1))
+
+    def test_an_epub_is_known_by_its_chapters(self):
+        before = made_epub("One", "Two")
+        self.assertTrue(self.same(before, made_epub("One", "Two", title="Corrected", cover=b"two"), 1, extension="epub"))
+        self.assertFalse(self.same(before, made_epub("One", "Two, corrected"), 1, extension="epub"))
+        self.assertFalse(self.same(before, made_epub("Two", "One"), 1, extension="epub"))
+
+    def test_what_cannot_be_compared_is_not_the_same(self):
+        self.assertFalse(self.same(b"no book", b"no book", 1))
+        self.assertFalse(self.same(b"words", b"words", 1, extension="txt"))
+
+
+class NewEditions(DriveQueue):
+    OLD = made_pdf("one", "two", "three")
+
+    def setUp(self):
+        super().setUp()
+        for number, name in ((2, "reader"), (3, "marker"), (4, "keeper")):
+            self.conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(?,?,?,?,'fake','member','active')", (number, name, f"{name}@example.invalid", name))
+        self.arrive(0, self.OLD)
+        self.item_id = self.conn.execute("SELECT id FROM items").fetchone()["id"]
+
+    def user(self, number: int):
+        return self.conn.execute("SELECT * FROM users WHERE id=?", (number,)).fetchone()
+
+    def read(self, number: int, marks: dict | None = None, **book) -> None:
+        body = {"base": 0, "by": "made-up", "book": {"pages": 3, "spread": 1, "look": {}, **book}}
+        if marks:
+            body["marks"] = {"tag": "made-up", "data": base64.b64encode(gzip.compress(json.dumps([*marks.items()]).encode())).decode()}
+        reading_shelf.save(self.conn, self.user(number), self.item_id, "book", body, server.now_iso())
+
+    def replace(self, data: bytes, version: str = "2") -> None:
+        self.scan(self.remote(0, data, version))
+        self.assertEqual(self.download(RecordingDrive({"made-up-00": data}))["updated"], 1)
+
+    def records(self) -> dict[int, str]:
+        return {row["user_id"]: row["sha256"] for row in self.conn.execute("SELECT user_id, sha256 FROM reading_shelf")}
+
+    def own(self, number: int) -> list:
+        return self.conn.execute("SELECT i.*, f.sha256, f.storage_key FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.id<>? ORDER BY i.id", (number, self.item_id)).fetchall()
+
+    def test_an_edition_with_the_same_pages_reaches_everybody_with_their_notes(self):
+        vault.keep(server, self.conn, self.user(3), self.item_id)
+        self.read(2)
+        self.read(3, {2: [{"tool": "pen"}]}, bookmarks=[1])
+        self.read(1, {2: [{"tool": "pen"}]})
+        kept = "SELECT user_id, revision, book, marks, marks_tag FROM reading_shelf ORDER BY user_id"
+        before = [tuple(row) for row in self.conn.execute(kept)]
+        new = made_pdf("ONE", "two", "three", note="corrected")
+        self.replace(new)
+        self.assertEqual((self.records(), [tuple(row) for row in self.conn.execute(kept)]), (dict.fromkeys((1, 2, 3), sha(new)), before))
+        self.assertEqual([self.own(number) for number in (1, 2, 3)], [[], [], []])
+        self.assertIsNotNone(vault.reference(self.conn, 3, self.item_id))
+
+    def test_the_notes_keep_their_edition_if_the_pages_are_others(self):
+        vault.keep(server, self.conn, self.user(3), self.item_id)
+        vault.keep(server, self.conn, self.user(4), self.item_id)
+        self.conn.execute("UPDATE kept_books SET details='{\"title\":\"My title\"}' WHERE user_id=3")
+        self.conn.commit()
+        for number, marks in ((1, {1: [{"tool": "pen"}]}), (2, None), (3, {3: [{"tool": "pencil"}]}), (4, None)):
+            self.read(number, marks)
+        new = made_pdf("preface", "one", "two", "three")
+        self.replace(new)
+        self.assertEqual(self.records(), {1: sha(self.OLD), 2: sha(new), 3: sha(self.OLD), 4: sha(new)})
+        [mine], [admins] = self.own(3), self.own(1)
+        self.assertEqual((mine["title"], mine["visibility"], admins["sha256"], self.own(2), self.own(4)), ("My title", "private", sha(self.OLD), [], []))
+        self.assertEqual([server.resolve_storage_path(row["storage_key"]).read_bytes() for row in (mine, admins)], [self.OLD, self.OLD])
+        self.assertEqual([tuple(row) for row in self.conn.execute("SELECT user_id, item_id FROM kept_books")], [(4, self.item_id)])
+        self.assertEqual(self.conn.execute("SELECT page_count FROM item_files WHERE item_id=?", (self.item_id,)).fetchone()[0], 4)
+        self.assertEqual(len(reading_shelf.books(self.conn, self.user(3))), 1)
+
+    def test_a_bookmark_is_a_note_too_and_a_removed_book_is_none(self):
+        self.read(2, bookmarks=[1])
+        self.read(3, {1: [{"tool": "pen"}]})
+        reading_shelf.remove(self.conn, self.user(3), self.item_id, "2027-01-01T00:00:00.000Z")
+        self.replace(made_pdf("one", "2", "three"))
+        self.assertEqual((len(self.own(2)), self.own(3)), (1, []))
+
+    def test_a_book_from_right_to_left_counts_its_pages_from_the_other_end(self):
+        self.read(2, {1: [{"tool": "pen"}]}, rtl=True, turned=3)
+        self.replace(made_pdf("ONE", "two", "three"))
+        self.assertEqual(self.own(2), [])
+        self.replace(made_pdf("ONE", "two", "THREE"), "3")
+        self.assertEqual(len(self.own(2)), 1)
+
+    def test_a_double_that_a_member_has_already_becomes_the_file_of_the_library(self):
+        data = made_pdf("a", "b", note="double")
+        item_id = "00000000-0000-4000-8000-000000000001"
+        with vault.arriving(server, item_id) as path:
+            vault.store(server, self.conn, self.user(4), item_id, vault.write(path, [data]), "mine.pdf", {"kind": "book", "title": "Mine", "metadata_state": "ready"})
+        self.replace(data)
+        vault.tidy(server, self.conn)
+        self.assertEqual((self.own(4), [row["item_id"] for row in self.conn.execute("SELECT item_id FROM kept_books WHERE user_id=4")]), ([], [self.item_id]))
+
+    def test_a_book_that_the_clean_up_removes_stays_with_its_keepers(self):
+        vault.keep(server, self.conn, self.user(4), self.item_id)
+        asset = self.asset(0)
+        record = {"item_id": self.item_id, "asset_id": asset["asset_id"], "drive_file_id": asset["drive_file_id"]}
+        reading_room_cleanup.apply_cleanup(self.conn, {"removals": [{"record": record, "reason": "made up"}], "by_reason": {}, "removed_bytes": 0})
+        self.conn.commit()
+        self.assertEqual([own["sha256"] for own in self.own(4)], [sha(self.OLD)])
 
 
 if __name__ == "__main__":

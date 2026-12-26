@@ -1037,7 +1037,7 @@ class VaultTests(unittest.TestCase):
         self.req("PATCH", f"/items/{own['id']}", body={"visibility": "private"})
         self.assertNotIn(own["id"], {item["id"] for item in self.state(OTHER)["items"]})
 
-    def test_a_found_book_that_is_public_is_copied_without_a_download(self):
+    def test_a_found_book_that_is_public_needs_no_download_and_no_second_entry(self):
         result = self.zlive()
         first = self.ask(result, OTHER, title="The title of the other member")
         source = self.arrived(first)
@@ -1047,10 +1047,21 @@ class VaultTests(unittest.TestCase):
         self.arrived(self.ask(same_book, OTHER))
         self.req("PATCH", f"/items/{source['id']}", OTHER, {"visibility": "public"})
         self.jobs.lose_files()
-        copy = self.arrived(self.ask(result, ADMIN))
-        self.assertEqual((copy["title"], copy["visibility"]), ("The title of the other member", "private"))
-        self.assertTrue(self.path_of(copy).samefile(self.path_of(source)))
-        self.assertEqual((self.ask(same_book, ADMIN)["itemId"], len(self.jobs.posts)), (copy["id"], 3))
+        self.assertEqual(self.arrived(self.ask(result, ADMIN))["id"], source["id"])
+        self.assertEqual((self.arrived(self.ask(same_book, ADMIN))["id"], len(self.jobs.posts)), (source["id"], 3))
+        self.assertEqual(self.vault_of(ADMIN), [source["id"]])
+
+    def test_a_result_with_the_checksum_of_a_reading_room_file_needs_no_download(self):
+        result = self.file()
+        source = self.make_item(ADMIN, room=True)
+        self.vault.put(self.conn, "reading_room_assets", {
+            "asset_id": source, "item_id": source, "source": "google_drive", "relative_path": f"{source}.pdf", "original_filename": "public.pdf",
+            "extension": "pdf", "bytes": 10, "sha256": self.item(source)["sha256"], "md5": result["md5"], "imported_at": "2026-12-20", "updated_at": "2026-12-20",
+        })
+        self.conn.commit()
+        self.setting("user_quota_bytes", 10)
+        self.assertEqual(self.arrived(self.ask(result, size=900))["id"], source)
+        self.assertEqual((self.vault_of(), self.jobs.posts), ([source], []))
 
     def test_a_download_offers_its_book_and_adds_nothing_by_itself(self):
         result = self.zlive(epub("offered"), "0123.epub", held=True)
@@ -1163,87 +1174,248 @@ class VaultTests(unittest.TestCase):
         self.jobs.sending.set()
         self.arrived(arrival)
 
-    def copy(self, item_id, uid=MEMBER):
-        status, answer = self.req("POST", f"/items/{item_id}/copy", uid)
+    def keep(self, item_id, uid=MEMBER, **body):
+        status, answer = self.req("POST", f"/items/{item_id}/keep", uid, body)
         self.assertEqual(status, 200, answer)
-        return self.item(answer["item"]["id"]), answer["item"]
+        return answer["item"]
 
-    def test_a_copy_is_an_own_private_book_with_the_same_file(self):
-        source = self.make_item(OTHER, authors='["A. Writer"]', year=1999, publisher="Made-up Press", extra='{"shelf":"made-up"}')
-        self.vault.put(self.conn, "enrichment_suggestions", {"item_id": source, "payload": '{"title":"Better"}', "source": "local"})
-        self.conn.commit()
-        copy, shown = self.copy(source)
-        original = self.item(source)
-        self.assertNotEqual(copy["id"], source)
-        self.assertEqual((copy["owner_id"], copy["visibility"], copy["metadata_state"], copy["published_at"]), (MEMBER, "private", "ready", None))
-        for field in ("title", "authors", "year", "publisher", "kind", "sha256", "page_count", "original_filename", "extension"):
-            self.assertEqual(copy[field], original[field], field)
-        others = next(item for item in self.state(OTHER)["items"] if item["id"] == source)
-        self.assertEqual((shown["coverHue"], shown["suggestion"]["fields"], shown["extra"]["shelf"]), (others["coverHue"], {"title": "Better"}, "made-up"))
-        self.assertEqual((os.stat(self.path_of(copy)).st_nlink, self.rows("SELECT 1 FROM enrichment_jobs")), (2, []))
-        self.assertEqual(self.req("GET", "/me")[1]["usage"]["bytes"], copy["size_bytes"])
-        self.assertEqual([(row["action"], row["detail_json"]) for row in self.rows("SELECT * FROM audit_log")], [("item.upload", '{"by": "copy"}')])
-        self.assertEqual((self.copy(source)[0]["id"], self.copy(source, OTHER)[0]["id"]), (copy["id"], source))
+    def seen(self, item_id, uid=MEMBER):
+        return next((item for item in self.state(uid)["items"] if item["id"] == item_id), None)
 
-    def test_deleting_one_copy_for_good_leaves_the_other_complete(self):
-        for deleted, uid in ((0, OTHER), (1, MEMBER)):
-            with self.subTest(deleted=deleted):
-                source = self.make_item(OTHER)
-                pair = [self.item(source), self.copy(source)[0]]
-                data = self.path_of(pair[0]).read_bytes()
-                self.req("DELETE", f"/items/{pair[deleted]['id']}", uid)
-                self.assertEqual(self.req("DELETE", f"/items/{pair[deleted]['id']}?permanent=1", uid)[0], 200)
-                left = pair[1 - deleted]
-                self.assertFalse(self.path_of(pair[deleted]).exists())
-                self.assertEqual(self.raw("GET", f"/api/v2/items/{left['id']}/download", MEMBER), (200, data))
+    def vault_of(self, uid=MEMBER):
+        return [item["id"] for item in self.state(uid)["items"] if item["deletedAt"] is None and (item["ownerId"] == uid or "keptAt" in item)]
 
-    def test_a_copy_from_the_reading_room_has_a_file_of_its_own(self):
-        source = self.make_item(ADMIN, room=True)
-        copy, _ = self.copy(source)
-        self.assertEqual((copy["storage_key"], os.stat(self.path_of(copy)).st_nlink), (f"uploads/{copy['id']}/original.pdf", 1))
-        self.assertEqual(self.path_of(copy).read_bytes(), self.path_of(self.item(source)).read_bytes())
-        self.path_of(self.item(source)).unlink()
-        self.assertEqual(self.req("POST", f"/items/{source}/copy", OTHER)[0], 503)
+    def own(self, uid=MEMBER):
+        return [self.item(row["id"]) for row in self.rows("SELECT id FROM items WHERE owner_id=? ORDER BY created_at", uid)]
 
-    def test_only_a_public_book_can_be_copied(self):
+    def withdraw(self, item_id, uid=OTHER):
+        self.assertEqual(self.req("PATCH", f"/items/{item_id}", uid, {"visibility": "private"})[0], 200)
+
+    def tidy(self):
+        with contextlib.closing(self.mod.db()) as conn:
+            self.vault.tidy(self.mod, conn)
+
+    def test_a_public_book_in_the_vault_is_the_book_of_the_library(self):
+        source = self.make_item(OTHER, year=1999)
+        before = [self.rows(f"SELECT * FROM {table}") for table in ("items", "item_files", "items_fts", "enrichment_jobs")]
+        kept = self.keep(source)
+        self.assertEqual((kept["id"], kept["ownerId"], kept["keptAt"] > 0), (source, OTHER, True))
+        self.assertEqual([self.rows(f"SELECT * FROM {table}") for table in ("items", "item_files", "items_fts", "enrichment_jobs")], before)
+        self.assertEqual((self.vault_of(), self.vault_of(ADMIN), self.req("GET", "/me")[1]["usage"]["bytes"]), ([source], [], 0))
+        self.assertEqual(self.keep(source)["keptAt"], kept["keptAt"])
+        self.assertEqual((self.keep(source, OTHER)["id"], self.rows("SELECT user_id FROM kept_books WHERE user_id=?", OTHER)), (source, []))
+
+    def test_an_older_page_can_still_add_a_book(self):
+        source = self.make_item(OTHER)
+        self.assertEqual(self.req("POST", f"/items/{source}/copy")[1]["item"]["id"], source)
+        self.assertEqual(self.vault_of(), [source])
+
+    def test_only_a_public_book_can_be_kept(self):
         private, trashed = self.make_item(OTHER, "private"), self.make_item(OTHER)
         self.change("UPDATE items SET deleted_at=? WHERE id=?", self.mod.now_iso(), trashed)
         for item_id in (private, trashed, str(uuid.uuid4())):
             for uid in (MEMBER, ADMIN):
-                self.assertEqual(self.req("POST", f"/items/{item_id}/copy", uid)[0], 404)
-        public = self.make_item(OTHER)
-        self.setting("user_quota_bytes", 10)
-        status, answer = self.req("POST", f"/items/{public}/copy")
-        self.assertEqual((status, answer["error"]["code"]), (413, "quota_exceeded"))
+                self.assertEqual([self.req(method, f"/items/{item_id}/keep", uid, {})[0] for method in ("POST", "PATCH")], [404, 404])
+        away = self.make_item(ADMIN, room=True)
+        self.path_of(self.item(away)).unlink()
+        self.assertEqual((self.req("POST", f"/items/{away}/keep", body={})[0], self.vault_of()), (503, []))
+        self.assertEqual(self.req("PATCH", f"/items/{self.make_item(OTHER)}/keep", body={"title": "Not mine"})[0], 404)
 
-    def test_a_copy_that_is_in_the_trash_comes_back(self):
+    def test_what_the_library_changes_is_changed_in_each_vault(self):
+        source = self.make_item(OTHER, year=1999)
+        self.keep(source)
+        for uid, title in ((OTHER, "Changed by its owner"), (ADMIN, "Changed by the admin")):
+            self.req("PATCH", f"/items/{source}", uid, {"title": title})
+            self.assertEqual((self.seen(source)["meta"]["title"], self.seen(source, uid)["meta"]["title"]), (title, title))
+
+    def test_own_details_are_for_one_member_and_only_for_what_they_changed(self):
+        source = self.make_item(OTHER, year=1999, publisher="Made-up Press")
+        self.keep(source)
+        status, answer = self.req("PATCH", f"/items/{source}/keep", body={"title": "My title", "year": 1999, "publisher": "", "authors": ["A. Writer"]})
+        self.assertEqual((status, answer["item"]["meta"]["title"], answer["item"]["meta"]["authors"], answer["item"]["meta"]["publisher"]), (200, "My title", ["A. Writer"], "Made-up Press"))
+        self.assertEqual(json.loads(self.rows("SELECT details FROM kept_books")[0][0]), {"title": "My title", "authors": ["A. Writer"]})
+        self.req("PATCH", f"/items/{source}", ADMIN, {"title": "Title of the library", "year": 2001})
+        mine, shared = self.seen(source)["meta"], self.seen(source, OTHER)["meta"]
+        self.assertEqual((mine["title"], mine["year"], shared["title"], shared["authors"]), ("My title", 2001, "Title of the library", []))
+        self.assertEqual(self.req("GET", f"/items/{source}")[1]["item"]["meta"], mine)
+        self.req("PATCH", f"/items/{source}/keep", body={"title": ""})
+        self.assertEqual(self.seen(source)["meta"]["title"], "Title of the library")
+        self.assertEqual(self.req("PATCH", f"/items/{source}/keep", body={"year": "soon"})[0], 400)
+        self.assertEqual(self.req("PATCH", f"/items/{source}", body={"title": "For all"})[0], 404)
+
+    def test_an_admin_who_changes_the_library_sees_that_change(self):
+        source = self.make_item(OTHER, year=1999)
+        self.keep(source, ADMIN)
+        self.req("PATCH", f"/items/{source}/keep", ADMIN, {"title": "Only mine", "year": 2000})
+        answer = self.req("PATCH", f"/items/{source}", ADMIN, {"title": "For all"})[1]["item"]
+        self.assertEqual((answer["meta"]["title"], answer["meta"]["year"], "keptAt" in answer), ("For all", 2000, True))
+        self.assertEqual((self.seen(source, ADMIN)["meta"]["title"], self.seen(source, OTHER)["meta"]["title"]), ("For all", "For all"))
+
+    def test_the_page_hears_of_each_change_and_of_nothing_else(self):
+        source, _ = self.make_item(OTHER), self.make_item(OTHER)
+        cursors = {uid: self.req("GET", "/client-state", uid)[1]["cursor"] for uid in (MEMBER, ADMIN)}
+        told = lambda uid: self.req("GET", f"/client-state?since={cursors[uid]}", uid)[1]
+        self.keep(source)
+        self.assertEqual(([item["id"] for item in told(MEMBER)["items"]], (told(ADMIN) or {}).get("items", [])), ([source], []))
+        cursors[MEMBER] = told(MEMBER)["cursor"]
+        self.req("PATCH", f"/items/{source}/keep", body={"title": "My title"})
+        self.assertEqual([item["meta"]["title"] for item in told(MEMBER)["items"]], ["My title"])
+        cursors[MEMBER] = told(MEMBER)["cursor"]
+        self.req("DELETE", f"/items/{source}/keep")
+        [left] = told(MEMBER)["items"]
+        self.assertEqual((left["id"], "keptAt" in left, left["meta"]["title"], told(MEMBER)["gone"]), (source, False, "Made-up public book", []))
+
+    def test_a_book_that_leaves_the_vault_can_come_back_with_its_details(self):
         source = self.make_item(OTHER)
-        copy, _ = self.copy(source)
-        self.req("DELETE", f"/items/{copy['id']}")
-        self.assertEqual((self.copy(source)[0]["id"], self.item(copy["id"])["deleted_at"]), (copy["id"], None))
+        self.keep(source)
+        self.req("PATCH", f"/items/{source}/keep", body={"title": "My title"})
+        details = self.req("DELETE", f"/items/{source}/keep")[1]["details"]
+        self.assertEqual((details, self.vault_of(), self.item(source)["deleted_at"]), ({"title": "My title"}, [], None))
+        self.assertEqual(self.req("DELETE", f"/items/{source}/keep"), (200, {"ok": True, "details": {}}))
+        self.assertEqual((self.keep(source, details=details)["meta"]["title"], self.vault_of()), ("My title", [source]))
 
-    def test_a_copy_of_a_book_without_finished_details_gets_its_own_look(self):
-        copy, _ = self.copy(self.make_item(OTHER, metadata_state="enriching"))
-        self.assertEqual(copy["metadata_state"], "queued")
-        self.assertEqual([row["item_id"] for row in self.rows("SELECT item_id FROM enrichment_jobs")], [copy["id"]])
+    def test_an_upload_that_the_library_has_already_is_stored_once(self):
+        source = self.make_item(OTHER)
+        data = self.path_of(self.item(source)).read_bytes()
+        for visibility, uid in (("private", MEMBER), ("public", ADMIN)):
+            with self.subTest(visibility=visibility):
+                upload = f"/items/upload?kind=book&filename=mine.pdf&visibility={visibility}"
+                status, answer = self.req("POST", upload, uid, data)
+                self.assertEqual((status, answer["item"]["id"], answer["item"]["meta"]["title"]), (201, source, "Made-up public book"))
+                self.assertEqual((self.own(uid), self.vault_of(uid)), ([], [source]))
+                status, answer = self.req("POST", upload, uid, data)
+                self.assertEqual((status, answer["existingId"]), (409, source))
 
-    def test_a_copy_knows_the_results_that_lead_to_its_book(self):
+    def test_an_upload_is_stored_if_the_file_of_the_library_is_away(self):
+        source = self.make_item(ADMIN, room=True)
+        data = self.path_of(self.item(source)).read_bytes()
+        self.path_of(self.item(source)).unlink()
+        status, answer = self.req("POST", "/items/upload?kind=book&filename=mine.pdf", body=data)
+        self.assertEqual((status, answer["item"]["ownerId"]), (201, MEMBER))
+
+    def test_nobody_learns_of_a_private_file_of_another_member(self):
+        source = self.make_item(OTHER, "private")
+        status, answer = self.req("POST", "/items/upload?kind=book&filename=mine.pdf", body=self.path_of(self.item(source)).read_bytes())
+        self.assertEqual((status, answer["item"]["ownerId"], len(self.own()), len(self.own(OTHER))), (201, MEMBER, 1, 1))
+        self.tidy()
+        self.assertEqual((len(self.own()), len(self.own(OTHER))), (1, 1))
+
+    def test_a_book_that_is_withdrawn_stays_in_each_vault(self):
+        ways = {
+            "private": lambda item_id: self.withdraw(item_id),
+            "trash": lambda item_id: self.req("DELETE", f"/items/{item_id}", OTHER),
+            "unpublish": lambda item_id: self.req("POST", f"/admin/items/{item_id}/moderate", ADMIN, {"action": "unpublish"}),
+            "remove": lambda item_id: self.req("POST", f"/admin/items/{item_id}/moderate", ADMIN, {"action": "remove"}),
+        }
+        for room, (name, withdraw) in enumerate(ways.items()):
+            with self.subTest(way=name):
+                source = self.make_item(OTHER, room=room % 2 == 1, authors='["A. Writer"]', extra='{"shelf":"made-up"}')
+                kept_at = self.keep(source)["keptAt"]
+                self.keep(source, ADMIN)
+                self.req("PATCH", f"/items/{source}/keep", body={"title": "My title"})
+                data = self.path_of(self.item(source)).read_bytes()
+                self.setting("user_quota_bytes", 10)
+                withdraw(source)
+                own, admins = self.own()[-1], self.own(ADMIN)[-1]
+                self.assertEqual((own["visibility"], own["title"], own["authors"], own["sha256"], self.mod.ms(own["created_at"])), ("private", "My title", '["A. Writer"]', self.item(source)["sha256"], kept_at))
+                self.assertEqual((admins["title"], self.path_of(admins).samefile(self.path_of(own))), ("Made-up public book", True))
+                self.assertEqual((self.seen(own["id"])["extra"], self.seen(source), self.rows("SELECT * FROM kept_books")), ({"shelf": "made-up"}, None, []))
+                self.assertEqual(self.raw("GET", f"/api/v2/items/{own['id']}/download"), (200, data))
+                self.change("DELETE FROM settings")
+
+    def test_a_withdrawn_book_with_a_public_twin_needs_no_own_file(self):
+        data = pdf("twin")
+        first, second = self.make_item(OTHER, data=data), self.make_item(ADMIN, data=data)
+        self.keep(first)
+        self.req("PATCH", f"/items/{first}/keep", body={"title": "My title"})
+        self.withdraw(first)
+        self.assertEqual((self.own(), self.vault_of(), self.seen(second)["meta"]["title"]), ([], [second], "My title"))
+
+    def test_a_book_whose_file_cannot_be_read_is_withdrawn_all_the_same(self):
+        source = self.make_item(OTHER, room=True)
+        self.keep(source)
+        path = self.path_of(self.item(source))
+        data = path.read_bytes()
+        path.unlink()
+        with self.assertLogs("vault"):
+            self.withdraw(source)
+            self.tidy()
+        self.assertEqual((self.item(source)["visibility"], self.vault_of(), self.raw("GET", f"/api/v2/items/{source}/download")[0]), ("private", [], 404))
+        path.write_bytes(data)
+        self.tidy()
+        self.assertEqual([(own["sha256"], own["visibility"]) for own in self.own()], [(self.item(source)["sha256"], "private")])
+
+    def test_found_names_go_with_a_withdrawn_book(self):
+        result, other_result = self.zlive(), self.zlive()
+        source = self.arrived(self.ask(result, OTHER))
+        self.req("PATCH", f"/items/{source['id']}", OTHER, {"visibility": "public"})
+        self.jobs.has(other_result, self.path_of(source).read_bytes(), "same.pdf")
+        self.arrived(self.ask(other_result))
+        self.assertEqual(self.seen(source["id"])["found"], sorted(f"zlive:{one['id']}" for one in (result, other_result)))
+        self.withdraw(source["id"])
+        [own] = self.own()
+        self.assertEqual(self.seen(own["id"])["found"], sorted(f"zlive:{one['id']}" for one in (result, other_result)))
+        self.assertEqual({self.ask(one)["itemId"] for one in (result, other_result)}, {own["id"]})
+
+    def test_a_found_book_that_left_the_vault_comes_back_without_a_download(self):
         result = self.zlive()
         source = self.arrived(self.ask(result, OTHER))
         self.req("PATCH", f"/items/{source['id']}", OTHER, {"visibility": "public"})
-        failed = self.zlive(error="No seeds answered")
-        self.assertEqual(self.end(self.ask(failed)), ("failed", "not_found"))
-        copy, _ = self.copy(source["id"])
-        self.assertEqual([row["found"] for row in self.rows("SELECT found FROM arrivals WHERE user_id=? AND item_id=?", MEMBER, copy["id"])], [f"zlive:{result['id']}"])
-        self.assertEqual([arrival["state"] for arrival in self.section()], ["failed"])
-        self.assertEqual(self.ask(result)["itemId"], copy["id"])
+        self.arrived(self.ask(result))
+        posts = len(self.jobs.posts)
+        self.req("DELETE", f"/items/{source['id']}/keep")
+        self.assertEqual((self.section(), self.vault_of(), self.seen(source["id"]).get("found")), ([], [], None))
+        again = self.ask(result)
+        self.assertEqual((again["state"], again["itemId"], self.vault_of(), len(self.jobs.posts)), ("ready", source["id"], [source["id"]], posts))
 
-    def test_two_copies_at_the_same_moment_make_one_book(self):
+    def test_a_private_double_of_a_public_book_becomes_the_public_book(self):
+        data = pdf("double")
+        own = self.make_item(MEMBER, "private", data, title="From its file name", created_at="2026-01-02T03:04:05.000Z")
+        edited = self.make_item(ADMIN, "private", data, title="Before", year=1999)
+        self.req("PATCH", f"/items/{edited}", ADMIN, {"title": "My title", "year": 1999})
+        self.conn.execute("INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at) VALUES('d',?,'md5:d','{}','{\"kind\":\"book\"}','ready',?,'2026-01-02')", (MEMBER, own))
+        source = self.make_item(OTHER, "private", data, title="Title of the library", year=2001)
+        folder = self.path_of(self.item(own)).parent
+        self.req("PATCH", f"/items/{source}", OTHER, {"visibility": "public"})
+        self.wait(lambda: self.item(own) is None and self.item(edited) is None)
+        self.assertEqual((self.own(), self.vault_of(), self.vault_of(ADMIN)), ([], [source], [source]))
+        self.assertEqual((self.seen(source)["meta"]["title"], self.seen(source)["keptAt"]), ("Title of the library", self.mod.ms("2026-01-02T03:04:05.000Z")))
+        self.assertEqual((self.seen(source, ADMIN)["meta"]["title"], self.seen(source, ADMIN)["meta"]["year"]), ("My title", 2001))
+        self.assertEqual((self.seen(source)["found"], self.wait(lambda: not folder.exists())), (["md5:d"], True))
+        self.withdraw(source)
+        self.assertEqual([self.own(uid)[0]["title"] for uid in (MEMBER, ADMIN)], ["Title of the library", "My title"])
+
+    def test_a_double_stays_if_the_public_file_is_not_the_same_on_the_disk(self):
+        data = pdf("damaged later")
+        source = self.make_item(OTHER, data=data, room=True)
+        own = self.make_item(MEMBER, "private", data)
+        for change in (lambda path: path.write_bytes(data[:-1]), lambda path: path.unlink()):
+            change(self.path_of(self.item(source)))
+            self.tidy()
+            self.assertEqual((self.vault_of(), self.path_of(self.item(own)).read_bytes()), ([own], data))
+
+    def test_a_double_in_the_trash_or_with_open_work_stays(self):
+        data = pdf("busy")
+        self.make_item(OTHER, data=data)
+        own = self.make_item(MEMBER, "private", data, metadata_state="queued")
+        self.tidy()
+        self.change("UPDATE items SET metadata_state='ready', deleted_at='2026-12-26' WHERE id=?", own)
+        self.tidy()
+        self.assertIsNotNone(self.item(own))
+
+    def test_an_own_book_in_the_trash_comes_back_instead(self):
+        data = pdf("trashed")
+        own = self.make_item(MEMBER, "private", data)
+        self.req("DELETE", f"/items/{own}")
+        source = self.make_item(OTHER, data=data)
+        self.assertEqual((self.keep(source)["id"], self.item(own)["deleted_at"]), (own, None))
+
+    def test_many_clicks_at_the_same_moment_make_one_entry(self):
         source = self.make_item(OTHER)
         with ThreadPoolExecutor(6) as clicks:
-            answers = list(clicks.map(lambda _: self.req("POST", f"/items/{source}/copy"), range(6)))
-        self.assertEqual({status for status, _ in answers}, {200})
-        self.assertEqual(len({answer["item"]["id"] for _, answer in answers}), 1)
+            answers = list(clicks.map(lambda _: self.req("POST", f"/items/{source}/keep", body={}), range(6)))
+        self.assertEqual({(status, answer["item"]["id"]) for status, answer in answers}, {(200, source)})
+        self.assertEqual(len(self.rows("SELECT * FROM kept_books")), 1)
 
     def test_a_suspended_member_waits(self):
         self.change("UPDATE users SET status='suspended' WHERE id=?", OTHER)

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { toast } from '@/app/toast'
 import { FILES } from '@/copy/files'
 import { copyWithToast } from './clipboard'
-import { actions, current, type Arrival, type Item, type User, type Visibility } from '@/proto/store'
+import { actions, current, type Arrival, type Item, type ItemMeta, type User, type Visibility } from '@/proto/store'
 import { citationOf } from './citation'
 import { canAdd, indexed } from './user-library'
 
@@ -34,24 +34,6 @@ export async function copyCitation(item: Item) {
 
 const notMine = (list: readonly Item[]) => list.filter((item) => canAdd(item, current().items, current().viewerId))
 
-export async function addToVault(list: readonly Item[]) {
-  let added = 0
-  let failed = 0
-  let full = false
-  for (const item of notMine(list)) {
-    try {
-      await actions.copyItem(item.id)
-      added += 1
-    } catch (failure) {
-      full = (failure as { code?: string }).code === 'quota_exceeded'
-      if (full) break
-      failed += 1
-    }
-  }
-  if (added) toast.success(FILES.added(added))
-  if (full) toast.error(FILES.vaultFull)
-  if (failed) toast.error(FILES.failed(failed))
-}
 
 export function offerVault(list: readonly Item[]) {
   if (!notMine(list).length) return
@@ -100,6 +82,7 @@ async function apply(list: readonly Item[], work: (item: Item) => Promise<unknow
   if (failed) toast.error(FILES.failed(failed))
 }
 
+export const addToVault = (list: readonly Item[]) => apply(notMine(list), (item) => actions.keepItem(item.id), FILES.added)
 export const retryItem = (item: Item) => apply([item], () => actions.retryJob(item.id), () => FILES.queued)
 export const restoreItems = (list: readonly Item[]) => apply(list, (item) => actions.restoreItem(item.id), FILES.restored)
 export const purgeItems = (list: readonly Item[]) => apply(list, (item) => actions.purgeItem(item.id), FILES.purged)
@@ -109,6 +92,14 @@ export const setItemsVisibility = (list: readonly Item[], visibility: Visibility
 export async function trashItems(list: readonly Item[]) {
   const { done, failed } = await runEach(list, (item) => actions.deleteItem(item.id))
   if (done.length) toast(FILES.trashed(done.length), { action: { label: FILES.undo, onAction: () => { void restoreItems(done) } } })
+  if (failed) toast.error(FILES.failed(failed))
+}
+
+export async function leaveItems(list: readonly Item[]) {
+  const own = new Map<string, Partial<ItemMeta>>()
+  const { done, failed } = await runEach(list, async ({ id }) => { own.set(id, await actions.leaveItem(id)) })
+  const undo = () => apply(done, ({ id }) => actions.keepItem(id, own.get(id)), FILES.added)
+  if (done.length) toast(FILES.left(done.length), { action: { label: FILES.undo, onAction: () => { void undo() } } })
   if (failed) toast.error(FILES.failed(failed))
 }
 

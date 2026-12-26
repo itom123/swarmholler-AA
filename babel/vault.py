@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
+import logging
 import os
 import re
 import secrets
@@ -12,6 +14,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
 import reading_shelf
+
+LOG = logging.getLogger("vault")
 
 INCOMING = ".incoming-"
 STORED = "original"
@@ -26,6 +30,19 @@ OF_THE_FILE = (
     "page_count", "cover_key", "cover_mime_type", "cover_size_bytes",
     "cover_sha256", "cover_width", "cover_height", "cover_created_at",
 )
+PUBLIC = "i.visibility='public' AND i.deleted_at IS NULL"
+SHARED = (
+    "SELECT i.id, f.storage_key FROM items i JOIN item_files f ON f.item_id=i.id LEFT JOIN kept_books k ON k.item_id=i.id AND k.user_id=:user "
+    f"WHERE f.sha256=:sha256 AND {PUBLIC} AND i.owner_id<>:user AND i.id<>:but ORDER BY k.item_id IS NULL, i.id<>:first, i.created_at, i.id"
+)
+LEFT_ALONE = f"SELECT DISTINCT k.item_id FROM kept_books k JOIN items i ON i.id=k.item_id WHERE NOT ({PUBLIC})"
+DOUBLES = (
+    "SELECT own.id AS own_id, own.owner_id, own.created_at, i.id AS shared_id, mine.storage_key AS own_key, f.storage_key, f.size_bytes, f.sha256 "
+    "FROM items own JOIN item_files mine ON mine.item_id=own.id JOIN item_files f ON f.sha256=mine.sha256 JOIN items i ON i.id=f.item_id "
+    f"WHERE own.visibility='private' AND own.deleted_at IS NULL AND own.metadata_state IN {SETTLED} AND {PUBLIC} AND i.owner_id<>own.owner_id "
+    "AND mine.storage_key LIKE 'uploads/%' AND (:own IS NULL OR own.id=:own AND i.id=:shared) ORDER BY own.id, i.created_at, i.id"
+)
+CHANGED_BY_THE_OWNER = "SELECT detail_json FROM audit_log WHERE target_id=? AND actor_user_id=? AND action='item.update' AND json_extract(detail_json,'$.renamed') IS NULL"
 
 
 class Refused(Exception):
@@ -129,10 +146,10 @@ def restore(api, conn: sqlite3.Connection, user_id: int, item_id: str) -> None:
     api.audit(conn, user_id, "item.restore", "item", item_id)
 
 
-def _own_item(api, conn: sqlite3.Connection, user, sha256: str, from_trash: bool) -> str | None:
+def _own_item(api, conn: sqlite3.Connection, user, sha256: str, from_trash: bool, but: str) -> str | None:
     for item in conn.execute(
-        "SELECT i.* FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND f.sha256=? "
-        "ORDER BY i.deleted_at IS NOT NULL, i.created_at, i.id", (user["id"], sha256),
+        "SELECT i.* FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND f.sha256=? AND i.id<>? "
+        "ORDER BY i.deleted_at IS NOT NULL, i.created_at, i.id", (user["id"], sha256, but),
     ).fetchall():
         if item["deleted_at"] is None:
             return item["id"]
@@ -140,6 +157,44 @@ def _own_item(api, conn: sqlite3.Connection, user, sha256: str, from_trash: bool
             restore(api, conn, user["id"], item["id"])
             return item["id"]
     return None
+
+
+def is_there(api, storage_key: str) -> bool:
+    return os.path.isfile(api._long_path(api.resolve_storage_path(storage_key)))
+
+
+def refer(api, conn: sqlite3.Connection, user_id: int, item_id: str, details: str = "{}", kept_at: str | None = None) -> bool:
+    return conn.execute(
+        "INSERT OR IGNORE INTO kept_books(user_id,item_id,details,kept_at) VALUES(?,?,?,?)", (user_id, item_id, details, kept_at or api.now_iso()),
+    ).rowcount > 0
+
+
+def reference(conn: sqlite3.Connection, user_id: int, item_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM kept_books WHERE user_id=? AND item_id=?", (user_id, item_id)).fetchone()
+
+
+def _shared(api, conn: sqlite3.Connection, user_id: int, sha256: str, *, first: str = "", but: str = "") -> str | None:
+    rows = conn.execute(SHARED, {"user": user_id, "sha256": sha256, "first": first, "but": but})
+    return next((row["id"] for row in rows.fetchall() if is_there(api, row["storage_key"])), None)
+
+
+def _in_the_vault(api, conn: sqlite3.Connection, user, sha256: str, from_trash: bool, *, first: str = "", leaving: str = "") -> Kept | None:
+    own_id = _own_item(api, conn, user, sha256, from_trash, leaving)
+    if own_id or leaving:
+        return Kept(own_id, False) if own_id else None
+    shared_id = _shared(api, conn, user["id"], sha256, first=first)
+    return Kept(shared_id, refer(api, conn, user["id"], shared_id)) if shared_id else None
+
+
+def keep(api, conn: sqlite3.Connection, user, item_id: str, done: Done | None = None) -> Kept:
+    stored = conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (item_id,)).fetchone()
+    with writing(conn):
+        kept = stored and _in_the_vault(api, conn, user, stored["sha256"], True, first=item_id)
+        if not kept:
+            raise FileNotFoundError(item_id)
+        if done:
+            done(conn, kept.item_id)
+    return kept
 
 
 def store(
@@ -153,18 +208,20 @@ def store(
     target = file.path.with_name(f"{STORED}.{ending}" if ending else STORED)
     try:
         with writing(conn):
-            known = _own_item(api, conn, user, file.sha256, from_trash)
-            if not known:
-                check_room(api, conn, user["id"], file.size)
+            kept = _in_the_vault(api, conn, user, file.sha256, from_trash, leaving=original["item_id"] if original else "")
+            if not kept:
+                if not original:
+                    check_room(api, conn, user["id"], file.size)
                 os.replace(file.path, target)
                 _add(api, conn, user, item_id, file, target.name, name, extension, item, original, by)
+                kept = Kept(item_id, True)
             if done:
-                done(conn, known or item_id)
+                done(conn, kept.item_id)
     except BaseException:
         with contextlib.suppress(OSError):
             target.unlink(missing_ok=True)
         raise
-    return Kept(known or item_id, not known)
+    return kept
 
 
 def _add(api, conn, user, item_id, file, stored_name, name, extension, item, original, by) -> None:
@@ -173,8 +230,8 @@ def _add(api, conn, user, item_id, file, stored_name, name, extension, item, ori
     state = item.get("metadata_state", "queued")
     reading_shelf.keep_name(conn, user["id"], file.sha256)
     put(conn, "items", {
-        **item, "id": item_id, "owner_id": user["id"], "visibility": "public" if public else "private",
-        "metadata_state": state, "published_at": stamp if public else None, "created_at": stamp, "updated_at": stamp,
+        "created_at": stamp, **item, "id": item_id, "owner_id": user["id"], "visibility": "public" if public else "private",
+        "metadata_state": state, "published_at": stamp if public else None, "updated_at": stamp,
     })
     put(conn, "item_files", {
         "id": str(uuid.uuid4()), "item_id": item_id, "storage_key": f"{api.UPLOAD_KEY_PREFIX}{item_id}/{stored_name}",
@@ -195,35 +252,118 @@ def _add(api, conn, user, item_id, file, stored_name, name, extension, item, ori
         api.audit(conn, user["id"], "item.publish", "item", item_id)
 
 
-def _same_details(item: sqlite3.Row) -> dict[str, Any]:
+def _same_details(api, item: sqlite3.Row, kept: sqlite3.Row | None) -> dict[str, Any]:
+    changed = json.loads(kept["details"]) if kept else {}
     return {
         **{column: item[column] for column in item.keys() if column not in OF_THE_OWNER},
+        **{api.META_FIELDS[name][0]: json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value for name, value in changed.items()},
         "metadata_state": item["metadata_state"] if item["metadata_state"] in SETTLED else "queued",
+        **({"created_at": kept["kept_at"]} if kept else {}),
     }
 
 
-def _link_or_copy(api, original: sqlite3.Row, path: Path) -> File:
-    source = api._long_path(api.resolve_storage_path(original["storage_key"]))
-    if original["storage_key"].startswith(api.UPLOAD_KEY_PREFIX):
+def _link_or_copy(api, conn: sqlite3.Connection, original: sqlite3.Row, path: Path) -> File:
+    for same in conn.execute(
+        "SELECT storage_key FROM item_files WHERE sha256=? AND substr(storage_key,1,?)=? ORDER BY item_id<>?",
+        (original["sha256"], len(api.UPLOAD_KEY_PREFIX), api.UPLOAD_KEY_PREFIX, original["item_id"]),
+    ).fetchall():
         with contextlib.suppress(OSError):
-            os.link(source, path)
+            os.link(api._long_path(api.resolve_storage_path(same["storage_key"])), path)
             return File(path, original["size_bytes"], original["sha256"])
-    with open(source, "rb") as stream:
+    with open(api._long_path(api.resolve_storage_path(original["storage_key"])), "rb") as stream:
         return write(path, iter(lambda: stream.read(BLOCK_BYTES), b""))
 
 
-def copy(api, conn: sqlite3.Connection, user, item: sqlite3.Row, *, item_id: str | None = None, done: Done | None = None) -> Kept:
+def _move_reference(conn: sqlite3.Connection, user_id: int, item_id: str, to: str) -> None:
+    conn.execute("DELETE FROM kept_books WHERE user_id=? AND item_id=?", (user_id, item_id))
+    conn.execute("UPDATE arrivals SET item_id=? WHERE user_id=? AND item_id=?", (to, user_id, item_id))
+
+
+def _take_names(api, conn: sqlite3.Connection, user_id: int, source_id: str, item_id: str) -> None:
+    for row in conn.execute("SELECT found, result, details FROM arrivals WHERE item_id=? AND user_id<>?", (source_id, user_id)).fetchall():
+        conn.execute(
+            "INSERT OR IGNORE INTO arrivals(id,user_id,found,result,details,state,item_id,created_at) VALUES(?,?,?,?,?,'ready',?,?)",
+            (str(uuid.uuid4()), user_id, row["found"], row["result"], row["details"], item_id, api.now_iso()),
+        )
+
+
+def part(api, conn: sqlite3.Connection, user, item: sqlite3.Row) -> None:
     original = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item["id"],)).fetchone()
-    if original is None:
-        raise FileNotFoundError(item["id"])
-    with writing(conn):
-        known = _own_item(api, conn, user, original["sha256"], True)
-        if known and done:
-            done(conn, known)
-    if known:
-        return Kept(known, False)
-    check_room(api, conn, user["id"], original["size_bytes"])
-    item_id = item_id or str(uuid.uuid4())
+    kept = reference(conn, user["id"], item["id"])
+    twin = _shared(api, conn, user["id"], original["sha256"], but=item["id"])
+    if twin:
+        with writing(conn):
+            if kept:
+                refer(api, conn, user["id"], twin, kept["details"], kept["kept_at"])
+            _move_reference(conn, user["id"], item["id"], twin)
+        return
+
+    def done(held: sqlite3.Connection, own_id: str) -> None:
+        if kept and kept["details"] != "{}":
+            api.audit(held, user["id"], "item.update", "item", own_id, {"fields": [*json.loads(kept["details"])]})
+        _move_reference(held, user["id"], item["id"], own_id)
+        _take_names(api, held, user["id"], item["id"], own_id)
+
+    item_id = str(uuid.uuid4())
     with arriving(api, item_id) as path:
-        file = _link_or_copy(api, original, path)
-        return store(api, conn, user, item_id, file, original["original_filename"], _same_details(item), original=original, by="copy", done=done)
+        file = _link_or_copy(api, conn, original, path)
+        store(api, conn, user, item_id, file, original["original_filename"], _same_details(api, item, kept), original=original, by="copy", done=done)
+
+
+def let_go(api, conn: sqlite3.Connection, item_id: str) -> None:
+    item = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    for user in conn.execute("SELECT u.* FROM kept_books k JOIN users u ON u.id=k.user_id WHERE k.item_id=? ORDER BY k.kept_at", (item_id,)).fetchall():
+        try:
+            part(api, conn, user, item)
+        except OSError as problem:
+            LOG.warning("A kept book could not go to its member: %s, %s", item_id, type(problem).__name__)
+
+
+def discard(api, item_id: str, storage_key: str) -> bool:
+    if not storage_key.startswith(f"{api.UPLOAD_KEY_PREFIX}{item_id}/"):
+        return True
+    target = api._long_path(api.resolve_storage_path(storage_key))
+    try:
+        os.remove(target)
+        os.rmdir(os.path.dirname(target))
+    except OSError:
+        return False
+    return True
+
+
+def _is_whole(api, row: sqlite3.Row) -> bool:
+    digest = hashlib.sha256()
+    try:
+        with open(api._long_path(api.resolve_storage_path(row["storage_key"])), "rb") as stream:
+            while block := stream.read(BLOCK_BYTES):
+                digest.update(block)
+    except OSError:
+        return False
+    return digest.hexdigest() == row["sha256"]
+
+
+def _own_words(api, conn: sqlite3.Connection, row: sqlite3.Row) -> str:
+    edits = [json.loads(edit["detail_json"]).get("fields", api.META_FIELDS) for edit in conn.execute(CHANGED_BY_THE_OWNER, (row["own_id"], row["owner_id"]))]
+    own, shared = (api.meta_of(conn.execute("SELECT * FROM items WHERE id=?", (row[name],)).fetchone()) for name in ("own_id", "shared_id"))
+    return json.dumps({name: own[name] for name in api.META_FIELDS if any(name in fields for fields in edits) and own[name] and own[name] != shared[name]}, ensure_ascii=False)
+
+
+def _fold(api, conn: sqlite3.Connection, row: sqlite3.Row) -> None:
+    with writing(conn):
+        if not conn.execute(DOUBLES, {"own": row["own_id"], "shared": row["shared_id"]}).fetchone():
+            return
+        refer(api, conn, row["owner_id"], row["shared_id"], _own_words(api, conn, row), row["created_at"])
+        conn.execute("UPDATE arrivals SET item_id=? WHERE user_id=? AND item_id=?", (row["shared_id"], row["owner_id"], row["own_id"]))
+        conn.execute("DELETE FROM items WHERE id=?", (row["own_id"],))
+        api.audit(conn, None, "item.delete", "item", row["own_id"], {"same_as": row["shared_id"]})
+    discard(api, row["own_id"], row["own_key"])
+
+
+def tidy(api, conn: sqlite3.Connection) -> None:
+    for row in conn.execute(LEFT_ALONE).fetchall():
+        let_go(api, conn, row["item_id"])
+    folded: set[str] = set()
+    for row in conn.execute(DOUBLES, {"own": None, "shared": None}).fetchall():
+        if row["own_id"] not in folded and _is_whole(api, row):
+            _fold(api, conn, row)
+            folded.add(row["own_id"])

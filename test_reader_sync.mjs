@@ -60,15 +60,16 @@ const FAKES = {
       book.bookmarks = book.bookmarks?.map(other).sort((a, b) => a - b)
       book.flagNames = Object.fromEntries(Object.entries(book.flagNames ?? {}).map(([leaf, name]) => [other(leaf), name]))
     }`,
-  realm: 'export const host = { account: 7, tooMuch: () => { w.told += 1 } }',
+  realm: 'export const host = { account: 7, holds: (file) => !!w.browser.account.holds?.(file), tooMuch: () => { w.told += 1 } }',
   files: `
     export const ids = async () => [...w.files.keys()]
     export const asFilesOrBytes = async (parts, job) => { for (let k = 0; k < 30; k += 1) await null; return job(...parts) }
     export const remove = async (id) => { for (let k = 0; k < 5; k += 1) await null; if (w.isGone) return new Promise(() => {}); w.files.delete(id); w.dropped.push(id) }`,
   pdf: 'export const ticketOf = () => null',
   source: 'export class Source {}',
+  drawn: 'export const drop = async () => {}',
 }
-const FAKED = { '../js/store.js?engine': 'engine', '../js/leaves.js': 'leaves', '../js/turned.js': 'turned', './realm.js': 'realm', './files.js': 'files', './pdf.js': 'pdf', './source.js': 'source' }
+const FAKED = { '../js/pagestore.js': 'drawn', '../js/textstore.js': 'drawn', '../js/store.js?engine': 'engine', '../js/leaves.js': 'leaves', '../js/turned.js': 'turned', './realm.js': 'realm', './files.js': 'files', './pdf.js': 'pdf', './source.js': 'source' }
 const OWN = `const w = globalThis.worlds.get(import.meta.url.split('?tab=')[1]); const { localStorage, fetch, setTimeout, clearTimeout, Date, console, Blob, Response, CompressionStream, DecompressionStream } = w.globals;\n`
 const sources = new Map()
 
@@ -162,6 +163,39 @@ class AccountOfFiles extends Account {
   }
 }
 
+class AccountOfEditions extends Account {
+  now = 1_000_000
+  current = new Map([['a', 'old']])
+  names = new Map()
+
+  holds(file) { return [...this.current.values()].includes(file) }
+  fileOf(item) { return [...this.names].find(([, name]) => name === item)?.[0] ?? this.current.get(item) }
+
+  answer(method, id, body, { file, item, ...asked }) {
+    const form = id?.endsWith(PAGES) ? PAGES : ''
+    const known = this.names.has(file) ? file : null
+    const place = (name) => name && (known ?? this.fileOf(itemOf(name)) ?? 'none')
+    const [status, data] = super.answer(method, id && place(id) + form, body, { ...asked, item: place(item) })
+    if (method === 'PUT' && status === 200 && !this.names.has(place(id))) this.names.set(place(id), itemOf(id))
+    const shown = (record) => ({ ...record, file: itemOf(record.id), id: (id ? itemOf(id) : item ?? this.names.get(itemOf(record.id))) + (record.id.endsWith(PAGES) ? PAGES : '') })
+    if (data.books) return [status, { books: data.books.map(shown) }]
+    if (data.record) return [status, { ...data, record: shown(data.record) }]
+    if (method === 'PUT' && status === 200) return [status, { ...data, id: this.names.get(place(id)) + form, file: place(id) }]
+    return [status, method === 'GET' && data.revision ? shown(data) : data]
+  }
+
+  replace(keepsOld) {
+    this.current.set('a', 'new')
+    if (keepsOld) {
+      this.current.set('mine', 'old')
+      this.names.set('old', 'old name')
+    } else {
+      this.names = new Map([...this.names].map(([file, name]) => [file === 'old' ? 'new' : file, name]))
+      for (const [id, row] of [...this.rows]) if (itemOf(id) === 'old') { this.rows.delete(id); this.rows.set(id.replace('old', 'new'), { ...row, id: id.replace('old', 'new') }) }
+    }
+  }
+}
+
 const leafOf = (x, pages) => Math.floor((x * pages) / 2)
 const isFlagged = ({ pages, bookmarks, flagNames }, x) => bookmarks.some((leaf) => flagNames?.[leaf] === x && Math.abs((2 * leaf) / pages - x) < 0.03)
 function flagAt(x, { pages, bookmarks, flagNames }) {
@@ -224,14 +258,20 @@ class Tab {
 
   book(id = 'a') { return this.place.bookOf(id) }
 
+  file(id = 'a') { return this.browser.storage.getItem(`library.file.${id}@7`) }
+
   bring(id = 'a', kind = {}) {
     const since = this.place.moment()
-    const done = (this.lines.get(id) ?? Promise.resolve()).then(() => (this.store.isHere(id) ? undefined : this.importAs(id, since, kind)))
+    const done = (this.lines.get(id) ?? Promise.resolve()).then(async () => {
+      if (this.store.isCurrent(id, kind)) return
+      if (this.book(id) && !await this.place.makeRoomFor(id, kind.file) && this.store.isHere(id)) return
+      await this.importAs(id, since, kind)
+    })
     this.lines.set(id, done.catch(() => {}))
     return done
   }
 
-  async importAs(id, since, { text, pages = 100, ...more }) {
+  async importAs(id, since, { text, pages = 100, file, ...more }) {
     this.browser.account.now += 1
     if (this.browser.account.hidden.has(itemOf(id))) throw new Error('This item is not in the library')
     const dress = (book) => {
@@ -239,7 +279,7 @@ class Tab {
       if (before?.pages === book.pages) Object.assign(book, structuredClone(before))
       else if (before) this.place.readOnFrom(before, book)
     }
-    const arrival = { id, since, source: {}, dress }
+    const arrival = { id, since, source: {}, file, dress }
     const importIt = async () => {
       const { choice } = this.book(id)?.text ?? text ?? {}
       const book = { id, pages: pages * (choice?.size ?? 1), spread: 0, openedAt: 0, bookmarks: [], look: { cloth: 'blue' }, ...structuredClone(more), ...(choice && { text: { style: 'novel', choice: { ...choice } } }) }
@@ -1037,6 +1077,102 @@ test('two books of one file are one on the shelf, with what was written in both'
   const phone = await Tab.open(browserFor(account))
   await phone.read()
   assert.deepEqual([[...phone.browser.books.keys()], await strokesOf(phone), phone.book().spread], [['a'], [0.1, 0.2, 0.4], 30])
+})
+
+async function readOld() {
+  const account = new AccountOfEditions()
+  const laptop = await Tab.open(browserFor(account))
+  await laptop.read('a', { file: 'old' })
+  laptop.write(31, stroke(0.3))
+  laptop.turn(20)
+  await laptop.close()
+  return { account, laptop }
+}
+
+test('a new edition with the same pages keeps the place and the notes, also those that were not sent', async () => {
+  const { account, laptop } = await readOld()
+  laptop.browser.offline = true
+  await laptop.read('a', { file: 'old' })
+  laptop.write(41, stroke(0.4))
+  await calmly(laptop.close())
+  account.replace(false)
+  laptop.browser.offline = false
+  await laptop.read('a', { file: 'new' })
+  assert.deepEqual([await strokesOf(laptop), laptop.book().spread, laptop.file()], [[0.3, 0.4], 20, 'new'])
+  await laptop.close()
+  const phone = await Tab.open(browserFor(account))
+  await phone.read('a', { file: 'new' })
+  assert.deepEqual([await strokesOf(phone), [...account.rows.keys()]], [[0.3, 0.4], ['new']])
+})
+
+test('notes that stay with the old edition do not get into the new one', async () => {
+  const { account, laptop } = await readOld()
+  laptop.browser.offline = true
+  await laptop.read('a', { file: 'old' })
+  laptop.write(41, stroke(0.4))
+  await calmly(laptop.close())
+  account.replace(true)
+  laptop.browser.offline = false
+  const phone = await Tab.open(browserFor(account))
+  await phone.read('a', { file: 'new' })
+  phone.write(51, stroke(0.5))
+  await phone.close()
+  await laptop.read('a', { file: 'new' })
+  assert.deepEqual([await strokesOf(laptop), laptop.file()], [[0.5], 'new'])
+  await laptop.close()
+  await settle(laptop, phone)
+  for (const tab of [laptop, phone]) {
+    await tab.read('old name', { file: 'old' })
+    await tab.close()
+    assert.deepEqual([await strokesOf(tab, 'old name'), await strokesOf(tab)], [[0.3, 0.4], [0.5]])
+    assert.equal(await tab.place.leave(), true)
+  }
+})
+
+test('the shelf shows both editions if both were read, and a book that waits for the account keeps its file', async () => {
+  const { account, laptop } = await readOld()
+  account.replace(true)
+  await settle(laptop)
+  assert.deepEqual((await shelfOf(laptop)).length, 1)
+  laptop.browser.offline = true
+  await laptop.read('a', { file: 'old' })
+  laptop.write(61, stroke(0.6))
+  await calmly(laptop.close())
+  await calmly(laptop.bring('a', { file: 'new' }))
+  assert.deepEqual([await strokesOf(laptop), laptop.file()], [[0.3, 0.6], 'old'])
+  laptop.browser.offline = false
+  await laptop.read('a', { file: 'new' })
+  await laptop.close()
+  await settle(laptop)
+  assert.deepEqual((await shelfOf(laptop)).toSorted(), ['a', 'old name'])
+  await laptop.place.bringMarks('old name')
+  assert.deepEqual([await strokesOf(laptop), await strokesOf(laptop, 'old name')], [[], [0.3, 0.6]])
+})
+
+test('a book that is known but not here takes no notes of the old edition into the new one', async () => {
+  const { account } = await readOld()
+  const phone = await Tab.open(browserFor(account))
+  await calmly(phone.place.bringMarks('a'))
+  assert.deepEqual([await strokesOf(phone), phone.store.isHere('a')], [[0.3], false])
+  account.replace(true)
+  await phone.read('a', { file: 'new' })
+  await phone.close()
+  await settle(phone)
+  assert.deepEqual([await strokesOf(phone), account.rows.get('new').marks], [[], null])
+  await phone.read('old name', { file: 'old' })
+  assert.deepEqual(await strokesOf(phone, 'old name'), [0.3])
+})
+
+test('a removal takes the edition that was read, and not the other one', async () => {
+  const { account, laptop } = await readOld()
+  account.replace(true)
+  const phone = await Tab.open(browserFor(account))
+  await phone.read('a', { file: 'new' })
+  phone.turn(9)
+  await phone.close()
+  await laptop.takeOff()
+  await settle(laptop, phone)
+  assert.deepEqual([account.rows.get('old').removed, account.rows.get('new').removed], [true, false])
 })
 
 test('a second tab that learns the other name of a file takes no note away', async () => {

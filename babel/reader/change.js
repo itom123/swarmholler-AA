@@ -15,8 +15,8 @@ let app = null
 let wish = null
 
 async function bring(to, say) {
-  if (store.isHere(to)) return
   const item = host.item(itemOf(to))
+  if (store.isCurrent(to, item)) return
   if (!isPages(to)) return fetchForm(item, say)
   const print = await follow(item.id, await want(item.id, true), isOver, { say: (share) => say(share * PRINT) })
   if (!place.bookOf(otherOf(to))) return

@@ -255,13 +255,14 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 
 ### One file, one entry
 
-The same file (SHA-256) can be in the library several times. Each person sees it once. The items have three more fields for this, only if they say something:
+A public book is one item for all members. A member who adds it to their vault gets a [reference](../docs/VAULT.md#kept-books), and no copy. The same file (SHA-256) can still be in the library several times, for example as private items of two members. Each person sees it once. The items have more fields for this, only if they say something:
 
 | Field | Meaning |
 |---|---|
-| `shownAs` | The item that stands for this file in the lists of this person: the own one, or else the oldest public one. Lists and the search leave out each item with `shownAs`. |
+| `keptAt` | This person keeps the public item in their vault, since this time. `meta` then has their own values for the fields that they changed. |
+| `shownAs` | The item that stands for this file in the lists of this person: the own one, or else a kept one, or else the oldest public one. Lists and the search leave out each item with `shownAs`. |
 | `readsAs` | The [reading name](../docs/READER.md#one-file-one-place) of the file, if it is not the id of the item |
-| `found` | Own items only: the names of the search results that became this item |
+| `found` | Own and kept items only: the names of the search results that lead to this item |
 
 If an item appears or goes, these fields change on other items with the same file. Only the persons for whom they change get those items again. An item in the trash has no `shownAs` and no `found`.
 
@@ -270,7 +271,8 @@ If an item appears or goes, these fields change on other items with the same fil
 | Path | Role |
 |---|---|
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
-| `vault.py`, `arrivals.py` | [The vault](../docs/VAULT.md): one function that stores each file, and the follower that brings found books |
+| `vault.py`, `arrivals.py` | [The vault](../docs/VAULT.md): one function that stores each file, the references to public books, and the follower that brings found books |
+| `editions.py` | Compares two editions of a file, so that [notes keep their pages](../docs/READER.md#a-new-edition-of-a-file) |
 | `library_feed.py` | The items in memory, and what changed since a cursor |
 | `reader_engine.py`, `reading_shelf.py`, `reader/` | [The reader](../docs/READER.md): its engine, the shelf of each member, and our modules in the reader page |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
