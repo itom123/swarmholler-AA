@@ -245,10 +245,12 @@ class SharedPageTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js is not installed")
-        done = subprocess.run([node, "--no-warnings", "--test", "test_page_logic.mjs"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
-        if "ERR_UNKNOWN_FILE_EXTENSION" in done.stdout + done.stderr:
-            self.skipTest("Node.js cannot run TypeScript")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for tests in ("test_page_logic.mjs", "test_found_books.mjs"):
+            with self.subTest(tests):
+                done = subprocess.run([node, "--no-warnings", "--test", tests], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+                if "ERR_UNKNOWN_FILE_EXTENSION" in done.stdout + done.stderr:
+                    self.skipTest("Node.js cannot run TypeScript")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":
