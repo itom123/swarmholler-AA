@@ -46,6 +46,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
+| `pen.js`, `curves.js`, `shapes.js` | [Steady lines and even shapes](#the-pen) |
 | `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
@@ -264,6 +265,21 @@ Folio has lamps, a window with sun or rain, a time of day, walls and dark pages.
 **The first picture.** The browser keeps the light of the last visit (`library.room@<account>`). The page shows it before Folio draws, so no bright frame appears in a dark room. Folio does not keep a candle, so we do not keep it.
 
 **The checks.** `test_reader_light.mjs` checks the calculation, and `test_reader_glass.mjs` checks the glass. The part `lights` of `tools/reader_check.mjs` puts on each lamp, each weather and each wall, on the shelf and in a book. It looks at the picture on the screen: light or dark, the colour of white, the colours of a slider, the contrast of all signs and words, and the edge below the header. A new lamp goes into `LAMPS` there. `--pictures <folder>` keeps the pictures. Look at them after each change to the light.
+
+## The pen
+
+Folio follows the pen with one simple filter. Its strength depends on how often a device reports the pen, so a mouse and a stylus feel different. `pen.js` puts our own steps in its place. They apply to the pen, the pencil and the highlighter, and to a stylus, a finger and a mouse. The control **Steadiness** sets how strong they are. At zero, nothing is changed unless the pen is held.
+
+1. **While the pen moves: the [One Euro filter](https://gery.casiez.net/1euro/)** (`Steady`). A slow pen trembles, so it is steadied more. A quick pen must not lag, so it is steadied less. The filter counts seconds and not reports. With the usual steadiness, the line is about 8 ms behind the pen at normal speed.
+2. **When the pen is lifted: the full line is smoothed** (`settled`). A large curve becomes smoother than a small one. Corners and both ends stay where they are. A stroke below 3% of the width of the page does not change, so writing keeps its form.
+3. **A clear circle, a clear oval and an almost straight line become even by themselves** (`shapeIn`). The limits are strict: the loop must be closed, larger than a letter and near to the shape. A cloud, an eight, a bracket and writing stay as they are.
+4. **Hold the pen still for half a second at the end** and a rough stroke becomes a line, a circle, an oval, a triangle or a box. While it is held, the pen pulls the shape larger or smaller and turns it. Lines, boxes and ovals that are almost level become level.
+
+**Undo** first brings back the stroke as it was drawn, and then removes it.
+
+A shape is stored as a usual stroke with a few points. Thus all devices, the export and an older version of the reader show it. A smoothed line has fewer points than before.
+
+`test_reader_pen.mjs` draws many rough shapes and checks which ones are found. The Chrome check draws a circle and a box.
 
 ## On a phone
 
