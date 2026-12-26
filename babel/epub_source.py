@@ -1,24 +1,37 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import html.entities
 import posixpath
 import re
 import zipfile
+import zlib
 from collections import Counter
 from functools import cached_property
 from pathlib import Path
-from typing import Iterator, NamedTuple
-from urllib.parse import unquote, urlsplit
+from typing import BinaryIO, Iterator, NamedTuple
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from lxml import etree
 from lxml import html as loose
 
 XHTML = "http://www.w3.org/1999/xhtml"
+SVG = "http://www.w3.org/2000/svg"
+MATHML = "http://www.w3.org/1998/Math/MathML"
 XLINK = "{http://www.w3.org/1999/xlink}href"
+SPACES = {"": "", "epub": "http://www.idpf.org/2007/ops", "xlink": "http://www.w3.org/1999/xlink", "xml": "http://www.w3.org/XML/1998/namespace"}
+NAME = re.compile(r"(?!xmlns$)[A-Za-z_][A-Za-z0-9_.-]*")
+UNFIT = re.compile(r"[^\t\n\r -\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+OUTSIDE = SplitResult("none", "", "", "", "")
+PACKINGS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+DAMAGE = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError)
+NOT_A_PAGE = (etree.ParserError, etree.XMLSyntaxError, ValueError)
 MOST_FILES = 50_000
 MOST_BYTES = 4 * 1024 ** 3
-MOST_DOCUMENT = 64 * 1024 ** 2
+MOST_FILE = 64 * 1024 ** 2
+MOST_DOCUMENT = 16 * 1024 ** 2
+READ_BYTES = 16 * 1024
 FONT_LOCKS = {"http://www.idpf.org/2008/embedding": 1040, "http://ns.adobe.com/pdf/enc#RC": 1024}
 RIGHT_TO_LEFT = re.compile(r"(?:ar|he|iw|fa|ur|yi)\b", re.I)
 BLOCKS = {
@@ -71,11 +84,18 @@ class Holdings(NamedTuple):
 
 
 def local(element) -> str:
-    return etree.QName(element).localname.lower() if isinstance(element.tag, str) else ""
+    return element.tag.rpartition("}")[2].rpartition(":")[2].lower() if isinstance(element.tag, str) else ""
 
 
 def words(text: str) -> list[str]:
     return WORD.findall(text.lower())
+
+
+def split(address: str) -> SplitResult:
+    try:
+        return urlsplit(address)
+    except ValueError:
+        return OUTSIDE
 
 
 def _character(found: re.Match) -> bytes:
@@ -88,7 +108,7 @@ def _character(found: re.Match) -> bytes:
 
 def without_names(data: bytes) -> bytes:
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        data = re.sub(r"^\s*<\?xml[^>]*\?>", "", data.decode("utf-16")).encode("utf-8")
+        data = re.sub(r"^\s*<\?xml[^>]*\?>", "", data.decode("utf-16", "replace")).encode("utf-8")
     return ENTITY.sub(_character, data)
 
 
@@ -98,28 +118,55 @@ def parsed(data: bytes, forgiving: bool = True):
 
 def well_formed(data: bytes) -> bytes:
     data = without_names(data)
-    try:
+    with contextlib.suppress(etree.XMLSyntaxError):
         root = parsed(data, forgiving=False)
-        if root.tag == f"{{{XHTML}}}html":
+        if _is_drawing(root) or root.tag == f"{{{XHTML}}}html" and root.find(f"{{{XHTML}}}body") is not None:
             return data
-    except etree.XMLSyntaxError:
-        root = _forgiven(data)
-    if root is None:
-        raise Unreadable("a page cannot be read")
-    if local(root) == "svg":
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
+    return etree.tostring(_copy_of(_as_page(_forgiven(data))), encoding="utf-8", xml_declaration=True)
+
+
+def _is_drawing(root) -> bool:
+    return root is not None and root.tag == f"{{{SVG}}}svg"
+
+
+def _as_page(root):
+    if _is_drawing(root):
+        return root
+    whole = root if root is not None and local(root) == "html" else etree.Element("html")
+    if not any(local(part) == "body" for part in whole):
+        parts = [part for part in whole if local(part) != "head"] if whole is root else [] if root is None else [root]
+        etree.SubElement(whole, "body").extend(parts)
+    return whole
+
+
+def _copy_of(root):
+    etree.strip_elements(root, etree.Comment, etree.ProcessingInstruction, etree.Entity, with_tail=False)
+    copies: dict = {}
     for element in root.iter():
-        if isinstance(element.tag, str) and not element.tag.startswith("{"):
-            element.tag = f"{{{XHTML}}}{element.tag.split(':')[-1].lower()}"
-    return etree.tostring(root, encoding="utf-8", xml_declaration=True)
+        space, _, name = element.tag.lstrip("{").rpartition("}")
+        space, name = (space, name) if space in (SVG, MATHML) else (XHTML, local(element))
+        tag = f"{{{space}}}{name if NAME.fullmatch(name) else 'span'}"
+        above = copies.get(element.getparent())
+        copy = copies[element] = etree.Element(tag, nsmap={None: space}) if above is None else etree.SubElement(above, tag)
+        copy.text, copy.tail = (UNFIT.sub("", words or "") for words in (element.text, element.tail))
+        for full, value in element.items():
+            space, _, name = full.lstrip("{").rpartition("}" if full.startswith("{") else ":")
+            space = SPACES.get(space, space)
+            if NAME.fullmatch(name) and space in SPACES.values():
+                copy.set(f"{{{space}}}{name}" if space else name, UNFIT.sub("", value))
+    return copies[root]
 
 
 def _letters(text: str | None) -> int:
     return len("".join((text or "").split()))
 
 
+def _body_of(root):
+    return next((element for element in root.iter() if local(element) == "body"), None)
+
+
 def _shown_letters(root) -> int:
-    body = next((element for element in root.iter() if local(element) == "body"), None) if root is not None else None
+    body = _body_of(root) if root is not None else None
     if body is None:
         return -1
     total, waiting = 0, [body]
@@ -133,37 +180,37 @@ def _shown_letters(root) -> int:
 
 
 def _forgiven(data: bytes):
-    try:
+    with contextlib.suppress(etree.XMLSyntaxError):
         strict = parsed(data, forgiving=False)
-        if any(local(element) == "body" for element in strict.iter()):
+        if _body_of(strict) is not None:
             return strict
-    except etree.XMLSyntaxError:
-        pass
     ways = []
     for read in (parsed, lambda text: loose.document_fromstring(CLOSED_AT_ONCE.sub(rb"<\1\2></\1>", text))):
         try:
             ways.append(read(data))
-        except (etree.ParserError, etree.XMLSyntaxError, ValueError):
+        except NOT_A_PAGE:
             continue
-    return max(ways, key=_shown_letters, default=None)
+    drawings = [way for way in ways if _is_drawing(way)]
+    return drawings[0] if drawings else max(ways, key=_shown_letters, default=None)
 
 
 class Epub:
-    def __init__(self, path: Path):
+    def __init__(self, book: Path | BinaryIO):
         try:
-            self.archive = zipfile.ZipFile(path)
-            entries = self.archive.infolist()
-            if len(entries) > MOST_FILES or sum(entry.file_size for entry in entries) > MOST_BYTES:
-                raise Unreadable("the file is too large")
-            self.names = {entry.filename: entry for entry in entries}
-            self.any_case = {name.lower(): name for name in self.names}
-            box = parsed(self.read("META-INF/container.xml"))
-            self.package_name = unquote(box.xpath("string(//*[local-name()='rootfile']/@full-path)"))
-            self.package = parsed(without_names(self.read(self.package_name)))
-        except (zipfile.BadZipFile, etree.XMLSyntaxError, KeyError, OSError, RuntimeError, NotImplementedError) as problem:
+            self.archive = zipfile.ZipFile(book)
+        except DAMAGE as problem:
             raise Unreadable(f"the package cannot be read: {type(problem).__name__}") from problem
+        entries = self.archive.infolist()
+        if len(entries) > MOST_FILES or sum(entry.file_size for entry in entries) > MOST_BYTES:
+            raise Unreadable("the file is too large")
+        self.names = {entry.filename: entry for entry in entries}
+        self.any_case = {name.lower(): name for name in self.names}
+        box = self._tree("META-INF/container.xml")
+        self.package_name = unquote(box.xpath("string(//*[local-name()='rootfile']/@full-path)")) if box is not None else ""
+        self.package = self._tree(self.package_name)
+        if self.package is None:
+            raise Unreadable("the package cannot be read")
         self.items = {item.get("id"): item for item in self.find("item") if item.get("href")}
-        self.locks = self._locks()
 
     def close(self) -> None:
         self.archive.close()
@@ -181,11 +228,24 @@ class Epub:
         return name if name in self.names else self.any_case.get(name.lower())
 
     def beside(self, base: str, address: str) -> str:
-        return posixpath.normpath(posixpath.join(posixpath.dirname(base), unquote(urlsplit(address).path)))
+        return posixpath.normpath(posixpath.join(posixpath.dirname(base), unquote(split(address).path)))
+
+    def _unpacked(self, name: str, most: int) -> bytes:
+        entry, data = self.names[name], bytearray()
+        entry.CRC = None
+        if entry.compress_type in PACKINGS and entry.file_size <= most:
+            with contextlib.suppress(*DAMAGE), self.archive.open(entry) as file:
+                while piece := file.read(READ_BYTES):
+                    data += piece
+        return bytes(data)
+
+    def _tree(self, name: str | None):
+        with contextlib.suppress(etree.XMLSyntaxError):
+            return parsed(without_names(self._unpacked(name, MOST_DOCUMENT))) if name in self.names else None
 
     def read(self, name: str) -> bytes:
-        data = self.archive.read(self.names[name])
-        kind = getattr(self, "locks", {}).get(name)
+        data = self._unpacked(name, MOST_FILE)
+        kind = self.locks.get(name)
         if not kind:
             return data
         reach = FONT_LOCKS[kind]
@@ -202,10 +262,11 @@ class Epub:
         digits = re.sub(r"[^0-9a-f]", "", name.lower().removeprefix("urn:uuid:"))
         return bytes.fromhex(digits[:32]) if len(digits) >= 32 else b"\0"
 
-    def _locks(self) -> dict[str, str]:
-        listed = self.real_name("META-INF/encryption.xml")
+    @cached_property
+    def locks(self) -> dict[str, str]:
+        listed = self._tree(self.real_name("META-INF/encryption.xml"))
         locks: dict[str, str] = {}
-        for entry in parsed(self.read(listed)).xpath("//*[local-name()='EncryptedData']") if listed else []:
+        for entry in listed.xpath("//*[local-name()='EncryptedData']") if listed is not None else []:
             kind = entry.xpath("string(*[local-name()='EncryptionMethod']/@Algorithm)")
             name = self.real_name(unquote(entry.xpath("string(.//*[local-name()='CipherReference']/@URI)")))
             if kind not in FONT_LOCKS:
@@ -231,7 +292,7 @@ class Epub:
     @cached_property
     def stated_size(self) -> tuple[float, float] | None:
         said = next((meta.get("content") or "" for meta in self.find("meta") if meta.get("name") == "original-resolution"), "")
-        found = re.fullmatch(r"\s*(\d+)\s*x\s*(\d+)\s*", said)
+        found = re.fullmatch(r"\s*0*([1-9]\d*)\s*x\s*0*([1-9]\d*)\s*", said)
         return (float(found[1]), float(found[2])) if found else None
 
     @cached_property
@@ -267,25 +328,39 @@ class Epub:
 
     def _address(self, name: str, element) -> str:
         address = element.get("src") or element.get(XLINK) or element.get("href") or ""
-        if urlsplit(address).scheme:
+        if split(address).scheme:
             return address
         found = self.beside(name, address)
         return self.real_name(found) or found
 
     def page(self, name: str):
-        entry = self.names[name]
-        if entry.file_size > MOST_DOCUMENT:
+        if self.names[name].file_size > MOST_DOCUMENT:
             raise Unreadable("a page is too large")
         return _forgiven(without_names(self.read(name)))
+
+    @property
+    def documents(self) -> list[str]:
+        listed = [(self.real_name(self.beside(self.package_name, item.get("href"))), item.get("media-type")) for item in self.find("item") if item.get("href")]
+        return [name for name, kind in listed if name and (kind == "application/xhtml+xml" or name.lower().endswith((".html", ".xhtml", ".htm")))]
+
+    def plain_text(self, name: str) -> str:
+        data = self.read(name) if self.names[name].file_size <= MOST_DOCUMENT else b""
+        try:
+            body = loose.document_fromstring(without_names(data), parser=loose.HTMLParser(encoding="utf-8")).find("body")
+        except NOT_A_PAGE:
+            return ""
+        lines = body.xpath(".//text()[not(ancestor::script or ancestor::style or ancestor::template)]") if body is not None else []
+        return "\n".join(filter(None, map(str.strip, lines)))
 
     @cached_property
     def contents(self) -> list[Entry]:
         return self._from_navigation() or self._from_ncx()
 
     def _entry(self, base: str, address: str, title: str, depth: int) -> Entry | None:
-        name = self.real_name(self.beside(base, address)) if urlsplit(address).path else base
+        there = split(address)
+        name = None if there.scheme else self.real_name(self.beside(base, address)) if there.path else base
         title = " ".join(title.split())
-        return Entry(title, depth, name, unquote(urlsplit(address).fragment)) if name and title else None
+        return Entry(title, depth, name, unquote(there.fragment)) if name and title else None
 
     def _from_navigation(self) -> list[Entry]:
         item = next((item for item in self.items.values() if "nav" in (item.get("properties") or "").split()), None)
@@ -320,7 +395,7 @@ class Epub:
         if item is None:
             item = next((item for item in self.items.values() if "ncx" in (item.get("media-type") or "")), None)
         name = item is not None and self.real_name(self.beside(self.package_name, item.get("href")))
-        page = parsed(without_names(self.read(name))) if name else None
+        page = self._tree(name or None)
         found: list[Entry] = []
 
         def follow(parent, depth: int) -> None:

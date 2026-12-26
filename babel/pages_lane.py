@@ -33,6 +33,7 @@ FILL_SECONDS = 5
 SWEEP_SECONDS = 3600
 FREE_DISK_BYTES = 4 * 1024 ** 3
 END_SECONDS = 20
+LAST_SERVED = "WITH served AS (SELECT wanted_by AS member, MAX(finished_at) AS at FROM original_pages GROUP BY wanted_by)"
 IN_LIBRARY = "SELECT f.storage_key FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=o.sha256 AND i.deleted_at IS NULL"
 
 
@@ -54,8 +55,9 @@ def fill(conn: sqlite3.Connection) -> None:
 
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     row = conn.execute(
-        f"SELECT o.sha256 FROM original_pages o WHERE o.status='queued' AND o.available_at<=? AND EXISTS ({IN_LIBRARY}) "
-        "ORDER BY o.wanted_at IS NULL, o.wanted_at, o.task='look', o.created_at DESC LIMIT 1", (server.now_iso(),)).fetchone()
+        f"{LAST_SERVED} SELECT o.sha256 FROM original_pages o LEFT JOIN served ON served.member=o.wanted_by AND o.wanted_at IS NOT NULL "
+        f"WHERE o.status='queued' AND o.available_at<=? AND EXISTS ({IN_LIBRARY}) "
+        "ORDER BY o.wanted_at IS NULL, served.at, o.wanted_at, o.task='look', o.created_at DESC LIMIT 1", (server.now_iso(),)).fetchone()
     if not row:
         return None
     conn.execute("UPDATE original_pages SET status='running', attempts=attempts+1 WHERE sha256=? AND status='queued'", (row["sha256"],))
@@ -103,7 +105,7 @@ def put_off(conn: sqlite3.Connection, seconds: float) -> None:
 
 def recover(conn: sqlite3.Connection) -> None:
     for row in conn.execute("SELECT * FROM original_pages WHERE status='running'").fetchall():
-        try_later(conn, row, "the worker stopped")
+        try_later(conn, row, "the work was broken off")
 
 
 def sweep(conn: sqlite3.Connection, folder: Path) -> None:
@@ -235,8 +237,11 @@ class Lane(Watched):
             nonlocal told
             if time.monotonic() - told >= 1:
                 told = time.monotonic()
-                conn.execute("UPDATE original_pages SET share=? WHERE sha256=?", (share, sha256))
-                conn.commit()
+                try:
+                    conn.execute("UPDATE original_pages SET share=? WHERE sha256=?", (share, sha256))
+                    conn.commit()
+                except sqlite3.OperationalError:
+                    conn.rollback()
 
         part = self.press.folder / f"{sha256}.part"
         said = self.press.make(source, part, tell)
@@ -261,6 +266,7 @@ class Lane(Watched):
         self.press.interrupt()
 
     def keep_up(self, conn: sqlite3.Connection) -> None:
+        recover(conn)
         now = time.monotonic()
         if now >= self.fills_at:
             self.fills_at = now + FILL_SECONDS

@@ -158,7 +158,9 @@ class _Limits(ctypes.Structure):
 EXTENDED_LIMITS = 9
 KILL_ON_CLOSE = 0x2000
 ONE_PRIORITY = 0x20
+JOB_MEMORY = 0x200
 BELOW_NORMAL = 0x4000
+MOST_MEMORY = 4 * 1024 ** 3
 
 
 def end_with_this_process(child: subprocess.Popen, stay_low: bool = False) -> int:
@@ -168,8 +170,9 @@ def end_with_this_process(child: subprocess.Popen, stay_low: bool = False) -> in
     kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     job = kernel.CreateJobObjectW(None, None)
     limits = _Limits()
-    limits.basic.flags = KILL_ON_CLOSE | (ONE_PRIORITY if stay_low else 0)
+    limits.basic.flags = KILL_ON_CLOSE | (ONE_PRIORITY | JOB_MEMORY if stay_low else 0)
     limits.basic.priority = BELOW_NORMAL if stay_low else 0
+    limits.job_memory = MOST_MEMORY if stay_low else 0
     if not (job and kernel.SetInformationJobObject(job, EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits))
             and kernel.AssignProcessToJobObject(job, int(child._handle))):
         child.kill()

@@ -24,8 +24,10 @@ FLAGS = (
     "--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu",
     "--disable-sync", "--disable-default-apps", "--disable-component-update", "--disable-background-networking", "--disable-domain-reliability",
     "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings", "--mute-audio", "--hide-scrollbars",
-    "--host-resolver-rules=MAP * ~NOTFOUND", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--host-resolver-rules=MAP * ~NOTFOUND",
 )
+SETTINGS = {"webrtc": {"ip_handling_policy": "disable_non_proxied_udp"}}
+NO_CALLS = "for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) delete globalThis[name]"
 WINDOWS_PLACES = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
 WINDOWS_PROGRAMS = (r"Google\Chrome\Application\chrome.exe", r"Chromium\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe")
 PROGRAMS = ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser")
@@ -77,6 +79,8 @@ class Tab:
         elif method == "Fetch.requestPaused":
             self.asked += 1
             self.browser.hands.submit(self.serve, params)
+        elif method == "Inspector.targetCrashed":
+            self.browser.fail(Trouble("a page has crashed"))
 
     def serve(self, params: dict) -> None:
         try:
@@ -91,7 +95,7 @@ class Tab:
         except Trouble:
             pass
         except Exception as problem:
-            self.browser.fail(problem)
+            self.browser.fail(Trouble(f"{type(problem).__name__}: {problem}"))
         finally:
             self.asked -= 1
 
@@ -134,14 +138,18 @@ class Browser:
         raise AssertionError
 
     def __exit__(self, *_) -> None:
+        patience = 0
         with contextlib.suppress(Trouble):
             self.ask("Browser.close", {}, None, END_SECONDS)
-        self.stop(END_SECONDS)
+            patience = END_SECONDS
+        self.stop(patience)
         self.hands.shutdown(wait=False, cancel_futures=True)
 
     def start(self) -> None:
         self.trouble = None
         self.profile = Path(tempfile.mkdtemp(prefix="closed-browser-"))
+        (self.profile / "Default").mkdir()
+        (self.profile / "Default/Preferences").write_text(json.dumps(SETTINGS), encoding="utf-8")
         their_in, self.out = os.pipe()
         self.back, their_out = os.pipe()
         command = [self.path, *FLAGS, f"--user-data-dir={self.profile}"]
@@ -242,6 +250,8 @@ class Browser:
         self.tabs[session] = tab
         tab.ask("Page.enable")
         tab.ask("Fetch.enable", patterns=[{"urlPattern": "*"}])
-        if not scripts:
+        if scripts:
+            tab.ask("Page.addScriptToEvaluateOnNewDocument", source=NO_CALLS)
+        else:
             tab.ask("Emulation.setScriptExecutionDisabled", value=True)
         return tab

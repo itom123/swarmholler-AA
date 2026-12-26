@@ -389,6 +389,7 @@ CREATE TABLE IF NOT EXISTS original_pages (
   reason        TEXT,
   asked         INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
   wanted_at     TEXT,
+  wanted_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
   attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   available_at  TEXT NOT NULL,
   share         REAL NOT NULL DEFAULT 0 CHECK (share BETWEEN 0 AND 1),

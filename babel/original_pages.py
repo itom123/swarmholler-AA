@@ -54,7 +54,7 @@ def state(conn: sqlite3.Connection, data: Path, sha256: str) -> dict:
     return {"state": "text" if row["task"] == "look" else "failed"}
 
 
-def want(conn: sqlite3.Connection, data: Path, sha256: str, ask: bool, stamp: str) -> None:
+def want(conn: sqlite3.Connection, data: Path, sha256: str, member: int, ask: bool, stamp: str) -> None:
     if not is_on():
         return
     conn.execute("INSERT INTO original_pages(sha256,available_at,created_at) VALUES(?,?,?) ON CONFLICT(sha256) DO NOTHING", (sha256, stamp, stamp))
@@ -64,7 +64,7 @@ def want(conn: sqlite3.Connection, data: Path, sha256: str, ask: bool, stamp: st
         conn.execute(
             "UPDATE original_pages SET task='print', status='queued', needed=COALESCE(needed,0), share=0, attempts=0, available_at=?, last_error=NULL, finished_at=NULL "
             "WHERE sha256=? AND (status='failed' OR status='done' AND (task='look' OR ?))", (stamp, sha256, lost))
-    conn.execute("UPDATE original_pages SET wanted_at=COALESCE(wanted_at,?) WHERE sha256=? AND status IN ('queued','running')", (stamp, sha256))
+    conn.execute("UPDATE original_pages SET wanted_at=?, wanted_by=? WHERE sha256=? AND status IN ('queued','running') AND wanted_at IS NULL", (stamp, member, sha256))
     conn.commit()
 
 

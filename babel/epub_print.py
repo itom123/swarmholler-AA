@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
+import struct
 import sys
 import tempfile
 import threading
 import time
+import zipfile
+import zlib
 from pathlib import Path
-from typing import Callable, NamedTuple
-from urllib.parse import quote, unquote, urlsplit
+from typing import BinaryIO, Callable, NamedTuple
+from urllib.parse import quote, unquote
 
 import closed_browser
 import epub_source
 from closed_browser import Answer, Browser, Tab
-from epub_source import Epub
+from epub_source import Epub, split
 
 ROOT = Path(__file__).resolve().parent
 STORY = ROOT / "press/story.js"
@@ -23,10 +27,13 @@ PAGE = ROOT / "press/page.js"
 BOOK = "https://book.invalid/"
 ENGINE = "https://engine.invalid/"
 BOOK_RULES = "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline' data:; font-src 'self' data:; sandbox allow-same-origin"
-ENGINE_RULES = "default-src 'none'; script-src 'self'; connect-src 'self'; img-src blob:; webrtc 'block'; sandbox allow-scripts allow-same-origin"
+ENGINE_RULES = "default-src 'none'; script-src 'self'; connect-src 'self'; img-src blob:; sandbox allow-scripts allow-same-origin"
 STORY_PAGE = b"<!doctype html><meta charset=utf-8><script type=module src=/story.js></script>"
 STORY_PIECE = 32 * 1024 ** 2
 STORY_SECONDS = 240
+KNOWN_SECONDS = 30
+KNOWN_WORDS = "Every engine that can set a book sets these plain words and the plates beside them."
+KNOWN_PLATES = {f"plate{n}.png": (800, 600) for n in range(epub_source.MANY_PICTURE_FORMULAS)}
 
 INCH = 96
 POINTS = 72
@@ -45,13 +52,15 @@ SAME_SHAPE = 0.03
 MOSTLY = 0.5
 MOST_SHEETS = 20_000
 PRINT_SHARE = 0.9
+LEAST_ROOM = 100 * 1024 ** 2
+ROOM_FOR_EACH_BYTE = 4
 KINDS = {
     ".xhtml": "application/xhtml+xml", ".html": "application/xhtml+xml", ".htm": "application/xhtml+xml", ".xml": "application/xhtml+xml",
     ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
     ".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff",
     ".woff2": "font/woff2", ".js": "text/javascript", ".txt": "text/plain",
 }
-DRAWN = re.compile(rb"T[jJ]\b|\bre\s+f|\bsh\b")
+DRAWN = re.compile(rb"(?<!\S)(?:T[jJ]|sh|[bBf]\*?|[sSF])(?!\S)")
 
 
 class Link(NamedTuple):
@@ -92,7 +101,7 @@ def answers(epub: Epub) -> Callable[[str], Answer | None]:
     def answer(address: str) -> Answer | None:
         if not address.startswith(BOOK):
             return None
-        wanted = unquote(urlsplit(address).path.lstrip("/"))
+        wanted = unquote(split(address).path.lstrip("/"))
         if wanted == COVER and COVER not in images:
             return Answer("application/xhtml+xml", cover_page(epub.cover or ""), BOOK_RULES)
         name = epub.real_name(wanted)
@@ -116,10 +125,11 @@ def cover_page(name: str) -> bytes:
 
 
 class Printer:
-    def __init__(self, epub: Epub, browser: Browser, folder: Path, tell: Callable[[float], None]):
+    def __init__(self, epub: Epub, browser: Browser, folder: Path, room: int, tell: Callable[[float], None]):
         self.epub = epub
         self.browser = browser
         self.folder = folder
+        self.room = room
         self.tell = tell
         self.answer = answers(epub)
         self.source = PAGE.read_text(encoding="utf-8")
@@ -145,14 +155,15 @@ class Printer:
 
     def links_of(self, name: str) -> list[tuple[str, str]]:
         epub = self.epub
-        page = epub.page(name) if epub.names[name].file_size else None
+        page = epub.page(name)
         found = []
         for element in page.iter() if page is not None else []:
             address = element.get("href") if epub_source.local(element) == "a" else None
-            if address and not urlsplit(address).scheme:
-                target = epub.real_name(epub.beside(name, address)) if urlsplit(address).path else name
+            there = split(address or "")
+            if address and not there.scheme:
+                target = epub.real_name(epub.beside(name, address)) if there.path else name
                 if target:
-                    found.append((target, unquote(urlsplit(address).fragment)))
+                    found.append((target, unquote(there.fragment)))
         return found
 
     def wanted_marks(self) -> dict[str, list[str]]:
@@ -237,7 +248,12 @@ class Printer:
         with path.open("wb") as out:
             while True:
                 piece = tab.ask("IO.read", handle=said["stream"], size=STREAM_BYTES)
-                out.write(base64.b64decode(piece["data"]) if piece.get("base64Encoded") else piece["data"].encode("latin-1"))
+                data = base64.b64decode(piece["data"]) if piece.get("base64Encoded") else piece["data"].encode("latin-1")
+                with self.guard:
+                    self.room -= len(data)
+                if self.room < 0:
+                    raise epub_source.Unreadable("the pages need too much space")
+                out.write(data)
                 if piece.get("eof"):
                     break
         tab.ask("IO.close", handle=said["stream"])
@@ -285,6 +301,14 @@ def links_on(page, name: str) -> list[Link]:
     return found
 
 
+def lay_together(whole) -> None:
+    kids = whole.root_object["/Pages"]["/Kids"]
+    for number, page in enumerate(whole.pages):
+        whole._objects[page.indirect_reference.idnum - 1] = None
+        page.indirect_reference = None
+        kids[number] = whole._add_object(page)
+
+
 def join(epub: Epub, parts: list[Part], target: Path) -> int:
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import ArrayObject, DictionaryObject, Fit, FloatObject, NameObject, NumberObject, TextStringObject
@@ -318,6 +342,7 @@ def join(epub: Epub, parts: list[Part], target: Path) -> int:
     count = len(whole.pages)
     if not count:
         raise epub_source.Unreadable("nothing was printed")
+    lay_together(whole)
 
     def place_of(name: str, mark: str) -> Place | None:
         if (name, mark) in marks:
@@ -331,13 +356,13 @@ def join(epub: Epub, parts: list[Part], target: Path) -> int:
                 NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Link"),
                 NameObject("/Rect"): ArrayObject(FloatObject(edge) for edge in box), NameObject("/Border"): ArrayObject(NumberObject(0) for _ in range(3)),
             })
+            there = split(address)
             if address.startswith(BOOK):
-                parts_of = urlsplit(address)
-                place = place_of(epub.real_name(unquote(parts_of.path.lstrip("/"))) or "", unquote(parts_of.fragment))
+                place = place_of(epub.real_name(unquote(there.path.lstrip("/"))) or "", unquote(there.fragment))
                 if not place:
                     continue
                 entry[NameObject("/Dest")] = ArrayObject([whole.pages[place.page].indirect_reference, NameObject("/XYZ"), FloatObject(place.left), FloatObject(place.top), NumberObject(0)])
-            elif urlsplit(address).scheme in ("http", "https", "mailto"):
+            elif there.scheme in ("http", "https", "mailto"):
                 entry[NameObject("/A")] = DictionaryObject({NameObject("/S"): NameObject("/URI"), NameObject("/URI"): TextStringObject(address)})
             else:
                 continue
@@ -358,49 +383,94 @@ def join(epub: Epub, parts: list[Part], target: Path) -> int:
     return count
 
 
+def plate(width: int, height: int) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    head = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes((width + 1) * height))) + chunk(b"IEND", b"")
+
+
+def known_book() -> BinaryIO:
+    figures = "".join(f'<figure><img src="{name}" alt=""/><figcaption>{KNOWN_WORDS}</figcaption></figure>' for name in KNOWN_PLATES)
+    items = "".join(f'<item id="{name}" href="{name}" media-type="image/png"/>' for name in KNOWN_PLATES)
+    files = {
+        "mimetype": "application/epub+zip",
+        "META-INF/container.xml": (
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles>'
+            '<rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+        "OPS/book.opf": (
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="id">known</dc:identifier><dc:title>Known</dc:title><dc:language>en</dc:language></metadata>'
+            f'<manifest><item id="page" href="page.xhtml" media-type="application/xhtml+xml"/>{items}</manifest><spine><itemref idref="page"/></spine></package>'),
+        "OPS/page.xhtml": f'<html xmlns="{epub_source.XHTML}"><head><title>Known</title></head><body><h1>Known</h1><p>{KNOWN_WORDS}</p>{figures}</body></html>',
+        **{f"OPS/{name}": plate(*size) for name, size in KNOWN_PLATES.items()},
+    }
+    book = io.BytesIO()
+    with zipfile.ZipFile(book, "w") as out:
+        for name, data in files.items():
+            out.writestr(name, data)
+    return book
+
+
 def look(path: Path, engine: Path | None) -> dict:
     with Epub(path) as epub:
         reason = epub_source.shown_by_the_file(epub)
         if not reason and engine:
-            text, pictures, trouble = read_story(path, engine)
-            reason = "the engine cannot set it" if trouble else epub_source.shown_by_the_story(epub, text, pictures)
+            with path.open("rb") as book:
+                reason = told_by_the_engine(epub, book, engine)
         return {"needed": bool(reason), "reason": reason}
 
 
-def read_story(path: Path, engine: Path) -> tuple[str, list[str], str | None]:
-    with path.open("rb") as book, Browser(closed_browser.program() or "") as browser:
-        reading = threading.Lock()
+def engine_answers(engine: Path, books: dict[str, BinaryIO]) -> Callable[[str], Answer | None]:
+    reading = threading.Lock()
 
-        def answer(address: str) -> Answer | None:
-            if not address.startswith(ENGINE):
-                return None
-            name = unquote(urlsplit(address).path.lstrip("/"))
-            if name == "":
-                return Answer("text/html", STORY_PAGE, ENGINE_RULES)
-            if name == "story.js":
-                return Answer("text/javascript", STORY.read_bytes(), ENGINE_RULES)
-            if found := re.fullmatch(r"book/(\d{1,4})", name):
-                with reading:
-                    book.seek(int(found[1]) * STORY_PIECE)
-                    return Answer("application/octet-stream", book.read(STORY_PIECE), ENGINE_RULES)
-            file = (engine / name).resolve()
-            if not file.is_relative_to(engine.resolve()) or not file.is_file():
-                return None
-            return Answer(kind_of(name), file.read_bytes(), ENGINE_RULES)
+    def answer(address: str) -> Answer | None:
+        if not address.startswith(ENGINE):
+            return None
+        name = unquote(split(address).path.lstrip("/"))
+        if name == "":
+            return Answer("text/html", STORY_PAGE, ENGINE_RULES)
+        if name == "story.js":
+            return Answer("text/javascript", STORY.read_bytes(), ENGINE_RULES)
+        if found := re.fullmatch(r"(known|book)/(\d{1,4})", name):
+            book = books[found[1]]
+            with reading:
+                book.seek(int(found[2]) * STORY_PIECE)
+                return Answer("application/octet-stream", book.read(STORY_PIECE), ENGINE_RULES)
+        file = (engine / name).resolve()
+        if not file.is_relative_to(engine.resolve()) or not file.is_file():
+            return None
+        return Answer(kind_of(name), file.read_bytes(), ENGINE_RULES)
 
-        tab = browser.tab(answer, scripts=True)
-        if not tab.visit(ENGINE, LOAD_SECONDS):
-            raise closed_browser.Trouble("the engine did not load")
-        said = tab.run("async () => { try { return await window.readStory() } catch (trouble) { return { trouble: String(trouble?.message ?? trouble) } } }", seconds=STORY_SECONDS)
-    if said.get("trouble") or not said.get("blocks"):
-        return "", [], said.get("trouble") or "empty"
-    return said["text"], said["pictures"], None
+    return answer
+
+
+def told_by_the_engine(epub: Epub, book: BinaryIO, engine: Path) -> str | None:
+    with Browser(closed_browser.program() or "") as browser:
+        tab = browser.tab(engine_answers(engine, {"known": known_book(), "book": book}), scripts=True)
+        tab.visit(ENGINE, LOAD_SECONDS)
+
+        def judged(name: str, source: Epub, seconds: float) -> str | None:
+            said = tab.run("(name) => window.readStory(name)", name, seconds=seconds)
+            if said.get("trouble") or not said["blocks"]:
+                return "the engine cannot set it"
+            return epub_source.shown_by_the_story(source, said["text"], said["pictures"])
+
+        try:
+            missed = judged("known", Epub(known_book()), KNOWN_SECONDS)
+        except Exception as problem:
+            missed = f"{type(problem).__name__}: {problem}"
+        if missed:
+            raise closed_browser.NoBrowser(f"the engine does not read a known book: {missed}")
+        return judged("book", epub, STORY_SECONDS)
 
 
 def make(path: Path, target: Path, tell: Callable[[float], None]) -> dict:
     with Epub(path) as epub, tempfile.TemporaryDirectory(prefix="original-pages-", ignore_cleanup_errors=True) as folder:
+        room = LEAST_ROOM + ROOM_FOR_EACH_BYTE * path.stat().st_size
         with Browser(closed_browser.program() or "") as browser:
-            parts = Printer(epub, browser, Path(folder), tell).run()
+            parts = Printer(epub, browser, Path(folder), room, tell).run()
         count = join(epub, parts, target)
         return {"pages": count, "size": target.stat().st_size, "right_to_left": epub.right_to_left}
 

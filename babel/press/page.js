@@ -2,6 +2,7 @@
   const root = document.documentElement
   const INK = 'img, svg, video, canvas, object, embed, math, table, hr'
   const WIDE = 'table, pre, math, svg, figure'
+  const AROUND_LINKS = 'span, sup, sub, small, font, b, i, em, strong, u'
   const LEAST = 0.2
   const PASSES = 3
   const CLEAR = 4
@@ -54,13 +55,45 @@
   function nameOf(picture) {
     const shown = picture.matches('svg') ? picture.querySelector('image') : picture
     const address = shown?.currentSrc || shown?.href?.baseVal
-    return address ? decodeURIComponent(new URL(address, document.baseURI).pathname.slice(1)) : ''
+    if (!address || !URL.canParse(address, document.baseURI)) return ''
+    const path = new URL(address, document.baseURI).pathname.slice(1)
+    try {
+      return decodeURIComponent(path)
+    } catch {
+      return path
+    }
   }
 
   function shapeOf(picture) {
     const inner = picture.matches('svg') ? picture.viewBox?.baseVal : null
     const [width, height] = inner?.width ? [inner.width, inner.height] : [picture.naturalWidth || picture.clientWidth, picture.naturalHeight || picture.clientHeight]
     return width > 0 && height > 0 ? [width, height] : null
+  }
+
+  function isLinkBlue(part) {
+    const [red, green, blue] = (getComputedStyle(part).color.match(/[\d.]+/g) ?? []).map(Number)
+    return blue > 90 && blue > 1.4 * Math.max(red, green)
+  }
+
+  function calmLinks() {
+    for (const link of document.querySelectorAll('a[href]')) {
+      const words = link.textContent.trim()
+      for (let part = link.parentElement; words && part?.matches(AROUND_LINKS) && part.textContent.trim() === words; part = part.parentElement) {
+        if (!isLinkBlue(part)) continue
+        part.style.setProperty('color', 'inherit', 'important')
+        part.style.setProperty('text-decoration', 'none', 'important')
+      }
+    }
+  }
+
+  function keepPicturesOnTheirPage() {
+    for (const picture of document.querySelectorAll('img, svg')) {
+      const { float, marginTop, marginBottom } = getComputedStyle(picture)
+      const above = parseFloat(marginTop)
+      if (float === 'none' || !(above < 0)) continue
+      picture.style.setProperty('margin-top', '0', 'important')
+      picture.style.setProperty('margin-bottom', `${Math.max(0, parseFloat(marginBottom) + above)}px`, 'important')
+    }
   }
 
   function extent() {
@@ -97,6 +130,10 @@
       }
       if (kind === 'full') lonePicture().dataset.full = ''
       add({ full: FULL, fixed: ONCE, flowing: RULES }[kind])
+      if (kind === 'flowing') {
+        calmLinks()
+        keepPicturesOnTheirPage()
+      }
       const links = document.createElement('div')
       links.hidden = true
       for (const mark of marks) links.append(Object.assign(document.createElement('a'), { href: `#${encodeURIComponent(mark)}` }))

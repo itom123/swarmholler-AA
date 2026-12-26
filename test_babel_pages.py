@@ -6,13 +6,20 @@ import http.client
 import io
 import json
 import os
+import re
 import shutil
+import socket
+import struct
+import subprocess
 import sys
 import tempfile
 import threading
+import time
+import tracemalloc
 import unittest
 import uuid
 import zipfile
+import zlib
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -28,9 +35,11 @@ os.environ["BABEL_OCR"] = "0"
 import closed_browser  # noqa: E402
 import epub_print  # noqa: E402
 import epub_source  # noqa: E402
+import ocr_engine  # noqa: E402
 import original_pages  # noqa: E402
 import pages_lane  # noqa: E402
 import server  # noqa: E402
+import worker  # noqa: E402
 
 from tools import go_live  # noqa: E402
 from tools.made_up_books import Line, epub, page, png  # noqa: E402
@@ -42,10 +51,40 @@ TEXT = "The harbour kept its lanterns lit until the tide had turned and the last
 MATH = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 FIXED = '<meta property="rendition:layout">pre-paginated</meta>'
 CHROME = closed_browser.program()
+ENGINE = {
+    "js/type/epub.js": """
+        export async function readEpub(bytes) {
+          const whole = new TextDecoder().decode(bytes)
+          if (whole.includes('impossible')) throw new Error('made up')
+          const words = [...whole.matchAll(/<(h1|p|figcaption)>(.*?)<\\/\\1>/g)].map((found) => ({ k: 'p', runs: [{ t: found[2] }] }))
+          const plates = [...whole.matchAll(/<img src="(.*?)"/g)].map((found) => ({ k: 'img', key: `OPS/${found[1]}` }))
+          return { blocks: [...words, ...plates], notes: new Map(), rights: [], title: '', subtitle: '', author: '' }
+        }""",
+    "js/type/scenes.js": "export const setScenes = () => {}",
+    "assets/type/scenes.txt": "-",
+}
 
 
 def tearDownModule():
     shutil.rmtree(_TMP, ignore_errors=True)
+
+
+def lock(kind: str, name: str) -> dict[str, str]:
+    return {"META-INF/encryption.xml": (
+        '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">'
+        f'<EncryptionMethod Algorithm="{kind}"/><CipherData><CipherReference URI="{name}"/></CipherData></EncryptedData></encryption>')}
+
+
+LOCKED = lock("http://www.w3.org/2001/04/xmlenc#aes128-cbc", "OPS/c1.xhtml")
+
+
+def with_false_entry(book: bytes, name: str, packing: int | None = None, checksum: int | None = None, size: int | None = None) -> bytes:
+    changed = bytearray(book)
+    entry = changed.rindex(name.encode()) - 46
+    for place, kind, value in ((10, "<H", packing), (16, "<I", checksum), (24, "<I", size)):
+        if value is not None:
+            struct.pack_into(kind, changed, entry + place, value)
+    return bytes(changed)
 
 
 def plain(chapters: int = 2) -> dict[str, str]:
@@ -123,16 +162,57 @@ class SourceTests(Books):
                 self.assertEqual(self.opened(plain(), language=language, direction=direction).right_to_left, expected)
 
     def test_a_locked_font_is_opened_and_a_locked_book_is_refused(self):
-        entry = lambda kind, name: (
-            '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">'
-            f'<EncryptionMethod Algorithm="{kind}"/><CipherData><CipherReference URI="{name}"/></CipherData></EncryptedData></encryption>')
         font = bytes(range(256)) * 8
         key = hashlib.sha1(b"urn:uuid:12345678-1234-4234-8234-123456789abc").digest()
         locked = bytes(value ^ key[n % 20] for n, value in enumerate(font[:1040])) + font[1040:]
-        lock = {"META-INF/encryption.xml": entry("http://www.idpf.org/2008/embedding", "OPS/f.otf")}
-        self.assertEqual(self.opened({**plain(), "f.otf": locked}, extra=lock).read("OPS/f.otf"), font)
+        self.assertEqual(self.opened({**plain(), "f.otf": locked}, extra=lock("http://www.idpf.org/2008/embedding", "OPS/f.otf")).read("OPS/f.otf"), font)
         with self.assertRaisesRegex(epub_source.Unreadable, "locked"):
-            self.opened(plain(), extra={"META-INF/encryption.xml": entry("http://www.w3.org/2001/04/xmlenc#aes128-cbc", "OPS/c1.xhtml")})
+            epub_source.shown_by_the_file(self.opened(plain(), extra=LOCKED))
+
+    def test_a_small_book_cannot_take_much_memory(self):
+        for packing in (zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2):
+            path = self.folder / f"{packing}.epub"
+            path.write_bytes(with_false_entry(epub({"c1.xhtml": page("<p>words</p>") + " " * 2 ** 25}, packing=packing), "OPS/c1.xhtml", size=200))
+            for read in (epub_print.look, worker.extract_epub):
+                with self.subTest(packing=packing, read=read.__name__):
+                    tracemalloc.start()
+                    self.addCleanup(tracemalloc.stop)
+                    with contextlib.suppress(epub_source.Unreadable):
+                        read(path) if read is worker.extract_epub else read(path, None)
+                    self.assertLess(tracemalloc.get_traced_memory()[1], 2 ** 22)
+                    tracemalloc.stop()
+
+    def test_a_file_that_is_too_large_is_left_out(self):
+        book = self.opened({**plain(), "p.png": png(50, 50)})
+        with mock.patch.object(epub_source, "MOST_FILE", 50):
+            self.assertEqual(book.read("OPS/p.png"), b"")
+        with mock.patch.object(epub_source, "MOST_DOCUMENT", 50):
+            self.assertEqual(book.plain_text("OPS/c1.xhtml"), "")
+            with self.assertRaisesRegex(epub_source.Unreadable, "too large"):
+                book.page("OPS/c1.xhtml")
+
+    def test_a_damaged_file_keeps_what_can_be_read(self):
+        text, packer = page(f"<p>{TEXT * 1000}</p>").encode(), zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        broken_off = packer.compress(text) + packer.flush(zlib.Z_FULL_FLUSH) + b"\7"
+        book = with_false_entry(epub({"c1.xhtml": broken_off, "p.png": png(9, 9)}, packing=zipfile.ZIP_STORED), "OPS/c1.xhtml", packing=zipfile.ZIP_DEFLATED, size=2 * len(text))
+        half = epub_source.Epub(io.BytesIO(with_false_entry(book, "OPS/p.png", checksum=1)))
+        self.assertGreater(len(half.read("OPS/c1.xhtml")), len(text) / 2)
+        self.assertTrue(text.startswith(half.read("OPS/c1.xhtml")))
+        self.assertEqual(half.read("OPS/p.png"), png(9, 9))
+
+    def test_damaged_lists_are_left_out(self):
+        for name, more in (("META-INF/encryption.xml", {}), ("OPS/nav.xhtml", {}), ("OPS/toc.ncx", {"old_contents": True})):
+            for data in (b"", b"no list"):
+                with self.subTest(name=name, data=data):
+                    book = self.opened(plain(), extra={name: data}, **more)
+                    self.assertIsNone(epub_source.shown_by_the_file(book))
+                    self.assertEqual(len(book.contents), 2 if "encryption" in name else 0)
+
+    def test_an_odd_address_is_outside_the_book(self):
+        body = "<p><a href='http://[email&#160;protected]/x'>write</a> <img src='http://[x]/a.png' alt=''/></p>"
+        book = self.opened({"c1.xhtml": page(body)}, contents=[Line("Odd", "http://[x]/"), Line("One", "c1.xhtml")])
+        self.assertEqual([entry.title for entry in book.contents], ["One"])
+        self.assertEqual([picture.name for picture in book.holdings.pictures], ["http://[x]/a.png"])
 
     def test_files_that_are_not_an_epub(self):
         for name, data in (("text", b"words"), ("empty", b""), ("other", epub({}).replace(b"OPS/book.opf", b"OPS/gone.opf"))):
@@ -153,6 +233,53 @@ class SourceTests(Books):
                 self.assertEqual("".join("".join(root.itertext()).split()), expected)
                 self.assertEqual(root.tag, f"{{{epub_source.XHTML}}}html")
                 self.assertFalse([part for part in root.iter() if epub_source.local(part) in epub_source.VOID and (len(part) or part.text)])
+
+    def test_every_file_becomes_a_page_that_a_browser_can_show(self):
+        space = f"xmlns='{epub_source.XHTML}'"
+        for text, expected in (
+            ("", ""), ("\0\1", ""), ("only words", "onlywords"), (f"<div {space}>a</div>", "a"), (f"<html {space}><p>a</p></html>", "a"),
+            ("<html xmlns='urn:other'><body>a</body></html>", "a"), (f"<html {space}><body>&unknown;a&#1;</body></html>", "&unknown;a"),
+            ("<html><body><o:p>a<br>b</o:p><p x:y='z'>c<!-- d -- e --></p></body></html>", "abc"),
+        ):
+            with self.subTest(text=text):
+                root = epub_source.parsed(epub_source.well_formed(text.encode()), forgiving=False)
+                self.assertEqual(root.tag, f"{{{epub_source.XHTML}}}html")
+                self.assertEqual("".join("".join(root.find(f"{{{epub_source.XHTML}}}body").itertext()).split()), expected)
+        self.assertIn(b"half", epub_source.well_formed(f"<html {space}><body>half</body></html>".encode("utf-16")[:-1]))
+
+    def test_names_without_a_declared_space_keep_their_meaning(self):
+        body = "<section epub:type='note' xml:lang='cy'><svg xmlns='http://www.w3.org/2000/svg'><image xlink:href='a.png'/></svg></section>"
+        root = epub_source.parsed(epub_source.well_formed(f"<html xmlns='{epub_source.XHTML}'><body>{body}</body></html>".encode()), forgiving=False)
+        section, image = root.find(f".//{{{epub_source.XHTML}}}section"), root.find(f".//{{{epub_source.SVG}}}image")
+        self.assertEqual(sorted(section.attrib.values()), ["cy", "note"])
+        self.assertEqual((section.get("{http://www.idpf.org/2007/ops}type"), image.get(epub_source.XLINK)), ("note", "a.png"))
+
+
+class TextTests(Books):
+    def test_the_worker_reads_the_text_and_the_data_of_a_book(self):
+        files = {"c1.xhtml": page("<h1>One</h1><p>First<br/>line</p><script>no()</script>", "Not this"), "c2.xhtml": page("<p>Last</p>")}
+        metas = "<dc:date>2019-03-01</dc:date><dc:publisher>No Press</dc:publisher>"
+        said = worker.extract_epub(self.book(files, title="Made & Up", language="cy", metas=metas, contents=[Line("Contents", "c1.xhtml")]))
+        self.assertEqual({name: said[name] for name in ("title", "authors", "language", "year")}, {"title": "Made & Up", "authors": ["A. Writer"], "language": "cy", "year": 2019})
+        self.assertEqual(said["text"].split(), ["One", "First", "line", "Last", "Contents"])
+        self.assertIn("Publisher: No Press", said["imprint"])
+
+    def test_a_locked_book_still_says_what_it_is(self):
+        said = worker.extract_epub(self.book(plain(), extra=LOCKED))
+        self.assertEqual((said["title"], said["authors"], said["text"]), ("A Made-up Book", ["A. Writer"], ""))
+
+
+@unittest.skipUnless(os.name == "nt", "the limits are those of Windows")
+class JobTests(unittest.TestCase):
+    def test_only_a_print_has_a_limit_for_its_memory(self):
+        with mock.patch.object(ocr_engine, "MOST_MEMORY", 2 ** 27):
+            for is_print in (True, False):
+                with self.subTest(is_print=is_print):
+                    child = subprocess.Popen(
+                        [sys.executable, "-c", "input(); bytearray(2 ** 28); print('taken')"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, creationflags=ocr_engine.hidden())
+                    self.addCleanup(ocr_engine.close_job, ocr_engine.end_with_this_process(child, stay_low=is_print))
+                    self.assertEqual(child.communicate(b"\n")[0].split(), [] if is_print else [b"taken"])
 
 
 @unittest.skipUnless(CHROME, "no browser is installed")
@@ -246,6 +373,7 @@ class PrintTests(Books):
         for name, head, metas, expected in (
             ("on the page", '<meta name="viewport" content="width=800, height=1000"/>', "", (600, 750)),
             ("in the package", "", '<meta name="original-resolution" content="400x800"/>', (300, 600)),
+            ("without a size", "", '<meta name="original-resolution" content="0x0"/>', (675, 450)),
             ("nowhere", "", "", (675, 450)),
         ):
             with self.subTest(name=name):
@@ -265,6 +393,124 @@ class PrintTests(Books):
             self.printed({"a.xhtml": page(f"<p>Measured {TEXT}</p>{more}")}).pages[0].extract_text(visitor_text=lambda text, cm, tm, font, size: seen.append(size * tm[3] * cm[3]) if "Measured" in text else None)
             sizes.append(abs(seen[0]))
         self.assertAlmostEqual(*sizes, places=2)
+
+    def colours(self, reader, number: int) -> set[bytes]:
+        return set(re.findall(rb"([\d.]+ [\d.]+ [\d.]+) rg", reader.pages[number].get_contents().get_data()))
+
+    def test_links_have_the_colour_of_the_text_around_them(self):
+        blue = "<style>.blue { color: #00f; text-decoration: underline }</style>"
+        bodies = {
+            "a note number": "<p>Words<span class='blue'><sup><a href='#n'>1</a></sup></span></p><p id='n'>The note.</p>",
+            "a link in blue words": "<p>Words <span class='blue'>and more <a href='#n'>1</a></span></p><p id='n'>The note.</p>",
+            "a blue heading": "<h2 class='blue'><a href='#n'>One</a></h2><p id='n'>The note.</p>",
+        }
+        reader = self.printed({f"c{n}.xhtml": page(body, head=blue) for n, body in enumerate(bodies.values())})
+        self.assertEqual({name: b"0 0 1" in self.colours(reader, n) for n, name in enumerate(bodies)}, {"a note number": False, "a link in blue words": True, "a blue heading": True})
+
+    def test_a_floating_picture_leaves_nothing_on_the_page_before(self):
+        beside = "<div><img src='p.png' alt='' style='float: left; height: 200px; margin: -20px 8px 8px 0'/><p>beside</p></div>"
+        reader = self.printed({"a.xhtml": page(f"<div style='height: 620px'>above</div>{beside}"), "p.png": png(100, 200)})
+        self.assertEqual([len(page.images) for page in reader.pages], [0, 1])
+
+    def test_a_page_with_only_a_drawing_stays_and_a_blank_one_goes(self):
+        new = "<div style='break-before: page; height: 1in'>"
+        lines = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><path d='M9 9L80 80' stroke='black'/></svg>"
+        shape = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><path d='M9 9L80 80L9 80z'/></svg>"
+        self.assertEqual(len(self.printed({"a.xhtml": page(f"<p>{TEXT}</p>{new}</div>{new}{lines}</div>{new}</div>{new}{shape}</div>")}).pages), 3)
+
+    def test_one_bad_file_does_not_end_the_book(self):
+        words = lambda name: f"<p>{name} {TEXT}</p>"
+        files = {
+            "a.xhtml": page(words("Alpha") + "<p><a href='http://[email&#160;protected]/x'>write</a><img src='http://[x]/a.png' alt=''/><img src='p.png' alt=''/></p>"),
+            "empty.xhtml": "", "b.xhtml": f"<html xmlns='{epub_source.XHTML}'><body epub:type='chapter'>{words('Beta')}</body></html>",
+            "c.xhtml": page("<div><img src='100%.png' alt=''/></div>"), "d.xhtml": page("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><image href='http://[x]/a.png'/></svg>"),
+            "e.xhtml": page(words("Gamma")).encode("utf-16")[:-1], "p.png": png(9, 9), "100%.png": png(300, 300, (200, 60, 60)),
+        }
+        path, target = self.folder / "bad.epub", self.folder / "bad.pdf"
+        path.write_bytes(with_false_entry(epub(files, extra={"META-INF/encryption.xml": b""}), "OPS/p.png", checksum=1))
+        epub_print.make(path, target, lambda share: None)
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(target.read_bytes()))
+        whole = " ".join(self.words(reader, number) for number in range(len(reader.pages)))
+        self.assertEqual([name for name in ("Alpha", "Beta", "Gamma") if name in whole], ["Alpha", "Beta", "Gamma"])
+        self.assertEqual(sum(len(page.images) for page in reader.pages), 2)
+
+    def test_a_print_that_grows_too_large_is_stopped(self):
+        book = self.book(plain(4))
+        with mock.patch.multiple(epub_print, LEAST_ROOM=0, ROOM_FOR_EACH_BYTE=500):
+            self.assertGreaterEqual(epub_print.make(book, self.folder / "a.pdf", lambda share: None)["pages"], 4)
+        (self.folder / "a.pdf").unlink()
+        with mock.patch.multiple(epub_print, LEAST_ROOM=20_000, ROOM_FOR_EACH_BYTE=0), mock.patch.object(tempfile, "tempdir", str(self.folder)):
+            with self.assertRaisesRegex(epub_source.Unreadable, "too much space"):
+                epub_print.make(book, self.folder / "a.pdf", lambda share: None)
+        self.assertEqual([path.name for path in self.folder.iterdir()], [book.name])
+
+    def test_the_pages_of_a_print_lie_together_in_the_file(self):
+        reader = self.printed({f"c{n}.xhtml": page(f"<p>{TEXT}</p><img src='p{n}.png' alt=''/>") for n in range(5)} | {f"p{n}.png": png(90 + n, 90) for n in range(5)})
+        places = [reader.xref[0][page.indirect_reference.idnum] for page in reader.pages]
+        self.assertEqual(places, sorted(places))
+        self.assertLess(places[-1] - places[0], 5 * 500)
+
+    def look(self, book: Path, **changes) -> dict:
+        engine = Path(tempfile.mkdtemp(dir=self.folder))
+        for name, text in {**ENGINE, **changes}.items():
+            (engine / name).parent.mkdir(parents=True, exist_ok=True)
+            if text:
+                (engine / name).write_text(text, encoding="utf-8")
+        return epub_print.look(book, engine)
+
+    def test_a_change_of_the_engine_marks_no_book(self):
+        story = ENGINE["js/type/epub.js"]
+        good, hard = (self.book({"c1.xhtml": page(f"<p>{words}</p>")}, packing=zipfile.ZIP_STORED) for words in ("possible", "impossible"))
+        self.assertEqual(self.look(good), {"needed": False, "reason": None})
+        self.assertEqual(self.look(hard), {"needed": True, "reason": "the engine cannot set it"})
+        for name, changes in (
+            ("another name", {"js/type/epub.js": story.replace("readEpub", "openEpub")}),
+            ("a file has moved", {"assets/type/scenes.txt": ""}),
+            ("an answer without rights", {"js/type/epub.js": story.replace("rights: [], ", "")}),
+            ("other names of pictures", {"js/type/epub.js": story.replace("OPS/", "")}),
+            ("no book can be read", {"js/type/epub.js": story.replace("impossible", "")}),
+        ):
+            with self.subTest(name=name), self.assertRaises(closed_browser.NoBrowser):
+                self.look(good, **changes)
+        with self.assertRaises(closed_browser.Trouble) as caught:
+            self.look(hard, **{"js/type/epub.js": story.replace("throw new Error('made up')", "return { blocks: [] }")})
+        self.assertNotIsInstance(caught.exception, closed_browser.NoBrowser)
+
+    def test_a_failure_ends_the_work_at_once_and_has_a_name(self):
+        def answer(address):
+            raise MemoryError
+
+        for name, work in (("a page has crashed", lambda tab: tab.ask("Page.crash", 60)), ("MemoryError", lambda tab: tab.visit(epub_print.BOOK, 60))):
+            with self.subTest(name=name), mock.patch.object(closed_browser, "END_SECONDS", 90):
+                started = time.monotonic()
+                with closed_browser.Browser(CHROME) as browser, self.assertRaisesRegex(closed_browser.Trouble, name):
+                    work(browser.tab(answer))
+                self.assertLess(time.monotonic() - started, 45)
+
+    def test_a_script_cannot_call_out(self):
+        call = """async (port) => {
+          const frame = document.body.appendChild(document.createElement('iframe'))
+          for (const { RTCPeerConnection: Call } of [window, frame.contentWindow]) {
+            if (!Call) continue
+            const call = new Call({ iceServers: [{ urls: `stun:127.0.0.1:${port}` }] })
+            call.createDataChannel('made up')
+            await call.setLocalDescription(await call.createOffer())
+          }
+          await new Promise((done) => setTimeout(done, 700))
+        }"""
+        rules = closed_browser.Answer("text/html", b"<!doctype html><body>", epub_print.ENGINE_RULES)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ear:
+            ear.bind(("127.0.0.1", 0))
+            ear.settimeout(0.3)
+            for barrier, nothing in (("SETTINGS", {}), ("NO_CALLS", "")):
+                with self.subTest(without=barrier), mock.patch.object(closed_browser, barrier, nothing), closed_browser.Browser(CHROME) as browser:
+                    tab = browser.tab(lambda address: rules, scripts=True)
+                    tab.visit(epub_print.ENGINE, 20)
+                    tab.run(call, ear.getsockname()[1])
+                    with self.assertRaises(TimeoutError):
+                        ear.recvfrom(2048)
 
     def test_the_child_process_answers_in_lines(self):
         lines = []
@@ -318,6 +564,7 @@ class Library(unittest.TestCase):
         self.conn.commit()
         self.addCleanup(self.conn.close)
         shutil.rmtree(server.DATA_DIR / original_pages.FOLDER, ignore_errors=True)
+        self.requests = 0
         self.press = FakePress(server.DATA_DIR)
         self.lane = pages_lane.Lane(self.press)
         self.lane.halt.set()
@@ -353,8 +600,9 @@ class Library(unittest.TestCase):
     def state(self, item):
         return original_pages.state(self.conn, server.DATA_DIR, self.sha(item))
 
-    def want(self, item, ask=False):
-        original_pages.want(self.conn, server.DATA_DIR, self.sha(item), ask, server.now_iso())
+    def want(self, item, ask=False, member=MEMBER):
+        self.requests += 1
+        original_pages.want(self.conn, server.DATA_DIR, self.sha(item), member, ask, server.moment(self.requests - 1000))
 
     def pdf(self, item):
         return original_pages.file_of(server.DATA_DIR, self.sha(item))
@@ -409,6 +657,25 @@ class LaneTests(Library):
         self.want(waited)
         self.work()
         self.assertEqual(self.press.calls, [f"look {item[:8]}" for item in (waited, new, old)])
+
+    def test_members_who_wait_take_turns(self):
+        mine, theirs = [self.add() for _ in range(3)], self.add(owner=OTHER)
+        pages_lane.fill(self.conn)
+        for item in mine:
+            self.want(item)
+        self.want(theirs, member=OTHER)
+        self.assertEqual(self.work(), 4)
+        self.assertEqual(self.press.calls.index(f"look {theirs[:8]}"), 1)
+
+    def test_a_request_does_not_take_the_place_of_an_earlier_one(self):
+        shared, theirs = self.add(visibility="public"), self.add(owner=OTHER)
+        pages_lane.fill(self.conn)
+        self.want(shared, member=OTHER)
+        self.want(shared, member=MEMBER)
+        self.want(theirs, member=OTHER)
+        self.assertEqual([self.row(item)["wanted_by"] for item in (shared, theirs)], [OTHER, OTHER])
+        self.work()
+        self.assertEqual(self.press.calls, [f"look {shared[:8]}", f"look {theirs[:8]}"])
 
     def test_any_epub_can_be_asked_for_its_pages(self):
         looked, new = self.add(), self.add()
@@ -484,6 +751,37 @@ class LaneTests(Library):
         with mock.patch.object(pages_lane, "Press", return_value=self.press):
             pages_lane.make_lane()
         self.assertEqual((self.row(item)["status"], self.row(item)["attempts"]), ("queued", 1))
+
+    def test_a_locked_database_costs_no_print(self):
+        item = self.add()
+        pages_lane.fill(self.conn)
+        self.want(item, ask=True)
+        self.conn.execute("PRAGMA busy_timeout=0")
+        other = server.db()
+        self.addCleanup(other.close)
+
+        def make(source, target, tell):
+            other.execute("BEGIN IMMEDIATE")
+            tell(0.5)
+            other.rollback()
+            tell(0.75)
+            target.write_bytes(b"%PDF-1.")
+            return self.press.prints
+
+        self.press.make = make
+        with mock.patch.object(pages_lane.time, "monotonic", side_effect=range(0, 10_000, 5)):
+            self.work()
+        self.assertEqual((self.state(item)["state"], self.row(item)["attempts"]), ("ready", 1))
+
+    def test_work_that_could_not_be_written_down_is_done_again(self):
+        item = self.add()
+        pages_lane.fill(self.conn)
+        pages_lane.claim(self.conn)
+        self.lane.keep_up(self.conn)
+        self.assertEqual((self.row(item)["status"], self.row(item)["attempts"]), ("queued", 1))
+        self.make_due()
+        self.work()
+        self.assertEqual(self.state(item), {"state": "text"})
 
     def test_a_book_in_the_trash_waits_and_a_deleted_one_leaves_nothing(self):
         item, copy = self.add(b"same"), self.add(b"same", OTHER)

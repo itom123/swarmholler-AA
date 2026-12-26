@@ -3,10 +3,10 @@ import { setScenes } from '/js/type/scenes.js'
 
 const DRAWN = { w: 800, h: 600 }
 
-async function whole() {
+async function whole(name) {
   const parts = []
   for (let k = 0; ; k += 1) {
-    const part = await (await fetch(`/book/${k}`)).arrayBuffer()
+    const part = await (await fetch(`/${name}/${k}`)).arrayBuffer()
     if (!part.byteLength) return new Uint8Array(await new Blob(parts).arrayBuffer())
     parts.push(part)
   }
@@ -33,9 +33,15 @@ async function picture(bytes, type) {
 
 const textOf = (runs) => (runs ?? []).map((run) => (run.br ? ' ' : run.t ?? '')).join('')
 
-window.readStory = async () => {
+window.readStory = async (name) => {
   setScenes(await (await fetch('/assets/type/scenes.txt')).text())
-  const story = await readEpub(await whole(), { picture })
+  const book = await whole(name)
+  let story
+  try {
+    story = await readEpub(book, { picture })
+  } catch (trouble) {
+    return { trouble: String(trouble?.message ?? trouble) }
+  }
   const blocks = [...story.blocks, ...[...story.notes.values()].flat()]
   const text = blocks.flatMap(({ runs, cap, rows }) => [textOf(runs), textOf(cap), ...(rows ?? []).flat().map((cell) => textOf(cell.runs))])
   const pictures = blocks.flatMap(({ k, key, runs }) => [...(k === 'img' ? [key] : []), ...(runs ?? []).filter(({ im }) => im).map(({ im }) => im)])

@@ -2300,7 +2300,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_stored_file(original_pages.file_of(DATA_DIR, f["sha256"]), "application/pdf", f"{Path(f['original_filename']).stem}.pdf", "pdf", True)
             return
         if method == "POST":
-            original_pages.want(conn, DATA_DIR, f["sha256"], self.read_json().get("ask") is True, now_iso())
+            original_pages.want(conn, DATA_DIR, f["sha256"], self.require_user(conn)["id"], self.read_json().get("ask") is True, now_iso())
         self.send_json(200, original_pages.state(conn, DATA_DIR, f["sha256"]))
 
     def send_stored_file(self, path: Path, mime_type: str, name: str, extension: str, inline: bool):

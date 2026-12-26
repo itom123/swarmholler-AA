@@ -40,6 +40,7 @@ def _points(lines: tuple[Line, ...] | list[Line]) -> str:
 def epub(
     files: dict[str, str | bytes], contents: list[Line] | None = None, title: str = "A Made-up Book", author: str = "A. Writer", language: str = "en",
     metas: str = "", direction: str = "", cover: str = "", aside: tuple[str, ...] = (), old_contents: bool = False, extra: dict[str, str | bytes] | None = None,
+    packing: int = zipfile.ZIP_DEFLATED,
 ) -> bytes:
     pages = [name for name in files if name.endswith(".xhtml")]
     contents = contents if contents is not None else [Line(f"Chapter {n}", name) for n, name in enumerate(pages, 1)]
@@ -54,18 +55,20 @@ def epub(
     else:
         listed += '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
         map_of = page(f'<nav epub:type="toc">{_rows(contents)}</nav>', "Contents")
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as book:
-        book.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
-        book.writestr("META-INF/container.xml", '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
-        book.writestr("OPS/book.opf", (
+    parts = {
+        "META-INF/container.xml": '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "OPS/book.opf": (
             '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
             f'<dc:identifier id="id">urn:uuid:12345678-1234-4234-8234-123456789abc</dc:identifier><dc:title>{escape(title)}</dc:title><dc:creator>{escape(author)}</dc:creator>'
             f'<dc:language>{language}</dc:language>{metas}</metadata><manifest>{listed}</manifest>'
-            f'<spine{" toc=" + chr(34) + "toc" + chr(34) if old_contents else ""}{" page-progression-direction=" + chr(34) + direction + chr(34) if direction else ""}>{order}</spine></package>'))
-        book.writestr("OPS/toc.ncx" if old_contents else "OPS/nav.xhtml", map_of)
-        for name, data in files.items():
-            book.writestr(f"OPS/{name}", data)
-        for name, data in (extra or {}).items():
+            f'<spine{" toc=" + chr(34) + "toc" + chr(34) if old_contents else ""}{" page-progression-direction=" + chr(34) + direction + chr(34) if direction else ""}>{order}</spine></package>'),
+        "OPS/toc.ncx" if old_contents else "OPS/nav.xhtml": map_of,
+        **{f"OPS/{name}": data for name, data in files.items()},
+        **(extra or {}),
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", packing) as book:
+        book.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+        for name, data in parts.items():
             book.writestr(name, data)
     return out.getvalue()

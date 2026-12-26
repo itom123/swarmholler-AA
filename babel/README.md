@@ -79,7 +79,7 @@ The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and 
 
 ## Enrichment worker and DeepSeek v4.1
 
-`worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `pdfminer.six`, `ebooklib`, `beautifulsoup4`, XML for FB2), and stores an editable suggestion.
+`worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `lxml`), and stores an editable suggestion.
 
 **No cover images** (operator decision #11): the UI keeps the original simple monogram/initials design. The same decision excluded OCR. The owner changed that part on 25 December 2026; see [Scans](#scans).
 
@@ -164,11 +164,11 @@ The [reader](../docs/READER.md#original-pages) sets an EPUB in new type. Some bo
 |---|---|
 | `original_pages.py` | The state of each EPUB file, in the table `original_pages` |
 | `pages_lane.py` | The lane of the worker: the order, the limits and the clean-up |
-| `epub_source.py` | Reads an EPUB file and decides |
+| `epub_source.py` | Reads an EPUB file, also for the metadata, and decides |
 | `epub_print.py`, `press/` | Prints it, in a child process |
 | `closed_browser.py` | Starts a Chrome that [reaches nothing outside](../docs/SECURITY.md#original-pages-in-the-library-of-babel) |
 
-**The order:** a book that a member waits for, then books that need a print, then files that nobody looked at, the newest first. One book at a time.
+**The order:** books that a member waits for, and these members take turns. Then books that need a print, then files that nobody looked at, the newest first. One book at a time.
 
 **The PDF is a derived file,** `data/original-pages/<SHA-256>.pdf`. It does not count for the quota, and the download stays the EPUB. It is deleted with the last item that has the file. If it gets lost, it is printed again.
 
@@ -176,10 +176,11 @@ The [reader](../docs/READER.md#original-pages) sets an EPUB in new type. Some bo
 |---|---|
 | The comparison or the print fails | 3 attempts, with 1 and 2 minutes between them. Then the book is a text until a member asks for its pages again |
 | The comparison takes more than 5 minutes, or the print more than 20 | It is stopped. This is a failed attempt |
-| The file is locked (DRM) or damaged | No other attempt |
-| Chrome does not start, the reading engine is not there, or less than 4 GB of the disk are free | All books wait 1, 2, 5, then 15 minutes, without losing an attempt |
+| The file is locked (DRM), its package cannot be read, a page has more than 16 MB, or the print gets larger than 100 MB and 4 times the EPUB | No other attempt |
+| One file in the book is damaged, empty or larger than 64 MB | Its readable part is used, or it is left out. The book continues |
+| Chrome does not start, the reading engine is not there or cannot set the small made-up book, or less than 4 GB of the disk are free | All books wait 1, 2, 5, then 15 minutes, without losing an attempt |
 | The file of the item is not there | The next try is after 1 hour, without losing an attempt |
-| The worker stops during a print | The next start makes a new attempt |
+| The worker stops during a print, or the database is locked at its end | A new attempt |
 | The item is in the trash | The book waits |
 
 A member never waits for a pause of more than 2.5 minutes: the book then opens as text.

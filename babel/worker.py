@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import html
 import json
@@ -34,6 +35,7 @@ import scholarly_lookup
 from imprint import imprint
 from watchdog import Watchdog
 import server
+from epub_source import Epub, Unreadable
 
 server.load_env_file()
 VERSION = "babel-worker 0.11.0"
@@ -155,30 +157,18 @@ def extract_pdf(path: Path):
 
 
 def extract_epub(path: Path):
-    from ebooklib import epub
-    from bs4 import BeautifulSoup
-    book = epub.read_epub(str(path), options={"ignore_ncx": True})
-    def meta(name):
-        try:
-            vals = book.get_metadata("DC", name)
-            return [str(v[0]).strip() for v in vals if v and v[0]]
-        except Exception:
-            return []
-    titles = meta("title"); creators = meta("creator"); langs = meta("language"); dates = meta("date")
     texts, parts = [], []
-    for item in book.get_items():
-        if item.get_type() == 9 or str(item.file_name).lower().endswith((".html", ".xhtml", ".htm")):
-            try:
-                soup = BeautifulSoup(item.get_content(), "html.parser")
-                t = soup.get_text("\n", strip=True)
-                if t: parts.append(t)
-            except Exception:
-                pass
+    with Epub(path) as book:
+        def meta(name):
+            return [mark.text.strip() for mark in book.find(name) if mark.text]
+        titles = meta("title"); creators = meta("creator"); langs = meta("language"); dates = meta("date")
+        packed = [f"{label}: {value}" for label, name in (("Publisher", "publisher"), ("Identifier", "identifier"), ("Date", "date")) for value in meta(name)]
+        with contextlib.suppress(Unreadable):
+            parts = [words for name in book.documents if (words := book.plain_text(name))]
     for t in parts[:EPUB_TEXT_PARTS]:
         texts.append(t)
         if sum(len(t) for t in texts) > 90000:
             break
-    packed = [f"{label}: {value}" for label, name in (("Publisher", "publisher"), ("Identifier", "identifier"), ("Date", "date")) for value in meta(name)]
     printed = "\n\n".join(part for part in (imprint(parts), "File package data, less reliable than a printed line:\n" + "\n".join(packed) if packed else "") if part)
     year = None
     for d in dates:
