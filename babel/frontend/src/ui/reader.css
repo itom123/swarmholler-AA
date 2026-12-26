@@ -1,14 +1,130 @@
+@property --ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #1d1d1f;
+}
+
+@property --ink-2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #48484e;
+}
+
+@property --ink-3 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #64646b;
+}
+
+@property --accent-ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #0550c8;
+}
+
+@property --accent-soft {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(10, 108, 255, 0.1);
+}
+
 :root {
   --wall: #eceef1;
   --wall-ink: #1d1d1f;
+  --ground: var(--wall);
+  --ground-ink: var(--wall-ink);
   --reader-top: 66px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-[data-theme='dark'] {
+:root[data-theme='dark'] {
   --wall: #000;
   --wall-ink: #f5f5f7;
+}
+
+:root[data-reading][data-lit],
+[data-room] {
+  --glass-tint: var(--room-tint);
+}
+
+[data-room] {
+  color: var(--ink);
+}
+
+:root:is([data-lit], [data-theme='dark']) [data-room] .gh__end {
+  background-color: rgb(255 255 255 / 0.004);
+}
+
+:root [data-room][data-theme='dark'] :is(.gh__nav, .gh__end) {
+  background-color: rgb(0 0 0 / 0.004);
+}
+
+:root:is([data-lit], [data-turning]) [data-room] .gh__end .gh__account,
+:root[data-theme='dark'] [data-room][data-theme='light'] .gh__end .gh__account {
+  color: var(--ink);
+}
+
+:root[data-turning] [data-room] {
+  --turn: 0.48s ease-in-out;
+  --swap: 0.12s linear 0.15s;
+  transition: --ink var(--swap), --ink-2 var(--swap), --ink-3 var(--swap), --accent-ink var(--swap), --accent-soft var(--turn);
+}
+
+:root[data-turning] [data-room][data-theme='dark'] {
+  --swap: 0.12s linear 0.21s;
+}
+
+:root[data-turning] [data-room] .lens-tab__highlight {
+  transition: background-color var(--turn);
+}
+
+[data-room] .lens-tab__highlight {
+  background: rgb(calc(255 * var(--room-r, 1)) calc(255 * var(--room-g, 1)) calc(255 * var(--room-b, 1)));
+}
+
+[data-room][data-theme='dark'] .lens-tab__highlight {
+  --base: calc(64 + 40 * var(--room-lit, 0));
+  background: rgb(calc(var(--base) * var(--room-r, 1)) calc(var(--base) * var(--room-g, 1)) calc(var(--base) * var(--room-b, 1)));
+}
+
+:root[data-lit] [data-room][data-theme='light'] {
+  --ink: #0b0b0d;
+  --ink-2: #1d1d20;
+  --ink-3: #2a2a2e;
+  --accent-ink: #001f5c;
+  --accent-soft: rgb(calc(10 * var(--room-r, 1)) calc(108 * var(--room-g, 1)) calc(255 * var(--room-b, 1)) / 0.1);
+}
+
+:root[data-reading][data-lit] :is([data-glass-anchor], [data-glass-popup]) > canvas,
+:root[data-reading][data-lit] [data-glass-toast] > [aria-label='Close'] {
+  filter: url('#lamplight');
+}
+
+.sky {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--reader-top);
+  pointer-events: none;
+  transition: opacity 0.28s ease, visibility 0.28s;
+}
+
+.sky canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+:root:not([data-lit]) .sky,
+:root:has(.reader__arrival:not([data-gone]), .reader__note) .sky {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.sky svg {
+  position: absolute;
+  width: 0;
+  height: 0;
 }
 
 :root[data-reading] {
@@ -44,6 +160,11 @@
 
 .reader[data-view='shelf'] {
   top: var(--reader-top);
+}
+
+.reader[data-view='book'] {
+  --wall: var(--ground);
+  --wall-ink: var(--ground-ink);
 }
 
 .reader[data-view='book'][data-shown] {
@@ -201,6 +322,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sky,
   .reader__arrival,
   .reader .reader__meter::after {
     transition: none;

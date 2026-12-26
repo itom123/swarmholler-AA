@@ -80,7 +80,8 @@
 }
 
 .lens-tab:hover,
-.lens-tab[aria-selected='true'] {
+.lens-tab[aria-selected='true'],
+.lens-tab:has(> .lens-tab__highlight) {
   color: var(--ink);
 }
 

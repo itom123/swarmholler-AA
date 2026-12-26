@@ -45,6 +45,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `passage.js` | Finds the words of a page in the other form |
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
+| `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
@@ -121,7 +122,7 @@ For the member it is one book:
 | The file, the pages that were set, small pictures | Yes | No |
 | Place, bookmarks, typesetting, binding, shelves | Yes | Yes |
 | Highlights and handwriting | Yes | Yes, up to 6 MB for each book |
-| Light, wall and tools | Yes | No |
+| Light, wall and tools, and how the room looked last | Yes | No |
 
 - Each of the [two forms of a book](#two-forms-of-a-book) has its own file, place, bookmarks and notes.
 - The databases have the account number in their name, for example `folio-library@7`. A second account in the same browser has its own shelf.
@@ -200,6 +201,47 @@ In `skin.css`, do not write `transition` for the background, `scale`, `translate
 
 The kit draws in a canvas that is larger than the control. `contain: layout` keeps this canvas out of the size of a panel. Without it, a small window shows a scroll bar that it does not need.
 
+## The light of the room
+
+Folio has lamps, a window with sun or rain, a time of day, walls and dark pages. Each of them changes the light in the room. Our glass stands in that room, so the same light falls on it.
+
+**A control has no colours of its own for a lamp.** It has its usual colour, and the light of the room colours it. Never write a second set of colours for a lamp, a weather or a wall. Thus a new lamp of Folio is correct without more work.
+
+**Without a lamp and without weather, nothing is different.** Each factor is 1, `--lit` is 0, and the filter does nothing. The owner approved this look. A change to the light must not change it:
+
+- Compare pictures of the version before and the new version, without a lamp, light and dark. Only a rounding of one or two levels of 255 is correct.
+- Take the exact colour of the part that you replace, also for a shadow or an edge.
+- A helper that only a lamp needs (a background, a layer) is there only while a lamp is on: `[data-lit]`. A layer that stays below text changes how the browser smooths the letters.
+
+| Part | Task |
+| --- | --- |
+| `light.js` | Reads the lamps of Folio and calculates the light that falls on white paper. It decides between the light and the dark look (`data-tone`). No other file decides this. |
+| `skin.css` | Each colour is a token on `body`: our usual colour, multiplied by the light |
+| `colours.ts`, `lit.ts`, `track.ts` | Give these colours to the glass, the knobs and the tracks |
+| `library/room.ts`, `ui/reader.css` | The same light for the header of the library. The header shows the top edge of the picture of the reader, out of focus. |
+| `marks.js` | Folio paints the marks of a search and of a selection into its pages. This file changes their colours to ours. |
+
+**For each new part of the reader:**
+
+- **Colour.** Use a token of `skin.css`. If you need a new one, write it on `body`. Add its name to `COLOURS` in `light.js` and to the list of `body[data-turning]`. It then changes together with the others.
+- **Factor.** Use `--light-*` for a surface, `--white-*` for a white part, and `--glow-*` for an accent. In the dark look an accent shines, so it takes only half of the light.
+- **Clear colours** take the light in their own value. A filter over them also changes what you see through them.
+- **Pills, chosen rows and tinted buttons are solid.** The kit reads the colour behind the glass and ignores its alpha.
+- **Small pictures** (a cover, a paper, a wall) take the light through the filter `#lamplight`. Add them to the list `body[data-lit] :is(.dot, …)` in `skin.css`. The filter also colours what is inside them, so a ring there has the plain accent.
+- **A script reads a colour with `colours.ts`.** A browser can answer with `#…`, `rgb(…)` or `color(…)`.
+- **Contrast.** Text has 4.5 or more and an icon has 3 or more, in each light. A lamp makes the inks stronger and a chosen row darker (`--lit`). A track with its own colours gets a thin edge.
+- **No transition on a value that a script reads.** The script gets the old value. If the system asks for less motion, Folio gives each element a transition of 10 ms. Thus our skin sets `transition: none`.
+- **Windows** grow out of their button and glide to a new size. Add the button to `OPENERS` in `windows.ts`.
+- **New names** that only our files use, for example `data-lit`, belong in `OUR_OWN` in `tools/reader_upstream.py`.
+
+**The change between light and dark** takes 0.48 seconds. `body` has `data-turning` during this time, and only then the colours have a transition. `light.js` removes `data-turning` first and tells the glass after that. In the other order, the glass keeps the colours of the look before. A lens starts again after the change, and waits until its window is at rest.
+
+**Kinds of lamp.** `SHINES` in `light.js` tells how much of a lamp falls on the wall behind the bar: a lamp with a shade, a near one, or a far one. `WINDOWS` tells it for the sun and the rain. Folio's own data gives the kind (`cone`, `far`, `day`).
+
+**The first picture.** The browser keeps the light of the last visit (`library.room@<account>`). The page shows it before Folio draws, so no bright frame appears in a dark room. Folio does not keep a candle, so we do not keep it.
+
+**The checks.** `test_reader_light.mjs` checks the calculation, and `test_reader_glass.mjs` checks the glass. The part `lights` of `tools/reader_check.mjs` puts on each lamp, each weather and each wall, on the shelf and in a book. It looks at the picture on the screen: light or dark, the colour of white, the colours of a slider, the contrast of all signs and words, and the edge below the header. A new lamp goes into `LAMPS` there. `--pictures <folder>` keeps the pictures. Look at them after each change to the light.
+
 ## On a phone
 
 An upright phone shows one page at a time. Folio fits the paper on the screen, and the margins leave letters of about 9 pixels. `frame.js` fits the print instead: about 12 to 13 pixels, and the full page is still on the screen. Nothing is typeset again, so page numbers and notes stay the same on all devices.
@@ -251,6 +293,8 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 | How it lays a book down and opens it again (`hold`, `reopen`, `finishClose`), or its window for the type | No change of form | The same check of the control. "a mark stays with the form in which it was made" |
 | How it lists the books of the shelf (`listBooks`, `metas`) | A book with two forms is there twice | "the shelf shows such a book once" |
 | Its styles | Another look | The checks of our look. One of them adds styles that insist |
+| How it keeps its lamps, walls and dark pages (`lighting`, `roomLight`, `palette`, `DAY`), or how it draws (`draw`, `canvas`) | Our glass has the wrong light, or is light in a dark room | "our glass takes the light", for each lamp, weather and wall |
+| The colours of its marks on the pages (`js/ink.js`) | The marks of a search are not ours. Change the first column in `marks.js` | "the marks of a search have our colours" |
 | A switch, a slider, a choice or a bar: its element, its `role` or its state (`aria-…`) | The control has only the plain look, or the lens is at the wrong place | "the bars are our glass", "the lens stands on the choice", "the switches and sliders are our glass, and work" |
 
 **Rules for a repair:**

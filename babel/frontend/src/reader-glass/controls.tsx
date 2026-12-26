@@ -6,7 +6,6 @@ import { Adopted, type Grip } from './adopt'
 import { followPress } from './press'
 import { written } from './track'
 
-const BLUE = '#0a6cff'
 const HALF_KNOB = 24.75
 
 const nothing = () => {}
@@ -29,7 +28,7 @@ export const Toggle = memo(function Toggle({ at, on, off }: { at: HTMLElement; o
     if (next !== isOn(at)) at.click()
     requestAnimationFrame(() => requestAnimationFrame(() => setAsked(null)))
   }
-  return <Adopted value={place}><Switch checked={asked ?? on} onChange={change} label="" color={BLUE} disabled={off} /></Adopted>
+  return <Adopted value={place}><Switch checked={asked ?? on} onChange={change} label="" disabled={off} /></Adopted>
 })
 
 export const Tick = memo(function Tick({ at, on }: { at: HTMLElement; on: boolean }) {
@@ -41,7 +40,7 @@ export const Tick = memo(function Tick({ at, on }: { at: HTMLElement; on: boolea
     for (const type of types) pressed.addEventListener(type, redraw)
     return () => { for (const type of types) pressed.removeEventListener(type, redraw) }
   }, [place])
-  return <Adopted value={place}><Checkbox checked={on} label="" size="sm" color={BLUE} /></Adopted>
+  return <Adopted value={place}><Checkbox checked={on} label="" size="sm" /></Adopted>
 })
 
 function shareOf({ value, min, max }: HTMLInputElement): number {
@@ -82,7 +81,7 @@ function useMarks(rail: HTMLElement) {
   }, [rail])
 }
 
-const colorOf = (range: HTMLInputElement) => range.style.getPropertyValue('--tr').trim() || BLUE
+const scaleOf = (range: HTMLInputElement) => range.style.getPropertyValue('--tr').trim() || null
 
 export const Slider = memo(function Slider({ at }: { at: HTMLInputElement }) {
   const rail = at.parentElement!
@@ -120,6 +119,6 @@ export const Slider = memo(function Slider({ at }: { at: HTMLInputElement }) {
     }
   }, [at, rail, grip])
 
-  const paint = written({ color: colorOf(at), isWedge: rail.matches('.wedge'), isHeld })
+  const paint = written({ scale: scaleOf(at), isWedge: rail.matches('.wedge'), isHeld })
   return <Adopted value={place}><RangeSlider value={width ? knob / width : 0} min={0} max={1} step={0.0001} label="" showValue={false} color={paint} /></Adopted>
 })

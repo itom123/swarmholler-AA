@@ -914,7 +914,7 @@ class BridgeTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js is not installed")
-        for name in ("test_reader_bridge.mjs", "test_reader_forms.mjs", "test_reader_frame.mjs", "test_reader_sync.mjs"):
+        for name in ("test_reader_bridge.mjs", "test_reader_forms.mjs", "test_reader_frame.mjs", "test_reader_light.mjs", "test_reader_sync.mjs"):
             with self.subTest(name=name):
                 done = subprocess.run([node, "--no-warnings", "--test", name], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=120)
                 self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-2000:])

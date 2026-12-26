@@ -5,7 +5,7 @@ import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
 import { clothOf } from '@/library/cloth'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
-import { byline, go, lastRead, leaveBook, READABLE, readAsText, readPath, takeCover, tryAgain, useReader, type ReaderView } from '@/library/reader'
+import { byline, go, lastRead, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
 import { useStore } from '@/proto/store'
 import { BooksIcon, ChevronRightIcon, DownloadIcon } from './icons'
@@ -37,8 +37,9 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
     go({ shown, id, book })
     if (item && item.id !== id) navigate(readPath(item), { replace: true, keep: true })
   }, [shown, id, book?.id, stage])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!shown) return
+    startReader()
     const root = document.documentElement
     if (!root.dataset.reading) root.style.setProperty('--gutter-width', `${window.innerWidth - root.clientWidth}px`)
     root.dataset.reading = id ? 'book' : 'shelf'
@@ -47,7 +48,7 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
   useEffect(() => { if (shown && view.ready && (open || !id)) frame.current?.contentWindow?.focus() }, [shown, view.ready, open, id])
 
   return (
-    <section className="reader" data-view={id ? 'book' : 'shelf'} data-shown={shown || undefined} inert={!shown}>
+    <section className="reader" data-view={id ? 'book' : 'shelf'} data-shown={shown || undefined} data-room="" data-theme={view.tone ?? undefined} inert={!shown}>
       {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!!id && !open} />}
       {shown && book && <Opening book={book} view={view} open={open} />}
       {shown && !id && <Shelf view={view} />}

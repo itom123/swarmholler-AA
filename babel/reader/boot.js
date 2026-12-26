@@ -1,10 +1,13 @@
 import { host, prepared, show, wait } from './realm.js'
 import { nameIt } from '../js/icons.js'
 import { WALLS } from '../js/palette.js'
+import { DAY, roomLight } from '../js/roomlight.js'
 import * as books from './books.js'
 import { connect as offerForms } from './change.js'
 import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
+import { followLight } from './light.js'
+import { markInOurs } from './marks.js'
 import { keepToOurs } from './parts.js'
 import * as place from './place.js'
 import * as store from './store.js'
@@ -54,13 +57,14 @@ function markOnce(reader) {
   }
 }
 
-function wear({ dress }, app) {
-  const undress = dress(app)
+function wear({ dress }, app, light) {
+  const undress = dress(app, light)
   window.addEventListener('pagehide', ({ persisted }) => { if (!persisted) undress() })
 }
 
 async function start() {
   keepToOurs()
+  markInOurs()
   borrowType()
   keepClear()
   keepKeys()
@@ -101,12 +105,10 @@ async function start() {
   books.connect(app)
   offerForms(app)
   markOnce(app.reader)
-  if (lent) wear(lent, app)
+  const light = followLight(app, { DAY, roomLight }, host)
+  if (lent) wear(lent, app, light)
 
-  const { palette, ui } = app
-  const paint = palette.update.bind(palette)
-  const wall = () => host.wall(document.body.style.getPropertyValue('--bg'), document.body.style.getPropertyValue('--fg'))
-  palette.update = (...how) => { const moved = paint(...how); if (moved) wall(); return moved }
+  const { ui } = app
   const count = ui.setCount.bind(ui)
   ui.setCount = (n) => { count(n); host.count(n) }
   host.count(app.metas.length)
