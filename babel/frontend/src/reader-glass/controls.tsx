@@ -3,10 +3,10 @@ import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { Adopted, type Grip } from './adopt'
+import { followPress } from './press'
 import { written } from './track'
 
 const BLUE = '#0a6cff'
-const CLICK_MS = 500
 const HALF_KNOB = 24.75
 
 const nothing = () => {}
@@ -14,22 +14,17 @@ const isOn = (control: HTMLElement) => control.getAttribute('aria-checked') === 
 
 export const Toggle = memo(function Toggle({ at, on, off }: { at: HTMLElement; on: boolean; off: boolean }) {
   const [asked, setAsked] = useState<boolean | null>(null)
-  const answered = useRef(-CLICK_MS)
+  const press = useRef<ReturnType<typeof followPress>>(null)
   const place = useMemo(() => ({ control: at }), [at])
 
   useEffect(() => {
-    const swallow = (event: MouseEvent) => {
-      if (!event.isTrusted || !at.contains(event.target as Node) || performance.now() - answered.current > CLICK_MS) return
-      answered.current = -CLICK_MS
-      event.preventDefault()
-      event.stopImmediatePropagation()
-    }
-    addEventListener('click', swallow, true)
-    return () => removeEventListener('click', swallow, true)
+    const followed = followPress(at)
+    press.current = followed
+    return () => followed.end()
   }, [at])
 
   const change = (next: boolean) => {
-    answered.current = performance.now()
+    press.current?.answered()
     setAsked(next)
     if (next !== isOn(at)) at.click()
     requestAnimationFrame(() => requestAnimationFrame(() => setAsked(null)))

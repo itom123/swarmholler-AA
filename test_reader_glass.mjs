@@ -19,6 +19,7 @@ registerHooks({
 const { findPrint } = await import(new URL('reader-glass/print.ts', SRC))
 const { stopsOf } = await import(new URL('reader-glass/track.ts', SRC))
 const { openFromButtons, shade } = await import(new URL('reader-glass/setting.ts', SRC))
+const { followPress } = await import(new URL('reader-glass/press.ts', SRC))
 
 let copies = 0
 const start = () => import(new URL(`ui/glass-start.ts?copy=${copies += 1}`, SRC))
@@ -147,6 +148,37 @@ test('only glass that lies over print gets a cover', () => {
 test('the stripes at the spine of a book are no print', () => {
   const [stripes, letters] = [{ lines: 9, width: 600, from: 0.45, to: 0.55 }, { lines: 9, width: 600, from: 0.55, to: 0.95 }]
   assert.deepEqual(paper([stripes, letters, { ...stripes, width: 240 }, { ...letters, width: 120, from: 0.2 }, { lines: 9, width: 52 }]), [false, true, false, true, false])
+})
+
+test('the click of a press that was answered does not turn the switch again, however late it comes', (t) => {
+  const heard = {}
+  const listens = {
+    addEventListener: (type, job) => { heard[type] = job },
+    removeEventListener: (type, job) => { if (heard[type] === job) delete heard[type] },
+  }
+  const { addEventListener, removeEventListener } = globalThis
+  t.after(() => Object.assign(globalThis, { addEventListener, removeEventListener }))
+  Object.assign(globalThis, listens)
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const control = { ...listens, contains: (el) => el === control }
+  const arrives = (event) => {
+    let isStopped = false
+    heard.click({ isTrusted: true, detail: 1, target: control, preventDefault() {}, stopImmediatePropagation() { isStopped = true }, ...event })
+    return !isStopped
+  }
+  const press = followPress(control)
+  assert.equal(arrives(), true)
+  heard.pointerdown()
+  press.answered()
+  now = 60_000
+  assert.deepEqual([arrives({ isTrusted: false }), arrives({ target: {} }), arrives({ detail: 0 })], [true, true, true])
+  assert.deepEqual([arrives(), arrives()], [false, true])
+  press.answered()
+  heard.pointerdown()
+  assert.equal(arrives(), true)
+  press.end()
+  assert.deepEqual(heard, {})
 })
 
 function parts(dataset, opener) {

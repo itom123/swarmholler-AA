@@ -7,6 +7,7 @@ const { base, session, items, chapters, chrome, profile, print, graphics, pictur
 const SLOW_MS = 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
+const SLOW_ANSWER_MS = 700
 const EXPECTED = /status of 40[149]/
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -380,6 +381,15 @@ async function desktop() {
     const plain = await inGlass(page, '#panel')
     await page.picture('type')
     const start = await kinds()
+    await page.inside((window, { ui }, ms) => {
+      const set = ui.setType.bind(ui)
+      ui.setType = (patch) => {
+        delete ui.setType
+        const end = window.performance.now() + ms
+        while (window.performance.now() < end);
+        return set(patch)
+      }
+    }, SLOW_ANSWER_MS)
     await page.tap('a switch', (window) => { const el = window.document.querySelector('#ty-more .switch'); el.scrollIntoView({ block: 'center' }); return el }, { inside: true })
     await page.until('the switch', (window, _folio, was) => window.document.querySelector('#ty-more .switch').getAttribute('aria-checked') !== was, { inside: true, values: [start[0]] })
     await wait(600)
@@ -585,7 +595,7 @@ async function phone() {
   await check('original pages open on the other device with their mark, and fill the phone', async () => {
     await page.visit(`/read/${items.designed.id}`)
     await isAt(page, `${items.designed.id}.pages`)
-    const marks = await page.inside((_window, folio) => folio.reader.ink.marks.size)
+    const marks = await page.until('the mark of the other device', (_window, folio) => folio.reader.ink.marks.size, { inside: true })
     const wrong = await fillsThePhone(page)
     await page.picture('phone-pages')
     return [same('the marks', marks, 1), wrong]
