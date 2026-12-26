@@ -12,20 +12,23 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `sg_tunnel.py` — per-invocation SSH client; typed errors; health/tunnel worker hash log.
 - `sg_worker.py` — remote one-shot protocol v1 worker; URL resolution guard, expected-size/disk checks, stall timer, slot locks, nice/ionice.
 - `open_papers.py` — DOI → open-access PDF through metadata gateway and HTTPS candidates.
+- `doi_form.py` — the one spelling of a DOI. It loads no other module, so Babel can use it without the download side: [going live](GOING_LIVE.md#what-a-run-does) restarts a service for each file that it loads, and waits for manual work if one of them is `sg_worker.py`.
 - `scimag_fetch.py` — DOI → SciMag ZIP member extraction; archive never delivered.
 - `ebook_convert.py` — legacy format → EPUB conversion and validation.
 - `fsutil.py` — atomic publish (hard link → rename) and retrying removal.
 - `instance_lock.py` — per-queue OS lock.
 - `zlib_live.py` — Z-Library live lookup: bounded runner around the `heartleo/zlib` CLI, normaliser, cache-first search, quota/sign-in status, reconciliation, verified `zlive` downloads. Contract: [ZLIB_LIVE.md](ZLIB_LIVE.md).
 - `babel/ocr_queue.py`, `babel/ocr_engine.py`, `babel/ocr_render.py` — reading of scanned uploads on the local graphics card, with a durable queue. Contract: [babel/README.md](../babel/README.md#scans).
-- `babel/reader_engine.py`, `babel/reading_shelf.py`, `babel/reader/` — the reader: a pinned engine that draws books in the browser, and one record for each member and book. Contract: [READER.md](READER.md).
+- `babel/reader_engine.py`, `babel/reading_shelf.py`, `babel/reader/` — the reader: a pinned engine that draws books in the browser, and one record for each member, file and form. Contract: [READER.md](READER.md).
+- `babel/original_pages.py`, `babel/pages_lane.py`, `babel/epub_source.py`, `babel/epub_print.py`, `babel/closed_browser.py` — the original pages of an EPUB: a lane of the worker that finds the books which lose content in new type, and prints each one once as a PDF. Contract: [babel/README.md](../babel/README.md#original-pages).
+- `babel/vault.py`, `babel/arrivals.py` — the vault: one function that stores each file of a member, and the follower that brings found books from the job service into the vault. Contract: [VAULT.md](VAULT.md).
 - `babel/reading_room.py` — metadata-only import of the Reading Room manifest into The Library of Babel, with local Chicago-style naming recommendations and no book-body reads.
 - `babel/reading_room_sync.py` — scheduled Google Drive folder monitor: recursive metadata scan, baseline reconciliation, native exports, checksum-verified downloads, public item indexing, and local vault placement under `I:\The Reading Room\Incoming`.
 
 ## Stores
 
 - `*.db` SQLite catalogs and mappings; `archive_map.db` reverse member index (WAL); `swarmholler-jobs.db` operational queue; `manifests/` cached `.torrent` files; `aa-index/` pinned inputs/raw shards; `downloads/` final and staging media; `zlib_live.db` disposable live-lookup metadata cache (WAL) and `zlib_live.json` runtime flags; `logs/` rotating server log.
-- Babel stores `babel/data/user-library.sqlite3` (items, files, enrichment suggestions, `reading_room_assets`, `reading_room_remote_files`, `reading_shelf`), serves the Reading Room snapshot from `I:\The Reading Room`, and places future Drive uploads in `I:\The Reading Room\Incoming`. `00_Manifests/google_drive_index.json` is the monitored remote index; `babel/logs/reading-room-sync.log` is the monitor log.
+- Babel stores `babel/data/user-library.sqlite3` (items, files, enrichment suggestions, `arrivals`, `member_jobs`, `reading_room_assets`, `reading_room_remote_files`, `reading_shelf`, `reading_names`, `original_pages`), keeps the printed pages in `babel/data/original-pages/` (derived files), serves the Reading Room snapshot from `I:\The Reading Room`, and places future Drive uploads in `I:\The Reading Room\Incoming`. `00_Manifests/google_drive_index.json` is the monitored remote index; `babel/logs/reading-room-sync.log` is the monitor log.
 
 ## Request flow
 
@@ -40,3 +43,4 @@ Browser → HTTP edge (host, origin, client allowlist) → federation search/hyd
 5. Untrusted manifests/archives/legacy files → fingerprint, fixed output names, digest checks.
 6. Same-user maintenance tools → direct store writes and locks.
 7. Workstation → `zlib` CLI → Z-Library mirrors (the operator's signed-in account; untrusted JSON and files; members never see account data, hosts or upstream URLs).
+8. EPUB files and the code of the reading engine → a closed Chrome on the workstation (no network, a new profile each time, each request answered or refused by our code).

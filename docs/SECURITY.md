@@ -55,6 +55,33 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Each request for the shelf names its account. The server refuses it if another member is signed in.
 - The database shows which books a member reads. [READER.md](READER.md) has the details.
 
+## Original pages in the Library of Babel
+
+An EPUB is a set of web pages from a stranger. The server draws them to print the [original pages](READER.md#original-pages) of a book. It also lets the reading engine set the book, to compare the text. Both occur only in a closed Chrome (`babel/closed_browser.py`):
+
+- **It reaches nothing.** Our code answers each request from the one book or from the files of the engine, or refuses it. Chrome cannot find the address of any server. WebRTC does not ask our code. Thus it is removed from each page that runs scripts, and the profile forbids its direct connections. No port is open, because a pipe controls Chrome. `test_babel_pages.py` prints a made-up book that asks a server on the same PC for pictures, styles, fonts and frames. A script also tries to call a port on the same PC. The test fails if one request or one packet arrives.
+- **It knows nothing.** Each start has a new profile, which is deleted at the end. The process does not receive the settings or keys of the worker.
+- **Scripts of a book do not run.** They are switched off, and the content policy allows only the pictures, styles and fonts of the book.
+- **The engine's code runs on the server only here,** never in Node or in a process of the library. It can load only its own files and the one book. It returns only text: the words and the names of the pictures. If this answer is wrong, a book is printed without need or stays a text. Before each book, the engine must set a small made-up book. If it cannot, nothing is decided and all books wait.
+- **Limits:** 50,000 files and 4 GB for one book, 64 MB for one of its files, 16 MB for one of its pages, 70 MB for one answer. No file is read beyond the size that it states. The parts of a print may use 100 MB and 4 times the size of the EPUB. On Windows, the process and its Chrome may use 4 GB of memory. The comparison ends after 5 minutes, the print after 20 minutes. One book at a time, with low priority, in a process that ends with the worker. XML entities are not followed. A locked (DRM) book is refused.
+- **The PDF** has the access rule of its item. Its links lead to pages of the book, or to `http`, `https` and `mailto` addresses.
+- **Members with the same file share one print.** A member who adds a file can thus learn that the library already had it. Nothing tells who has it.
+- **The risk that stays** is a flaw in Chrome itself. Its sandbox is on. It is the browser that is installed on the PC, so keep that one up to date.
+
+## The vault in the Library of Babel
+
+[VAULT.md](VAULT.md) describes the parts.
+
+- Each new item is private. Only its owner or an administrator can make it public.
+- A member reads and changes only their own arrivals. For an arrival of another member, the answer is the same as for one that does not exist.
+- A member does not learn that another member has a private file. If two members have the same file, each one has an item of their own, and the answers have no hint of the other one. The server takes a book from another member only if that item is public.
+- The browser gives the name of a result, never an address or a path. The server compares the name with fixed patterns and gets the file only from the job service on this PC.
+- The title, the authors and the other details of a found book come from the browser. The server keeps them as text without control characters and with a limit for the length. The path of a stored file has only the id of the item and the file type.
+- Each file has the same checks as an upload: type, size and space. The checks for the space and the new item are in one transaction, so two files at the same time cannot go over the limit.
+- The daily limit of the member also applies here. A member can have 100 books on their way at most.
+- A copy of an uploaded book is a hard link, so two items share the same bytes. No code writes into a stored file. To delete one item removes only its own name of the file.
+- The log has the id of an arrival, not its title. The database shows which books a member asked for.
+
 ## Z-Library live lookup
 
 - The CLI runs with fixed argument arrays (`shell=False`, no stdin); queries starting with `-` and malformed book ids are refused before any process starts.

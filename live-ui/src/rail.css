@@ -10,6 +10,7 @@
 
 .rail-slot {
   display: contents;
+  overflow-anchor: none;
 }
 
 .rail {

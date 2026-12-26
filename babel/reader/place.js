@@ -1,8 +1,9 @@
 import * as engine from '../js/store.js?engine'
 import { ask, packMarks, pageTags, tagOfMarks, unpackMarks } from './account.js'
 import * as files from './files.js'
-import { change, entryOf, isSettledNow, noted, NOTHING, settleWith, unsettle, write } from './ledger.js'
-import { alike, hasStayed, isWhole, mergeBook, mergeMarks, plain, same } from './merge.js'
+import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
+import { browser, change, entryOf, isSettledNow, noted, NOTHING, settleWith, unsettle, write } from './ledger.js'
+import { alike, baseFor, isWhole, mergeBook, mergeMarks, plain, readAt, same, sameShare, setLike } from './merge.js'
 import { host } from './realm.js'
 
 const SOON_MS = 4000
@@ -12,13 +13,23 @@ const MOST_TRIES = 4
 const MOST_MARKS = 8 * 1024 * 1024
 const FIRST_PAGES = 3
 const CHECK_MS = 1500
+const NOT_WHOLE = Symbol('without its notes')
+const ANY = ''
+const WITH_THE_BOOK = ['title', 'author', 'addedAt', 'paper', 'shelf', 'shelfName', 'section', 'order']
 
 const books = new Map()
 const places = new Map()
 const lines = new Map()
-const apart = new Set()
-let hand = { isOpen: () => false, isBusy: () => false, save: () => {}, show: () => {}, adopt: null }
+const locks = new Map()
+const turnOf = new Map()
+const apart = new Map()
+const off = new Map()
+const offThere = new Map()
+let hand = { isOpen: () => false, isBusy: () => false, save: () => {}, show: () => {}, notes: () => null, rewrite: () => {}, adopt: null }
 let dropFile = files.remove
+let chosen = null
+let crossing = {}
+let turn = 0
 let timer = 0
 let due = Infinity
 
@@ -27,23 +38,118 @@ export const dropFileWith = (job) => { dropFile = job }
 
 export function inHand(made) {
   hand = made
-  for (const id of apart) void refresh(id).catch(() => {})
+  for (const id of apart.keys()) void refresh(id).catch(() => {})
 }
 
-const placeIn = (book) => `${book.spread ?? 0} ${book.side ?? ''}`
+const placeIn = ({ spread, side }) => `${spread ?? 0} ${side ?? (spread ? 0 : 1)}`
+const laidIn = ({ pages, from }) => `${pages} ${from ?? 1}`
+const timeFor = (id) => Math.max(Date.now(), (books.get(otherOf(id))?.placeAt ?? 0) + 1)
 
 function keep(book) {
+  turnOf.set(book.id, turn += 1)
   books.set(book.id, book)
-  places.set(book.id, placeIn(book))
+  places.set(book.id, { place: placeIn(book), laid: laidIn(book) })
   return book
 }
 
-export const know = (list) => list.map((book) => (books.has(book.id) && hand.isOpen(book.id) ? books.get(book.id) : keep(book)))
+function hasMoved(book) {
+  const known = places.get(book.id)
+  return !!known && known.place !== placeIn(book) && known.laid === laidIn(book)
+}
+
+const stillHere = (list) => list.filter(({ id }) => books.has(id) || !off.has(id))
+
+export async function know() {
+  const since = turn
+  const isOurs = ({ id }) => books.has(id) && (hand.isOpen(id) || locks.has(id) || turnOf.get(id) > since)
+  return stillHere(await engine.listBooks()).map((book) => (isOurs(book) ? books.get(book.id) : keep(book)))
+}
+
+async function knowTheRest() {
+  const list = stillHere(await engine.listBooks())
+  for (const book of list) if (!books.has(book.id)) keep(book)
+  return list
+}
+
+function isInUse({ id, placeAt, bookmarks }) {
+  const { tag, marked } = entryOf(id) ?? NOTHING
+  return !!(placeAt || bookmarks?.length || tag || marked)
+}
+
+const nameOf = (id) => itemOf(entryOf(id)?.as ?? entryOf(otherOf(id))?.as ?? id)
+const standing = (book) => [hand.isOpen(book.id), book.id === chosen, !entryOf(book.id)?.as, book.placeAt ?? 0, isInUse(book), book.openedAt ?? 0, !isPages(book.id)].map(Number)
+
+function isBefore(one, other) {
+  const [ours, theirs] = [standing(one), standing(other)]
+  const first = ours.findIndex((value, k) => value !== theirs[k])
+  return ours[first] > theirs[first]
+}
+
+export function inFront(list) {
+  const front = new Map()
+  for (const book of list) {
+    const name = nameOf(book.id)
+    if (!front.has(name) || isBefore(book, front.get(name))) front.set(name, book)
+  }
+  return list.filter((book) => front.get(nameOf(book.id)) === book)
+}
+
+export const allOf = (id) => [...new Set([id, otherOf(id), ...books.keys()])].filter((other) => nameOf(other) === nameOf(id))
+
+export const formInUse = (id) => inFront([itemOf(id), pagesOf(id)].map(bookOf).filter((book) => book && isInUse(book)))[0]?.id
+
+export async function withForm(id, job) {
+  chosen = id
+  try { return await job() } finally { chosen = null }
+}
+
+export function goOnIn(next, before, spot) {
+  for (const key of WITH_THE_BOOK) {
+    if (key in before) next[key] = before[key]
+    else delete next[key]
+  }
+  if (next.look && before.look) next.look = { ...before.look, coverMode: next.look.coverMode }
+  for (const key of ['side', 'near']) delete next[key]
+  Object.assign(keep(Object.assign(next, spot)), { placeAt: timeFor(next.id), openedAt: timeFor(next.id) })
+  crossing = { to: next.id, at: next.placeAt, left: before.placeAt }
+}
+
+export function wayBack(next, before) {
+  if (crossing.to !== before.id || crossing.at !== before.placeAt || crossing.left !== next.placeAt) return null
+  const { spread = 0, side } = next
+  return { spread, ...(side != null && { side }) }
+}
+
+export async function goOnFromOther(id) {
+  const [book, other] = [id, otherOf(id)].map(bookOf)
+  if (!book || !other || readAt(other) <= readAt(book)) return
+  goOnIn(book, other, wayBack(book, other) ?? { spread: sameShare(other, book) })
+  note(book)
+  await engine.putBook(book)
+}
 
 function inLine(id, job) {
-  const turn = (lines.get(id) ?? Promise.resolve()).then(job)
-  lines.set(id, turn.catch(() => {}))
-  return turn
+  const done = (lines.get(id) ?? Promise.resolve()).then(job)
+  lines.set(id, done.catch(() => {}))
+  return done
+}
+
+export const isTaken = (id) => locks.has(id)
+export const moment = () => turn
+export const isOffSince = (id, since) => off.get(id) > since
+
+export async function alone(id, job) {
+  const before = locks.get(id)
+  let free
+  const lock = new Promise((done) => { free = done })
+  locks.set(id, lock)
+  try {
+    if (before) await before
+    return await job()
+  } finally {
+    if (locks.get(id) === lock) locks.delete(id)
+    free()
+  }
 }
 
 function plan(ms) {
@@ -54,7 +160,15 @@ function plan(ms) {
   timer = setTimeout(() => { due = Infinity; void flush() }, ms)
 }
 
+const knownFrom = ({ revision, book, writes = {} }) => ({ revision, book, by: Object.keys(writes).find((who) => writes[who] === revision) })
+const writerOf = (id) => `${browser}.${itemOf(id).slice(0, 8)}`
+const isLost = ({ revision, by }, { writes = {} }) => !!by && !(writes[by] >= revision)
 const isNews = (id) => !entryOf(id)?.revision || !same(plain(books.get(id)), entryOf(id).book)
+
+function isKnownType(id) {
+  const { revision, book: sent } = entryOf(id) ?? NOTHING
+  return !revision || !!sent && alike(sent, books.get(id))
+}
 
 function waits(id) {
   const { gone, marked = 0, over = 0 } = entryOf(id) ?? NOTHING
@@ -68,21 +182,23 @@ function isSettled(id) {
 
 const everyId = () => new Set([...books.keys(), ...noted()])
 const allSettled = () => [...everyId()].every(isSettled)
-const fromNothing = (id, patch) => write(id, { ...NOTHING, marked: (entryOf(id)?.marked ?? 0) + 1, ...patch })
+const fromNothing = (id, patch) => write(id, { ...NOTHING, as: entryOf(id)?.as, marked: (entryOf(id)?.marked ?? 0) + 1, markedAt: entryOf(id)?.markedAt, ...patch })
+const instead = (id, revision) => fromNothing(id, { revision, tag: ANY })
 
 export function note(book, marked = false) {
-  if (books.has(book.id) && places.get(book.id) !== placeIn(book)) book.placeAt = Date.now()
+  if (books.has(book.id) && hasMoved(book)) book.placeAt = timeFor(book.id)
   keep(book)
   unsettle()
   const { gone, revision, marked: count = 0 } = entryOf(book.id) ?? NOTHING
-  if (gone) fromNothing(book.id, { revision })
-  else if (marked) change(book.id, { marked: count + 1 })
+  if (gone) instead(book.id, revision)
+  else if (marked) change(book.id, { marked: count + 1, markedAt: Date.now() })
   plan(marked ? SOON_MS : LATER_MS)
 }
 
 export function begin(book) {
+  const isNew = !books.has(book.id) && !entryOf(book.id)?.revision
   note(book)
-  if (!entryOf(book.id)?.revision) change(book.id, { book: plain(book) })
+  change(book.id, { markedAt: Date.now(), ...(isNew && { book: plain(book) }) })
 }
 
 export function noteMarks(id) {
@@ -90,14 +206,16 @@ export function noteMarks(id) {
 }
 
 export function gone(id) {
-  const { revision } = entryOf(id) ?? NOTHING
+  const { revision, as } = entryOf(id) ?? NOTHING
   books.delete(id)
+  off.set(id, turn += 1)
   unsettle()
-  write(id, revision ? { revision, gone: Date.now() } : null)
+  write(id, revision ? { revision, as, gone: Date.now() } : null)
   if (revision) void inLine(id, () => send(id)).catch(() => plan(LATER_MS))
 }
 
 async function forget(id) {
+  if (hand.isOpen(id)) return
   books.delete(id)
   write(id, null)
   await dropFile(id)
@@ -114,18 +232,16 @@ async function joinMarks(record, before) {
   const { id } = record
   const theirs = await unpackMarks(record.marks)
   hand.save(id)
-  const ours = await engine.getMarks(id)
+  const ours = hand.notes(id) ?? await engine.getMarks(id)
   const joined = mergeMarks(before, ours, theirs)
-  let changed = false
-  for (const page of new Set([...ours.keys(), ...joined.keys()])) {
-    const strokes = joined.get(page) ?? []
-    if (same(strokes, ours.get(page) ?? [])) continue
-    await engine.putMarks(id, page, strokes)
-    changed = true
-  }
+  const on = (marks, page) => marks.get(page) ?? []
+  const pages = [...new Set([...ours.keys(), ...joined.keys()])].filter((page) => !same(on(joined, page), on(ours, page)))
   const more = tagOfMarks(joined) !== record.marksTag
-  change(id, { tag: record.marksTag, pages: pageTags(theirs), wanted: false, ...(more && { marked: Math.max(1, entryOf(id)?.marked ?? 0) }) })
-  return changed
+  const had = pageTags(theirs)
+  for (const page of pages) hand.rewrite(id, page, on(joined, page))
+  for (const page of pages) await engine.putMarks(id, page, on(joined, page))
+  change(id, { tag: record.marksTag, pages: had, wanted: false, ...(more && { marked: Math.max(1, entryOf(id)?.marked ?? 0) }) })
+  return pages.length > 0
 }
 
 async function settleRemoval({ id, revision, at }, entry, here) {
@@ -133,8 +249,8 @@ async function settleRemoval({ id, revision, at }, entry, here) {
     write(id, null)
     return false
   }
-  const readSince = (entry.marked || isNews(id)) && (here.openedAt ?? 0) > at
-  if (!hand.isOpen(id) && !readSince) {
+  const stays = (form, { marked, markedAt = 0 }) => books.has(form) && (hand.isOpen(form) || (marked || isNews(form)) && Math.max(markedAt, books.get(form).openedAt ?? 0) >= at)
+  if (!stays(id, entry) && !stays(otherOf(id), entryOf(otherOf(id)) ?? NOTHING)) {
     await forget(id)
     return true
   }
@@ -143,53 +259,67 @@ async function settleRemoval({ id, revision, at }, entry, here) {
   return false
 }
 
-async function takeOther(record, entry, here) {
-  const { id, revision, book: theirs } = record
+const showNews = (id, news) => void Promise.resolve(hand.show(id, news)).catch((failure) => console.warn('book', failure.message))
+
+export function readOnFrom(place, book) {
+  if (readAt(place) <= readAt(book)) return false
+  delete book.side
+  delete book.near
+  Object.assign(book, { spread: sameShare(place, book), placeAt: place.placeAt })
+  return true
+}
+
+async function takeOther(record, entry, here, near) {
+  const { id, book: theirs } = record
   const old = entry.book
   const newer = (theirs.openedAt ?? 0) > (here.openedAt ?? 0)
   const theySet = !old || !alike(old, theirs)
   const weSet = !old || !alike(old, here)
   if (record.marksTag === entry.tag && (!theySet || weSet && !newer)) {
-    change(id, { revision, book: theirs, marked: (entry.marked ?? 0) + 1 })
+    change(id, { marked: (entry.marked ?? 0) + 1 })
+    return { base: old && setLike(old, here), theirs: setLike(theirs, here) }
+  }
+  const before = plain(here)
+  if (entry.marked || hand.isOpen(id)) await hand.adopt?.(id, theirs).catch((failure) => console.warn('book', failure.message))
+  const { marked = 0 } = entryOf(id) ?? NOTHING
+  const hasUnsent = entry.marked > 0 || marked > 1
+  if (alike(here, theirs)) {
+    if (!hasUnsent) change(id, { marked: 0 })
+    return { base: baseFor(old, before, plain(here), near), near: 0, pages: hasUnsent ? {} : pageTags(await engine.getMarks(id)) }
+  }
+  if (hand.isOpen(id) || (entry.marked || marked) && (await engine.getMarks(id)).size) {
+    if (hasUnsent) change(id, { marked: Math.max(1, marked) })
+    apart.set(id, hand.adopt && !hand.isOpen(id) ? turnOf.get(id) : null)
     return { done: true }
   }
-  if (!entry.marked && !hand.isOpen(id)) {
-    const { text } = here
-    await engine.turnBook(keep(rewrite(here, theirs)), await engine.getMarks(id))
-    if (text) await dropFile(id)
-    change(id, { revision, book: theirs, wanted: record.marksTag !== entry.tag })
-    return { done: true, changed: true }
-  }
-  if (!hand.adopt) {
-    apart.add(id)
-    return { done: true }
-  }
-  const stayed = hasStayed(old, here, entry.revision ? 0 : FIRST_PAGES)
-  await hand.adopt(id, theirs).catch((failure) => console.warn('book', failure.message))
-  const marked = entryOf(id)?.marked ?? 0
-  if (!alike(here, theirs) && hand.isOpen(id)) {
-    apart.add(id)
-    return { done: true }
-  }
-  if (!alike(here, theirs)) {
-    change(id, { revision, book: theirs, marked: Math.max(1, marked) })
-    if ('marks' in record) await joinMarks(record, {})
-    return { done: true }
-  }
-  const ours = marked > 1
-  if (!ours) change(id, { marked: 0 })
-  return { base: stayed ? plain(here) : null, pages: ours ? {} : pageTags(await engine.getMarks(id)) }
+  const isHad = record.marksTag === entry.tag
+  if (!isHad && !('marks' in record)) return { done: true, changed: NOT_WHOLE }
+  if (here.text || isPages(id)) await dropFile(id)
+  const marks = isHad ? await engine.getMarks(id) : await unpackMarks(record.marks)
+  if (!books.has(id)) return { done: true }
+  const ours = setLike(plain(here), theirs)
+  const next = mergeBook(baseFor(old, here, ours, near), ours, theirs)
+  await engine.turnBook(keep(rewrite(here, next)), marks)
+  change(id, { ...knownFrom(record), tag: record.marksTag, pages: pageTags(marks), marked: tagOfMarks(marks) === record.marksTag ? 0 : marked, wanted: false })
+  return { done: true, changed: true }
 }
 
 async function settle(record, before) {
+  const changed = await alone(record.id, () => join(record, before))
+  return changed === NOT_WHOLE ? look(record.id) : changed
+}
+
+async function join(record, before) {
   const { id, revision } = record
   hand.save(id)
-  const entry = { ...NOTHING, ...entryOf(id) }
   const here = books.get(id)
+  const known = entryOf(id)
+  const entry = { ...NOTHING, ...((here || known?.gone) && known) }
   const late = revision === entry.revision && entry.wanted && 'marks' in record
   if (revision === entry.revision && !late || revision < entry.revision && revision >= before) return false
   apart.delete(id)
-  if (revision < entry.revision) Object.assign(entry, NOTHING, { marked: (entry.marked ?? 0) + 1 })
+  const isBack = revision < entry.revision || isLost(entry, record)
+  if (isBack) Object.assign(entry, NOTHING, { marked: (entry.marked ?? 0) + 1 })
   if (entry.gone && !record.removed && record.at <= entry.gone) {
     write(id, { ...entry, revision })
     plan(0)
@@ -201,32 +331,35 @@ async function settle(record, before) {
     return false
   }
   if (!here) {
-    write(id, { ...NOTHING, revision, book: record.book, wanted: !!record.marksTag })
+    write(id, { ...NOTHING, ...knownFrom(record), wanted: !!record.marksTag })
     await engine.putBook(keep({ ...record.book, id }))
     if (record.marks) await joinMarks(record, {})
     return true
   }
   let { book: base, pages } = entry
+  let theirs = record.book
+  let near = entry.revision ? 0 : FIRST_PAGES
   let changed = false
   if (!alike(here, record.book)) {
-    const other = await takeOther(record, entry, here)
-    if (other.done) return !!other.changed
-    ;({ base, pages } = other)
+    const other = await takeOther(record, entry, here, near)
+    if (other.done || !books.has(id)) return other.changed ?? false
+    ;({ base, near = near, pages = pages, theirs = theirs } = other)
     changed = true
   }
+  if (base && !alike(base, here)) base = baseFor(base, here, here, near)
   const place = () => [here.spread ?? 0, here.side ?? null]
-  const [then, next] = [place(), mergeBook(base, plain(here), record.book, entry.revision ? 0 : FIRST_PAGES)]
+  const [then, next] = [place(), mergeBook(base, plain(here), theirs, near)]
   if (!same(next, plain(here))) {
     await engine.putBook(keep(rewrite(here, next)))
     changed = true
   }
   const news = late || record.marksTag !== entry.tag
-  const marked = Math.max(revision < before ? entry.marked : 0, entryOf(id)?.marked ?? 0)
-  change(id, { revision, book: record.book, pages, tag: entry.tag, marked, wanted: news })
+  const marked = Math.max(isBack ? entry.marked : 0, entryOf(id)?.marked ?? 0)
+  change(id, { ...knownFrom(record), pages, tag: entry.tag, marked, wanted: news })
   const inked = news && 'marks' in record && await joinMarks(record, pages)
   if (waits(id)) plan(LATER_MS)
   if (hand.isOpen(id)) {
-    if (changed || inked) void Promise.resolve(hand.show(id, { moved: !same(then, place()), inked })).catch((failure) => console.warn('book', failure.message))
+    if (changed) showNews(id, { moved: !same(then, place()) })
     if (news && !('marks' in record)) void refresh(id).catch(() => {})
   }
   return changed || inked
@@ -239,7 +372,7 @@ async function look(id) {
     return await settle(await ask('GET', `/${id}`), revision)
   } catch (failure) {
     if (failure.code === 'no_item' && !hand.isOpen(id)) {
-      await forget(id)
+      await alone(id, () => forget(id))
       return true
     }
     if (failure.code !== 'not_found') throw failure
@@ -252,44 +385,60 @@ async function look(id) {
 export const refresh = (id) => inLine(id, () => look(id))
 
 export async function bringMarks(id) {
-  if (entryOf(id)?.wanted && books.has(id)) await refresh(id)
+  if ((entryOf(id)?.wanted || apart.has(id)) && books.has(id)) await refresh(id)
+}
+
+async function copyOf(id) {
+  hand.save(id)
+  const since = turn
+  const { revision: base, tag, marked = 0, over = 0 } = { ...NOTHING, ...entryOf(id) }
+  const isReady = books.has(id) && (marked > over || !over || isKnownType(id))
+  const book = isReady && plain(books.get(id))
+  return { since, base, tag, marked, over, book, marks: marked > over ? await engine.getMarks(id) : null }
 }
 
 async function send(id, tries = 0) {
   hand.save(id)
   const entry = { ...NOTHING, ...entryOf(id) }
   if (entry.gone) {
-    await ask('DELETE', `/${id}`)
+    await ask('DELETE', `/${id}?since=${Date.now() - entry.gone}`)
+    offThere.set(id, turn += 1)
     if (entryOf(id)?.gone) write(id, null)
     return
   }
   if (apart.has(id)) {
-    if (hand.isOpen(id) || !hand.adopt) return
+    if (hand.isOpen(id) || !hand.adopt || apart.get(id) === turnOf.get(id)) return
     await look(id)
   }
   if (!waits(id)) return
   if (entry.wanted && entry.marked) await look(id)
-  const { revision: base, tag, marked = 0, over = 0 } = { ...NOTHING, ...entryOf(id) }
-  if (!books.has(id)) return
-  const body = { base, book: plain(books.get(id)) }
-  const marks = marked > over ? await engine.getMarks(id) : null
+  const { since, base, tag, marked, over, book, marks } = await alone(id, () => copyOf(id))
+  if (!book) return
+  const body = { base, book, by: writerOf(id) }
   const packed = marks && await packMarks(marks)
   const tooMany = packed?.data?.length > MOST_MARKS
   if (packed && !tooMany && packed.tag !== tag) body.marks = packed.data ? packed : null
   try {
     if (tooMany) throw Object.assign(new Error('There are too many notes for the account.'), { status: 413 })
-    const { revision } = await ask('PUT', `/${id}`, body)
+    const { id: name = id, revision } = await ask('PUT', `/${id}`, body)
+    const as = name === id ? undefined : name
+    if (isOffSince(id, since)) {
+      if (books.has(id)) instead(id, revision)
+      else write(id, { revision, as, gone: Date.now() })
+      return send(id)
+    }
     const now = { ...NOTHING, ...entryOf(id) }
-    write(id, { ...now, revision, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
+    write(id, { ...now, as, revision, by: body.by, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
   } catch (failure) {
     if (failure.status === 413 && (tooMany || 'marks' in body)) {
       if (!over) host.tooMuch()
       change(id, { over: marked })
       return send(id, tries)
     }
-    if (failure.code === 'no_item') {
-      if (!hand.isOpen(id)) await forget(id)
-      return
+    if (failure.code === 'no_item') return alone(id, () => forget(id))
+    if (failure.code === 'not_found' && tries < MOST_TRIES) {
+      fromNothing(id)
+      return send(id, tries + 1)
     }
     if (failure.status !== 409 || !failure.record || tries >= MOST_TRIES) throw failure
     await settle(failure.record, base)
@@ -308,10 +457,8 @@ export async function flush() {
 
 async function isAllThere() {
   let all = allSettled()
-  for (const book of await engine.listBooks()) {
-    const { id } = book
+  for (const { id } of await knowTheRest()) {
     const { marked, tag } = entryOf(id) ?? NOTHING
-    if (!books.has(id)) keep(book)
     if (marked || tagOfMarks(await engine.getMarks(id)) === tag) continue
     change(id, { marked: 1 })
     all = false
@@ -329,24 +476,31 @@ export async function leave() {
 
 export function lastWords() {
   for (const [id, book] of books) {
-    if (!isNews(id) || apart.has(id)) continue
-    const body = { base: entryOf(id)?.revision ?? 0, book: plain(book) }
+    if (!isNews(id) || apart.has(id) || !isKnownType(id)) continue
+    const body = { base: entryOf(id)?.revision ?? 0, book: plain(book), by: writerOf(id) }
     if (JSON.stringify(body).length < LAST_WORDS) void ask('PUT', `/${id}`, body, { keepalive: true }).catch(() => {})
   }
 }
 
-export async function pull() {
-  const before = new Map(noted().map((id) => [id, entryOf(id)?.revision ?? 0]))
-  const answer = await ask('GET', '')
-  for (const book of await engine.listBooks()) if (!books.has(book.id)) keep(book)
+const namesakes = (name) => [...everyId()].filter((id) => entryOf(id)?.as === name && (books.has(id) || entryOf(id).gone))
+
+export async function pull(item = null) {
+  const isMeant = (id) => !item || itemOf(id) === item
+  const before = new Map(noted().filter(isMeant).map((id) => [id, entryOf(id)?.revision ?? 0]))
+  const since = turn
+  const answer = await ask('GET', item ? `?item=${item}` : '')
+  await knowTheRest()
   const there = new Set()
   let changed = false
   for (const record of answer.books) {
-    there.add(record.id)
-    if (await inLine(record.id, () => settle(record, before.get(record.id) ?? 0))) changed = true
+    if (!item && entryOf(record.id)?.as) change(record.id, { as: undefined })
+    for (const id of [record.id, ...namesakes(record.id)]) {
+      there.add(id)
+      if (await inLine(id, () => !(offThere.get(id) > since) && settle({ ...record, id }, before.get(id) ?? 0))) changed = true
+    }
   }
   for (const id of everyId()) {
-    if (there.has(id)) continue
+    if (there.has(id) || !isMeant(id)) continue
     if (!books.has(id)) write(id, null)
     else if (before.get(id)) fromNothing(id)
   }

@@ -125,6 +125,24 @@
   grid-column: -2;
 }
 
+.mb-item__more .field-clear {
+  width: 44px;
+  margin: 0 -2px;
+}
+
+.mb-item__box {
+  width: 28px;
+}
+
+.mb-item .meter {
+  flex: 1;
+  width: 200px;
+}
+
+.mb-item[data-state='failed'] .mb-item__by {
+  color: var(--crit-ink);
+}
+
 .mb-item__tools label {
   position: absolute;
   width: 1px;
@@ -247,8 +265,9 @@
 
 .mb-hero__acts {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px 8px;
   margin-top: 20px;
 }
 
@@ -321,6 +340,18 @@
     grid-row: 2;
     grid-column: 3 / -1;
     flex-wrap: wrap;
+  }
+
+  .mb-item[data-state] .mb-item__tools {
+    height: 24px;
+  }
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  .mb-item[data-state] .mb-item__tools button::after {
+    position: absolute;
+    inset: -7px 0;
+    content: '';
   }
 }
 

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 
-const { base, session, items, chapters, chrome, profile, graphics, pictures } = JSON.parse(process.argv[2])
+const { base, session, items, chapters, chrome, profile, print, graphics, pictures } = JSON.parse(process.argv[2])
 const SLOW_MS = 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
@@ -73,6 +73,16 @@ class Page {
       await wait(LOOK_AGAIN_MS)
     }
     throw new Error(`${what} did not happen in ${ms / 1000} s (${JSON.stringify(last)}). The page says: ${await this.run(() => document.body?.innerText.slice(0, 160).replace(/\s+/g, ' '))}. Problems: ${this.problems.slice(-3).join(' | ') || 'none'}`)
+  }
+
+  async none(job) {
+    const end = Date.now() + STEP_MS
+    let left = await this.inside(job)
+    while (left.length && Date.now() < end) {
+      await wait(LOOK_AGAIN_MS)
+      left = await this.inside(job)
+    }
+    return left
   }
 
   async visit(path) {
@@ -260,10 +270,11 @@ async function desktop() {
   })
   await check('each panel of a book has our look and our controls', async () => {
     const wrong = []
-    for (const open of ['openType', 'openDetails', 'toggleLightPop', 'toggleGoto']) {
-      await page.inside(async (_window, folio, open) => { folio.ui.closePanel(); folio.ui.closePopovers(); await folio.ui[open](open === 'openDetails' ? folio.reader.meta : true) }, open)
+    for (const [open, part] of [['openType', '#panel'], ['openDetails', '#panel'], ['toggleLightPop', '#light-pop'], ['toggleGoto', '#goto']]) {
+      await page.inside(async (_window, folio, open, isPanel) => { folio.ui.closePanel(); folio.ui.closePopovers(); await folio.ui[open](isPanel ? folio.reader.meta : true) }, open, part === '#panel')
       await wait(400)
       await page.picture(open)
+      wrong.push(...is(`${open} shows nothing`, await page.inside((window, _folio, part) => window.document.querySelector(part).checkVisibility(), part)))
       wrong.push(...await strangers(page))
       if (open === 'toggleLightPop') wrong.push(...await looks(page, '#light-pop'))
       if (open === 'openDetails') wrong.push(...is('“Show in library” is missing', await page.inside((window) => /Show in library/.test(window.document.getElementById('panel').textContent))))
@@ -276,7 +287,7 @@ async function desktop() {
     await page.reading(txt.id)
     return [same('the title', await page.inside((window) => window.document.getElementById('bar-name').textContent), txt.title)]
   })
-  await check('the tab Reading shows the three books under our header', async () => {
+  await check('the tab Reading shows the books that were read under our header', async () => {
     await page.run(() => document.querySelector('a[href="/read"]').click())
     await page.shelf()
     await wait(600)
@@ -287,7 +298,7 @@ async function desktop() {
       const caps = [...window.document.querySelectorAll('.cap')].filter((el) => el.checkVisibility()).map((el) => top + el.getBoundingClientRect().top)
       return { books: folio.metas.map((meta) => `${meta.title} / ${meta.author}`).sort(), header: Boolean(header?.height), below: Math.min(...caps) >= (header?.bottom ?? Infinity) - 1 }
     })
-    return [same('the shelf', found.books, Object.values(items).map(({ title, author }) => `${title} / ${author}`).sort()), is('our header is not there', found.header), is('the shelf bar is under our header', found.below), await strangers(page)]
+    return [same('the shelf', found.books, [pdf, epub, txt].map(({ title, author }) => `${title} / ${author}`).sort()), is('our header is not there', found.header), is('the shelf bar is under our header', found.below), await strangers(page)]
   })
   await check('a book from the shelf opens at its place', async () => {
     await page.inside((_window, folio, id) => folio.openBookById(id), pdf.id)
@@ -310,26 +321,160 @@ async function desktop() {
   return page.close()
 }
 
+const PIECE = 30
+const PIECE_STEP = 10
+const bare = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, '')
+const firstPieces = (text) => Array.from({ length: Math.floor(text.length / 5 / PIECE_STEP) }, (_, k) => text.slice(k * PIECE_STEP, k * PIECE_STEP + PIECE))
+const isAt = (page, id) => page.until(`the book ${id.slice(36) || 'as text'}`, (window, folio, id) => folio.reader.isOpen && folio.reader.phase === 'reading' && !window.document.querySelector('.held') && folio.reader.meta.id === id, { ms: SLOW_MS, values: [id], inside: true })
+const printOf = (page) => page.until('the words of the page', (_window, { reader }) => {
+  const left = 2 * reader.s + reader.d.from - 1
+  const texts = [left, left + 1].map((n) => reader.text.words(n)?.str)
+  return texts.every((part) => part != null) && texts.join('\n')
+}, { ms: SLOW_MS, inside: true })
+
+async function twoForms() {
+  const page = await Page.open()
+  const { epub, designed } = items
+  const pages = `${designed.id}.pages`
+  const layouts = () => page.inside((window) => [...window.document.querySelectorAll('[data-forms] button')].map((el) => [el.textContent, el.getAttribute('aria-checked')]))
+  const layout = (name) => page.tap(`the layout ${name}`, (window, _folio, name) => [...window.document.querySelectorAll('[data-forms] button')].find((el) => el.textContent === name), { inside: true, values: [name] })
+  const marks = () => page.inside((_window, folio) => folio.reader.ink.marks.size)
+  const readAsText = () => [...document.querySelectorAll('.reader button')].find((el) => el.textContent === 'Read as text')
+  await check('the engine shows which EPUB needs its original pages', async () => {
+    await page.visit(`/item/${designed.id}`)
+    const files = await page.run(async () => Object.fromEntries((await (await fetch('/api/v2/client-state')).json()).state.items.map(({ id, file }) => [id, file.designed])))
+    return [same('the EPUB with formulas', files[designed.id], true), same('the plain EPUB', files[epub.id], false)]
+  })
+  const opened = await check('while the pages are made, the cover is there and one tap opens the text', async () => {
+    await page.visit(`/read/${designed.id}`)
+    await page.until('the button Read as text', `() => !!(${readAsText})()`, { ms: SLOW_MS })
+    await wait(400)
+    await page.picture('making')
+    await page.tap('the button Read as text', readAsText)
+    await isAt(page, designed.id)
+    return []
+  })
+  if (!opened) return page.close()
+  let words = ''
+  const changed = await check('the control for the type changes to the original pages, at the same words', async () => {
+    for (let turns = 0; turns < 3; turns += 1) {
+      await page.key('ArrowRight', 'ArrowRight', 39)
+      await wait(900)
+    }
+    await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.d.pages * 0.4)))
+    await page.until('the end of the jump', (_window, { reader }) => !reader.fan && !reader.flights.length, { ms: SLOW_MS, inside: true })
+    words = bare(await printOf(page))
+    await page.inside((_window, folio) => folio.ui.openType())
+    const before = await layouts()
+    await layout('Original pages')
+    await wait(300)
+    await page.picture('layout')
+    writeFileSync(print, '')
+    await isAt(page, pages)
+    const there = bare(await printOf(page))
+    await wait(600)
+    await page.picture('pages')
+    return [same('the layouts', before, [['Text', 'true'], ['Original pages', 'false']]), same('the layouts now', await layouts(), [['Text', 'false'], ['Original pages', 'true']]), is('the page starts at other words', firstPieces(words).some((piece) => there.includes(piece))), await looks(page, '#panel'), await strangers(page)]
+  })
+  if (!changed) return page.close()
+  await check('a mark stays with the form in which it was made', async () => {
+    await page.inside((_window, folio) => folio.ui.closePanel())
+    await page.key('h', 'KeyH', 72)
+    await page.until('the highlighter', (window) => window.document.getElementById('rb-yellow').getAttribute('aria-pressed') === 'true', { inside: true })
+    await page.drag([620, 300], [800, 300])
+    await page.until('the mark', (_window, folio) => folio.reader.ink.marks.size > 0, { inside: true })
+    await page.key('h', 'KeyH', 72)
+    const counts = []
+    for (const [name, id] of [['Text', designed.id], ['Original pages', pages]]) {
+      await page.inside((_window, folio) => folio.ui.openType())
+      await layout(name)
+      await isAt(page, id)
+      await wait(800)
+      counts.push(await marks())
+    }
+    return [same('the marks as text and in the original pages', counts, [0, 1]), await page.account(pages, ({ notes }) => notes)]
+  })
+  await check('the shelf shows such a book once', async () => {
+    await page.inside((_window, folio) => folio.ui.closePanel())
+    await page.visit('/read')
+    await page.shelf()
+    const found = await page.inside((_window, folio) => folio.metas.filter(({ title }) => title === 'The Measure of the Tide').map(({ id }) => id))
+    return [same('the shelf', found, [pages])]
+  })
+  tell('no errors with two forms', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
+const LEAST_TYPE_PX = 11
+const PHONE_PAGES = 4
+const printHere = (window, { reader }, after = 0, below = Infinity) => {
+  const n = reader.pageHere()
+  const rests = !reader.flights.length && !reader.fan && !reader.riding && Math.abs(reader.zoom - reader.zoomTarget) < 0.004 && reader.pan.distanceTo(reader.panTarget) < 0.02
+  const lines = reader.text.words(n)?.lines
+  if (n === after || reader.zoom >= below || !rests || !lines?.length) return null
+  const [left, top] = reader.pagePx(n, Math.min(...lines.map(({ x0 }) => x0)), Math.min(...lines.map(({ y0 }) => y0)))
+  const [right, foot] = reader.pagePx(n, Math.max(...lines.map(({ x1 }) => x1)), Math.max(...lines.map(({ y1 }) => y1)))
+  const paper = reader.pageAt(reader.side, reader.zoom)
+  const type = lines.map(({ h }) => h).sort((a, b) => a - b)[lines.length >> 1] * paper.h
+  return { n, zoom: reader.zoom, type, isInside: left >= 0 && top >= 0 && right <= window.innerWidth && foot <= window.innerHeight, paper: paper.w <= window.innerWidth }
+}
+
+async function fillsThePhone(page) {
+  const seen = []
+  await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.d.pages * 0.4)))
+  for (let k = 0; k < PHONE_PAGES; k += 1) {
+    seen.push(await page.until('a page at rest', printHere, { ms: SLOW_MS, inside: true, values: [seen.at(-1)?.n ?? 0] }))
+    await page.inside((_window, folio) => folio.reader.step(1))
+  }
+  await page.until('the page after them', printHere, { ms: SLOW_MS, inside: true, values: [seen.at(-1).n] })
+  await page.inside((_window, { reader }) => { reader.zoomTarget = reader.zoom * 0.85; reader.settleView() })
+  const whole = await page.until('the whole paper', printHere, { inside: true, values: [0, seen[0].zoom - 0.01] })
+  return [
+    ...seen.flatMap(({ n, type, isInside }) => [...is(`the type of page ${n} has ${type.toFixed(1)} px`, type >= LEAST_TYPE_PX), ...is(`the print of page ${n} is cut`, isInside)]),
+    ...is(`the view jumps from page to page: ${seen.map(({ zoom }) => zoom.toFixed(2)).join(', ')}`, seen.every(({ zoom }) => Math.abs(zoom - seen[0].zoom) < 0.02)),
+    ...is('the whole paper does not come back into view', whole.paper),
+  ]
+}
+
 async function phone() {
   const page = await Page.open({ width: 390, height: 780, phone: true })
   const opened = await check('a phone opens a book and keeps every bar on the screen', async () => {
     await page.visit(`/read/${items.pdf.id}`)
     await page.reading(items.pdf.id)
-    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    const outside = await page.none((window, folio) => {
+      folio.ui.pokeChrome()
+      return ['.cap', '#tray'].flatMap((part) => [...window.document.querySelectorAll(part)]).filter((el) => el.checkVisibility()).filter((el) => {
+        const box = el.getBoundingClientRect()
+        return box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1
+      }).map((el) => `${el.id || el.className} is outside the screen`)
+    })
     await wait(500)
     await page.picture('phone')
-    const outside = await page.inside((window) => ['.cap', '#tray'].flatMap((part) => [...window.document.querySelectorAll(part)]).filter((el) => el.checkVisibility()).filter((el) => {
-      const box = el.getBoundingClientRect()
-      return box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1
-    }).map((el) => `${el.id || el.className} is outside the screen`))
     return [outside, await looks(page, '.cap', '#tray'), await strangers(page)]
   })
   if (!opened) return page.close()
   await check('another browser of the member has the same place and mark', () => page.inside((_window, folio) => [folio.reader.meta.spread > 0 ? '' : 'the place is missing', folio.reader.ink.marks.size ? '' : 'the mark is missing'].filter(Boolean)))
+  await check('the print of a PDF fills an upright phone', () => fillsThePhone(page))
   await check('a tap on Back leads to the library', async () => {
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
     await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
     await page.until('the library', () => !document.querySelector('.reader[data-shown]'))
     return []
+  })
+  await check('the print of an EPUB fills an upright phone', async () => {
+    await page.visit(`/read/${items.epub.id}`)
+    await page.reading(items.epub.id)
+    const wrong = await fillsThePhone(page)
+    await page.picture('phone-epub')
+    return wrong
+  })
+  await check('original pages open on the other device with their mark, and fill the phone', async () => {
+    await page.visit(`/read/${items.designed.id}`)
+    await isAt(page, `${items.designed.id}.pages`)
+    const marks = await page.inside((_window, folio) => folio.reader.ink.marks.size)
+    const wrong = await fillsThePhone(page)
+    await page.picture('phone-pages')
+    return [same('the marks', marks, 1), wrong]
   })
   tell('no errors on the phone', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
@@ -338,6 +483,7 @@ async function phone() {
 const began = Date.now()
 try {
   await desktop()
+  await twoForms()
   await phone()
 } catch (failure) {
   tell('the check', [failure.message])

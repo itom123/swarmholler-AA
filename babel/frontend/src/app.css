@@ -569,13 +569,23 @@ input[type='search']::-webkit-search-cancel-button {
   font-variant-numeric: tabular-nums;
 }
 
-.job[data-status='failed'] .job__detail {
+.job[data-status='failed'] .job__detail,
+.job__detail[data-tone='crit'] {
   color: var(--crit-ink);
 }
 
-.job__act {
+.job__acts {
+  display: flex;
   grid-column: 3;
   grid-row: 1;
+  gap: 8px;
+}
+
+@media (max-width: 767px) {
+  .job__acts:has(> :nth-child(2)) {
+    grid-column: 2 / -1;
+    grid-row: auto;
+  }
 }
 
 .meter {
@@ -585,6 +595,11 @@ input[type='search']::-webkit-search-cancel-button {
   overflow: hidden;
   border-radius: 999px;
   background: var(--track);
+}
+
+.meter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .meter__fill {

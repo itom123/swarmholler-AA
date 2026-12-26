@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import logging
 import math
@@ -148,6 +149,10 @@ def _clean_text(value: Any, limit: int = 1000) -> str | None:
     return text[:limit] or None
 
 
+def _spoken(value: Any, limit: int) -> str | None:
+    return _clean_text(html.unescape(value) if isinstance(value, str) else value, limit)
+
+
 def normalize_query(value: Any) -> str:
     query = unicodedata.normalize("NFKC", str(value or "")).strip()
     query = " ".join(query.split())
@@ -221,14 +226,14 @@ def normalize_book(raw: Mapping[str, Any], *, now: float | None = None) -> LiveB
         book_id = validate_book_id(raw.get("id"))
     except ValueError:
         return None
-    title = _clean_text(raw.get("name", raw.get("title")), 1000) or ""
+    title = _spoken(raw.get("name", raw.get("title")), 1000) or ""
     if not title:
         return None
     authors_raw = raw.get("authors", [])
     if isinstance(authors_raw, str):
-        authors = [_clean_text(authors_raw, 300)]
+        authors = [_spoken(authors_raw, 300)]
     elif isinstance(authors_raw, (list, tuple)):
-        authors = [_clean_text(item, 300) for item in authors_raw]
+        authors = [_spoken(item, 300) for item in authors_raw]
     else:
         authors = []
     authors = [item for item in authors if item]
@@ -248,7 +253,7 @@ def normalize_book(raw: Mapping[str, Any], *, now: float | None = None) -> LiveB
         id=book_id,
         title=title,
         authors=authors,
-        publisher=_clean_text(raw.get("publisher"), 500),
+        publisher=_spoken(raw.get("publisher"), 500),
         year=year,
         language=_clean_text(raw.get("language"), 100),
         extension=extension,

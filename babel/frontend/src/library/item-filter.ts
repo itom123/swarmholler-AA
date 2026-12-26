@@ -1,5 +1,5 @@
-import type { Item, Kind, Visibility, WorkerState } from '@/proto/store'
-import { haystack, indexed, textTest, type Haystack } from './user-library'
+import type { Arrival, Item, Kind, Visibility, WorkerState } from '@/proto/store'
+import { haystack, indexed, textTest, type Haystack } from './user-library.ts'
 
 export type ItemSort = 'newest' | 'oldest' | 'title' | 'largest'
 
@@ -37,6 +37,11 @@ export function filterItems(items: readonly Item[], filter: ItemFilter, ownerNam
       && (filter.state === 'all' || item.job.state === filter.state)
       && (!filter.q || matches(indexed(item).all, ownerOf(item))))
     .sort(ORDER[filter.sort])
+}
+
+export function filterArrivals(arrivals: readonly Arrival[], { q, kind, format }: ItemFilter): Arrival[] {
+  const matches = textTest(q)
+  return arrivals.filter((arrival) => (kind === 'all' || arrival.kind === kind) && format === 'all' && matches(haystack(arrival.title, ...arrival.authors)))
 }
 
 export const formatsOf = (items: readonly Item[]): string[] =>

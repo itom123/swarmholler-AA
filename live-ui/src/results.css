@@ -139,6 +139,72 @@
   display: none;
 }
 
+.found {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+}
+
+.found .meter {
+  flex: 1;
+}
+
+.found__why {
+  display: -webkit-box;
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  color: var(--crit-ink);
+  font: 500 13px/1.35 var(--font-sans);
+  text-wrap: balance;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@media (min-width: 768px) {
+  .found {
+    justify-content: flex-end;
+    width: 240px;
+  }
+
+  .found__why {
+    text-align: right;
+    -webkit-line-clamp: 3;
+  }
+}
+
+@media (max-width: 1199.98px) {
+  .found:has(> .found__why[data-long]) {
+    flex-wrap: wrap;
+  }
+
+  .found__why[data-long] {
+    flex-basis: 100%;
+    -webkit-line-clamp: 3;
+  }
+}
+
+@media (min-width: 1200px) {
+  .found {
+    width: 444px;
+  }
+
+  .rec--zlib .found {
+    width: 396px;
+  }
+}
+
+.found-pair {
+  display: flex;
+  gap: 10px;
+}
+
+.found-pair > * {
+  flex: 1;
+}
+
 .rec__title {
   display: -webkit-box;
   margin: 0;

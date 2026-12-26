@@ -4,6 +4,7 @@ import { createJobPoll } from './jobs'
 import { createPageCache } from './page-cache'
 import { SECTION_PAGE_SIZE } from './page-size'
 import { DEFAULT_SOURCE, hasTerms, type SearchTerms } from './search-address'
+import type { FoundDetails } from './found-name'
 import type { Action, Adapter, Job, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, SearchResult, Source, SpellSuggestion } from './types'
 
 export type Form = { q: string; title: string; author: string; collection: string; format: string }
@@ -197,10 +198,10 @@ export function useLibrary(adapter: Adapter) {
   }, [start, stop])
 
   const queue = useCallback(
-    (rec: LibraryRecord, action: Action) => {
+    (rec: LibraryRecord, action: Action, details?: FoundDetails) => {
       const k = rec.key + '|' + action.id
       setActs((a) => ({ ...a, [k]: { state: 'busy', note: T.note.sending } }))
-      return adapter.queue(rec, action).then(
+      return adapter.queue(rec, action, details).then(
         (res) => {
           setActs((a) => ({ ...a, [k]: { state: 'queued', tone: res.already ? 'have' : 'ok', note: res.already ? T.note.already : T.note.queued } }))
           void poll()
@@ -216,13 +217,15 @@ export function useLibrary(adapter: Adapter) {
     [adapter, poll],
   )
 
+  const forget = useCallback((rec: LibraryRecord) => setActs((a) => Object.fromEntries(Object.entries(a).filter(([key]) => !key.startsWith(rec.key + '|')))), [])
+
   const clearJobs = useCallback((ids: string[]) => adapter.clearJobs(ids).finally(() => poll(true)), [adapter, poll])
   const cancelJob = useCallback((id: string) => adapter.cancelJob(id).finally(() => poll(true)), [adapter, poll])
 
   return {
     ready, sources, src, remote, remoteOptions, source, form, setForm, view, acts, jobs, online,
     params, formKey, empty, settled, lit, submit, fill, goPage, reload, selectSource,
-    suggestion: suggestion && suggestion.key === view.shownKey ? suggestion.s : null, queue, poll, clearJobs, cancelJob,
+    suggestion: suggestion && suggestion.key === view.shownKey ? suggestion.s : null, queue, forget, poll, clearJobs, cancelJob,
   }
 }
 

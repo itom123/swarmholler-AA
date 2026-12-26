@@ -88,6 +88,24 @@ Get-NetFirewallApplicationFilter | Where-Object { $_.Program -match 'python' } |
 
 A router with client/AP isolation blocks phone-to-PC traffic even when the firewall is open. Autostart is the Windows scheduled task, not a Startup-folder shortcut. Install or replace it with `ops\windows\install-task.ps1` (see `docs/OPERATIONS.md`). Running both the task and a second server can conflict on the queue or port; the service now refuses a second owner instead of damaging live jobs.
 
+## Read and keep books in The Library of Babel
+
+The Library of Babel is for members. Each book that you find has these actions. On a small screen, some of them are behind the three dots.
+
+| Action | Result |
+|---|---|
+| **Read** | The cover shows at once, and the book opens when its file is there. From then on it is in your vault. |
+| **Add to vault** | The book goes into your vault. You can close the page. |
+| **Download** | The file goes to your device. The page then offers "Add to vault". If you do not use this offer, nothing goes into your vault. |
+
+Your **vault** is on your profile page. It holds the books that you added and the files that you uploaded.
+
+- **Private and public.** Each book starts as private: only you and the administrators can see it. The switch in its row makes it public for all members, or private again, at any time. The menu and the page of the book can also do this.
+- **Public books of other members.** You can read or download them at once. "Add to vault" makes your own private copy. Your place and your notes go with it, and the copy stays if the other member removes the book.
+- **Books on their way** are at the top of the vault. If a book does not arrive, it stays there with the reason and "Try again".
+- **Formats.** The reader opens PDF, EPUB and text. MOBI, AZW3, LIT and FB2 arrive as EPUB. You can add or download other formats, but not read them here.
+- **Devices.** Your place and your notes are the same on all your devices.
+
 ## Prerequisites
 
 | Platform | Needed |

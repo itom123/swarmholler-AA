@@ -130,7 +130,7 @@ function holdBack(control) {
 
 function look(node) {
   if (node.nodeType !== Node.ELEMENT_NODE) return
-  if (node.parentElement === document.body && !PARTS.includes(node.id)) {
+  if (node.parentElement === document.body && !PARTS.includes(node.id) && !node.classList.contains('held')) {
     node.dataset.held = ''
     return
   }

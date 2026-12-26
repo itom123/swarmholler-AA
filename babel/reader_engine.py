@@ -24,7 +24,8 @@ CONTENT = "6d1bd7c0f42141e419985456718eb5c685af6ba27ea409c0544b5a3bd8807eb8"
 ARCHIVES = "https://codeload.github.com/proclus381/folio/zip/"
 OURS = (
     "reader/realm.js", "reader/source.js", "reader/pdf.js", "reader/files.js", "reader/graphics.js", "reader/account.js", "reader/ledger.js",
-    "reader/merge.js", "reader/place.js", "reader/store.js", "reader/books.js", "reader/parts.js", "reader/boot.js", "reader/skin.css",
+    "reader/merge.js", "reader/forms.js", "reader/place.js", "reader/store.js", "reader/print.js", "reader/books.js", "reader/passage.js",
+    "reader/change.js", "reader/frame.js", "reader/parts.js", "reader/boot.js", "reader/skin.css",
 )
 MAIN = "js/main.js"
 REPLACED = {"js/store.js": "library/store.js", "vendor/pdfjs/pdf.min.mjs": "library/pdf.js"}

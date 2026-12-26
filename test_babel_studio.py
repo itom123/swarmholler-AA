@@ -247,6 +247,17 @@ class StudioIntegration(unittest.TestCase):
         finally:
             check.close()
 
+    def test_08_a_deleted_item_takes_along_what_belongs_to_it(self):
+        sha256 = "b" * 64
+        self.conn.execute("INSERT INTO items(id,owner_id,kind) VALUES('item-b',2,'book')")
+        self.conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES('file-b','item-b','uploads/item-b/original.txt','b.txt','txt','text/plain',4,?)", (sha256,))
+        self.conn.execute("INSERT INTO reading_names(user_id,sha256,book_id) VALUES(2,?,'item-b')", (sha256,))
+        self.conn.execute("INSERT INTO reading_shelf(user_id,sha256,book,updated_at) VALUES(2,?,'{}','2026-12-26T00:00:00Z')", (sha256,))
+        self.conn.commit()
+        status, _, _ = self.query(sql="DELETE FROM items WHERE id='item-b'", mode="write", confirm_write=True)
+        left = [self.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE sha256=?", (sha256,)).fetchone()[0] for table in ("item_files", "reading_names", "reading_shelf")]
+        self.assertEqual((status, left), (200, [0, 0, 0]))
+
 
 if __name__ == "__main__":
     unittest.main()

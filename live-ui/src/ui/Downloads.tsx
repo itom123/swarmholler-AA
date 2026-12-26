@@ -1,23 +1,27 @@
-import { forwardRef, useState, type CSSProperties, type ReactElement } from 'react'
+import { forwardRef, useId, useState, type ReactElement } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { T, countdown, fill, formatEta, mb } from '@/library/copy'
+import { offersVault, type Place, type Vault } from '@/library/found'
 import type { Job } from '@/library/types'
 import { isActive } from '@/library/jobs'
 import { ConfirmDialog } from './ConfirmDialog'
-import { AlertIcon, CheckIcon, DownloadIcon } from './icons'
+import { AlertIcon, BookIcon, CheckIcon, DownloadIcon, PlusIcon } from './icons'
+import { useKeptFocus } from './FoundActions'
+import { Meter } from './parts'
 import { BLUE, SOFT } from './tones'
 
 const SHOWN = 3
 
 type Props = {
   jobs: Job[]
+  vault?: Vault
   open: boolean
   onToggle: () => void
   onClearJobs: (ids: string[]) => Promise<void>
   onCancelJob: (id: string) => Promise<void>
 }
 
-export const Downloads = forwardRef<HTMLElement, Props>(function Downloads({ jobs, open, onToggle, onClearJobs, onCancelJob }, ref) {
+export const Downloads = forwardRef<HTMLElement, Props>(function Downloads({ jobs, vault, open, onToggle, onClearJobs, onCancelJob }, ref) {
   const [clearing, setClearing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const shown = open ? jobs : jobs.slice(0, SHOWN)
@@ -50,7 +54,7 @@ export const Downloads = forwardRef<HTMLElement, Props>(function Downloads({ job
       </header>
       <ol id="lib-jobs" className="jobs">
         {shown.map((job) => (
-          <JobCard key={job.id} job={job} now={now} onCancel={onCancelJob} />
+          <JobCard key={job.id} job={job} vault={vault} now={now} onCancel={onCancelJob} />
         ))}
       </ol>
       {confirming && (
@@ -86,11 +90,25 @@ function detailOf(job: Job, now: number): string {
   return job.message ?? T.statusLabel[job.status]
 }
 
-function JobCard({ job, now, onCancel }: { job: Job; now: number; onCancel: (id: string) => Promise<void> }) {
+function VaultButton({ place, reason, onAdd }: { place: Place; reason: string; onAdd: () => Promise<unknown> }) {
+  if (place.at === 'here') return place.link && <GlassButton asChild size="md" material="tinted" className={SOFT} icon={<BookIcon />} iconPosition="start" data-main="">{place.link}</GlassButton>
+  if (place.at === 'failed') return <GlassButton size="md" material="tinted" className={SOFT} aria-describedby={reason} onClick={onAdd} data-main="">{T.vault.again}</GlassButton>
+  const coming = place.at === 'coming'
+  return (
+    <GlassButton size="md" material="tinted" className={SOFT} icon={coming ? <span className="spin" /> : <PlusIcon />} iconPosition="start" disabled={coming} focusableWhenDisabled aria-busy={coming || undefined} onClick={onAdd} data-main="">
+      {T.vault.add}
+    </GlassButton>
+  )
+}
+
+function JobCard({ job, vault, now, onCancel }: { job: Job; vault?: Vault; now: number; onCancel: (id: string) => Promise<void> }) {
   const [cancelling, setCancelling] = useState(false)
   const share = job.total ? Math.min(1, job.loaded / job.total) : 0
-  const indeterminate = INDETERMINATE.has(job.status)
-  const bar = job.status === 'ready' ? 1 : job.status === 'expired' ? 0 : share
+  const place = vault?.placeOfJob(job.id)
+  const offer = vault && place && offersVault(job, place, vault) ? place : null
+  const why = offer?.at === 'failed' ? offer.why : null
+  const box = useKeptFocus(offer?.at ?? '')
+  const reason = useId()
   const cancel = () => {
     setCancelling(true)
     void onCancel(job.id).finally(() => setCancelling(false))
@@ -100,28 +118,18 @@ function JobCard({ job, now, onCancel }: { job: Job; now: number; onCancel: (id:
       <span className="job__icon" aria-hidden>{ICON[job.status]}</span>
       <div className="job__main">
         <p className="job__title">{job.title || T.untitled}</p>
-        <p className="job__detail">{detailOf(job, now)}</p>
+        <p id={reason} className="job__detail" data-tone={why ? 'crit' : undefined}>{why ?? detailOf(job, now)}</p>
       </div>
-      {isActive(job) && (
-        <div
-          className="meter"
-          data-mode={indeterminate ? 'indeterminate' : 'determinate'}
-          role="progressbar"
-          aria-label={`${job.title || T.untitled}, ${T.statusLabel[job.status]}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={indeterminate ? undefined : Math.round(bar * 100)}
-          style={{ '--p': bar } as CSSProperties}
-        >
-          <span className="meter__fill" />
-        </div>
-      )}
-      {job.status === 'ready' && job.file_url && (
-        <GlassButton asChild size="md" material="tinted" className={`job__act ${BLUE}`} icon={<DownloadIcon />} iconPosition="start">
-          <a href={job.file_url} download>{T.saveFile}</a>
-        </GlassButton>
-      )}
-      {isActive(job) && <GlassButton size="md" material="tinted" className={`job__act ${SOFT}`} disabled={cancelling} onClick={cancel}>{T.cancel}</GlassButton>}
+      {isActive(job) && <Meter label={`${job.title || T.untitled}, ${T.statusLabel[job.status]}`} share={INDETERMINATE.has(job.status) ? null : share} />}
+      <div className="job__acts" {...box}>
+        {offer && vault && <VaultButton place={offer} reason={reason} onAdd={() => vault.addJob(job.id)} />}
+        {job.status === 'ready' && job.file_url && (
+          <GlassButton asChild size="md" material="tinted" className={BLUE} icon={<DownloadIcon />} iconPosition="start">
+            <a href={job.file_url} download>{T.saveFile}</a>
+          </GlassButton>
+        )}
+        {isActive(job) && <GlassButton size="md" material="tinted" className={SOFT} disabled={cancelling} onClick={cancel}>{T.cancel}</GlassButton>}
+      </div>
     </li>
   )
 }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import { applyAnswer, singleFlight, type Answer } from '@/library/sync'
+import type { FoundDetails, FoundResult } from '@/library/found-name'
+import { applyAnswer, putIn, singleFlight, type Answer } from '@/library/sync'
 import { uploadRefusal } from '@/library/upload-refusal'
 import { isBusy } from '@/library/worker-state'
 
@@ -85,6 +86,7 @@ export type ItemFile = {
   sha256: string
   countsTowardQuota?: boolean
   pages: number | null
+  designed?: boolean | null
 }
 
 export type Suggestion = {
@@ -124,6 +126,26 @@ export type Item = {
   moderatedAt: number | null
   deletedBy?: number | null
   purgeAfter?: number | null
+  shownAs?: string
+  readsAs?: string
+  found?: readonly string[]
+}
+
+export type ArrivalError = 'no_downloads_left' | 'not_found' | 'no_space' | 'too_large' | 'unreadable' | 'off' | 'interrupted' | 'unavailable'
+
+export type Arrival = {
+  id: string
+  found: string
+  state: 'offered' | 'coming' | 'ready' | 'failed'
+  kind: Kind
+  title: string
+  authors: string[]
+  coverHue: number
+  share: number | null
+  error: ArrivalError | null
+  jobId: string | null
+  itemId: string | null
+  createdAt: number
 }
 
 export type MailTemplate =
@@ -161,6 +183,7 @@ export type Settings = {
   llmEnabled: boolean
   workerConcurrency: number
   reader?: string | null
+  originalPages?: boolean
 }
 
 export type WorkerHealth = {
@@ -178,6 +201,7 @@ export type State = {
   users: User[]
   waitlist: WaitlistRequest[]
   items: Item[]
+  arrivals: Arrival[]
   outbox: Mail[]
   audit: AuditEntry[]
   settings: Settings
@@ -188,6 +212,7 @@ export type State = {
 
 export const MiB = 1024 * 1024
 export const GiB = 1024 * MiB
+const POLL_COMING_MS = 800
 const POLL_BUSY_MS = 2500
 const POLL_IDLE_MS = 10_000
 
@@ -229,7 +254,7 @@ const DEFAULT_SETTINGS: Settings = {
 }
 
 const EMPTY_STATE: State = {
-  loaded: false, viewerId: null, users: [], waitlist: [], items: [], outbox: [], audit: [],
+  loaded: false, viewerId: null, users: [], waitlist: [], items: [], arrivals: [], outbox: [], audit: [],
   settings: DEFAULT_SETTINGS,
   worker: { online: false, lastHeartbeat: 0, model: '', version: '' },
   backups: [],
@@ -262,6 +287,10 @@ function readCookie(name: string): string {
 
 type ApiFailure = Error & { status?: number; code?: string; data?: any; fields?: Record<string, string> }
 
+const SILENT = 'The library service is offline.'
+const LIMIT_MS = 30_000
+const TAKES_LONG = /^\/api\/v2\/(admin\/|items\/[^/]+\/copy$)/
+
 async function api(path: string, options: { method?: string; body?: any; raw?: Blob; headers?: Record<string, string> } = {}): Promise<any> {
   const method = options.method ?? 'GET'
   const headers: Record<string, string> = { ...(options.headers ?? {}) }
@@ -272,31 +301,40 @@ async function api(path: string, options: { method?: string; body?: any; raw?: B
   let body: BodyInit | undefined
   if (options.raw !== undefined) { body = options.raw; headers['Content-Type'] = headers['Content-Type'] ?? 'application/octet-stream' }
   else if (options.body !== undefined) { body = JSON.stringify(options.body); headers['Content-Type'] = 'application/json' }
+  const limit = new AbortController()
+  const timer = options.raw !== undefined || TAKES_LONG.test(path) ? undefined : setTimeout(() => limit.abort(), LIMIT_MS)
   let res: Response
-  try { res = await fetch(path, { method, headers, body, credentials: 'same-origin', cache: 'no-store' }) }
-  catch { const e = new Error('The library service is offline.') as ApiFailure; e.code = 'network'; throw e }
   let data: any = null
-  const ct = res.headers.get('content-type') ?? ''
-  if (ct.includes('application/json')) { try { data = await res.json() } catch { data = null } }
+  try {
+    res = await fetch(path, { method, headers, body, credentials: 'same-origin', cache: 'no-store', signal: limit.signal }).finally(() => clearTimeout(timer))
+    if (res.headers.get('content-type')?.includes('application/json')) data = await res.json()
+  } catch { const e = new Error(SILENT) as ApiFailure; e.code = 'network'; throw e }
   if (!res.ok) {
-    const e = new Error(data?.error?.message ?? `HTTP ${res.status}`) as ApiFailure
+    const e = new Error(data?.error?.message ?? SILENT) as ApiFailure
     e.status = res.status; e.code = data?.error?.code; e.data = data; e.fields = data?.error?.fields
     throw e
   }
   return data ?? {}
 }
 
+let looks = 0
+let showFrom = 0
+let news: { arrival: Arrival; look: number }[] = []
+const withNews = (): State => (news.length ? { ...saved, arrivals: news.reduce((list, { arrival }) => putIn(list, arrival), saved.arrivals) } : saved)
+
 const refreshState = singleFlight(async () => {
+  const look = ++looks
   try {
     const answer: Answer<State> & { csrf_token?: string } = await api(`/api/v2/client-state${cursor && `?since=${encodeURIComponent(cursor)}`}`)
     if (answer.csrf_token) csrfToken = answer.csrf_token
     const next = applyAnswer(saved, answer)
     if (next !== saved) {
-      saved = { ...next, loaded: true }
+      saved = { ...next, arrivals: next.arrivals ?? [], loaded: true }
       cursor = answer.cursor ?? ''
     }
+    news = news.filter((entry) => entry.look >= look)
   } catch { }
-  if (!writes) show(saved)
+  if (!writes && look >= showFrom) show(withNews())
 })
 
 async function write<T>(work: () => Promise<T>, preview?: (s: State) => State): Promise<T> {
@@ -304,6 +342,7 @@ async function write<T>(work: () => Promise<T>, preview?: (s: State) => State): 
   if (preview) show(preview(state))
   try { return await work() } finally {
     writes -= 1
+    showFrom = looks + 1
     await refreshState()
   }
 }
@@ -315,17 +354,19 @@ const onUser = (id: number, patch: Partial<User>) => (s: State): State => ({ ...
 function keepFresh() {
   let timer = 0
   const working = () => saved.items.some((item) => item.deletedAt === null && isBusy(item.job.state))
+  const wait = () => (saved.arrivals.some(({ state }) => state === 'coming') ? POLL_COMING_MS : working() ? POLL_BUSY_MS : POLL_IDLE_MS)
   const turn = async () => {
     window.clearTimeout(timer)
     if (document.hidden) return
     await refreshState()
-    timer = window.setTimeout(turn, working() ? POLL_BUSY_MS : POLL_IDLE_MS)
+    timer = window.setTimeout(turn, wait())
   }
   document.addEventListener('visibilitychange', () => void turn())
   window.addEventListener('online', () => void turn())
   void turn()
+  return turn
 }
-if (typeof window !== 'undefined') keepFresh()
+export const lookNow = typeof window === 'undefined' ? async () => {} : keepFresh()
 
 export const viewerOf = (s: State): User | null => s.users.find((u) => u.id === s.viewerId) ?? null
 export const userById = (s: State, id: number) => s.users.find((u) => u.id === id) ?? null
@@ -351,6 +392,14 @@ type RoleResult = { ok: true } | { ok: false; error: 'last_admin' }
 const invite = async (path: string, body: unknown = {}): Promise<Invite> => {
   const { link, mailSent, expiresAt } = await write(() => send(path, 'POST', body))
   return { link, mailSent: !!mailSent, expiresAt }
+}
+const arrive = async (body: unknown): Promise<Arrival> => {
+  const { arrival } = (await send('/api/v2/arrivals', 'POST', body)) as { arrival: Arrival }
+  news.push({ arrival, look: looks })
+  if (!writes) show(withNews())
+  const looked = lookNow()
+  if (arrival.state === 'ready') await looked
+  return arrival
 }
 const lastAdmin = () => state.users.filter((user) => user.role === 'admin' && user.status === 'active').length <= 1
 
@@ -459,6 +508,12 @@ export const actions = {
       request.send(input.file.raw)
     })
   },
+
+  addFound: (result: FoundResult, details: FoundDetails) => arrive({ result, details }),
+  addJob: (job: string) => arrive({ job }),
+  retryArrival: (id: string) => write(() => arrive({ arrival: id }), (s) => ({ ...s, arrivals: s.arrivals.map((arrival) => (arrival.id === id ? { ...arrival, state: 'coming', share: null, error: null } : arrival)) })),
+  dropArrival: (id: string) => write(() => send(`/api/v2/arrivals/${id}`, 'DELETE'), (s) => ({ ...s, arrivals: s.arrivals.filter((arrival) => arrival.id !== id) })),
+  copyItem: async (id: string): Promise<Item> => (await write(() => send(`/api/v2/items/${id}/copy`, 'POST', {}))).item,
 
   updateItem: (id: string, patch: Partial<ItemMeta>, kind?: Kind) =>
     write(() => send(`/api/v2/items/${id}`, 'PATCH', { ...patch, ...(kind ? { kind } : {}) }), onItem(id, (item) => ({ ...item, kind: kind ?? item.kind, meta: { ...item.meta, ...patch }, updatedAt: Date.now() }))),

@@ -45,6 +45,7 @@ No visitor features. Anonymous visitors can only see the invitation/sign-in entr
 - Uploaded items never enter the legacy torrent/transfer pipeline. They have no auto-clear timer.
 - New uploads are private by default; owner can switch to public (all approved members) at any time. Delete is soft delete with 7-day grace; public access ends immediately.
 - File downloads require an approved session. Visitors receive `401`. Other members cannot see private items.
+- Found books, downloads and public books of other members come into the vault without an upload: [VAULT.md](../docs/VAULT.md).
 
 ## The Reading Room collection
 
@@ -79,7 +80,7 @@ The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and 
 
 ## Enrichment worker and DeepSeek v4.1
 
-`worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `pdfminer.six`, `ebooklib`, `beautifulsoup4`, XML for FB2), and stores an editable suggestion.
+`worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `lxml`), and stores an editable suggestion.
 
 **No cover images** (operator decision #11): the UI keeps the original simple monogram/initials design. The same decision excluded OCR. The owner changed that part on 25 December 2026; see [Scans](#scans).
 
@@ -156,9 +157,47 @@ The stored details are also in `items.extra.scan_details`. With them, a later re
 
 The entries stay public and ready during the pass. They are not in `enrichment_jobs`, because the go-live tool waits for that queue. If the graphics card, the model service or the folder is not available, the pass waits 5 minutes and loses no attempt. `GET /api/v2/admin/worker` shows the progress in `reading_room_scans`.
 
+### Original pages
+
+The [reader](../docs/READER.md#original-pages) sets an EPUB in new type. Some books lose content in this. The worker finds them, and prints each one once as a PDF in the layout of its publisher.
+
+| File | Role |
+|---|---|
+| `original_pages.py` | The state of each EPUB file, in the table `original_pages` |
+| `pages_lane.py` | The lane of the worker: the order, the limits and the clean-up |
+| `epub_source.py` | Reads an EPUB file, also for the metadata, and decides |
+| `epub_print.py`, `press/` | Prints it, in a child process |
+| `closed_browser.py` | Starts a Chrome that [reaches nothing outside](../docs/SECURITY.md#original-pages-in-the-library-of-babel) |
+
+**The order:** books that a member waits for, and these members take turns. Then books that need a print, then files that nobody looked at, the newest first. One book at a time.
+
+**The PDF is a derived file,** `data/original-pages/<SHA-256>.pdf`. It does not count for the quota, and the download stays the EPUB. It is deleted with the last item that has the file. If it gets lost, it is printed again.
+
+| Event | Result |
+|---|---|
+| The comparison or the print fails | 3 attempts, with 1 and 2 minutes between them. Then the book is a text until a member asks for its pages again |
+| The comparison takes more than 5 minutes, or the print more than 20 | It is stopped. This is a failed attempt |
+| The file is locked (DRM), its package cannot be read, a page has more than 16 MB, or the print gets larger than 100 MB and 4 times the EPUB | No other attempt |
+| One file in the book is damaged, empty or larger than 64 MB | Its readable part is used, or it is left out. The book continues |
+| Chrome does not start, the reading engine is not there or cannot set the small made-up book, or less than 4 GB of the disk are free | All books wait 1, 2, 5, then 15 minutes, without losing an attempt |
+| The file of the item is not there | The next try is after 1 hour, without losing an attempt |
+| The worker stops during a print, or the database is locked at its end | A new attempt |
+| The item is in the trash | The book waits |
+
+A member never waits for a pause of more than 2.5 minutes: the book then opens as text.
+
+**Settings** in `.env`: `BABEL_ORIGINAL_PAGES=0` sets the feature to off, and `BABEL_READER=0` also does. Pages that are printed stay in use. The worker uses the Chrome, Chromium or Edge that is installed. `BABEL_CHROME` gives the path of another one. Without a browser, the feature is off.
+
+**API,** for each member who can see the item:
+
+- `GET /api/v2/items/<item>/pages` gives the state: `unknown`, `text`, `coming` with its `share`, `ready` with its size and pages, `failed` or `off`.
+- `POST` to the same address puts the file first. With `{"ask": true}`, the server prints any EPUB.
+- `GET /api/v2/items/<item>/pages.pdf` gives the PDF.
+- `file.designed` of an item tells which form opens: `true` for the original pages, `false` for the text. It is `null` if the server did not look at the file yet.
+
 ### Queues
 
-Both queues are tables in SQLite, so a restart loses nothing.
+All queues are tables in SQLite, so a restart loses nothing. [Original pages](#original-pages) have a queue and rules of their own.
 
 | Event | Result |
 |---|---|
@@ -177,12 +216,12 @@ The web server accepts 200 waiting connections. It checks two passwords at a tim
 
 ### Watchdog
 
-`watchdog.py` keeps the reading of scans going. The tasks in the background give a sign of life after each page, each download block and each few seconds of a planned wait. Every 15 seconds the watchdog looks at them:
+`watchdog.py` keeps the reading of scans and the print of [original pages](#original-pages) going. The tasks in the background give a sign of life after each page, each download block and each printed part of a book. During a planned wait they give one each few seconds. Every 15 seconds the watchdog looks at them:
 
 | State | Action |
 |---|---|
 | A task has ended without having finished | It is started again |
-| No sign for 10 minutes | The engine is stopped, so the task continues with the next attempt |
+| No sign for 10 minutes | The engine or the print is stopped, so the task continues with the next attempt |
 | No sign for 20 minutes | The worker ends with code 75. Its Windows task starts it again within 2 minutes, and the queues continue |
 | The engine does not load in 60 seconds | It is started again, 3 times at most |
 | All 3 starts fail | The model files are compared with their checksums, one time per start of the worker. Damaged files are downloaded again |
@@ -206,21 +245,37 @@ The page then asks `GET /api/v2/client-state?since=<cursor>`: every 2.5 s while 
 - The cursor belongs to another person, another role or an older server process: the full state again.
 
 `library_feed.py` keeps the items in memory. SQLite's `data_version` tells it when any process wrote to the database, so the worker, the Reading Room sync and the Database page need no extra step.
-`gone` names an item only if this person could see it before. `test_babel_sync.py` checks this.
+`gone` names an item only if this page had it: the person could see it at the moment of the cursor, and can no longer see it. `test_babel_sync.py` checks this, also with random stories (`STORIES=200` for more of them).
+
+Each write to the database makes the next poll read all items again: about 50 ms for 4,000 items. Do not write progress there that changes each second. Keep it in memory.
 
 The client-side library search index (`user-library.ts`) uses metadata and the filename stem. It leaves out storage paths, collection folders, hashes, extensions and type labels, so a sparse record does not match every query for `PDF` or `Reading Room`.
 
 With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each poll took 112 ms and sent 4.2 MB.
+
+### One file, one entry
+
+The same file (SHA-256) can be in the library several times. Each person sees it once. The items have three more fields for this, only if they say something:
+
+| Field | Meaning |
+|---|---|
+| `shownAs` | The item that stands for this file in the lists of this person: the own one, or else the oldest public one. Lists and the search leave out each item with `shownAs`. |
+| `readsAs` | The [reading name](../docs/READER.md#one-file-one-place) of the file, if it is not the id of the item |
+| `found` | Own items only: the names of the search results that became this item |
+
+If an item appears or goes, these fields change on other items with the same file. Only the persons for whom they change get those items again. An item in the trash has no `shownAs` and no `found`.
 
 ## Files
 
 | Path | Role |
 |---|---|
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
+| `vault.py`, `arrivals.py` | [The vault](../docs/VAULT.md): one function that stores each file, and the follower that brings found books |
 | `library_feed.py` | The items in memory, and what changed since a cursor |
 | `reader_engine.py`, `reading_shelf.py`, `reader/` | [The reader](../docs/READER.md): its engine, the shelf of each member, and our modules in the reader page |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
+| `original_pages.py`, `pages_lane.py`, `epub_source.py`, `epub_print.py`, `closed_browser.py`, `press/` | The [original pages](#original-pages) of EPUB files |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
 | `watchdog.py` | [Restarts](#watchdog) what stops or hangs |
 | `reading_room_scans.py` | The one-time pass over the [scans in the Reading Room](#scans-in-the-reading-room) |
@@ -235,7 +290,7 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 | `.env` | Non-secret runtime config (public origin, ports, transport) |
 | `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
 | `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
-| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `ADMIN-CREDENTIALS.txt` |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `ADMIN-CREDENTIALS.txt` |
 | `logs/` | Rotating service logs |
 
 ## Rebuild frontend

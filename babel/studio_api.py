@@ -156,6 +156,7 @@ def _open_read(ctx) -> sqlite3.Connection:
 def _open_write(ctx) -> sqlite3.Connection:
     connection = sqlite3.connect(str(ctx.DB_PATH), timeout=10)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
     state = {"reason": None, "timed_out": False, "mode": "write", "internal_tx": False}
     with _CONNECTION_STATE_LOCK:
         _CONNECTION_STATES[id(connection)] = state

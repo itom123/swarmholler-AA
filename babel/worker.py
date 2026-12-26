@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import html
 import json
@@ -26,15 +27,18 @@ import details
 import metadata_quality
 import ocr_engine
 import ocr_queue
+import original_pages
 import page_range
+import pages_lane
 import reading_room_scans
 import scholarly_lookup
 from imprint import imprint
 from watchdog import Watchdog
 import server
+from epub_source import Epub, Unreadable
 
 server.load_env_file()
-VERSION = "babel-worker 0.10.0"
+VERSION = "babel-worker 0.11.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
@@ -153,30 +157,18 @@ def extract_pdf(path: Path):
 
 
 def extract_epub(path: Path):
-    from ebooklib import epub
-    from bs4 import BeautifulSoup
-    book = epub.read_epub(str(path), options={"ignore_ncx": True})
-    def meta(name):
-        try:
-            vals = book.get_metadata("DC", name)
-            return [str(v[0]).strip() for v in vals if v and v[0]]
-        except Exception:
-            return []
-    titles = meta("title"); creators = meta("creator"); langs = meta("language"); dates = meta("date")
     texts, parts = [], []
-    for item in book.get_items():
-        if item.get_type() == 9 or str(item.file_name).lower().endswith((".html", ".xhtml", ".htm")):
-            try:
-                soup = BeautifulSoup(item.get_content(), "html.parser")
-                t = soup.get_text("\n", strip=True)
-                if t: parts.append(t)
-            except Exception:
-                pass
+    with Epub(path) as book:
+        def meta(name):
+            return [mark.text.strip() for mark in book.find(name) if mark.text]
+        titles = meta("title"); creators = meta("creator"); langs = meta("language"); dates = meta("date")
+        packed = [f"{label}: {value}" for label, name in (("Publisher", "publisher"), ("Identifier", "identifier"), ("Date", "date")) for value in meta(name)]
+        with contextlib.suppress(Unreadable):
+            parts = [words for name in book.documents if (words := book.plain_text(name))]
     for t in parts[:EPUB_TEXT_PARTS]:
         texts.append(t)
         if sum(len(t) for t in texts) > 90000:
             break
-    packed = [f"{label}: {value}" for label, name in (("Publisher", "publisher"), ("Identifier", "identifier"), ("Date", "date")) for value in meta(name)]
     printed = "\n\n".join(part for part in (imprint(parts), "File package data, less reliable than a printed line:\n" + "\n".join(packed) if packed else "") if part)
     year = None
     for d in dates:
@@ -733,10 +725,16 @@ def main():
     print(f"{VERSION} {WORKER_ID} polling {server.DB_PATH}", flush=True)
     reclaim_orphans(conn, silent_seconds=0)
     OCR = ocr_queue.is_on(conn)
+    lanes = {}
     if OCR:
         background = reading_room_scans.Pass(extract_isolated, call_model, llm_enabled, PDF_SCAN_PAGES)
-        Watchdog({"scan reading": lambda: ocr_queue.make_lane(background), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}).start()
+        lanes = {"scan reading": lambda: ocr_queue.make_lane(background), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
+    if original_pages.is_on():
+        lanes["original pages"] = pages_lane.make_lane
+    if lanes:
+        Watchdog(lanes).start()
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
+    print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()
     last_reclaim = 0.0

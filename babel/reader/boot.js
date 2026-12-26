@@ -2,6 +2,8 @@ import { host, prepared, show, wait } from './realm.js'
 import { nameIt } from '../js/icons.js'
 import { WALLS } from '../js/palette.js'
 import * as books from './books.js'
+import { connect as offerForms } from './change.js'
+import { connect as frameThePrint } from './frame.js'
 import { keepToOurs } from './parts.js'
 import * as place from './place.js'
 import * as store from './store.js'
@@ -74,7 +76,9 @@ async function start() {
   for (const name of NOT_HERE) app[name] = () => {}
   app.ui.openCatalogue = () => {}
   nameIt(document.getElementById('rb-close'), 'Back')
+  frameThePrint(app)
   books.connect(app)
+  offerForms(app)
 
   const { palette, ui } = app
   const paint = palette.update.bind(palette)

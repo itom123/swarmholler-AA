@@ -19,14 +19,13 @@ class Pieces extends engine.PDFDataRangeTransport {
   }
 
   async requestDataRange(begin, end) {
-    try {
-      const bytes = await this.source.read(begin, end)
-      if (!this.over) this.onDataRange(begin, bytes)
-    } catch (failure) {
+    const bytes = await this.source.read(begin, end).catch((failure) => {
       if (this.over) return
       console.warn('book', failure.message)
       this.source.refuse(failure)
-    }
+    })
+    if (!bytes || this.over) return
+    try { this.onDataRange(begin, bytes) } catch { }
   }
 
   abort() {

@@ -73,7 +73,7 @@ jobs:
 
   reader:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -86,7 +86,9 @@ jobs:
           since=$(git rev-parse --verify --quiet "$BEFORE^{commit}" || git rev-parse HEAD^1)
           if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && git diff --quiet "$since" HEAD -- \
             babel/reader babel/reader_engine.py babel/reading_shelf.py babel/schema.sql babel/server.py babel/frontend \
-            tools/reader_check.py tools/reader_check.mjs tools/reader_upstream.py .github/workflows/ci.yml
+            babel/original_pages.py babel/pages_lane.py babel/epub_print.py babel/epub_source.py babel/closed_browser.py babel/press \
+            babel/library_feed.py babel/ocr_engine.py babel/watchdog.py babel/requirements.txt \
+            served_page.py tools/reader_check.py tools/reader_check.mjs tools/reader_upstream.py tools/made_up_books.py .github/workflows/ci.yml
           then echo "run=false" >> "$GITHUB_OUTPUT"
           else echo "run=true" >> "$GITHUB_OUTPUT"
           fi

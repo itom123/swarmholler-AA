@@ -150,6 +150,10 @@ body[data-mode='shelf'] #bar-name {
   border-radius: 28px;
 }
 
+#panel:has([data-alone]) {
+  bottom: auto;
+}
+
 .panel-head h2 {
   letter-spacing: -0.02em;
 }
@@ -170,6 +174,28 @@ body[data-mode='shelf'] #bar-name {
 
 .seg button {
   border-radius: 19px;
+}
+
+.seg:has([data-ours]) {
+  border-radius: 25px;
+}
+
+.seg [data-ours] {
+  position: relative;
+  overflow: hidden;
+  height: 44px;
+  border-radius: 22px;
+}
+
+.seg [aria-busy]::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: max(20%, var(--done) * 100%);
+  height: 3px;
+  background: var(--accent);
+  transition: width 0.4s ease;
 }
 
 .btn,
