@@ -228,12 +228,15 @@ def _begin(api, conn, user_id: int, found: str, result: dict, details: dict, ear
     })
 
 
-def drop(conn: sqlite3.Connection, user_id: int, arrival_id: str) -> str | None:
+def drop(api, conn: sqlite3.Connection, user_id: int, arrival_id: str) -> str | None:
     with vault.writing(conn):
         row = _own(conn, user_id, "id", arrival_id)
         if row is None or row["state"] == "ready":
             return None
-        conn.execute("DELETE FROM arrivals WHERE id=?", (arrival_id,))
+        if conn.execute("SELECT 1 FROM member_jobs WHERE user_id=? AND job_id=? AND hidden=0", (user_id, row["job_id"])).fetchone():
+            conn.execute("UPDATE arrivals SET state='offered', error=NULL, changed_at=? WHERE id=?", (api.now_iso(), arrival_id))
+        else:
+            conn.execute("DELETE FROM arrivals WHERE id=?", (arrival_id,))
         return row["job_id"]
 
 

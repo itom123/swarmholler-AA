@@ -928,13 +928,15 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(self.row(arrivals[0]["id"])["state"], "coming")
         for arrival in arrivals:
             self.assertEqual(self.req("DELETE", f"/arrivals/{arrival['id']}"), (200, {"ok": True}))
-        self.assertEqual(self.section(), [])
+        self.assertEqual([(row["state"], row["jobId"]) for row in self.section()], [("offered", jobs[3])])
         self.wait(lambda: self.jobs.made[jobs[0]]["error"] == "Cancelled")
         self.wait(lambda: not self.mod.FOLLOWER._cancels)
         self.jobs.let_go(shared, fetched, downloaded)
         self.arrived(others)
         self.assertEqual([self.jobs.made[job]["error"] for job in jobs], ["Cancelled", None, None, None])
         self.assertEqual(self.rows("SELECT 1 FROM items WHERE owner_id=?", MEMBER), [])
+        self.arrived(self.again(job=jobs[3]))
+        self.assertEqual(self.jobs.downloads, 1)
 
     def test_an_arrival_dropped_during_its_request_stops_its_job(self):
         self.jobs.answering.clear()

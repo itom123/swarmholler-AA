@@ -1875,7 +1875,7 @@ class Handler(BaseHTTPRequestHandler):
         m_arrival = re.fullmatch(r"/arrivals/([0-9a-fA-F-]{8,64})", path)
         if m_arrival and method == "DELETE":
             u = self.require_user(conn)
-            job_id = arrivals.drop(conn, u["id"], m_arrival.group(1))
+            job_id = arrivals.drop(HERE, conn, u["id"], m_arrival.group(1))
             if job_id:
                 FOLLOWER.cancel(u["id"], job_id)
             self.send_json(200, {"ok": True}); return

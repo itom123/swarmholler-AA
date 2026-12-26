@@ -69,6 +69,8 @@ The job service permits ten active jobs for each member. The follower uses six o
 
 A job that only an arrival started is not in Downloads. If the member also downloads the book, the job comes into Downloads.
 
+If the member gives up a book that is also in Downloads, the arrival becomes an offer again: the line in Downloads keeps **Add to vault**.
+
 Two members can wait for the same job. If one of them cancels it, the job only goes out of this member's Downloads, and the other member gets the book.
 
 ## What is asked again, and what is not
