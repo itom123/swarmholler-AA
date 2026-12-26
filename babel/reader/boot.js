@@ -40,6 +40,19 @@ function keepClear() {
   for (const side of ['top', 'bottom']) document.documentElement.style.setProperty(`--safe-${side}`, edge.getPropertyValue(`--safe-${side}`) || '0px')
 }
 
+function markOnce(reader) {
+  const mark = reader.markFinds.bind(reader)
+  let isDue = false
+  reader.markFinds = () => {
+    if (isDue) return
+    isDue = true
+    queueMicrotask(() => {
+      isDue = false
+      mark()
+    })
+  }
+}
+
 async function start() {
   keepToOurs()
   borrowType()
@@ -79,6 +92,7 @@ async function start() {
   frameThePrint(app)
   books.connect(app)
   offerForms(app)
+  markOnce(app.reader)
 
   const { palette, ui } = app
   const paint = palette.update.bind(palette)

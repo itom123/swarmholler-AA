@@ -56,7 +56,8 @@ class Page {
   }
 
   async run(job, ...values) {
-    const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression: `(${job})(${values.map((value) => JSON.stringify(value)).join(',')})`, awaitPromise: true, returnByValue: true })
+    const answer = this.send('Runtime.evaluate', { expression: `(${job})(${values.map((value) => JSON.stringify(value)).join(',')})`, awaitPromise: true, returnByValue: true })
+    const { result, exceptionDetails } = await Promise.race([answer, wait(SLOW_MS).then(() => { throw new Error('the page does not answer') })])
     if (exceptionDetails) throw new Error((exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0])
     return result.value
   }
@@ -267,6 +268,29 @@ async function desktop() {
     await page.picture('contents')
     const rows = await page.inside((window) => window.document.querySelectorAll('#panel [data-pane="contents"] li').length)
     return [same('the number of chapters', rows, chapters), await looks(page, '#panel'), await letters(page, '#panel'), await strangers(page)]
+  })
+  await check('a letter that stands everywhere can be searched for', async () => {
+    await page.inside((window, { reader, ui }) => {
+      ui.closePanel()
+      reader.goToPage(6)
+      const lay = reader.ink.setFinds.bind(reader.ink)
+      window.rounds = 0
+      reader.ink.setFinds = (finds) => { window.rounds += 1; lay(finds) }
+      ui.pokeChrome()
+    })
+    await page.tap('the button for the search', (window) => window.document.getElementById('find-btn'), { inside: true })
+    await page.until('the search', (window) => window.document.activeElement.id === 'f-q', { inside: true })
+    await page.inside((_window, { reader }) => reader.text.near.clear())
+    await page.send('Input.insertText', { text: 'e' })
+    await page.until('the marks on the pages', (_window, { reader }) => [...reader.ink.finds.values()].filter((marks) => marks.length > 100).length > 2, { inside: true })
+    await page.picture('search')
+    const rounds = await page.inside((window, { reader, ui }) => {
+      delete reader.ink.setFinds
+      reader.endSearch()
+      ui.closePanel()
+      return window.rounds
+    })
+    return is(`the pages were marked ${rounds} times for one letter`, rounds < 40)
   })
   await check('each panel of a book has our look and our controls', async () => {
     const wrong = []
