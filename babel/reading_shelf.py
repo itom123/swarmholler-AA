@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import gzip
 import json
 import re
+import secrets
 import sqlite3
+import zlib
 from datetime import datetime
 
 BOOK_BYTES = 64 * 1024
@@ -13,6 +16,9 @@ BODY_BYTES = BOOK_BYTES + MARKS_BYTES * 4 // 3 + 4096
 FORMS = {None: "book", ".pages": "pages"}
 ENDINGS = {"book": "", "pages": ".pages"}
 KEPT = "revision,removed,book,marks,marks_tag,updated_at"
+PLACE = ("spread", "side", "near", "placeAt")
+OF_ITEMS = "reading_shelf_of_items r JOIN item_files f ON f.item_id=r.item_id JOIN items i ON i.id=r.item_id JOIN users u ON u.id=r.user_id"
+LATEST_FIRST = "r.removed, r.updated_at DESC, r.item_id"
 STORED = "item_files f JOIN items i ON i.id=f.item_id"
 VISIBLE = "i.deleted_at IS NULL AND (i.owner_id=:user OR i.visibility='public' OR :admin)"
 NAMED = (
@@ -32,6 +38,53 @@ class Refused(Exception):
         self.extra = extra or {}
 
 
+def _layout(kept: dict) -> list:
+    text = kept.get("text") or {}
+    return [kept.get("pages"), kept.get("turned"), kept.get("from") or 1, text.get("style"), text.get("choice") or {}]
+
+
+def _pages(marks: bytes) -> dict:
+    return dict(json.loads(gzip.decompress(marks)))
+
+
+def _joined(later: dict, earlier: dict) -> dict | None:
+    ours, theirs = json.loads(later["book"]), json.loads(earlier["book"])
+    if _layout(ours) != _layout(theirs):
+        return None
+    read = max(ours, theirs, key=lambda side: side.get("placeAt") or 0)
+    both = {key: value for key, value in ours.items() if key not in PLACE} | {key: read[key] for key in PLACE if key in read}
+    if theirs.get("bookmarks"):
+        both["bookmarks"] = sorted({*ours.get("bookmarks", []), *theirs["bookmarks"]})
+    if theirs.get("flagNames"):
+        both["flagNames"] = theirs["flagNames"] | ours.get("flagNames", {})
+    marks, tag = ((later if later["marks"] else earlier)[name] for name in ("marks", "marks_tag"))
+    if later["marks"] and earlier["marks"] and later["marks"] != earlier["marks"]:
+        try:
+            pages = _pages(later["marks"])
+            for page, strokes in _pages(earlier["marks"]).items():
+                here = pages.setdefault(page, [])
+                here.extend([stroke for stroke in strokes if stroke not in here])
+        except (OSError, EOFError, ValueError, TypeError, zlib.error):
+            return None
+        marks, tag = gzip.compress(json.dumps(sorted(pages.items()), ensure_ascii=False, separators=(",", ":")).encode("utf-8")), secrets.token_hex(8)
+    return {"book": json.dumps(both, ensure_ascii=False, separators=(",", ":")), "marks": marks, "marks_tag": tag}
+
+
+def _join_doubles(conn: sqlite3.Connection, form: str) -> bool:
+    are_joined = True
+    for key in conn.execute(f"SELECT r.user_id, f.sha256, {form} FROM {OF_ITEMS} GROUP BY 1, 2, 3 HAVING COUNT(*)>1").fetchall():
+        rows = conn.execute(f"SELECT r.* FROM {OF_ITEMS} WHERE r.user_id=? AND f.sha256=? AND {form}=? ORDER BY {LATEST_FIRST}", tuple(key)).fetchall()
+        kept = dict(rows[0])
+        for row in rows[1:]:
+            if not row["removed"]:
+                both = _joined(kept, dict(row))
+                are_joined = are_joined and both is not None
+                kept |= both or {}
+        kept["revision"] = max(row["revision"] for row in rows) + 1
+        conn.execute("UPDATE reading_shelf SET revision=?, book=?, marks=?, marks_tag=? WHERE user_id=? AND sha256=? AND form=?", (*(kept[name] for name in ("revision", "book", "marks", "marks_tag")), *key))
+    return are_joined
+
+
 def move_to_files(conn: sqlite3.Connection, schema: str) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -40,11 +93,11 @@ def move_to_files(conn: sqlite3.Connection, schema: str) -> None:
             conn.execute("ALTER TABLE reading_shelf RENAME TO reading_shelf_of_items")
             for table in TABLES.findall(schema):
                 conn.execute(table)
-            form = "form" if "form" in columns else "'book'"
-            latest_first = "FROM reading_shelf_of_items r JOIN item_files f ON f.item_id=r.item_id JOIN items i ON i.id=r.item_id JOIN users u ON u.id=r.user_id ORDER BY r.removed, r.updated_at DESC, r.item_id"
-            conn.execute(f"INSERT OR IGNORE INTO reading_names(user_id,sha256,book_id) SELECT r.user_id, f.sha256, r.item_id {latest_first}")
-            conn.execute(f"INSERT OR IGNORE INTO reading_shelf(user_id,sha256,form,{KEPT}) SELECT r.user_id, f.sha256, {form}, r.{KEPT.replace(',', ',r.')} {latest_first}")
-            conn.execute("DROP TABLE reading_shelf_of_items")
+            form = "r.form" if "form" in columns else "'book'"
+            conn.execute(f"INSERT OR IGNORE INTO reading_names(user_id,sha256,book_id) SELECT r.user_id, f.sha256, r.item_id FROM {OF_ITEMS} ORDER BY {LATEST_FIRST}")
+            conn.execute(f"INSERT OR IGNORE INTO reading_shelf(user_id,sha256,form,{KEPT}) SELECT r.user_id, f.sha256, {form}, r.{KEPT.replace(',', ',r.')} FROM {OF_ITEMS} ORDER BY {LATEST_FIRST}")
+            if _join_doubles(conn, form):
+                conn.execute("DROP TABLE reading_shelf_of_items")
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -132,7 +185,7 @@ def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp
         key = (*file, form)
         row = conn.execute("SELECT revision FROM reading_shelf WHERE user_id=? AND sha256=? AND form=?", key).fetchone()
         now = row["revision"] if row else 0
-        if now > base:
+        if row and now != base:
             raise Refused(409, "changed", "This book was read elsewhere.", {"record": book(conn, user, name, form)})
         revision = max(now, base) + 1
         conn.execute("INSERT OR IGNORE INTO reading_names(user_id,sha256,book_id) VALUES(?,?,?)", (*file, name))

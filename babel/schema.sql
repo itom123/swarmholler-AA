@@ -667,10 +667,19 @@ BEGIN
   WHERE sha256 = OLD.sha256 AND NOT EXISTS (
     SELECT 1 FROM item_files f JOIN items i ON i.id = f.item_id
     WHERE f.sha256 = OLD.sha256 AND (i.owner_id = reading_names.user_id OR i.visibility = 'public' OR i.id = reading_names.book_id)
+  ) AND EXISTS (
+    SELECT 1 FROM items i
+    WHERE i.id = NEW.item_id AND (i.owner_id = reading_names.user_id OR i.visibility = 'public' OR i.id = reading_names.book_id)
   );
   UPDATE reading_names
   SET book_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a' || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
   WHERE sha256 = OLD.sha256 AND book_id = NEW.item_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS reading_name_of_an_item_that_returns AFTER INSERT ON item_files BEGIN
+  UPDATE reading_names
+  SET book_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a' || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
+  WHERE book_id = NEW.item_id AND sha256 <> NEW.sha256;
 END;
 
 CREATE TRIGGER IF NOT EXISTS email_outbox_touch_updated_at AFTER UPDATE ON email_outbox

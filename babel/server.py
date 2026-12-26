@@ -351,6 +351,7 @@ def init_db() -> None:
         conn.commit()
         _add_scan_mark(conn)
         _migrate_reading_room_schema(conn)
+        conn.executescript(schema)
         _migrate_items_fts_trigger(conn)
         reconcile_enrichment_status(conn)
         _refresh_reading_room_metadata(conn)

@@ -44,6 +44,7 @@ ENGINE = {
 SHELF_OF_ITEMS = """
 DROP TRIGGER reading_goes_with_the_last_item;
 DROP TRIGGER reading_follows_a_new_file;
+DROP TRIGGER reading_name_of_an_item_that_returns;
 DROP TABLE reading_shelf;
 DROP TABLE reading_names;
 CREATE TABLE reading_shelf (
@@ -368,6 +369,15 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual((status, answer["error"]["code"], answer["record"]["revision"], answer["record"]["book"]), (409, "changed", 2, {"spread": 2}))
         self.assertEqual(self.keep(item_id, 2)[1]["revision"], 3)
 
+    def test_a_restored_backup_is_not_written_over(self):
+        item_id = self.item()
+        notes = {"tag": "n", "data": base64.b64encode(b"notes of the backup").decode()}
+        self.keep(item_id, marks=notes)
+        status, answer = self.keep(item_id, 5)
+        self.assertEqual((status, answer["record"]["revision"], answer["record"]["marks"]), (409, 1, notes["data"]))
+        self.assertEqual(self.keep(item_id, 1), (200, {"ok": True, "revision": 2}))
+        self.assertEqual(self.keep(self.item(), 5), (200, {"ok": True, "revision": 6}))
+
     def test_a_removed_book_is_remembered_as_removed_until_it_is_read_again(self):
         item_id = self.item()
         self.keep(item_id, marks={"tag": "t", "data": base64.b64encode(b"x").decode()})
@@ -431,6 +441,14 @@ class ShelfTests(unittest.TestCase):
         conn.execute(f"INSERT INTO reading_shelf({','.join(values)}) VALUES({','.join('?' * len(values))})", tuple(values.values()))
         conn.commit()
 
+    def kept_as(self, *pages, **book):
+        marks = gzip.compress(json.dumps([[page, [{"line": line} for line in lines]] for page, lines in pages]).encode()) if pages else None
+        return {"book": json.dumps({"pages": 300, **book}), "marks": marks, "marks_tag": f"tag {len(pages)}" if pages else None}
+
+    def record_of(self, conn, sql="SELECT * FROM reading_shelf"):
+        row = conn.execute(sql).fetchone()
+        return row["revision"], json.loads(row["book"]), json.loads(gzip.decompress(row["marks"])) if row["marks"] else None, row["marks_tag"]
+
     def start(self, conn, schema):
         sys.modules["reading_shelf"].move_to_files(conn, schema)
         conn.executescript(schema)
@@ -464,6 +482,42 @@ class ShelfTests(unittest.TestCase):
         self.start(conn, schema)
         self.assertEqual([row[:5] for row in self.rows(conn)], [("item-twin", 1, "b", "book", 7), ("item-twin", 1, "b", "pages", 4), ("item-twin", 2, "b", "book", 6)])
 
+    def test_two_records_of_one_file_keep_the_notes_of_both(self):
+        conn, schema = self.database_of_items(SHELF_OF_ITEMS)
+        self.keep_old(conn, "item-two", 0, 20, revision=7, **self.kept_as((3, "ab"), (9, "c"), spread=40, placeAt=9, bookmarks=[2, 8], flagNames={"8": "Eight"}))
+        self.keep_old(conn, "item-twin", 0, 22, revision=2, **self.kept_as((3, "bd"), spread=5, side=1, placeAt=4, bookmarks=[8, 1], shelf="Mine"))
+        self.start(conn, schema)
+        revision, book, marks, tag = self.record_of(conn)
+        self.assertEqual((revision, book), (8, {"pages": 300, "shelf": "Mine", "spread": 40, "placeAt": 9, "bookmarks": [1, 2, 8], "flagNames": {"8": "Eight"}}))
+        self.assertEqual(marks, [[3, [{"line": "b"}, {"line": "d"}, {"line": "a"}]], [9, [{"line": "c"}]]])
+        self.assertRegex(tag, "^[0-9a-f]{16}$")
+
+    def test_notes_of_the_earlier_record_stay_if_the_later_one_has_none(self):
+        conn, schema = self.database_of_items(WITHOUT_FORMS)
+        self.keep_old(conn, "item-two", 0, 20, **self.kept_as((3, "ab"), spread=3))
+        self.keep_old(conn, "item-twin", 0, 22, **self.kept_as(spread=5))
+        self.keep_old(conn, "item-two", 0, 23, uid=2, **self.kept_as((4, "c"), spread=8))
+        self.keep_old(conn, "item-twin", 0, 24, uid=2, removed=1)
+        self.start(conn, schema)
+        of = "SELECT * FROM reading_shelf WHERE user_id="
+        self.assertEqual(self.record_of(conn, of + "1"), (5, {"pages": 300, "spread": 5}, [[3, [{"line": "a"}, {"line": "b"}]]], "tag 1"))
+        self.assertEqual(self.record_of(conn, of + "2"), (5, {"pages": 300, "spread": 8}, [[4, [{"line": "c"}]]], "tag 1"))
+        self.assertEqual(conn.execute("SELECT name FROM sqlite_master WHERE name='reading_shelf_of_items'").fetchall(), [])
+
+    def test_records_that_do_not_fit_together_are_not_thrown_away(self):
+        for label, other in (("another type", {"pages": 280}), ("damaged notes", {"pages": 300})):
+            with self.subTest(label):
+                conn, schema = self.database_of_items(SHELF_OF_ITEMS)
+                earlier = self.kept_as((3, "ab"), spread=3, **other)
+                if label == "damaged notes":
+                    earlier["marks"] = b"\x01"
+                self.keep_old(conn, "item-two", 0, 20, **earlier)
+                self.keep_old(conn, "item-twin", 0, 22, **self.kept_as((4, "c"), spread=5))
+                for _ in range(2):
+                    self.start(conn, schema)
+                self.assertEqual(self.record_of(conn), (5, {"pages": 300, "spread": 5}, [[4, [{"line": "c"}]]], "tag 1"))
+                self.assertEqual([row["marks"] for row in conn.execute("SELECT marks FROM reading_shelf_of_items WHERE item_id='item-two'")], [earlier["marks"]])
+
     def test_records_without_a_reader_or_a_file_do_not_stop_the_start(self):
         for label, shape in (("one form", WITHOUT_FORMS), ("two forms", SHELF_OF_ITEMS)):
             with self.subTest(shape=label):
@@ -490,6 +544,19 @@ class ShelfTests(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT item_id, book FROM reading_shelf").fetchone()[:], ("item-one", '{"spread": 9}'))
                 self.start(conn, schema)
                 self.assertEqual([row[:5] for row in self.rows(conn)], [("item-one", 1, "a", "book", 9)])
+
+    def test_a_database_from_before_the_reading_room_has_every_trigger_at_once(self):
+        schema = (ROOT / "babel" / "schema.sql").read_text(encoding="utf-8")
+        users, items, files = (re.search(rf"CREATE TABLE IF NOT EXISTS {name} \(.*?\n\);", schema, re.S)[0] for name in ("users", "items", "item_files"))
+        home = self.tmp / "before"
+        home.mkdir()
+        conn = sqlite3.connect(home / "user-library.sqlite3")
+        self.addCleanup(conn.close)
+        conn.executescript(users + items.replace("'document', ", "") + files.replace("extension          TEXT NOT NULL,", "extension          TEXT NOT NULL CHECK (extension IN ('pdf','txt')),"))
+        with mock.patch.dict(os.environ, {"BABEL_DATA_DIR": str(home)}):
+            load("babel_server_before_test", ROOT / "babel" / "server.py").init_db()
+        wanted = set(re.findall(r"CREATE TRIGGER IF NOT EXISTS (\w+)", schema))
+        self.assertEqual({name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}, wanted)
 
     def test_notes_of_a_device_that_was_away_reach_the_own_copy(self):
         for later in ("public", "private", "deleted"):
@@ -732,6 +799,33 @@ class ShelfTests(unittest.TestCase):
         for item_id, words in ((own, "Third edition"), (shared, "Fourth edition"), (other, "Fifth edition")):
             [name] = self.names(words)
             self.assertEqual((self.words(name), self.words(item_id)), (words, words))
+
+    def test_an_item_that_returns_with_another_file_takes_no_name(self):
+        shared = self.item(OTHER, "public", "Sixth edition")
+        self.keep(shared)
+        own = self.item(words="Sixth edition")
+        self.purge(shared, OTHER)
+        self.assertEqual(self.names("Sixth edition"), [shared])
+        self.change("INSERT INTO items(id,owner_id,kind,title,authors,visibility,published_at) VALUES(?,?,'book','Synthetic','[]','public','2026-12-24T10:00:00Z')", shared, ADMIN)
+        key = f"uploads/{shared}/original.txt"
+        (self.mod.VAULT / key).parent.mkdir(parents=True, exist_ok=True)
+        (self.mod.VAULT / key).write_text("Seventh edition", encoding="utf-8")
+        self.change("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,'words.txt','txt','text/plain',15,?)", str(uuid.uuid4()), shared, key, hashlib.sha256(b"Seventh edition").hexdigest())
+        [name] = self.names("Sixth edition")
+        self.assertEqual(str(uuid.UUID(name, version=4)), name)
+        self.assertNotEqual(name, shared)
+        self.assertEqual([(self.place(one), self.words(one)) for one in (own, name, shared)], [(1, "Sixth edition"), (1, "Sixth edition"), ("not_found", "Seventh edition")])
+        self.assertEqual([self.keep(name, 1)[0], self.keep(shared)[0], self.place(own), self.place(shared)], [200, 200, 2, 1])
+
+    def test_a_new_file_of_an_item_that_the_reader_cannot_see_moves_nothing(self):
+        first, second = self.item(OTHER, "public", "Seen by all"), self.item(OTHER, "public", "Seen by all")
+        self.keep(first)
+        hidden = self.item(ADMIN, words="Seen by all")
+        self.purge(first, OTHER)
+        self.show(second, "private")
+        self.replace_file(hidden, "Seen by one")
+        self.show(second, "public")
+        self.assertEqual((self.place(second), self.kept("Seen by one")), (1, (set(), set())))
 
     def test_an_older_name_gives_the_original_pages_too(self):
         shared = self.item(OTHER, "public", "Pages of a name")

@@ -75,7 +75,10 @@ A file can be in the library several times: for example, a public book and the m
 - **An address leads to a file.** `/api/v2/reading/<name>`, `/api/v2/items/<name>/download` and `/pages` take the reading name, or the id of an item that the member has or could see before. If the member can no longer see that item, they use another item with the same file that the member can see. If there is none, the answer is `no_item`.
 - **Nobody learns of a private item.** Two members with the same file have two names and two records. The id of an item that was never public leads other members to nothing.
 - **Deleted for good:** the records of a member go with the last item that has the file: an own one (also in the trash), a public one, or the one that gave the name. The database does this itself (trigger `reading_goes_with_the_last_item`), so each way to delete an item cleans up.
-- **An item gets another file** (the Reading Room sync): its records stay with the item. If the member has another item with the old file, the records stay with that file, and the file gets a new reading name. A name must never lead to another file.
+- **An item gets another file** (the Reading Room sync): its records stay with the item. If the member has another item with the old file, the records stay with that file, and the file gets a new reading name. The same is true if an item goes away and returns with another file. A name must never lead to another file.
+- **Limit:** if the member already reads the new file as another item, the records of the old file stay with the old file. They come back with that file.
+
+Before the vault, each item had its own record. The first start with the new tables moves the records to the files (`move_to_files`). If a member has two records of one file, they become one: the notes and bookmarks of both, and the place that was read last. If the two do not fit together, because the book was set with other pages or a record is damaged, the later one counts. Then the old table stays in the database as `reading_shelf_of_items`, so that nothing is thrown away.
 
 `test_babel_reading.py` checks these rules.
 
