@@ -348,8 +348,11 @@ def init_db() -> None:
             )
         schema = SCHEMA_PATH.read_text(encoding="utf-8")
         reading_shelf.move_to_files(conn, schema)
+        is_new = not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_cuts'").fetchone()
         conn.executescript(schema)
         conn.commit()
+        if is_new:
+            _leave_known_pages(conn)
         _add_scan_mark(conn)
         _add_column(conn, "reading_room_remote_files", "resource_key", "TEXT")
         _migrate_reading_room_schema(conn)
@@ -475,6 +478,18 @@ def _migrate_reading_room_schema(conn: sqlite3.Connection) -> None:
     if need_items:
         conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
         conn.commit()
+
+
+def _leave_known_pages(conn: sqlite3.Connection) -> None:
+    now = now_iso()
+    old = "json_extract(i.extra, '$.replaced_file.sha256')"
+    conn.execute(
+        f"INSERT OR IGNORE INTO page_cuts(sha256,status,made,reason,available_at,created_at,finished_at) SELECT {old},'cut',f.sha256,'replaced by hand',?1,?1,?1 "
+        f"FROM item_files f JOIN items i ON i.id=f.item_id WHERE length({old})=64 AND {old}<>f.sha256", (now,))
+    conn.execute(
+        "INSERT OR IGNORE INTO page_cuts(sha256,status,reason,available_at,created_at,finished_at) "
+        "SELECT DISTINCT sha256,'whole','looked at by hand',?1,?1,?1 FROM item_files WHERE extension='pdf'", (now,))
+    conn.commit()
 
 
 def _add_scan_mark(conn: sqlite3.Connection) -> None:

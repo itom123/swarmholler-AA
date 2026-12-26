@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import chicago_style
+import plain_title
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_READING_ROOM_ROOT = Path(os.environ.get("BABEL_READING_ROOM_ROOT", r"I:\The Reading Room"))
@@ -297,9 +298,10 @@ def extract_title_authors(relative_path: str, collection: str, original_filename
                     authors = parsed
                     title = title[:match.start()].strip(" -_")
                     author_from_filename = True
-    title = _NUMBER_PREFIX.sub("", title).strip(" ._-")
+    title, is_part = plain_title.plain(_NUMBER_PREFIX.sub("", title).strip(" ._-"), authors)
     return {
         "title": title or base or "Untitled",
+        "is_part": is_part,
         "authors": authors,
         "author_from_filename": author_from_filename,
         "authors_from_collection": bool(folder_authors) and not author_from_filename,
@@ -345,7 +347,7 @@ def analyze_asset(relative_path: str, collection: str, original_filename: str, e
     year = publication_year_from_name(Path(relative_path).name or original_filename)
     if year is not None:
         raw_title = re.sub(rf"\s*[\(\[]\s*{year}\s*[\)\]]\s*$", "", raw_title).strip(" ._-")
-    keywords: list[str] = []
+    keywords: list[str] = [plain_title.EXCERPT] if parsed["is_part"] else []
     subjects: list[str] = []
     raw = {
         "schema_version": "1.0",

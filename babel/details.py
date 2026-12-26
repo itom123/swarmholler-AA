@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 
+import plain_title
 import reading_room
 import server
 
@@ -36,6 +37,9 @@ def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str
     if not item or not stored or not stored["storage_key"].startswith(server.UPLOAD_KEY_PREFIX):
         return
     fresh_title = is_placeholder(item["title"], stored["original_filename"])
+    title, is_part = plain_title.plain(payload.get("title"), payload.get("authors"))
+    words = [*(payload.get("keywords") or [])]
+    payload = {**payload, "title": title or None, "keywords": [plain_title.EXCERPT, *words] if is_part and plain_title.EXCERPT not in words else words}
     taken = {}
     for field in FIELDS:
         value = payload.get(field)

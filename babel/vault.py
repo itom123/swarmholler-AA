@@ -189,7 +189,13 @@ def _shared(api, conn: sqlite3.Connection, user_id: int, sha256: str, *, first: 
     return next((row["id"] for row in rows.fetchall() if is_there(api, row["storage_key"])), None)
 
 
+def after_the_cut(conn: sqlite3.Connection, sha256: str) -> str:
+    row = conn.execute("SELECT made FROM page_cuts WHERE sha256=? AND made IS NOT NULL AND EXISTS (SELECT 1 FROM item_files WHERE sha256=made)", (sha256,)).fetchone()
+    return row["made"] if row else sha256
+
+
 def _in_the_vault(api, conn: sqlite3.Connection, user, sha256: str, from_trash: bool, *, first: str = "", leaving: str = "") -> Kept | None:
+    sha256 = after_the_cut(conn, sha256)
     own_id = _own_item(api, conn, user, sha256, from_trash, leaving)
     if own_id or leaving:
         return Kept(own_id, False) if own_id else None

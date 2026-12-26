@@ -415,6 +415,21 @@ CREATE TABLE IF NOT EXISTS reading_room_scans (
 
 CREATE INDEX IF NOT EXISTS reading_room_scans_status ON reading_room_scans(status, attempts);
 
+CREATE TABLE IF NOT EXISTS page_cuts (
+  sha256       TEXT PRIMARY KEY CHECK (length(sha256) = 64),
+  status       TEXT NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued', 'running', 'cut', 'whole', 'failed')),
+  made         TEXT CHECK (made IS NULL OR length(made) = 64),
+  reason       TEXT,
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS page_cuts_claim ON page_cuts(status, available_at);
+CREATE INDEX IF NOT EXISTS page_cuts_made ON page_cuts(made);
+
 CREATE TABLE IF NOT EXISTS original_pages (
   sha256        TEXT PRIMARY KEY CHECK (length(sha256) = 64),
   task          TEXT NOT NULL DEFAULT 'look' CHECK (task IN ('look', 'print')),
