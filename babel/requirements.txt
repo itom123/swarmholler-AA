@@ -1,4 +1,6 @@
 argon2-cffi==25.1.0
+beautifulsoup4==4.15.0
+EbookLib==0.21
 httpx==0.29.0
 jsonschema==4.26.0
 lxml==6.2.1
