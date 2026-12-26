@@ -321,8 +321,11 @@ async function desktop() {
   return page.close()
 }
 
+const PIECE = 30
+const PIECE_STEP = 10
 const bare = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, '')
-const isAt = (page, id) => page.until(`the book ${id.slice(36) || 'as text'}`, (_window, folio, id) => folio.reader.isOpen && folio.reader.phase === 'reading' && !folio.reader.held && folio.reader.meta.id === id, { ms: SLOW_MS, values: [id], inside: true })
+const firstPieces = (text) => Array.from({ length: Math.floor(text.length / 5 / PIECE_STEP) }, (_, k) => text.slice(k * PIECE_STEP, k * PIECE_STEP + PIECE))
+const isAt = (page, id) => page.until(`the book ${id.slice(36) || 'as text'}`, (window, folio, id) => folio.reader.isOpen && folio.reader.phase === 'reading' && !window.document.querySelector('.held') && folio.reader.meta.id === id, { ms: SLOW_MS, values: [id], inside: true })
 const printOf = (page) => page.until('the words of the page', (_window, { reader }) => {
   const left = 2 * reader.s + reader.d.from - 1
   const texts = [left, left + 1].map((n) => reader.text.words(n)?.str)
@@ -371,8 +374,7 @@ async function twoForms() {
     const there = bare(await printOf(page))
     await wait(600)
     await page.picture('pages')
-    const known = [0.2, 0.35, 0.5, 0.65, 0.8].filter((at) => there.includes(words.slice(Math.floor(at * words.length), Math.floor(at * words.length) + 20))).length
-    return [same('the layouts', before, [['Text', 'true'], ['Original pages', 'false']]), same('the layouts now', await layouts(), [['Text', 'false'], ['Original pages', 'true']]), is('other words are on the page', known), await looks(page, '#panel'), await strangers(page)]
+    return [same('the layouts', before, [['Text', 'true'], ['Original pages', 'false']]), same('the layouts now', await layouts(), [['Text', 'false'], ['Original pages', 'true']]), is('the page starts at other words', firstPieces(words).some((piece) => there.includes(piece))), await looks(page, '#panel'), await strangers(page)]
   })
   if (!changed) return page.close()
   await check('a mark stays with the form in which it was made', async () => {

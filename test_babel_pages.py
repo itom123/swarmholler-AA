@@ -80,10 +80,10 @@ LOCKED = lock("http://www.w3.org/2001/04/xmlenc#aes128-cbc", "OPS/c1.xhtml")
 
 def with_false_entry(book: bytes, name: str, packing: int | None = None, checksum: int | None = None, size: int | None = None) -> bytes:
     changed = bytearray(book)
-    entry = changed.rindex(name.encode()) - 46
-    for place, kind, value in ((10, "<H", packing), (16, "<I", checksum), (24, "<I", size)):
+    header, entry = changed.index(name.encode()) - 30, changed.rindex(name.encode()) - 46
+    for place, kind, value in ((header + 8, "<H", packing), (entry + 10, "<H", packing), (entry + 16, "<I", checksum), (entry + 24, "<I", size)):
         if value is not None:
-            struct.pack_into(kind, changed, entry + place, value)
+            struct.pack_into(kind, changed, place, value)
     return bytes(changed)
 
 
