@@ -46,7 +46,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
-| `pen.js`, `curves.js`, `shapes.js` | [Steady lines and even shapes](#the-pen) |
+| `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
 | `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
@@ -268,18 +268,44 @@ Folio has lamps, a window with sun or rain, a time of day, walls and dark pages.
 
 ## The pen
 
-Folio follows the pen with one simple filter. Its strength depends on how often a device reports the pen, so a mouse and a stylus feel different. `pen.js` puts our own steps in its place. They apply to the pen, the pencil and the highlighter, and to a stylus, a finger and a mouse. The control **Steadiness** sets how strong they are. At zero, nothing is changed unless the pen is held.
+Folio follows the pen with one simple filter, and treats a mouse as a pen of even weight. `nib.js` and `pen.js` put our own steps in its place. `nib.js` finds out who draws, and with which end. `pen.js` makes the line. They apply to the pen, the pencil and the highlighter. The control **Steadiness** sets how strong the steadying is. At zero, nothing is steadied.
 
-1. **While the pen moves: the [One Euro filter](https://gery.casiez.net/1euro/)** (`Steady`). A slow pen trembles, so it is steadied more. A quick pen must not lag, so it is steadied less. The filter counts seconds and not reports. With the usual steadiness, the line is about 8 ms behind the pen at normal speed.
-2. **When the pen is lifted: the full line is smoothed** (`settled`). A large curve becomes smoother than a small one. Corners and both ends stay where they are. A stroke below 3% of the width of the page does not change, so writing keeps its form.
-3. **A clear circle, a clear oval and an almost straight line become even by themselves** (`shapeIn`). The limits are strict: the loop must be closed, larger than a letter and near to the shape. A cloud, an eight, a bracket and writing stay as they are.
-4. **Hold the pen still for half a second at the end** and a rough stroke becomes a line, a circle, an oval, a triangle or a box. While it is held, the pen pulls the shape larger or smaller and turns it. Lines, boxes and ovals that are almost level become level.
+**Each device has its own feel**
+
+| | Stylus, Apple Pencil | Mouse | Finger |
+| --- | --- | --- | --- |
+| Steadied over | 8 to 20 ms | 40 to 60 ms | 20 to 45 ms |
+| Width of the line | Pressure and tilt | Speed: thinner when quick, with fine ends | As the mouse |
+| Begins | At once. No tool has to be chosen: the last one is taken | With a tool in hand | With a tool in hand |
+| Other end or button | The eraser end and the button on the side erase | The right button does nothing, the wheel button moves a page that is close | |
+| Before it touches | On an iPad, the nib shows under a hovering Pencil | The cursor is the nib, in its size and colour | |
+
+A stylus that reports no real pressure gets the width of the mouse. The highlighter is even for a mouse and a finger. **Pressure** in the settings of a tool also sets how much the speed counts.
+
+A tap with a stylus stays a tap, and a stylus that is held on a word picks it up. A stylus that moves writes, also in the outer margin, where a finger or a mouse would turn the page.
+
+**How the line is made**
+
+1. **The ink is at the pen, and becomes steady behind it** (`Trail`). A filter that waits for the pen makes the line late, and this feels stiff. So the last point is always the place of the pen. The points behind it become steadier for up to 0.3 seconds, while the next ones arrive. A slow hand trembles, so it is steadied more. The trail counts time and not reports, so a mouse with 125 or 1,000 reports each second feels the same.
+2. **The next 14 ms are drawn ahead**, in the direction of the last 32 ms. Without this the line ends behind the pen, because the picture needs time to reach the screen.
+3. **When the pen is lifted, large curves are smoothed** (`settled`). How much depends on the curve at each point, so small loops in a long word keep their form. Corners and both ends stay where they are. A stroke below 3% of the width of the page does not change.
+4. **A clear circle, a clear oval and an almost straight line become even by themselves** (`shapeIn`). The limits are strict: the loop must be closed, larger than a letter and near to the shape. A cloud, an eight, a bracket and writing stay as they are.
+5. **Hold the pen still for half a second at the end** and a rough stroke becomes a line, a circle, an oval, a triangle or a box. While it is held, the pen pulls the shape larger or smaller and turns it. Lines, boxes and ovals that are almost level become level.
+6. **With Shift the line is straight**, in steps of 15 degrees.
+
+A line that changes when the pen is lifted goes to its new form in 150 ms, and jumps if the system asks for less motion. The final stroke is stored before that. The next stroke, undo and a page that turns end the change at once.
 
 **Undo** first brings back the stroke as it was drawn, and then removes it.
 
 A shape is stored as a usual stroke with a few points. Thus all devices, the export and an older version of the reader show it. A smoothed line has fewer points than before.
 
-`test_reader_pen.mjs` draws many rough shapes and checks which ones are found. The Chrome check draws a circle and a box.
+**A long stroke must not become slow.** Folio drew the full stroke again for each picture, and Chrome checks the full path at each `closePath`. With 2,700 points one picture took up to 390 ms, and the end of the stroke 350 ms. Three things keep a picture at about 5 ms, and the end at 12 to 60 ms:
+
+- `closePath` does nothing while strokes are drawn. A filled path closes by itself, and all pixels are the same.
+- Only the part of the stroke near the pen is drawn again (`lastPart`).
+- When the pen is lifted, only the area of the stroke goes to the graphics chip.
+
+`test_reader_pen.mjs` draws many rough shapes and checks which ones are found, how each device feels, and that the ink is at the pen. The Chrome check draws a circle and a box with a mouse, and writes and erases with a stylus.
 
 ## On a phone
 

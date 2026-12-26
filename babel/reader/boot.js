@@ -8,6 +8,7 @@ import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
 import { followLight } from './light.js'
 import { markInOurs } from './marks.js'
+import { holdTheNib } from './nib.js'
 import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
 import * as place from './place.js'
@@ -104,6 +105,7 @@ async function start() {
   app.ui.openCatalogue = () => {}
   nameIt(document.getElementById('rb-close'), 'Back')
   frameThePrint(app)
+  holdTheNib(app)
   books.connect(app)
   offerForms(app)
   markOnce(app.reader)

@@ -349,6 +349,23 @@ async function desktop() {
     await page.inside((_window, folio) => folio.reader.setTool('pen'))
     return wrong
   })
+  await check('a stylus writes without a tool chosen before, and its button erases', async () => {
+    const count = () => page.inside((_window, { reader }) => [...reader.ink.marks.values()].flat().length)
+    const write = async (path, button, buttons) => {
+      const say = (type, [x, y], more) => page.send('Input.dispatchMouseEvent', { type, x, y, button, pointerType: 'pen', force: 0.4, ...more })
+      await say('mousePressed', path[0], { buttons, clickCount: 1 })
+      for (const point of path.slice(1)) await say('mouseMoved', point, { buttons })
+      await say('mouseReleased', path.at(-1), { clickCount: 1 })
+    }
+    const before = await count()
+    await write(Array.from({ length: 30 }, (_, k) => [600 + 6 * k, 460 + 25 * Math.sin(k / 5)]), 'left', 1)
+    const written = await count()
+    const tool = await page.inside((_window, folio) => folio.reader.tool)
+    await write(Array.from({ length: 12 }, (_, k) => [690, 400 + 10 * k]), 'right', 2)
+    const left = await count()
+    await page.inside((_window, { reader }) => reader.setTool(reader.tool))
+    return [same('strokes', written, before + 1), same('the tool', tool, 'pen'), same('strokes after the eraser', left, before)]
+  })
   await check('Back leads to the page before', async () => {
     await page.inside((_window, folio) => folio.ui.pokeChrome())
     await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })

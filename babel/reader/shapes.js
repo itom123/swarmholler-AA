@@ -1,8 +1,9 @@
 import { apart, between, lengthOf, resampled, sizeOf, turnAt } from './curves.js'
 
 const LOOSE = { size: 0.02, bend: 0.075, gap: 0.3, off: 0.17 }
-const STRICT = { size: 0.06, bend: 0.014, gap: 0.16, off: 0.085 }
+const STRICT = { size: 0.06, bend: 0.018, gap: 0.16, off: 0.085 }
 const LEVEL = 4 * (Math.PI / 180)
+const RULED = 15 * (Math.PI / 180)
 const UPRIGHT = 9 * (Math.PI / 180)
 const SQUARE = 18 * (Math.PI / 180)
 const ROUND = 0.86
@@ -32,10 +33,16 @@ function offLine(point, a, b) {
   return Math.abs(along[0] * to[1] - along[1] * to[0]) / (Math.hypot(...along) || 1)
 }
 
+const lineAt = (from, way, angle) => ({ kind: 'line', from, to: plus(from, turned([Math.hypot(...way), 0], angle)) })
+
 export function lineTo(from, to) {
   const way = minus(to, from)
-  const angle = levelled(angleOf(way), LEVEL)
-  return { kind: 'line', from, to: plus(from, turned([Math.hypot(...way), 0], angle)) }
+  return lineAt(from, way, levelled(angleOf(way), LEVEL))
+}
+
+export function ruled(from, to) {
+  const way = minus(to, from)
+  return lineAt(from.slice(0, 2), way, nearest(angleOf(way), RULED))
 }
 
 function lineIn(points, { bend }) {

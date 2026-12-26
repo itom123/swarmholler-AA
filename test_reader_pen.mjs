@@ -3,16 +3,24 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
 const INK = `
+  export const TOOL_KIND = { pen: 'pen', pencil: 'pencil', yellow: 'marker' }
+  export const inkSettings = { get: (tool) => ({ pressure: made.pressure, size: 1, tool }), onChange() {} }
+  export const makeStroke = (tool) => (tool === 'yellow' ? { w: 0.02, c: [255, 240, 130], tip: 'chisel' } : { w: 0.0024, c: [30, 28, 52], tip: 'round' })
+  export const pointFactors = (tool, force, sens) => ({ wf: force === null ? 1 : 1 + (0.15 + 2 * force ** 0.8 - 1) * sens, gf: tool === 'pencil' ? 0.7 : null })
+  export const drawStroke = (ctx, stroke) => { ctx.drawn = stroke }
   export class InkLayer {
     aspect = 0.75
     marks = new Map()
-    layers = new Map([[3, {}]])
+    layers = new Map()
     undoStack = []
     redoStack = []
     saved = 0
-    begin(page, tool, u, v) { this.live = { page, stroke: { tool, w: 0.002, pts: [u, v], wf: [1] }, k: made.steadiness, ru: u, rv: v } }
-    extend(u, v) { this.live.stroke.pts.push(u, v); this.live.stroke.wf.push(1 + (this.live.stroke.wf.length % 3) / 10); this.live.ru = u; this.live.rv = v }
-    predict(points) { this.live.pred = points }
+    begin(page, tool, u, v, force) { this.live = { page, stroke: { tool, w: 0.002, pts: [u, v], wf: [1] }, k: made.steadiness, sens: force === null ? 0 : 1, ru: u, rv: v } }
+    touchLive() {}
+    liveForDrawing() { return this.live.stroke }
+    redrawRect() {}
+    drawOver() {}
+    texture() {}
     end() {
       const { page, stroke, ru, rv } = this.live
       if (Math.hypot(ru - stroke.pts.at(-2), rv - stroke.pts.at(-1)) > 0.0006) { stroke.pts.push(ru, rv); stroke.wf.push(1) }
@@ -35,16 +43,18 @@ const INK = `
     invalidate() {}
     save() { this.saved += 1 }
   }`
-const made = (globalThis.made = { steadiness: 0.3 })
+const made = (globalThis.made = { steadiness: 0.3, pressure: 0.75 })
 registerHooks({
   resolve: (specifier, context, next) => (specifier === '../js/ink.js' ? { url: 'fake:ink', shortCircuit: true } : next(specifier, context)),
   load: (url, context, next) => (url === 'fake:ink' ? { format: 'module', source: INK, shortCircuit: true } : next(url, context)),
 })
 globalThis.matchMedia = () => ({ matches: true })
+globalThis.CanvasRenderingContext2D = class { closePath() {} }
 
-const { apart, lengthOf, resampled, settled, sizeOf, Steady, thinned } = await import('./babel/reader/curves.js')
-const { drawn, pulled, shapeIn } = await import('./babel/reader/shapes.js')
-const { steadyThePen } = await import('./babel/reader/pen.js')
+const { apart, lengthOf, resampled, settled, sizeOf, thinned, TICK, Trail } = await import('./babel/reader/curves.js')
+const { drawn, pulled, ruled, shapeIn } = await import('./babel/reader/shapes.js')
+const { lastPart, steadyThePen } = await import('./babel/reader/pen.js')
+const { pictureOf, samplesOf } = await import('./babel/reader/nib.js')
 const { InkLayer } = await import('../js/ink.js')
 steadyThePen()
 
@@ -154,38 +164,93 @@ test('a large curve becomes smooth, its corners and ends stay, and writing stays
   assert.equal(settled(path, 0), path)
 })
 
-test('the pen is steadied more when it is slow, hardly lags when it is quick, and the device does not matter', () => {
-  const run = (hz, speed, strength = 0.3) => {
-    const random = chance(8)
-    const steady = new Steady([0, 0], strength)
-    let [noise, left, lag, count] = [0, 0, 0, 0]
-    for (let k = 1; k < 2 * hz; k += 1) {
-      const [x, y] = [(speed * k) / hz, (random() - 0.5) * 0.002]
-      const [sx, sy] = steady.next([x, y], 1 / hz)
-      if (k < hz / 3) continue
-      ;[noise, left, lag, count] = [noise + y * y, left + sy * sy, lag + (x - sx) / speed, count + 1]
+const [PEN, MOUSE] = [{ quick: 0.008, slow: 0.02 }, { quick: 0.04, slow: 0.06 }]
+function trailOf(path, hz, feel) {
+  const trail = new Trail(path[0], 0, feel)
+  path.slice(1).forEach((point, k) => trail.add(point, (k + 1) / hz))
+  return trail
+}
+
+test('the ink is at the pen without delay, also while it is steadied behind it', () => {
+  for (const feel of [PEN, MOUSE]) {
+    const trail = new Trail([0.1, 0.1], 0, feel)
+    const random = chance(3)
+    for (let k = 1; k < 200; k += 1) {
+      const point = [0.1 + 0.002 * k, 0.1 + 0.01 * Math.sin(k / 9) + (random() - 0.5) * 0.002]
+      trail.add(point, k / 125)
+      assert.ok(apart(trail.follow().at(-1), point) < 1e-9)
     }
-    return { jitter: Math.sqrt(left / noise), lag: lag / count }
   }
-  assert.ok(run(240, 0.05).jitter < 0.35)
-  assert.ok(run(240, 0.05).jitter < run(240, 1.2).jitter)
-  assert.ok(run(240, 0.3).lag < 0.012 && run(240, 1.2).lag < 0.004)
-  near(run(60, 0.3).lag, run(240, 0.3).lag, 0.002, 'lag')
-  assert.ok(run(240, 0.05, 1).jitter < run(240, 0.05).jitter)
-  assert.deepEqual(run(120, 0.3, 0), { jitter: 1, lag: 0 })
+})
+
+test('small loops in a long word keep their form when the pen is lifted', () => {
+  const word = Array.from({ length: 500 }, (_, k) => { const t = k / 499; return [0.2 + 0.2 * t + 0.011 * Math.sin(50 * t), 0.4 + 0.014 * Math.cos(50 * t)] })
+  const done = resampled(settled(word, 0.3), 500)
+  near(lengthOf(done) / lengthOf(word), 1, 0.03, 'length')
+  assert.ok(Math.max(...resampled(word, 500).map((point, k) => apart(point, done[k]))) < 0.003)
+})
+
+test('the hand is steadied more when it is slow, a mouse more than a pen, and the device rate does not matter', () => {
+  const left = (hz, speed, feel) => {
+    const random = chance(8)
+    const waves = [7, 11, 17].map((rate) => [rate, 7 * random()])
+    const at = (k) => [(speed * k) / hz, waves.reduce((sum, [rate, turn]) => sum + 0.0005 * Math.sin((2 * Math.PI * rate * k) / hz + turn), 0)]
+    const size = (list) => Math.sqrt(list.reduce((sum, [, y]) => sum + y * y, 0) / list.length)
+    const path = Array.from({ length: 2 * hz }, (_, k) => at(k))
+    return size(trailOf(path, hz, feel).follow().slice(80, -80)) / size(path)
+  }
+  assert.ok(left(240, 0.05, PEN) < 0.7 * left(240, 1.2, PEN))
+  assert.ok(left(240, 0.3, MOUSE) < 0.25 && left(240, 0.3, MOUSE) < 0.5 * left(240, 0.3, PEN))
+  near(left(60, 0.3, MOUSE), left(1000, 0.3, MOUSE), 0.04, 'the rate')
+})
+
+test('steadying keeps the size of a circle and of small letters', () => {
+  const round = (feel, seconds, wide) => { const n = Math.round(240 * seconds); return sizeOf(trailOf(Array.from({ length: n }, (_, k) => oval(wide, wide)(k / n)), 240, feel).follow()) / sizeOf(Array.from({ length: 90 }, (_, k) => oval(wide, wide)(k / 89))) }
+  near(round(MOUSE, 1.2, 0.08), 1, 0.01, 'circle by mouse')
+  near(round(PEN, 0.3, 0.008), 1, 0.05, 'letter by pen')
+})
+
+test('what is laid down behind the pen does not change any more', () => {
+  const trail = trailOf(Array.from({ length: 200 }, (_, k) => [0.003 * k, 0.1 * Math.sin(k / 20)]), 240, PEN)
+  const before = trail.follow().map((point) => [...point])
+  const { sure } = trail
+  assert.ok(sure > 100)
+  for (let k = 0; k < 60; k += 1) trail.add([0.6 + 0.001 * k, 0.4 * k], 200 / 240 + k / 240)
+  assert.deepEqual(trail.follow().slice(0, sure), before.slice(0, sure))
+})
+
+test('a pause of the mouse is a stop, not a slow way to the next place', () => {
+  const trail = new Trail([0.1, 0.1], 0, MOUSE)
+  trail.add([0.2, 0.1], 0.1)
+  trail.add([0.3, 0.1], 1.1)
+  assert.deepEqual(trail.raw.slice(Math.round(0.12 / TICK), Math.round(1 / TICK)).filter(([x]) => Math.abs(x - 0.2) > 1e-9), [])
+})
+
+test('the next few milliseconds are drawn ahead, and nothing when the pen rests', () => {
+  const moving = trailOf(Array.from({ length: 60 }, (_, k) => [0.002 * k, 0.3]), 240, PEN)
+  const [half, all] = moving.ahead()
+  near(all[0] - moving.tip[0], 0.014 * 0.48, 0.0005, 'way')
+  near(half[0] - moving.tip[0], 0.007 * 0.48, 0.0005, 'half the way')
+  moving.add(moving.tip, 1)
+  assert.deepEqual(moving.ahead(), [])
 })
 
 let waiting = null
 globalThis.setTimeout = (job, _ms, ...values) => { waiting = () => job(...values); return 1 }
 globalThis.clearTimeout = () => { waiting = null }
+function holdStill() {
+  waiting()
+  waiting()
+}
 
-function draw(points, { hold = false, then = [] } = {}) {
-  const ink = new InkLayer()
-  const put = ([x, y]) => [x, y * ink.aspect]
-  ink.begin(3, 'pen', ...put(points[0]))
-  for (const point of points.slice(1)) ink.extend(...put(point))
-  if (hold) waiting()
-  for (const point of then) ink.extend(...put(point))
+function draw(points, { hold = false, then = [], by = 'mouse', tool = 'pen', seconds = 1, force = null, isRuled = false } = {}) {
+  const ink = Object.assign(new InkLayer(), { by, clock: 0 })
+  const put = ([x, y], k = 0) => [x, y * ink.aspect, force?.(k / points.length) ?? null, null]
+  const step = seconds / points.length
+  ink.begin(3, tool, ...put(points[0]))
+  points.slice(1).forEach((point, k) => { ink.extend(...put(point, k + 1), (k + 1) * step); if (k % 2) ink.follow(isRuled) })
+  if (hold) holdStill()
+  then.forEach((point, k) => { ink.extend(...put(point), seconds + 0.5 + k * step); ink.follow() })
   return ink
 }
 const pointsOf = ({ pts }) => Array.from({ length: pts.length / 2 }, (_, k) => [pts[2 * k], pts[2 * k + 1] / 0.75])
@@ -227,6 +292,16 @@ test('a box is made when the pen rests, can be pulled larger, and is one thing t
   assert.deepEqual(ink.marks.get(3), [])
 })
 
+test('a device that stalls while the pen moves on does not take that for a rest', () => {
+  const ink = draw(byHand(box, chance(13)))
+  waiting()
+  ink.extend(0.26, 0.21 * ink.aspect, null, null, 2)
+  waiting()
+  assert.equal(ink.live.shape, undefined)
+  waiting()
+  assert.equal(ink.live.shape?.kind, 'polygon')
+})
+
 test('nothing is made of writing, of a rest in the middle of it, or without steadiness', () => {
   const word = byHand((t) => [0.2 + 0.1 * t, 0.4 + 0.008 * Math.sin(40 * t)], chance(14), { shaky: 0.01 })
   const ink = draw(byHand(oval(0.012, 0.09, { turns: 0.6 }), chance(15)), { hold: true, then: word })
@@ -254,18 +329,62 @@ test('a stroke that is broken off leaves no clock behind, and a dot stays a dot'
   assert.deepEqual([only(dot).pts.length, waiting], [2, null])
 })
 
-test('what is drawn ahead goes on from the steadied line', () => {
-  const ink = draw(byHand(oval(0.08, 0.08), chance(17)).slice(0, 30))
-  const [u, v] = [ink.live.ru, ink.live.rv]
-  ink.predict([u, v, u + 0.01, v])
-  const [x, y] = ink.live.stroke.pts.slice(-2)
-  assert.ok(apart(ink.live.pred.slice(0, 2), [x, y]) < 1e-9)
-  near(ink.live.pred[2] - ink.live.pred[0], 0.01, 1e-9, 'ahead')
-})
-
 test('a long line needs few points', () => {
   const ink = draw(byHand((t) => [0.1 + 0.7 * t, 0.3 + 0.1 * Math.sin(5 * t)], chance(18), { count: 700, shaky: 0.01 }))
   ink.end()
   const points = pointsOf(only(ink))
   assert.ok(points.length < 1.1 * lengthOf(points) / 0.004 + 2, `${points.length}`)
+})
+
+test('each device has its own line: a mouse by its speed, a pen by its pressure, a highlighter stays even', () => {
+  const curve = byHand((t) => [0.1 + 0.5 * t ** 3, 0.3 + 0.1 * Math.sin(5 * t)], chance(19), { shaky: 0.005 })
+  const widths = (how) => { const ink = draw(curve, how); ink.end(); return only(ink).wf }
+  const mouse = widths({ by: 'mouse' })
+  const middle = mouse.slice(20, -20)
+  assert.ok(mouse[0] < 0.8 * Math.max(...mouse) && mouse.at(-1) < 0.8 * Math.max(...mouse))
+  assert.ok(middle[0] > middle.at(-1))
+  const pen = widths({ by: 'pen', force: (share) => 0.1 + 0.6 * share })
+  assert.ok(pen.at(-10) > 1.5 * pen[10])
+  assert.ok(new Set(widths({ by: 'pen', force: () => 0.5 })).size > 3)
+  assert.deepEqual([...new Set(widths({ by: 'mouse', tool: 'yellow' }))], [1])
+  made.pressure = 0
+  assert.deepEqual([...new Set(widths({ by: 'mouse' }))], [1])
+  made.pressure = 0.75
+})
+
+test('with Shift it is a straight line in steps of 15 degrees, and without it again what was drawn', () => {
+  const slope = byHand((t) => [0.1 + 0.4 * t, 0.3 + 0.03 * t + 0.02 * Math.sin(9 * t)], chance(20))
+  const ink = draw(slope, { isRuled: true })
+  assert.equal(new Set(pointsOf(ink.live.stroke).map(([, y]) => y.toFixed(4))).size, 1)
+  ink.follow()
+  assert.ok(new Set(pointsOf(ink.live.stroke).map(([, y]) => y.toFixed(4))).size > 20)
+  ink.follow(true)
+  ink.end()
+  assert.equal(new Set(pointsOf(only(ink)).map(([, y]) => y.toFixed(4))).size, 1)
+  const line = ruled([0, 0], [1, 0.62])
+  near((180 / Math.PI) * Math.atan2(line.to[1], line.to[0]), 30, 1e-9, 'angle')
+})
+
+test('only the part of a stroke that is drawn again is drawn', () => {
+  const pts = Array.from({ length: 400 }, (_, k) => [0.1 + 0.002 * k, 0.5]).flat()
+  const stroke = { w: 0.002, pts, wf: Array(400).fill(1), gf: Array(400).fill(0.7) }
+  const part = lastPart(stroke, { x0: 850, y0: 0, x1: 1000, y1: 1000 }, { width: 1000, height: 1000 })
+  assert.ok(part.wf.length < 40 && part.pts.length === 2 * part.wf.length && part.gf.length === part.wf.length)
+  assert.deepEqual(part.pts.slice(-2), pts.slice(-2))
+  assert.equal(lastPart(stroke, { x0: 90, y0: 0, x1: 1000, y1: 1000 }, { width: 1000, height: 1000 }), stroke)
+})
+
+test('a quick mouse is thinned out, the last place counts, and a browser without times is helped', () => {
+  const event = (timeStamp, all = []) => ({ timeStamp, getCoalescedEvents: () => all })
+  const quick = samplesOf(event(116, Array.from({ length: 16 }, (_, k) => event(101 + k))), 100)
+  assert.ok(quick.length <= 6 && quick.at(-1).time === 116)
+  assert.deepEqual(samplesOf(event(116, Array.from({ length: 4 }, () => event(116))), 100).map(({ time }) => time), [104, 108, 112, 116])
+  assert.deepEqual(samplesOf(event(7), 0).map(({ time }) => time), [7])
+})
+
+test('the cursor shows the nib in its size and colour, as far as a browser can show it', () => {
+  assert.match(pictureOf('pen', 600).draw, /circle r="1.6" fill="rgb\(30,28,52\)"/)
+  assert.match(pictureOf('yellow', 600).draw, /width="12.0".*rotate\(-72\)/)
+  assert.ok(pictureOf('eraser', 600).size > 20)
+  assert.deepEqual([pictureOf('eraser', 6000), pictureOf('yellow', 9000)], [null, null])
 })
