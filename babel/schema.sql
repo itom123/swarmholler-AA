@@ -291,7 +291,8 @@ CREATE TABLE IF NOT EXISTS reading_room_remote_files (
   first_seen_at    TEXT NOT NULL,
   last_seen_at     TEXT NOT NULL,
   last_synced_at   TEXT,
-  last_error       TEXT
+  last_error       TEXT,
+  resource_key     TEXT
 );
 
 CREATE INDEX IF NOT EXISTS reading_room_remote_state ON reading_room_remote_files(state, last_seen_at);
