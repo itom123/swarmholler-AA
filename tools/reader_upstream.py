@@ -57,7 +57,10 @@ ASKED = re.compile(r"""\bgetElementById\(\s*['"]([\w-]+)['"]|\bquerySelector(?:A
 OBJECTS = "app|made|reader|ui|shelf|stage|titles|renderer|palette"
 MEMBER = re.compile(rf"(?<![\w.$])(?:{OBJECTS})((?:\??\.[A-Za-z_]\w*)+)")
 APART = re.compile(rf"\{{([\w\s,:=]*)\}}\s*=\s*(?:{OBJECTS})\b")
-OUR_OWN = {"data-alone", "data-forms", "data-held", "data-ours"}
+OUR_OWN = {
+    "data-alone", "data-drawn", "data-form", "data-forms", "data-glass-highlight", "data-glass-host", "data-glass-moving", "data-glass-ready", "data-held", "data-leaving",
+    "data-lens", "data-new", "data-ours", "absolute", "behind", "chosen", "halo", "library", "marks", "pointer-events-none", "print", "seat",
+}
 
 
 class Pin(NamedTuple):
@@ -138,7 +141,7 @@ def words(folder: Path) -> set[str]:
 
 
 def names_in(selectors: str) -> set[str]:
-    return {name for match in SELECTED.finditer(selectors) for name in match.groups() if name and match[2] not in OUR_OWN}
+    return {name for match in SELECTED.finditer(selectors) if match[2] not in OUR_OWN for name in match.groups() if name} - OUR_OWN
 
 
 def listed(names: str) -> list[str]:
@@ -156,17 +159,12 @@ def allowed(ours: Path) -> tuple[list[str], list[str]]:
 
 def needed(ours: Path) -> set[str]:
     places, controls = allowed(ours)
-    look = read(ours / "skin.css")
-    while "{" in look:
-        slimmer = re.sub(r"\{[^{}]*\}", " ", look)
-        if slimmer == look:
-            break
-        look = slimmer
+    look = re.sub(r"\{[^{}]*\}", " ", read(ours / "skin.css"))
     source = "\n".join(read(path) for path in ours.glob("*.js"))
     members = {name for match in MEMBER.finditer(source) for name in re.findall(r"\w+", match[1])}
     members |= {name for match in APART.finditer(source) for name in listed(match[1])}
     asked = [f"#{match[1]}" if match[1] else match[3] for match in ASKED.finditer(source)]
-    return {*places, *names_in("\n".join([*controls, *asked])), *names_in(look), *members}
+    return {*(set(places) - OUR_OWN), *names_in("\n".join([*controls, *asked])), *names_in(look), *members}
 
 
 def taken(source: str) -> Iterator[tuple[str, list[str]]]:

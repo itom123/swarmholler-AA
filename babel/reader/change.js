@@ -88,6 +88,7 @@ async function lay(to) {
   if (!reader.isOpen) await app.loadLibrary(to)
 }
 
+const buttonsOf = (row) => [...row.querySelectorAll('[data-form]')]
 const shown = () => (app.ui.panelMode === 'type' ? document.querySelector('#panel-body [data-forms]') : null)
 const wishFor = (id) => (wish && itemOf(wish.to) === itemOf(id) ? wish : null)
 
@@ -95,7 +96,7 @@ function draw() {
   const row = shown()
   if (!row) return
   const wanted = wishFor(row.dataset.forms)
-  for (const button of row.children) {
+  for (const button of buttonsOf(row)) {
     const { form } = button.dataset
     button.setAttribute('aria-checked', String(form === (wanted?.to ?? row.dataset.forms)))
     if (form === wanted?.to) button.setAttribute('aria-busy', 'true')
@@ -138,7 +139,7 @@ function onKey(event) {
   const { key, target, currentTarget } = event
   if (key === 'Escape') return
   event.stopPropagation()
-  if (key.startsWith('Arrow')) [...currentTarget.children].find((button) => button !== target).focus()
+  if (key.startsWith('Arrow')) buttonsOf(currentTarget).find((button) => button !== target).focus()
 }
 
 function offerForms(meta) {

@@ -149,9 +149,11 @@ The change is in `docs/patches/liquid-glass-popup-seam.patch`. `upstreams.lock.j
 
    Put the second result in `local_changes`. If the patch does not apply, upstream changed this code. Open and close a dropdown in the light theme, then make the patch again or remove it. The box shows for less than 0.2 seconds, so compare pictures of single frames.
 
-4. Check the start of the glass. `vite.config.ts` and `ui/glass-start.ts` use `VERTEX`, `FRAGMENT`, `MIX`, `COHESION` and `getGlassEngine` of `engine.ts`. Also look for new shader programs. A program that the page does not compile in the background stops a first visit, also when all names stay the same. Run `python -m unittest test_babel_frontend_controls`. See [UI.md](UI.md) section 6.
+4. Check the start of the glass. `vite.config.ts` and `ui/glass-start.ts` use `VERTEX`, `FRAGMENT`, `MIX`, `COHESION` and `getGlassEngine` of `engine.ts`. `glass-start.ts` gives the kit the canvas and the large program that are ready, so `createEngine` must ask for these two first. Also look for new shader programs. A program that the page does not compile in the background stops a first visit, also when all names stay the same. Run `python -m unittest test_babel_frontend_controls`. See [UI.md](UI.md) section 6.
 
-5. Rebuild and verify both pages:
+5. Check the glass of the reader. `babel/frontend/src/reader-glass/` uses `Switch`, `Checkbox`, `RangeSlider`, `GlassLens` and `GlassLayer`, and `adopt.tsx` stands in for the parts of UI SDK in them. The job `reader` in CI turns these controls in Chrome. See [READER.md](READER.md#the-glass-of-the-controls).
+
+6. Rebuild and verify both pages:
 
    ```powershell
    Push-Location live-ui; npm run build:live; Pop-Location

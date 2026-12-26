@@ -27,6 +27,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `babel/closed_browser.py` | A Chrome that [reaches nothing outside](SECURITY.md#original-pages-in-the-library-of-babel) |
 | `babel/reader/` | Our modules inside the reader page |
 | `babel/frontend/src/library/reader.ts`, `ui/Reader.tsx` | The controller and the view in the library page |
+| `babel/frontend/src/reader-glass/` | [The glass of the controls](#the-glass-of-the-controls) in the reader |
 | `tools/reader_upstream.py`, `tools/issues.py` | Bring [newer versions of Folio](#newer-versions-of-folio) |
 | `tools/reader_check.py`, `reader_check.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
 
@@ -44,6 +45,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `passage.js` | Finds the words of a page in the other form |
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
+| `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
 
@@ -150,6 +152,7 @@ Each browser keeps the record that the account had last (`ledger.js`). It compar
 
 - **Only one side changed it:** that change stays. This applies to the place, each bookmark, the shelf, the binding and each page of notes.
 - **Both sides changed it:** the later change stays. Bookmarks of both stay. If both wrote on the same page, the page gets the notes of both.
+- **A slow account does not hold a book back.** The book waits at most 0.7 seconds for its notes. If they come later, they appear in the open book.
 - **To open a book is not to read it.** The place has its own time (`placeAt`), and only a real move changes it. Pages that are set again do not count as a move. A change of form does: the book then goes on in that form on all devices. The first three pages of a book that is new in a browser do not count, because the place of the account can come later than the book.
 - **Another type:** pages have other numbers after a change of type. A closed book is then typeset again at its next opening. An open book, or one with notes that were not sent, is typeset at once with the type of the account, and its notes move with their words. The later place stays, also if the types are different.
 - **Removed books:** a removal takes both forms of a book from all devices. The time of the decision counts, not the time of its arrival. A removal without a connection is repeated later, with the time of the decision. A device keeps both forms if one of them is open there, or was read or marked after that time. It then sends them to the account again. On all other devices, nothing of the book stays in the browser: work on it that is under way ends first and cannot bring it back.
@@ -170,7 +173,32 @@ Folio's interface is not our interface. These rules hold for each version:
 - **Controls.** `parts.js` lists the controls that we show. A control or a window that is not on the list stays hidden. Its line or section goes with it.
 - **Behaviour.** One click opens a book, and Back leads to the page before. Titles, authors and cloth colours come from the library. Import, backup and the catalogue of other libraries are switched off.
 
-**To show a new control of Folio:** add its selector to `parts.js`, give it our look in `skin.css`, and look at it on a computer and a phone, light and dark. [UI.md](UI.md) has the design rules.
+**To show a new control of Folio:** add its selector to `parts.js`, give it our look in `skin.css`, and look at it on a computer and a phone, light and dark. If it is a switch, a slider, a choice or a button, make sure that `look.ts` finds it. [UI.md](UI.md) has the design rules.
+
+## The glass of the controls
+
+Folio makes each control and knows its state. The library draws its own glass in it. Thus the function stays Folio's, and the control looks and moves as on the other pages.
+
+| Control | Glass |
+| --- | --- |
+| Switch, check mark | `Switch` and `Checkbox` of the kit |
+| Slider | `RangeSlider` of the kit. The thickness of a pen has a wedge, and a tone has its colours. |
+| Choice between words or signs, open button in a bar | One lens. It moves to the choice. |
+| Choice between pictures or colours | One ring. It moves to the choice. |
+| Bar, button | The clear and the tinted glass of the kit. A bar shows the page that lies behind it. |
+| Panel, menu | No glass, as on the other pages. It opens from its button. |
+
+- **The library page lends the glass.** The reader is a different document, and the kit draws only in its own. Thus `vite.config.ts` builds a second copy of the kit (`virtual:lent-glass`). In this copy, each name of the browser (`document`, `matchMedia`) belongs to the window of the reader. React comes from the library page. `boot.js` gets the glass as a function (`host.glass`), so the content policy of the reader needs no exception.
+- **`look.ts` finds the controls.** Folio often makes a part of its page again. After each change, `index.tsx` looks again and gives each control its glass.
+- **`adopt.tsx` stands in for UI SDK.** The controls of the kit then draw in the element of Folio, and do not make one of their own.
+- **`press.ts` keeps one press one change.** The switch of the kit answers when the finger goes up. The browser then sends its own click for the same press, and Folio must not get it. On a slow device this click can come late, so no time limit decides. The click counts as part of the press until the next press begins.
+- **`stage.ts` shows the book behind a bar.** The kit cannot see what Folio draws. Thus each bar gets a copy of the picture behind it. When a bar goes away, its copy goes too. If not, the glass next to it shows the old picture.
+- **`print.ts` finds print behind a bar.** The glass then covers more, so that its signs stay clear. The stripes at the spine of a book look like letters, but they are narrow. Thus only a wide line counts as print.
+- **The plain look stays.** `skin.css` gives each control a look without this glass. Browsers without WebGL 2 use it, and tabs that were open before an update.
+
+In `skin.css`, do not write `transition` for the background, `scale`, `translate` or `touch-action` for an element that has glass. The kit sets them.
+
+The kit draws in a canvas that is larger than the control. `contain: layout` keeps this canvas out of the size of a panel. Without it, a small window shows a scroll bar that it does not need.
 
 ## On a phone
 
@@ -223,12 +251,14 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 | How it lays a book down and opens it again (`hold`, `reopen`, `finishClose`), or its window for the type | No change of form | The same check of the control. "a mark stays with the form in which it was made" |
 | How it lists the books of the shelf (`listBooks`, `metas`) | A book with two forms is there twice | "the shelf shows such a book once" |
 | Its styles | Another look | The checks of our look. One of them adds styles that insist |
+| A switch, a slider, a choice or a bar: its element, its `role` or its state (`aria-…`) | The control has only the plain look, or the lens is at the wrong place | "the bars are our glass", "the lens stands on the choice", "the switches and sliders are our glass, and work" |
 
 **Rules for a repair:**
 
 - Change our files only. Never copy a file or a part of Folio into the repository.
 - Keep our look and our way to use the reader. Do not remove a line of `skin.css`, a control of `parts.js` or a check to make a version pass. If Folio gave a control another name, use the new name.
 - If Folio changed what our modules use (`folio.reader`, `folio.shelf`, `folio.ui`, the exports of `js/store.js`, `js/leaves.js` and `js/type/epub.js`), change our module.
+- If a control lost its glass, change the selectors in `babel/frontend/src/reader-glass/look.ts`. A name that only our glass uses belongs in `OUR_OWN` in `tools/reader_upstream.py`.
 
 **By hand:** `python tools/issues.py engine` takes the newest version now, without the waiting time. After an agent read the reason and found it harmless, `python tools/issues.py engine --accept <commit>` takes a refused version. To stop a version, convert its pull request to a draft. While the draft is open, no other version comes.
 

@@ -25,7 +25,7 @@ ARCHIVES = "https://codeload.github.com/proclus381/folio/zip/"
 OURS = (
     "reader/realm.js", "reader/source.js", "reader/pdf.js", "reader/files.js", "reader/graphics.js", "reader/account.js", "reader/ledger.js",
     "reader/merge.js", "reader/forms.js", "reader/place.js", "reader/store.js", "reader/print.js", "reader/books.js", "reader/passage.js",
-    "reader/change.js", "reader/frame.js", "reader/parts.js", "reader/boot.js", "reader/skin.css",
+    "reader/change.js", "reader/frame.js", "reader/keys.js", "reader/parts.js", "reader/boot.js", "reader/skin.css",
 )
 MAIN = "js/main.js"
 REPLACED = {"js/store.js": "library/store.js", "vendor/pdfjs/pdf.min.mjs": "library/pdf.js"}
@@ -44,6 +44,7 @@ KEEP = "private, max-age=31536000, immutable"
 STYLE = re.compile(r"""<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*?\bhref=["']([\w./-]+)["']""")
 IMPORT_MAP = re.compile(r"""<script\b[^>]*\btype=["']importmap["'][^>]*>(.*?)</script>""", re.S)
 DECLARATION = re.compile(r"(?m)^(\s+[\w-]+\s*:[^;{}]*?)(?:\s*!important)?;$")
+KEYFRAMES = re.compile(r"(@keyframes\b[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\})")
 IMPORT = re.compile(r"""(?:^|[;\n}])\s*(?:import|export)\b[^'"();]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|[;\n}])\s*import\s*['"]([^'"]+)['"]""")
 
 
@@ -146,7 +147,8 @@ def modules(folder: Path, bare: Mapping[str, str], first: str = MAIN) -> list[st
 
 
 def insist(styles: str) -> bytes:
-    return DECLARATION.sub(r"\1 !important;", styles).encode()
+    parts = KEYFRAMES.split(styles)
+    return "".join(part if index % 2 else DECLARATION.sub(r"\1 !important;", part) for index, part in enumerate(parts)).encode()
 
 
 def build_page(folder: Path) -> tuple[bytes, str]:
@@ -170,7 +172,7 @@ def build_page(folder: Path) -> tuple[bytes, str]:
         '<meta name="theme-color" content="#eef0f3">',
         "<title>Reader</title>",
         *(f'<link rel="preload" href="{name}" as="style">' for name in ("library/skin.css", *styles)),
-        '<style>@layer ours, engine;@import url("library/skin.css") layer(ours);' + "".join(f'@import url("{name}") layer(engine);' for name in styles) + "</style>",
+        '<style>@layer ours, components, engine;@import url("library/skin.css") layer(ours);' + "".join(f'@import url("{name}") layer(engine);' for name in styles) + "</style>",
         f'<script type="importmap">{import_map}</script>',
         *(f'<link rel="modulepreload" href="{name}">' for name in scripts),
         *(f'<link rel="preload" href="fonts/{path.name}" as="font" type="font/woff2" crossorigin>' for path in sorted((folder / "fonts").glob("*.woff2"))),

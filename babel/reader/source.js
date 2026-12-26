@@ -68,7 +68,8 @@ export class Source {
 }
 
 export async function download(url, size, step, { signal, ahead } = {}) {
-  const answer = await (ahead?.catch(() => null) ?? null) ?? await fetch(url, { credentials: 'same-origin', signal })
+  const early = await ahead?.catch(() => null)
+  const answer = early && !early.bodyUsed ? early : await fetch(url, { credentials: 'same-origin', signal })
   if (!answer.ok) throw Object.assign(new Error(`HTTP ${answer.status}`), { status: answer.status })
   const total = Number(answer.headers.get('Content-Length')) || size
   const reader = answer.body.getReader()

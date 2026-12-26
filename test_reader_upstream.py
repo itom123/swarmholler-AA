@@ -174,6 +174,15 @@ class CheckTests(unittest.TestCase):
         })
         self.assertEqual(findings.lost, ["close", "stand", "open in js/book.js"])
 
+    def test_names_in_a_block_for_some_screens_are_looked_for_too(self):
+        write(self.ours, {"skin.css": "@media (min-width: 10.5px) {\n  .cap { top: 0.5em }\n  #shelf-map { top: 0 }\n}\n@keyframes come {\n  from { opacity: 0.5 }\n}\n"})
+        self.assertEqual(upstream.missing(self.old, self.ours), ["shelf-map"])
+
+    def test_names_of_our_glass_are_not_looked_for_in_the_engine(self):
+        parts = OURS["parts.js"].replace("'bar'", "'bar', 'library'")
+        write(self.ours, {"parts.js": parts, "skin.css": "#bar:not([data-glass-ready]) > .halo { top: 0 }\n#library .behind, .seat[data-leaving] { top: 0 }\n"})
+        self.assertEqual(upstream.missing(self.old, self.ours), [])
+
     def test_names_are_found_however_our_files_take_them(self):
         write(self.ours, {"more.js": "\n".join((
             "import * as engine from '../js/store.js?engine'", "engine.kept(engine.put)", "import('../js/late.js')", "const { first, width: w } = app",
