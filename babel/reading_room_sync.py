@@ -27,7 +27,8 @@ ROOT_RESOURCE_KEY = os.environ.get("BABEL_READING_ROOM_RESOURCE_KEY", "0-JQeqjd3
 MAX_FOLDERS = int(os.environ.get("BABEL_READING_ROOM_MAX_FOLDERS", "5000"))
 SCAN_WORKERS = int(os.environ.get("BABEL_READING_ROOM_SCAN_WORKERS", "8"))
 MAX_DOWNLOADS = int(os.environ.get("BABEL_READING_ROOM_MAX_DOWNLOADS", "25"))
-FILE_FIELDS = "id,name,mimeType,parents,size,md5Checksum,sha256Checksum,modifiedTime,createdTime,version,webViewLink,shortcutDetails,driveId"
+FILE_FIELDS = "id,name,mimeType,parents,size,md5Checksum,sha256Checksum,modifiedTime,createdTime,version,webViewLink,shortcutDetails,driveId,resourceKey"
+QUEUED_STATES = ("pending_download", "download_failed")
 FOLDER_MIME = "application/vnd.google-apps.folder"
 SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 NATIVE_EXPORTS = {
@@ -131,18 +132,22 @@ class DriveAuth:
             return str(self.token["access_token"])
 
 
+def resource_key_headers(file_id: str, resource_key: str | None) -> dict[str, str]:
+    return {"X-Goog-Drive-Resource-Keys": f"{file_id}/{resource_key}"} if resource_key else {}
+
+
 class DriveClient:
     def __init__(self, client_file: Path | str | None = None, token_file: Path | str | None = None) -> None:
         self.auth = DriveAuth(client_file, token_file)
 
-    def request(self, method: str, url: str, *, params: dict[str, Any] | None = None, timeout: float = 120.0) -> httpx.Response:
+    def request(self, method: str, url: str, *, params: dict[str, Any] | None = None, timeout: float = 120.0, headers: dict[str, str] | None = None) -> httpx.Response:
         last_error: Exception | None = None
         refreshed = False
         for attempt in range(5):
             token = self.auth.access_token(force=False)
             try:
                 with httpx.Client(timeout=httpx.Timeout(timeout, connect=20.0), follow_redirects=True) as client:
-                    response = client.request(method, url, params=params, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+                    response = client.request(method, url, params=params, headers={**(headers or {}), "Authorization": f"Bearer {token}", "Accept": "application/json"})
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = exc
                 time.sleep(min(8.0, 0.8 * (2 ** attempt)))
@@ -157,8 +162,8 @@ class DriveClient:
             return response
         raise DriveError(f"Google Drive request failed: {last_error or 'retry limit reached'}")
 
-    def json_request(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
-        response = self.request("GET", url, params=params)
+    def json_request(self, url: str, params: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
+        response = self.request("GET", url, params=params, headers=headers)
         if response.status_code >= 400:
             raise DriveError(f"Google Drive API {response.status_code}: {response.text[:300]}", response.status_code)
         return response.json()
@@ -183,8 +188,8 @@ class DriveClient:
                 break
         return items
 
-    def get_file(self, file_id: str) -> dict[str, Any]:
-        return self.json_request(f"{DRIVE_API}/files/{file_id}", {"fields": FILE_FIELDS, "supportsAllDrives": "true"})
+    def get_file(self, file_id: str, resource_key: str | None = None) -> dict[str, Any]:
+        return self.json_request(f"{DRIVE_API}/files/{file_id}", {"fields": FILE_FIELDS, "supportsAllDrives": "true"}, resource_key_headers(file_id, resource_key))
 
     def download_to(self, file_id: str, metadata: dict[str, Any], destination: Path) -> dict[str, Any]:
         mime = str(metadata.get("mimeType") or "")
@@ -199,6 +204,7 @@ class DriveClient:
         else:
             url = f"{DRIVE_API}/files/{file_id}"
             params = {"alt": "media", "supportsAllDrives": "true"}
+        key_headers = resource_key_headers(file_id, metadata.get("resourceKey"))
         destination.parent.mkdir(parents=True, exist_ok=True)
         temp = destination.with_name(f".{destination.name}.{uuid.uuid4().hex[:8]}.part")
         digest_sha = hashlib.sha256()
@@ -212,7 +218,7 @@ class DriveClient:
             size = 0
             try:
                 with httpx.Client(timeout=httpx.Timeout(connect=20.0, read=300.0, write=60.0, pool=20.0), follow_redirects=True) as client:
-                    with client.stream("GET", url, params=params, headers={"Authorization": f"Bearer {token}", "Accept": "*/*"}) as response:
+                    with client.stream("GET", url, params=params, headers={**key_headers, "Authorization": f"Bearer {token}", "Accept": "*/*"}) as response:
                         if response.status_code == 401 and attempt == 0:
                             self.auth.access_token(force=True)
                             continue
@@ -325,6 +331,7 @@ def scan_remote_tree(client: DriveClient, root_id: str, max_folders: int = MAX_F
                     "created_time": item.get("createdTime"),
                     "web_view_link": item.get("webViewLink"),
                     "shortcut_details": item.get("shortcutDetails"),
+                    "resource_key": item.get("resourceKey"),
                 })
         level.extend(next_level)
     truncated = bool(level)
@@ -463,7 +470,51 @@ def classify_remote_for_index(remote: dict[str, Any], existing_keys: dict[str, l
     return True, ""
 
 
-def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool) -> dict[str, int]:
+def local_copy(conn, file_id: str, local_asset_id: str | None):
+    asset = conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id=?", (file_id,)).fetchone()
+    if asset is None and local_asset_id:
+        asset = conn.execute("SELECT * FROM reading_room_assets WHERE asset_id=?", (local_asset_id,)).fetchone()
+    return asset
+
+
+def file_md5(path: Path) -> str:
+    digest = hashlib.md5()
+    with open(long_path(path), "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def store_missing_checksums(conn, remote_files: list[dict[str, Any]], root: Path) -> None:
+    for remote in remote_files:
+        if not remote.get("md5"):
+            continue
+        row = conn.execute("SELECT state,version,local_asset_id FROM reading_room_remote_files WHERE drive_file_id=?", (remote["drive_file_id"],)).fetchone()
+        if not row or (row["state"] == "indexed" and str(row["version"] or "") == str(remote.get("version") or "")):
+            continue
+        asset = local_copy(conn, remote["drive_file_id"], row["local_asset_id"])
+        if asset is None or asset["md5"]:
+            continue
+        if remote.get("size_bytes") and int(remote["size_bytes"]) != int(asset["bytes"]):
+            continue
+        try:
+            md5 = file_md5(root / str(asset["relative_path"]))
+        except OSError:
+            continue
+        conn.execute("UPDATE reading_room_assets SET md5=? WHERE asset_id=?", (md5, asset["asset_id"]))
+        conn.commit()
+
+
+def same_content(root: Path, asset, remote: dict[str, Any]) -> bool:
+    if not os.path.isfile(long_path(root / str(asset["relative_path"]))):
+        return False
+    checksum = "md5" if remote.get("md5") else "sha256"
+    return bool(remote.get(checksum)) and str(remote[checksum]).lower() == str(asset[checksum] or "").lower()
+
+
+def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool, root: Path | None = None) -> dict[str, int]:
+    root = root or server.READING_ROOM_ROOT
+    store_missing_checksums(conn, remote_files, root)
     stamp = server.now_iso()
     counts = {"new_baseline": 0, "new_pending": 0, "changed_pending": 0, "unchanged": 0, "ignored": 0}
     seen: set[str] = set()
@@ -475,7 +526,7 @@ def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool
         values = (
             remote["relative_path"], remote.get("parent_id"), remote["name"], remote["mime_type"], remote.get("size_bytes"),
             remote.get("md5"), remote.get("sha256"), remote.get("version"), remote.get("modified_time"), remote.get("created_time"),
-            remote.get("web_view_link"), stamp,
+            remote.get("web_view_link"), remote.get("resource_key"), stamp,
         )
         if not row:
             state = "baseline" if baseline else "pending_download"
@@ -488,19 +539,33 @@ def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool
                     counts["ignored"] += 1
             counts["new_baseline" if state == "baseline" else "new_pending"] += 1
             conn.execute(
-                "INSERT INTO reading_room_remote_files(drive_file_id,relative_path,parent_id,name,mime_type,size_bytes,md5,sha256,version,modified_time,created_time,web_view_link,state,first_seen_at,last_seen_at,last_error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO reading_room_remote_files(drive_file_id,relative_path,parent_id,name,mime_type,size_bytes,md5,sha256,version,modified_time,created_time,web_view_link,resource_key,state,first_seen_at,last_seen_at,last_error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (file_id, *values[:-1], state, stamp, values[-1], note),
             )
             continue
+        version_changed = str(row["version"] or "") != str(remote.get("version") or "")
         changed = any([
-            str(row["version"] or "") != str(remote.get("version") or ""),
             int(row["size_bytes"] or 0) != int(remote.get("size_bytes") or 0),
             (row["md5"] or None) != (remote.get("md5") or None),
             (row["sha256"] or None) != (remote.get("sha256") or None),
         ])
+        has_checksum = bool(remote.get("md5") or remote.get("sha256"))
+        asset = None
+        if has_checksum and (row["state"] in (*QUEUED_STATES, "removed") or (row["state"] == "indexed" and (changed or version_changed))):
+            asset = local_copy(conn, file_id, row["local_asset_id"])
+        if version_changed and (asset is not None or not has_checksum):
+            changed = True
         new_state = row["state"]
         note = row["last_error"]
-        if row["state"] == "removed":
+        if asset is not None and same_content(root, asset, remote):
+            new_state = "indexed"
+            note = None
+            counts["unchanged"] += 1
+            conn.execute(
+                "UPDATE reading_room_assets SET remote_modified_time=?,remote_version=?,updated_at=? WHERE asset_id=?",
+                (remote.get("modified_time"), remote.get("version"), stamp, asset["asset_id"]),
+            )
+        elif row["state"] == "removed":
             new_state = "baseline" if baseline else "pending_download"
             note = None
             counts["new_baseline" if new_state == "baseline" else "new_pending"] += 1
@@ -508,13 +573,14 @@ def upsert_remote_files(conn, remote_files: list[dict[str, Any]], baseline: bool
             if row["state"] == "baseline" and (baseline or str(row["last_error"] or "").startswith("ignored_")):
                 new_state = "baseline"
             else:
-                new_state = "pending_download"
-                note = None
+                if row["state"] != "download_failed":
+                    new_state = "pending_download"
+                    note = None
                 counts["changed_pending"] += 1
         else:
             counts["unchanged"] += 1
         conn.execute(
-            "UPDATE reading_room_remote_files SET relative_path=?,parent_id=?,name=?,mime_type=?,size_bytes=?,md5=?,sha256=?,version=?,modified_time=?,created_time=?,web_view_link=?,last_seen_at=?,state=?,last_error=? WHERE drive_file_id=?",
+            "UPDATE reading_room_remote_files SET relative_path=?,parent_id=?,name=?,mime_type=?,size_bytes=?,md5=?,sha256=?,version=?,modified_time=?,created_time=?,web_view_link=?,resource_key=?,last_seen_at=?,state=?,last_error=? WHERE drive_file_id=?",
             (*values, new_state, note, file_id),
         )
     removed = 0
@@ -621,30 +687,32 @@ def drive_record_for_new(metadata: dict[str, Any], local_rel: str, remote_rel: s
 
 def process_pending_downloads(conn, client: DriveClient, root: Path, owner_id: int, limit: int = MAX_DOWNLOADS) -> dict[str, Any]:
     stats = {"downloaded": 0, "updated": 0, "failed": 0, "skipped": 0, "bytes": 0}
-    rows = conn.execute("SELECT * FROM reading_room_remote_files WHERE state IN ('pending_download','download_failed') ORDER BY first_seen_at, drive_file_id LIMIT ?", (max(0, limit),)).fetchall()
+    rows = conn.execute(
+        "SELECT * FROM reading_room_remote_files WHERE state IN ('pending_download','download_failed') "
+        "ORDER BY state='download_failed', CASE WHEN state='download_failed' THEN last_synced_at END, first_seen_at, drive_file_id LIMIT ?",
+        (max(0, limit),),
+    ).fetchall()
     for row in rows:
         file_id = row["drive_file_id"]
         stamp = server.now_iso()
-        preexisting = conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id=?", (file_id,)).fetchone()
-        if preexisting is None and row["local_asset_id"]:
-            preexisting = conn.execute("SELECT * FROM reading_room_assets WHERE asset_id=?", (row["local_asset_id"],)).fetchone()
-        if preexisting is None:
-            allowed, reason = classify_remote_for_index(
-                {"relative_path": row["relative_path"], "name": row["name"], "mime_type": row["mime_type"], "size_bytes": row["size_bytes"]},
-                _existing_work_keys(conn),
-            )
-            if not allowed:
-                conn.execute(
-                    "UPDATE reading_room_remote_files SET state='baseline', last_error=?, last_synced_at=? WHERE drive_file_id=?",
-                    (reason, stamp, file_id),
-                )
-                conn.commit()
-                stats["skipped"] += 1
-                continue
-        conn.execute("UPDATE reading_room_remote_files SET state='downloading', last_error=NULL WHERE drive_file_id=?", (file_id,))
-        conn.commit()
         temp_path: Path | None = None
         try:
+            existing = local_copy(conn, file_id, row["local_asset_id"])
+            if existing is None:
+                allowed, reason = classify_remote_for_index(
+                    {"relative_path": row["relative_path"], "name": row["name"], "mime_type": row["mime_type"], "size_bytes": row["size_bytes"]},
+                    _existing_work_keys(conn),
+                )
+                if not allowed:
+                    conn.execute(
+                        "UPDATE reading_room_remote_files SET state='baseline', last_error=?, last_synced_at=? WHERE drive_file_id=?",
+                        (reason, stamp, file_id),
+                    )
+                    conn.commit()
+                    stats["skipped"] += 1
+                    continue
+            conn.execute("UPDATE reading_room_remote_files SET state='downloading', last_error=NULL WHERE drive_file_id=?", (file_id,))
+            conn.commit()
             remote = dict(row)
             metadata = {
                 "id": file_id,
@@ -657,22 +725,22 @@ def process_pending_downloads(conn, client: DriveClient, root: Path, owner_id: i
                 "modifiedTime": row["modified_time"],
                 "version": row["version"],
                 "webViewLink": row["web_view_link"],
+                "resourceKey": row["resource_key"],
             }
             if row["mime_type"] == SHORTCUT_MIME:
-                fetched = client.get_file(file_id)
-                target_id = str((fetched.get("shortcutDetails") or {}).get("targetId") or "")
+                fetched = client.get_file(file_id, row["resource_key"])
+                shortcut = fetched.get("shortcutDetails") or {}
+                target_id = str(shortcut.get("targetId") or "")
                 if not target_id:
                     raise DriveError("Shortcut has no target")
-                metadata = client.get_file(target_id)
+                target_key = shortcut.get("targetResourceKey")
+                metadata = client.get_file(target_id, target_key)
                 metadata["drive_file_id"] = metadata["id"]
+                metadata["resourceKey"] = target_key or metadata.get("resourceKey")
             export_ext = None
             export_mime = None
             if metadata.get("mimeType") in NATIVE_EXPORTS:
                 export_mime, export_ext = NATIVE_EXPORTS[metadata["mimeType"]]
-            expected_sha = metadata.get("sha256Checksum")
-            existing = conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id=?", (file_id,)).fetchone()
-            if existing is None and row["local_asset_id"]:
-                existing = conn.execute("SELECT * FROM reading_room_assets WHERE asset_id=?", (row["local_asset_id"],)).fetchone()
             if existing:
                 local_rel = str(existing["relative_path"])
                 destination = root / local_rel
@@ -762,7 +830,7 @@ def run_once(*, baseline: bool = False, download: bool = True, limit_downloads: 
         owner_id = int(owner["id"])
         client = DriveClient(client_file=client_file, token_file=token_file)
         scan = scan_remote_tree(client, folder_id or ROOT_FOLDER_ID, workers=workers)
-        counts = upsert_remote_files(conn, scan["files"], baseline=baseline)
+        counts = upsert_remote_files(conn, scan["files"], baseline=baseline, root=root_path)
         matched = match_local_assets(conn, scan["files"], allow_size_fallback=baseline)
         if scan["errors"]:
             conn.rollback()

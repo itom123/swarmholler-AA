@@ -13,6 +13,9 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
+
+import httpx
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT / "babel") not in sys.path:
@@ -340,7 +343,7 @@ class ReadingRoomImport(unittest.TestCase):
         self.assertEqual(losers[0][0]["asset_id"], "a")
 
 
-class ReadingRoomDerivedRefresh(unittest.TestCase):
+class EmptyReadingRoom(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="babel-reading-room-refresh-")
         self.old_env = {key: os.environ.get(key) for key in ("BABEL_DATA_DIR", "BABEL_READING_ROOM_ROOT")}
@@ -367,6 +370,8 @@ class ReadingRoomDerivedRefresh(unittest.TestCase):
         server.DATA_DIR, server.DB_PATH, server.VAULT, server.UPLOADS, server.READING_ROOM_ROOT = self.old_globals
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+
+class ReadingRoomDerivedRefresh(EmptyReadingRoom):
     def add_old_item(self, asset_id: str, rel: str, filename: str, *, title: str, authors: list[str], keywords: list[str], suggested_title: str | None = None):
         row = {
             "asset_id": asset_id, "relative_path": rel, "top_level": "Academic Library", "collection": "_Decolonialism Materials",
@@ -413,6 +418,216 @@ class ReadingRoomDerivedRefresh(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items_fts WHERE items_fts MATCH 'Venus'").fetchone()[0], 1)
         second = reading_room.refresh_derived_metadata(self.conn)
         self.assertEqual((second["updated"], second["unchanged"], second["skipped_edited"]), (0, 1, 1))
+
+
+class RecordingDrive(FakeDriveClient):
+    def __init__(self, payloads: dict[str, bytes]):
+        super().__init__(payloads, {})
+        self.asked: list[str] = []
+
+    def download_to(self, file_id: str, metadata: dict, destination: Path):
+        self.asked.append(file_id)
+        if file_id not in self.payloads:
+            raise sync.DriveError("Google Drive download 404: File not found", 404)
+        return super().download_to(file_id, metadata, destination)
+
+
+class MadeUpAuth:
+    def access_token(self, force: bool = False) -> str:
+        return "made-up-token"
+
+
+class ReadingRoomQueue(EmptyReadingRoom):
+    SEEN = "2026-12-20T00:00:00.000Z"
+
+    def remote(self, index: int, data: bytes, version: str = "1", **changes) -> dict:
+        name = f"Maker, Ada - Invented Tale {chr(97 + index // 26)}{chr(97 + index % 26)}.pdf"
+        return {
+            "drive_file_id": f"made-up-{index:02d}", "relative_path": f"Maker, Ada/{name}", "name": name,
+            "mime_type": "application/pdf", "size_bytes": len(data), "md5": hashlib.md5(data).hexdigest(),
+            "sha256": None, "version": version, "modified_time": self.SEEN, **changes,
+        }
+
+    def scan(self, *remotes: dict) -> dict:
+        counts = sync.upsert_remote_files(self.conn, list(remotes), baseline=False)
+        self.conn.commit()
+        return counts
+
+    def download(self, client, limit: int = 25) -> dict:
+        return sync.process_pending_downloads(self.conn, client, server.READING_ROOM_ROOT, 1, limit=limit)
+
+    def row(self, index: int):
+        return self.conn.execute("SELECT * FROM reading_room_remote_files WHERE drive_file_id=?", (f"made-up-{index:02d}",)).fetchone()
+
+    def asset(self, index: int):
+        return self.conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id=?", (f"made-up-{index:02d}",)).fetchone()
+
+    def arrive(self, index: int, data: bytes) -> None:
+        self.scan(self.remote(index, data))
+        self.assertEqual(self.download(RecordingDrive({f"made-up-{index:02d}": data}))["downloaded"], 1)
+
+    def assert_settled(self, index: int, version: str) -> None:
+        drive = RecordingDrive({})
+        self.download(drive)
+        self.assertEqual(drive.asked, [])
+        self.assertEqual((self.row(index)["state"], self.row(index)["version"], self.row(index)["last_error"]), ("indexed", version, None))
+        self.assertEqual(self.asset(index)["remote_version"], version)
+
+    def test_new_version_with_the_same_checksum_is_not_downloaded(self):
+        data = b"%PDF-1.4 same\n"
+        self.arrive(0, data)
+        self.assertEqual(self.scan(self.remote(0, data, "2"))["changed_pending"], 0)
+        self.assert_settled(0, "2")
+
+    def test_missing_local_checksum_is_calculated_once_and_stored(self):
+        data = b"%PDF-1.4 no checksum\n"
+        self.arrive(0, data)
+        self.conn.execute("UPDATE reading_room_assets SET md5=NULL")
+        self.conn.commit()
+        with mock.patch.object(sync, "file_md5", wraps=sync.file_md5) as calculated:
+            self.scan(self.remote(0, data, "2"))
+            self.scan(self.remote(0, data, "3"))
+        self.assertEqual(calculated.call_count, 1)
+        self.assertEqual(self.asset(0)["md5"], hashlib.md5(data).hexdigest())
+        self.assert_settled(0, "3")
+
+    def test_queued_files_with_the_same_checksum_leave_the_queue(self):
+        data = b"%PDF-1.4 queued\n"
+        self.arrive(0, data)
+        for state in ("pending_download", "download_failed"):
+            for md5 in (None, hashlib.md5(data).hexdigest()):
+                with self.subTest(state=state, md5=md5):
+                    self.conn.execute("UPDATE reading_room_remote_files SET state=?,version='2',last_error='404'", (state,))
+                    self.conn.execute("UPDATE reading_room_assets SET md5=?", (md5,))
+                    self.conn.commit()
+                    self.scan(self.remote(0, data, "2"))
+                    self.assert_settled(0, "2")
+
+    def test_different_checksum_is_downloaded(self):
+        old, new = b"%PDF-1.4 text one\n", b"%PDF-1.4 text two\n"
+        self.arrive(0, old)
+        self.assertEqual(self.scan(self.remote(0, new, "2"))["changed_pending"], 1)
+        self.assertEqual(self.download(RecordingDrive({"made-up-00": new}))["updated"], 1)
+        self.assertEqual((server.READING_ROOM_ROOT / self.asset(0)["relative_path"]).read_bytes(), new)
+        self.assertEqual(self.row(0)["state"], "indexed")
+
+    def test_missing_local_file_is_downloaded_again(self):
+        data = b"%PDF-1.4 lost\n"
+        self.arrive(0, data)
+        path = server.READING_ROOM_ROOT / self.asset(0)["relative_path"]
+        path.unlink()
+        self.scan(self.remote(0, data, "2"))
+        self.assertEqual(self.download(RecordingDrive({"made-up-00": data}))["updated"], 1)
+        self.assertEqual(path.read_bytes(), data)
+
+    def test_file_without_a_checksum_follows_the_version(self):
+        data = b"%PDF-1.4 exported\n"
+        self.arrive(0, data)
+        self.scan(self.remote(0, data, "1", md5=None))
+        self.download(RecordingDrive({"made-up-00": data}))
+        self.assertEqual(self.scan(self.remote(0, data, "1", md5=None))["unchanged"], 1)
+        self.assertEqual(self.scan(self.remote(0, data, "2", md5=None))["changed_pending"], 1)
+        self.assertEqual(self.row(0)["state"], "pending_download")
+
+    def test_new_files_arrive_before_files_that_failed(self):
+        failing = [self.remote(index, b"%PDF-1.4 unreachable\n") for index in range(30)]
+        self.scan(*failing)
+        self.conn.execute("UPDATE reading_room_remote_files SET state='download_failed',last_error='404',last_synced_at=?", (self.SEEN,))
+        payloads = {f"made-up-{index}": f"%PDF-1.4 new {index}\n".encode() for index in (30, 31, 32)}
+        fresh = [self.remote(index, payloads[f"made-up-{index}"]) for index in (30, 31, 32)]
+        self.scan(*(dict(item, version="2", size_bytes=99) for item in failing), *fresh)
+        self.conn.execute("UPDATE reading_room_remote_files SET first_seen_at=?", (self.SEEN,))
+        self.conn.commit()
+        drive = RecordingDrive(payloads)
+        result = self.download(drive)
+        self.assertEqual((result["downloaded"], result["failed"]), (3, 22))
+        self.assertEqual(drive.asked[:3], sorted(payloads))
+
+    def test_files_that_fail_take_turns(self):
+        self.scan(*(self.remote(index, b"%PDF-1.4 unreachable\n") for index in range(7)))
+        drive = RecordingDrive({})
+        moments = (f"2026-12-21T00:{index // 60:02d}:{index % 60:02d}.000Z" for index in range(3600))
+        with mock.patch.object(server, "now_iso", lambda: next(moments)):
+            for _ in range(7):
+                self.download(drive, limit=3)
+        self.assertEqual(drive.asked, [f"made-up-{index % 7:02d}" for index in range(21)])
+
+    def test_a_file_that_cannot_be_classified_does_not_stop_the_run(self):
+        data = b"%PDF-1.4 behind\n"
+        self.scan(self.remote(0, data), self.remote(1, data))
+        classify = sync.classify_remote_for_index
+
+        def refuse_first(remote, *args, **kwargs):
+            if remote["name"] == self.remote(0, data)["name"]:
+                raise ValueError("made-up fault")
+            return classify(remote, *args, **kwargs)
+
+        with mock.patch.object(sync, "classify_remote_for_index", refuse_first):
+            result = self.download(RecordingDrive({"made-up-01": data}))
+        self.assertEqual((result["downloaded"], result["failed"]), (1, 1))
+        self.assertEqual(self.row(0)["state"], "download_failed")
+
+    def drive_that_needs_keys(self, items: dict[str, dict], keys: dict[str, str], data: bytes):
+        def answer(request):
+            if request.url.path.endswith("/files"):
+                return httpx.Response(200, json={"files": [item for item in items.values() if item.get("listed")]})
+            file_id = request.url.path.rsplit("/", 1)[-1]
+            expected = f"{file_id}/{keys[file_id]}" if file_id in keys else None
+            if request.headers.get("X-Goog-Drive-Resource-Keys") != expected:
+                return httpx.Response(404, text="File not found")
+            if request.url.params.get("alt") == "media":
+                return httpx.Response(200, content=data)
+            return httpx.Response(200, json=items[file_id])
+
+        real_client = httpx.Client
+        patcher = mock.patch.object(sync.httpx, "Client", lambda **options: real_client(transport=httpx.MockTransport(answer), **options))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        client = sync.DriveClient.__new__(sync.DriveClient)
+        client.auth = MadeUpAuth()
+        return client
+
+    def test_resource_keys_are_kept_and_sent(self):
+        data = b"%PDF-1.4 behind a key\n"
+
+        def item(file_id: str, title: str, **extra) -> dict:
+            return {"id": file_id, "name": f"Maker, Ada - {title}.pdf", "mimeType": "application/pdf", "size": str(len(data)), "md5Checksum": hashlib.md5(data).hexdigest(), "version": "1", **extra}
+
+        items = {
+            "keyed": item("keyed", "Locked Orchard", listed=True, resourceKey="key-one"),
+            "open": item("open", "Unlocked Meadow", listed=True),
+        }
+        client = self.drive_that_needs_keys(items, {"keyed": "key-one"}, data)
+        found = sync.scan_remote_tree(client, "made-up-root")
+        self.assertEqual(found["errors"], [])
+        self.scan(*found["files"])
+        result = self.download(client)
+        self.assertEqual((result["downloaded"], result["failed"]), (2, 0))
+        states = {row["drive_file_id"]: row["state"] for row in self.conn.execute("SELECT * FROM reading_room_remote_files")}
+        self.assertEqual(states, {"keyed": "indexed", "open": "indexed"})
+        self.assertIn("resourceKey", sync.FILE_FIELDS.split(","))
+
+    def test_shortcut_and_its_target_use_their_own_resource_keys(self):
+        old, new = b"%PDF-1.4 before\n", b"%PDF-1.4 after\n"
+        self.arrive(0, old)
+        self.conn.execute(
+            "UPDATE reading_room_remote_files SET state='pending_download',mime_type=?,md5=NULL,resource_key='key-two'", (sync.SHORTCUT_MIME,)
+        )
+        self.conn.commit()
+        items = {
+            "made-up-00": {"id": "made-up-00", "mimeType": sync.SHORTCUT_MIME, "shortcutDetails": {"targetId": "target", "targetResourceKey": "key-three"}},
+            "target": {"id": "target", "name": "Target.pdf", "mimeType": "application/pdf", "md5Checksum": hashlib.md5(new).hexdigest()},
+        }
+        client = self.drive_that_needs_keys(items, {"made-up-00": "key-two", "target": "key-three"}, new)
+        result = self.download(client)
+        self.assertEqual((result["updated"], result["failed"]), (1, 0))
+        self.assertEqual((server.READING_ROOM_ROOT / self.asset(0)["relative_path"]).read_bytes(), new)
+
+    def test_older_database_gets_the_resource_key_column(self):
+        self.conn.execute("ALTER TABLE reading_room_remote_files DROP COLUMN resource_key")
+        self.conn.commit()
+        server.init_db()
+        self.assertIn("resource_key", {column["name"] for column in self.conn.execute("PRAGMA table_info(reading_room_remote_files)")})
 
 
 if __name__ == "__main__":

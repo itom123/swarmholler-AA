@@ -350,6 +350,7 @@ def init_db() -> None:
         conn.executescript(schema)
         conn.commit()
         _add_scan_mark(conn)
+        _add_column(conn, "reading_room_remote_files", "resource_key", "TEXT")
         _migrate_reading_room_schema(conn)
         conn.executescript(schema)
         _migrate_items_fts_trigger(conn)
@@ -476,10 +477,14 @@ def _migrate_reading_room_schema(conn: sqlite3.Connection) -> None:
 
 
 def _add_scan_mark(conn: sqlite3.Connection) -> None:
-    if any(column["name"] == "is_scan" for column in conn.execute("PRAGMA table_info(reading_room_scans)")):
+    _add_column(conn, "reading_room_scans", "is_scan", "INTEGER CHECK (is_scan IN (0, 1))")
+
+
+def _add_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    if any(present["name"] == column for present in conn.execute(f"PRAGMA table_info({table})")):
         return
     try:
-        conn.execute("ALTER TABLE reading_room_scans ADD COLUMN is_scan INTEGER CHECK (is_scan IN (0, 1))")
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         conn.commit()
     except sqlite3.OperationalError as exc:
         if "duplicate column" not in str(exc):
