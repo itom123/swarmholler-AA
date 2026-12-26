@@ -528,7 +528,7 @@ function ItemView({ item }: { item: Item }) {
     [MB.common.format, item.file.ext.toUpperCase()],
     [MB.common.size, formatSize(item.file.size)],
     [MB.common.pages, item.file.pages],
-    [MB.common.uploaded, <Stamp at={item.createdAt} />],
+    [MB.common.added, <Stamp at={item.createdAt} />],
     [MB.common.sharedBy, named ? <A to={`/u/${owner.username}`}>{owner.displayName}</A> : MB.common.member],
   ]
   const issue: [string, ReactNode][] = !journal ? [] : [

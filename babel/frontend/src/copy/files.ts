@@ -37,7 +37,7 @@ export const FILES = {
     pages: 'Pages',
     owner: 'Owner',
     visibility: 'Visibility',
-    uploaded: 'Uploaded',
+    added: 'Added',
     changed: 'Changed',
     deleted: 'Deleted',
     checksum: 'SHA-256',

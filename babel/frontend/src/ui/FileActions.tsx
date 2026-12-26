@@ -73,7 +73,7 @@ function InfoDialog({ item, onClose }: { item: Item; onClose: () => void }) {
     ...(item.file.pages == null ? [] : [[labels.pages, item.file.pages] as [string, ReactNode]]),
     [labels.owner, owner && (owner.showOnPublic || canManage(viewer, item)) ? owner.displayName : 'A member'],
     [labels.visibility, item.visibility === 'public' ? 'Public' : 'Private'],
-    [labels.uploaded, <Stamp at={item.createdAt} />],
+    [labels.added, <Stamp at={item.createdAt} />],
     [labels.changed, <Stamp at={item.updatedAt} />],
     [labels.checksum, <code>{item.file.sha256}</code>],
   ]

@@ -367,7 +367,7 @@ function MembersPage() {
           <div data-paged="">
             <div className="librarian-table-scroll">
               <table className="librarian-table">
-                <thead><tr><th scope="col">{AD.members.member}</th><th scope="col">{AD.members.uploads}</th><th scope="col">{AD.members.downloads}</th><th scope="col">{AD.members.joined}</th><th /></tr></thead>
+                <thead><tr><th scope="col">{AD.members.member}</th><th scope="col">{AD.members.items}</th><th scope="col">{AD.members.downloads}</th><th scope="col">{AD.members.joined}</th><th /></tr></thead>
                 <tbody>
                   {shown.items.map((user) => {
                     const cap = user.liveUnlimited ? '∞' : String(user.liveLimit ?? user.liveDefaultLimit ?? 10)
@@ -382,7 +382,7 @@ function MembersPage() {
                             </span>
                           </span>
                         </td>
-                        <td data-label={AD.members.uploads}>{uploads.get(user.id) ?? 0}</td>
+                        <td data-label={AD.members.items}>{uploads.get(user.id) ?? 0}</td>
                         <td data-label={AD.members.downloads} title={AD.members.allowance(user.liveUsed ?? 0, cap, user.liveResetAt ? stamp(user.liveResetAt) : '')}>{user.liveUsed ?? 0} / {cap}</td>
                         <td className="librarian-mid">{monthStamp(user.createdAt)}</td>
                         <td>
@@ -456,7 +456,7 @@ function ItemsPage() {
           <SelectionBar page={paged.items} selection={selection} trashed={inTrash} onModerate={moderate}><FinderRange finder={finder} /></SelectionBar>
           <div className="librarian-table-scroll">
             <table className="librarian-table">
-              <thead><tr><th scope="col">{AD.items.item}</th><th scope="col">{AD.items.owner}</th><th scope="col">{AD.items.visibility}</th><th scope="col">{AD.items.worker}</th><th scope="col" className="librarian-wide">{AD.items.size}</th><th scope="col">{inTrash ? FILES.labels.deleted : AD.items.uploaded}</th><th /></tr></thead>
+              <thead><tr><th scope="col">{AD.items.item}</th><th scope="col">{AD.items.owner}</th><th scope="col">{AD.items.visibility}</th><th scope="col">{AD.items.worker}</th><th scope="col" className="librarian-wide">{AD.items.size}</th><th scope="col">{inTrash ? FILES.labels.deleted : AD.items.added}</th><th /></tr></thead>
               <tbody>{paged.items.map((item) => <ItemRow key={item.id} item={item} owner={ownerName(item)} selection={selection} onModerate={(action) => moderate(action, [item])} />)}</tbody>
             </table>
           </div>
