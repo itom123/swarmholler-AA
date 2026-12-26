@@ -269,7 +269,7 @@ class MadeUpJobs:
         self.downloads += costs
         title = " — ".join(filter(None, (body.get("title"), ", ".join((body.get("authors") or "").split("; ")[:2]))))
         job = {
-            "id": uuid.uuid4().hex, "key": key, "clients": {client}, "mode": body["mode"], "title": title, "status": "queued",
+            "id": uuid.uuid4().hex, "key": key, "result": key, "clients": {client}, "mode": body["mode"], "title": title, "status": "queued",
             "progress": 0, "error": None, "file": None, "filename": None, "created_at": time.time(),
         }
         self.made[job["id"]] = job
@@ -596,6 +596,18 @@ class VaultTests(unittest.TestCase):
         self.arrived(arrival)
         self.assertEqual(self.jobs.downloads, 2)
 
+    def test_a_lost_answer_on_the_last_download_of_the_day_is_waited_for(self):
+        result = self.zlive(held=True)
+        self.jobs.lose = 1
+        arrival = self.ask(result)
+        self.wait(lambda: self.jobs.jobs_for(result) and not self.jobs.lose)
+        self.jobs.refusals = [(429, {"error": {"code": "client_cap", "message": "Made up"}})]
+        self.job_of(arrival)
+        self.jobs.let_go(result)
+        self.arrived(arrival)
+        self.assertEqual((self.jobs.downloads, len(self.jobs.posts), len(self.jobs.refusals)), (1, 1, 1))
+        self.assertEqual(len(self.rows("SELECT * FROM audit_log WHERE action='live.fetch.request'")), 1)
+
     def test_a_job_that_ended_unheard_ends_only_its_own_arrival(self):
         for downloads, ending in ((2, self.jobs.restart), (4, self.jobs.lose_files)):
             with self.subTest(ending=ending.__name__):
@@ -610,6 +622,16 @@ class VaultTests(unittest.TestCase):
                     self.assertEqual([self.end(arrival) for arrival in arrivals], [("ready", None), ("failed", "interrupted")])
                 self.assertEqual(self.jobs.downloads, downloads)
         self.assertEqual({row["target_id"] for row in self.rows("SELECT target_id FROM audit_log WHERE action='live.fetch.request'")}, set(self.jobs.made))
+
+    def test_a_job_that_ended_unheard_is_known_by_its_result_and_not_by_its_title(self):
+        self.mod.FOLLOWER.stop()
+        result = self.zlive()
+        arrival = self.ask(result, title="The Contract Book")
+        self.change("UPDATE arrivals SET sent_at=?, spent=1 WHERE state='coming'", time.time())
+        self.jobs.take(self.mod.legacy_client_id({"id": MEMBER}), {**result, "title": "The <i>Contract</i> Book"})
+        self.jobs.restart()
+        self.start_follower()
+        self.assertEqual((self.end(arrival), self.jobs.downloads), (("failed", "interrupted"), 1))
 
     def test_a_service_that_is_away_is_waited_for(self):
         self.jobs.go_away()
@@ -634,6 +656,16 @@ class VaultTests(unittest.TestCase):
             self.jobs.listen()
         self.again(arrival=arrival["id"])
         self.arrived(arrival)
+
+    def test_a_question_that_never_gets_an_answer_ends_its_arrival_although_the_service_answers_others(self):
+        plain = MadeUpJobs.answer_to
+
+        def tells_nothing(jobs, method, name, *asked):
+            return (200, {}) if name and method == "GET" else plain(jobs, method, name, *asked)
+
+        for silent in (patch.object(MadeUpJobs, "take", side_effect=ConnectionError), patch.object(MadeUpJobs, "answer_to", tells_nothing), patch.object(Answers, "send_file", side_effect=ConnectionError)):
+            with self.subTest(silent=silent.attribute), patch.object(self.arrivals, "SILENCE_SECONDS", 0.4), silent:
+                self.assertEqual(self.end(self.ask(self.zlive())), ("failed", "unavailable"))
 
     def test_a_service_that_hangs_holds_up_nobody(self):
         source = self.make_item(OTHER)
@@ -1100,6 +1132,18 @@ class VaultTests(unittest.TestCase):
         self.assertIsNone(self.row(arrival["id"]))
         time.sleep(0.1)
         self.assertEqual((self.section(), self.jobs.made[job_id]["error"], len(self.jobs.posts)), ([], "Cancelled", 1))
+
+    def test_a_cancel_does_not_stop_a_download_that_another_member_paid_and_waits_for(self):
+        arriving, downloading, unwanted = (self.zlive(held=True) for _ in range(3))
+        arrival = self.ask(arriving, OTHER)
+        jobs = [self.job_of(arrival), self.download(downloading, OTHER), self.download(unwanted, OTHER)]
+        self.assertEqual([self.download(result) for result in (arriving, downloading, unwanted)], jobs)
+        for uid, job_id in [(MEMBER, job_id) for job_id in jobs] + [(OTHER, jobs[2])]:
+            self.assertEqual(self.raw("DELETE", f"/api/jobs/{job_id}", uid)[0], 200)
+        self.jobs.let_go(arriving, downloading, unwanted)
+        self.arrived(arrival)
+        self.assertEqual([self.jobs.made[job_id]["error"] for job_id in jobs], [None, None, "Cancelled"])
+        self.assertEqual((self.downloads(), self.section(), self.downloads(OTHER)), ([], [], [jobs[2], jobs[1]]))
 
     def test_clearing_downloads_keeps_a_file_that_is_on_its_way_into_the_vault(self):
         offered, wanted = self.zlive(), self.zlive()

@@ -272,9 +272,11 @@ def offer(api, conn: sqlite3.Connection, user_id: int, asked: dict, said: Any, j
         )
 
 
-def cancelled(conn: sqlite3.Connection, user_id: int, job_id: str) -> None:
+def cancelled(conn: sqlite3.Connection, user_id: int, job_id: str) -> bool:
     with vault.writing(conn):
         conn.execute("DELETE FROM arrivals WHERE user_id=? AND job_id=? AND state IN ('offered','coming')", (user_id, job_id))
+        is_wanted = conn.execute("SELECT 1 FROM arrivals WHERE user_id<>? AND job_id=? AND state<>'failed'", (user_id, job_id)).fetchone() is not None
+        return is_wanted and conn.execute("UPDATE member_jobs SET hidden=1 WHERE user_id=? AND job_id=?", (user_id, job_id)).rowcount > 0
 
 
 def cleared(conn: sqlite3.Connection, user_id: int, job_ids: Iterable[str]) -> None:
@@ -387,6 +389,7 @@ class Way:
     after: float = 0.0
     errors: int = 0
     share: float | None = None
+    silent_since: float | None = None
 
 
 class Follower:
@@ -508,7 +511,9 @@ class Follower:
         user = conn.execute("SELECT * FROM users WHERE id=?", (row["user_id"],)).fetchone()
         try:
             if way.begun:
-                return self._at_the_service(conn, user, row, way)
+                pause = self._at_the_service(conn, user, row, way)
+                way.silent_since = None
+                return pause
             if self._from_the_library(conn, user, row):
                 return None
             way.begun = True
@@ -516,9 +521,12 @@ class Follower:
         except (Dropped, Stopped):
             return None
         except Wait as wait:
+            way.silent_since = None
             return wait.seconds
         except Away:
-            return self._nobody_answers(conn)
+            way.silent_since = way.silent_since or time.monotonic()
+            pause = self._nobody_answers(conn)
+            return pause if time.monotonic() - way.silent_since < SILENCE_SECONDS else self._fail(conn, row, "unavailable")
         except vault.Refused as refused:
             return self._fail(conn, row, refused.reason)
         except Exception:
@@ -614,7 +622,7 @@ class Follower:
         asked = self.api.job_request(client, self.api.live_limit_of(conn, user), {
             **result, "title": details.get("title", ""), "authors": "; ".join(details.get("authors", [])), **({"confirm": True} if costs else {}),
         })
-        answer = {"job": self._ended_unheard(conn, user, client, asked["title"], sent) if row["sent_at"] else None}
+        answer = {"job": self._unheard(conn, user, client, row["found"], sent) if row["sent_at"] else None}
         if not answer["job"]:
             vault.check_room(self.api, conn, user["id"], details.get("size", 1))
             if costs and not row["sent_at"]:
@@ -645,17 +653,15 @@ class Follower:
             raise Wait(PAUSE_SECONDS)
         raise vault.Refused("not_found" if status == 400 else "unavailable")
 
-    def _ended_unheard(self, conn: sqlite3.Connection, user, client: str, title: str, sent: float) -> dict | None:
+    def _unheard(self, conn: sqlite3.Connection, user, client: str, found: str, sent: float) -> dict | None:
         status, answer = self.service.call(client, "GET", f"/api/jobs?limit={MOST_LISTED}")
         jobs = answer.get("jobs")
         if status != 200 or not isinstance(jobs, list):
             raise self.service.away()
-        for job in jobs:
-            is_ours = _plain(job.get("title"), 300).startswith(title[:100]) and float(job.get("created_at") or 0) >= sent - 1
-            has_ended = job.get("status") not in RUNNING and not job.get("available")
-            if is_ours and has_ended and job.get("mode") == "zlive" and not _is_noted(conn, user["id"], job["id"]):
-                return job
-        return None
+        return next((
+            job for job in jobs
+            if job.get("result") == found and float(job.get("created_at") or 0) >= sent - 1 and not _is_noted(conn, user["id"], job["id"])
+        ), None)
 
     def _keep(self, conn: sqlite3.Connection, user, client: str, row: sqlite3.Row, job: dict) -> bool:
         details = json.loads(row["details"])

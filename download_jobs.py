@@ -671,6 +671,7 @@ class JobManager:
         return {
             "id": row["id"],
             "mode": row["mode"],
+            "result": row["dedupe_key"],
             "title": row["title"],
             "status": row["status"],
             "progress": row["progress"],

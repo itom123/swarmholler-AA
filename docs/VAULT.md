@@ -69,15 +69,17 @@ The job service permits ten active jobs for each member. The follower uses six o
 
 A job that only an arrival started is not in Downloads. If the member also downloads the book, the job comes into Downloads.
 
+Two members can wait for the same job. If one of them cancels it, the job only goes out of this member's Downloads, and the other member gets the book.
+
 ## What is asked again, and what is not
 
 | Occurrence | Found book of Z-Library | Other sources |
 | --- | --- | --- |
-| The service does not answer | Again, for 30 minutes | Again, for 30 minutes |
+| The service does not answer, or not for this book | Again, for 30 minutes | Again, for 30 minutes |
 | The service has no place in its queue | Again, without an end | Again, without an end |
 | The service started again during the job | `interrupted` | A new job, 3 times at most |
 | The file of the job is gone | `interrupted` | A new job, 3 times at most |
-| The answer to the request was lost | The same request again: the service gives back the job that it has. If that job ended without a file: `interrupted` | The same request again |
+| The answer to the request was lost | The follower finds the job of this result in the list of the service (`result`) and uses it. If that job ended without a file: `interrupted`. If there is no job: the same request again | The same request again: the service gives back the job that it has |
 
 **A download of Z-Library uses the daily allowance.** Thus the follower never starts a second download for the same click. Only the member can do that, with "Try again".
 

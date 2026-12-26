@@ -1469,6 +1469,10 @@ class Handler(BaseHTTPRequestHandler):
         is_live_read = path.startswith("/api/live/")
         is_list = path == "/api/jobs" and method == "GET"
         is_jobs = path == "/api/jobs" or re.fullmatch(r"/api/jobs/[0-9a-f]{32}", path) is not None
+        named = path.removeprefix("/api/jobs/")
+        if is_jobs and method == "DELETE" and named != path and self.with_db(arrivals.cancelled, member_id, named):
+            self.send_json(200, {"job": {"id": named, "status": "failed", "error": "Cancelled"}})
+            return
         if is_jobs and method in ("GET", "DELETE"):
             pairs = [(k, v) for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True) if k != "client"]
             if is_list and hides_jobs:
@@ -1545,11 +1549,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def let_jobs_go(self, user_id: int, path: str, pairs: list) -> tuple[list, list[str]]:
-        if path != "/api/jobs":
-            self.with_db(arrivals.cancelled, user_id, path.removeprefix("/api/jobs/"))
-            return pairs, []
         named = [job_id for k, v in pairs if k == "ids" for job_id in v.split(",") if job_id]
-        if not named:
+        if path != "/api/jobs" or not named:
             return pairs, []
         leaving = self.with_db(arrivals.clearable, user_id, named)
         return [*((k, v) for k, v in pairs if k != "ids"), ("ids", ",".join(leaving))], leaving
