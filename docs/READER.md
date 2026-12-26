@@ -49,6 +49,8 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 
 Folio's own files do not change. An import map replaces two of its modules, `js/store.js` and `vendor/pdfjs/pdf.min.mjs`, with ours. Ours load the original with `?engine` at the end of the address.
 
+Folio marks all matches of a search again for each match on a page that it did not read yet. A letter that stands everywhere thus stopped the tab. `markOnce` in `boot.js` lets Folio mark them one time for each page that arrives.
+
 ## How a book opens
 
 1. The pointer on **Read** starts the reader in a hidden frame.
