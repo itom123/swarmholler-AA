@@ -23,12 +23,12 @@ const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').ma
 const NOWHERE = '/'
 const OFFER_MS = 8000
 
-export type LocalMatches = { count: number; list: ReactNode }
+export type LocalMatches = { count: number; list: ReactNode; files?: ReadonlySet<string> }
 
 type Props = {
   adapter: Adapter
   liveApi: LiveApi
-  find?: (terms: SearchTerms) => LocalMatches
+  find?: (terms: SearchTerms, among?: ReadonlySet<string>) => LocalMatches
   shelf?: ReactNode
   vault?: Vault
 }
@@ -47,7 +47,16 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   const sentinel = useRef<HTMLDivElement>(null)
 
   const typed = useDeferredValue(params)
-  const local = useMemo(() => find?.(typed), [find, typed])
+  const [look, setLook] = useState(0)
+  const lookAnew = useCallback(() => setLook((n) => n + 1), [])
+  const seenAt = `${look} ${route.path} ${addressOf(typed)}`
+  const held = useRef<{ seenAt: string; files?: ReadonlySet<string> }>({ seenAt: '' })
+  const local = useMemo(() => {
+    const files = held.current.seenAt === seenAt ? held.current.files : undefined
+    const matches = find?.(typed, files)
+    held.current = { seenAt, files: files ?? matches?.files }
+    return matches
+  }, [find, typed, seenAt])
 
   const [press, setPress] = useState(0)
   const waiting = useRef(false)
@@ -117,6 +126,7 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
 
   const onSearch = () => {
     goTo(addressOf(params))
+    lookAnew()
     const run = lib.submit()
     live.begin()
     run.then(
@@ -132,6 +142,7 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   const onPageFailed = (err: LibraryError) => { toast.error(T.toast.pageFailed, { description: err.message }) }
   const onPage = (dir: number) => { lib.goPage(dir).catch(onPageFailed) }
   const onRefresh = () => {
+    lookAnew()
     lib.reload().catch(onPageFailed)
     if (live.started) live.refresh()
   }
