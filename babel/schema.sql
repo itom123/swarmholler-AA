@@ -303,6 +303,7 @@ CREATE TABLE IF NOT EXISTS reading_shelf (
   item_id    TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   form       TEXT NOT NULL DEFAULT 'book' CHECK (form IN ('book', 'pages')),
   revision   INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  writes     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(writes) AND json_type(writes) = 'object'),
   removed    INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
   book       TEXT NOT NULL CHECK (json_valid(book) AND json_type(book) = 'object'),
   marks      BLOB,

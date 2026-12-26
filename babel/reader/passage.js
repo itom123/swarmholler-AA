@@ -7,6 +7,7 @@ const MOST_PROBES = 8
 const FEW_LINES = 5
 const NEXT_TO_IT = [0, 1, -1, 2, -2, 3]
 const PATIENCE_MS = 4000
+const LIMIT_MS = 12_000
 
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 const bare = (text) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
@@ -67,28 +68,31 @@ function spotOn(book, page, alone) {
   return { spread: spreadOf(from, n), ...(alone && { side: onRight(from, n) ? 1 : 0 }) }
 }
 
-async function search(before, next, page, expected, fileOf) {
-  const opened = await Promise.all([before, next].map(async (book) => openBookPdf(await (await fileOf(book.id)).arrayBuffer(), book)))
+async function search(before, next, page, expected, opening) {
+  const opened = await Promise.all(opening)
   const [old, young] = [before, next].map((book, k) => async (at) => (await readPage(opened[k], inOrder(book, at))).str)
-  try {
-    for (const by of NEXT_TO_IT) {
-      if (page + by < 1 || page + by > allPages(before)) continue
-      const probes = probesOf(await old(page + by))
-      if (!probes.length) continue
-      const last = allPages(next)
-      const found = await pageWith(probes, young, clamp(expected + by, 1, last), last)
-      return found && clamp(found - by, 1, last)
-    }
-    return null
-  } finally {
-    for (const doc of opened) doc.destroy()
+  for (const by of NEXT_TO_IT) {
+    if (page + by < 1 || page + by > allPages(before)) continue
+    const probes = probesOf(await old(page + by))
+    if (!probes.length) continue
+    const last = allPages(next)
+    const found = await pageWith(probes, young, clamp(expected + by, 1, last), last)
+    return found && clamp(found - by, 1, last)
   }
+  return null
 }
 
-export async function samePlace(before, next, fileOf) {
+const inTime = (job, ms) => new Promise((done, fail) => {
+  const timer = setTimeout(done, ms)
+  job.then(done, fail).finally(() => clearTimeout(timer))
+})
+
+export async function samePlace(before, next, fileOf, limit = LIMIT_MS) {
   if ((before.spread ?? 0) === startOf(before)) return { spread: startOf(next) }
   const page = inOrder(before, pageRead(before))
   const expected = clamp(Math.round(((page - 0.5) / allPages(before)) * allPages(next) + 0.5), 1, allPages(next))
-  const found = await search(before, next, page, expected, fileOf).catch((failure) => console.warn('book', failure.message))
+  const opening = [before, next].map(async (book) => openBookPdf(await (await fileOf(book.id)).arrayBuffer(), book))
+  const found = await inTime(search(before, next, page, expected, opening), limit).catch((failure) => console.warn('book', failure.message))
+  for (const doc of opening) doc.then((one) => one.destroy(), () => {})
   return spotOn(next, inOrder(next, found || expected), before.side != null)
 }

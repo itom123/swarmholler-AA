@@ -4,9 +4,12 @@ const START = 'library.reading.'
 const END = `@${host.account}`
 const NOTED = `library.noted${END}`
 const SETTLED = `library.settled${END}`
+const BROWSER = `library.browser${END}`
 const entries = new Map()
 
 export const NOTHING = { revision: 0, book: null, tag: null, pages: {} }
+export const browser = localStorage.getItem(BROWSER) ?? Math.random().toString(36).slice(2)
+try { localStorage.setItem(BROWSER, browser) } catch {}
 
 const nameOf = (id) => `${START}${id}${END}`
 

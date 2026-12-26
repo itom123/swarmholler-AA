@@ -1,5 +1,5 @@
 import { ICON } from '../js/icons.js'
-import { fetchForm, soon } from './books.js'
+import { fetchForm, soon, tell } from './books.js'
 import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
 import { samePlace } from './passage.js'
 import * as place from './place.js'
@@ -13,14 +13,14 @@ const FORMS = [['Text', itemOf], ['Original pages', pagesOf]]
 
 let app = null
 let wish = null
-let last = {}
 
 async function bring(to, say) {
+  if (store.isHere(to)) return
   const item = host.item(itemOf(to))
-  if (!item || store.isHere(to)) return
   if (!isPages(to)) return fetchForm(item, say)
   const print = await follow(item.id, await want(item.id, true), isOver, { say: (share) => say(share * PRINT) })
-  if (print.state !== 'ready') throw Object.assign(new Error('The original pages could not be made.'), { told: true })
+  if (!place.bookOf(otherOf(to))) return
+  if (print.state !== 'ready') throw Object.assign(new Error('The original pages could not be made.'), { words: true })
   await fetchForm(asPages(item, print), (share) => say(PRINT + (1 - PRINT) * share))
 }
 
@@ -35,31 +35,44 @@ function lieAs(next) {
   }
 }
 
+function stayHere() {
+  const { reader } = app
+  reader.finger = reader.jumpLanded = null
+  reader.syncFinger()
+  reader.hold()
+}
+
 function letGo() {
   app.reader.held?.remove()
   app.reader.held = null
 }
 
-async function spotIn(next, before) {
-  const isBack = last.to === before.id && last.at === before.placeAt && last.left === next.placeAt
-  if (!isBack) return samePlace(before, next, store.getFile)
-  const { spread = 0, side } = next
-  return { spread, ...(side != null && { side }) }
-}
+const spotIn = async (next, before) => place.wayBack(next, before) ?? samePlace(before, next, store.getFile)
 
 async function change(to) {
+  await soon(place.bringMarks(to))
+  return place.alone(itemOf(to), () => place.alone(pagesOf(to), async () => {
+    if (!place.bookOf(to)) return true
+    if (!store.isHere(to)) return false
+    await lay(to)
+    return true
+  }))
+}
+
+async function lay(to) {
   const { reader } = app
   const from = otherOf(to)
   const isOpen = () => reader.isOpen && reader.meta.id === from && reader.phase === 'reading'
-  await Promise.all([soon(place.bringMarks(to)), Promise.resolve(app.resetting).catch(() => {})])
-  while (reader.isOpen && reader.phase !== 'reading') await wait(PHASE_MS)
+  while (reader.isOpen && (reader.phase !== 'reading' || reader.fan || reader.drawing)) await wait(PHASE_MS)
+  if (reader.isOpen && reader.meta.id === to) return
   const next = place.bookOf(to)
-  if (isOpen()) reader.hold()
+  if (isOpen()) stayHere()
   let moved = false
   try {
     const before = isOpen() ? reader.meta : place.bookOf(from)
-    place.goOnIn(next, before, await spotIn(next, before))
-    last = { to, at: next.placeAt, left: before.placeAt }
+    const spot = await spotIn(next, before)
+    if (![from, to].every(place.bookOf)) return
+    place.goOnIn(next, before, spot)
     await store.putBook(next)
     app.metas = app.metas.map((book) => (book.id === from ? next : book))
     moved = true
@@ -68,6 +81,7 @@ async function change(to) {
     else {
       if (moved) lieAs(next)
       await reader.reopen()
+      await store.marksRead()
     }
   }
   if (reader.isOpen && reader.meta.id !== to) app.libraryDirty = true
@@ -84,9 +98,20 @@ function draw() {
   for (const button of row.children) {
     const { form } = button.dataset
     button.setAttribute('aria-checked', String(form === (wanted?.to ?? row.dataset.forms)))
-    button.toggleAttribute('aria-busy', form === wanted?.to)
+    if (form === wanted?.to) button.setAttribute('aria-busy', 'true')
+    else button.removeAttribute('aria-busy')
     button.style.setProperty('--done', wanted?.share ?? 0)
   }
+}
+
+function redraw() {
+  const { reader, ui } = app
+  const row = shown()
+  const now = reader.isOpen ? reader.meta : app.currentMeta()
+  if (!row || row.dataset.forms === now?.id) return draw()
+  const isFocused = row.contains(document.activeElement)
+  ui.openType()
+  if (isFocused) shown()?.querySelector('[aria-checked="true"]').focus()
 }
 
 async function choose(to, from) {
@@ -96,17 +121,24 @@ async function choose(to, from) {
     return draw()
   }
   const mine = (wish = { to, share: 0 })
+  const isWanted = () => wish === mine && !!place.bookOf(from)
   draw()
   try {
-    await bring(to, (share) => { mine.share = share; draw() })
-    if (wish === mine) await change(to)
+    do await bring(to, (share) => { mine.share = share; draw() })
+    while (isWanted() && !(await change(to)))
   } catch (failure) {
     console.warn('book', failure.message)
-    if (wish === mine) app.ui.toast(failure.told ? failure.message : 'The book did not arrive. Try again.', 5000)
+    if (isWanted()) tell(failure.words && failure.message)
   }
-  if (wish !== mine) return
-  wish = null
-  if (shown()) app.ui.openType()
+  if (wish === mine) wish = null
+  if (!wish) redraw()
+}
+
+function onKey(event) {
+  const { key, target, currentTarget } = event
+  if (key === 'Escape') return
+  event.stopPropagation()
+  if (key.startsWith('Arrow')) [...currentTarget.children].find((button) => button !== target).focus()
 }
 
 function offerForms(meta) {
@@ -116,6 +148,7 @@ function offerForms(meta) {
   const row = document.createElement('section')
   row.innerHTML = `<div class="seg" role="radiogroup" aria-label="Layout" data-forms="${meta.id}">${FORMS.map(([name, idOf]) => `<button type="button" role="radio" data-ours data-form="${idOf(meta.id)}">${name}</button>`).join('')}</div>`
   row.firstChild.addEventListener('click', ({ target }) => { if (target.dataset.form) void choose(target.dataset.form, meta.id) })
+  row.firstChild.addEventListener('keydown', onKey)
   pane.prepend(row)
   draw()
 }

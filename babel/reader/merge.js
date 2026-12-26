@@ -1,8 +1,10 @@
 import { fromFor, fromOf, leavesOf, pagesFor, relay } from '../js/leaves.js'
+import { turnAround } from '../js/turned.js'
 import { pageTags, tagOf } from './account.js'
 
 const PLACE = ['spread', 'side', 'near', 'placeAt']
 const APART = new Set([...PLACE, 'bookmarks', 'flagNames', 'look', 'cut', 'from', 'pages', 'openedAt'])
+const OF_TYPE = ['pages', 'from', 'text', 'rtl', 'pageW', 'pageH', 'aspect', 'size', 'nums', 'own']
 
 const sorted = (value) => {
   if (Array.isArray(value)) return value.map(sorted)
@@ -18,6 +20,7 @@ export const isWhole = (book) => book?.pages > 0 && !!book.look
 
 const settingOf = ({ text }) => (text ? [text.style, text.choice ?? {}] : null)
 
+export const isSetLike = ({ text }, book) => !text || same(text.choice ?? {}, book.text?.choice ?? {})
 export const sameFile = (a, b) => (a.turned || a.pages) === (b.turned || b.pages) && same(settingOf(a), settingOf(b))
 export const alike = (a, b) => sameFile(a, b) && !a.turned === !b.turned
 
@@ -25,7 +28,37 @@ const placeOf = (book) => PLACE.map((key) => book[key] ?? null)
 export const hasStayed = (base, book, near = 0) => !!base && (near ? Math.abs((book.spread ?? 0) - (base.spread ?? 0)) <= near : same(placeOf(base), placeOf(book)))
 
 const leaves = (book) => leavesOf(book.pages, fromOf(book))
-export const sameShare = (book, next) => Math.round(((book.spread ?? 0) / leaves(book)) * leaves(next))
+const moved = (spread, book, next) => Math.round((spread / leaves(book)) * leaves(next))
+export const sameShare = (book, next) => moved(book.spread ?? 0, book, next)
+
+export function setLike(book, next) {
+  const set = structuredClone(book)
+  if (!book.turned !== !next.turned) {
+    turnAround(set)
+    return set
+  }
+  for (const key of OF_TYPE) {
+    delete set[key]
+    if (key in next) set[key] = next[key]
+  }
+  for (const key of ['side', 'near']) delete set[key]
+  set.spread = sameShare(book, next)
+  if (book.bookmarks) set.bookmarks = [...new Set(book.bookmarks.map((flag) => moved(flag, book, next)))]
+  if (book.flagNames) set.flagNames = Object.fromEntries(Object.entries(book.flagNames).map(([flag, name]) => [moved(+flag, book, next), name]))
+  return set
+}
+
+export function baseFor(old, before, now, near) {
+  if (!old) return null
+  const base = setLike(old, now)
+  if (hasStayed(old, before, near)) for (const key of PLACE) base[key] = now[key]
+  if (!old.turned !== !now.turned) return base
+  const isExact = alike(old, before) && before.bookmarks?.length === now.bookmarks?.length
+  const had = isExact ? (before.bookmarks ?? []).map((flag, k) => [flag, now.bookmarks[k]]).filter(([flag]) => old.bookmarks?.includes(flag)) : []
+  base.bookmarks = had.map(([, flag]) => flag)
+  base.flagNames = Object.fromEntries(had.map(([flag, to]) => [to, old.flagNames?.[flag]]))
+  return base
+}
 
 const latest = (ours, theirs, timeOf) => (timeOf(theirs) > timeOf(ours) ? theirs : ours)
 const openedAt = (book) => book.openedAt ?? 0

@@ -5,6 +5,7 @@ import binascii
 import json
 import re
 import sqlite3
+import time
 from datetime import datetime
 
 BOOK_BYTES = 64 * 1024
@@ -13,7 +14,7 @@ BODY_BYTES = BOOK_BYTES + MARKS_BYTES * 4 // 3 + 4096
 VISIBLE = "i.deleted_at IS NULL AND (i.owner_id=:user OR i.visibility='public' OR :admin)"
 FORMS = {None: "book", ".pages": "pages"}
 ENDINGS = {"book": "", "pages": ".pages"}
-BEFORE_FORMS = "user_id,item_id,revision,removed,book,marks,marks_tag,updated_at"
+MOST_BROWSERS = 64
 
 
 class Refused(Exception):
@@ -28,16 +29,21 @@ class Refused(Exception):
 def add_forms(conn: sqlite3.Connection, schema: str) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(reading_shelf)")}
-        if columns and "form" not in columns:
-            conn.execute("ALTER TABLE reading_shelf RENAME TO reading_shelf_before_forms")
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(reading_shelf)")]
+        if columns and not {"form", "writes"} <= set(columns):
+            known = ",".join(columns)
+            conn.execute("ALTER TABLE reading_shelf RENAME TO reading_shelf_before")
             conn.execute(re.search(r"CREATE TABLE IF NOT EXISTS reading_shelf \(.*?\n\)", schema, re.S)[0])
-            conn.execute(f"INSERT INTO reading_shelf({BEFORE_FORMS}) SELECT {BEFORE_FORMS} FROM reading_shelf_before_forms")
-            conn.execute("DROP TABLE reading_shelf_before_forms")
+            conn.execute(f"INSERT INTO reading_shelf({known}) SELECT {known} FROM reading_shelf_before WHERE user_id IN (SELECT id FROM users) AND item_id IN (SELECT id FROM items)")
+            conn.execute("DROP TABLE reading_shelf_before")
         conn.commit()
     except BaseException:
         conn.rollback()
         raise
+
+
+def _clock() -> int:
+    return time.time_ns() // 1_000_000
 
 
 def _who(user) -> dict:
@@ -51,12 +57,12 @@ def _may_read(conn: sqlite3.Connection, user, item_id: str) -> None:
 
 def _record(row) -> dict:
     at = int(datetime.fromisoformat(row["updated_at"]).timestamp() * 1000)
-    return {"id": row["item_id"] + ENDINGS[row["form"]], "revision": row["revision"], "removed": bool(row["removed"]), "at": at, "book": json.loads(row["book"]), "marksTag": row["marks_tag"]}
+    return {"id": row["item_id"] + ENDINGS[row["form"]], "revision": row["revision"], "writes": json.loads(row["writes"]), "removed": bool(row["removed"]), "at": at, "book": json.loads(row["book"]), "marksTag": row["marks_tag"]}
 
 
 def books(conn: sqlite3.Connection, user, item_id: str | None = None) -> list[dict]:
     rows = conn.execute(
-        "SELECT r.item_id, r.form, r.revision, r.removed, r.updated_at, r.book, r.marks_tag FROM reading_shelf r JOIN items i ON i.id=r.item_id "
+        "SELECT r.item_id, r.form, r.revision, r.writes, r.removed, r.updated_at, r.book, r.marks_tag FROM reading_shelf r JOIN items i ON i.id=r.item_id "
         f"WHERE r.user_id=:user AND (:item IS NULL OR r.item_id=:item) AND {VISIBLE} ORDER BY r.item_id, r.form",
         {**_who(user), "item": item_id},
     )
@@ -88,7 +94,8 @@ def _marks(sent) -> tuple[str | None, bytes | None]:
 def save(conn: sqlite3.Connection, user, item_id: str, form: str, body: dict, stamp: str) -> int:
     kept = body.get("book")
     base = body.get("base", 0)
-    if not isinstance(kept, dict) or type(base) is not int:
+    by = body.get("by", "")
+    if not isinstance(kept, dict) or type(base) is not int or not isinstance(by, str) or len(by) > 32:
         raise Refused(400, "invalid_request", "Expected a book.")
     data = json.dumps(kept, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
     if len(data) > BOOK_BYTES:
@@ -100,15 +107,19 @@ def save(conn: sqlite3.Connection, user, item_id: str, form: str, body: dict, st
     key = (user["id"], item_id, form)
     conn.execute("BEGIN IMMEDIATE")
     try:
-        row = conn.execute("SELECT revision FROM reading_shelf WHERE user_id=? AND item_id=? AND form=?", key).fetchone()
-        now = row["revision"] if row else 0
-        if now > base:
+        row = conn.execute("SELECT revision, writes FROM reading_shelf WHERE user_id=? AND item_id=? AND form=?", key).fetchone()
+        if base != (row["revision"] if row else 0):
             raise Refused(409, "changed", "This book was read elsewhere.", {"record": book(conn, user, item_id, form)})
-        revision = max(now, base) + 1
-        if row:
-            conn.execute("UPDATE reading_shelf SET revision=?, removed=0, book=?, updated_at=? WHERE user_id=? AND item_id=? AND form=?", (revision, text, stamp, *key))
-        else:
-            conn.execute("INSERT INTO reading_shelf(user_id,item_id,form,revision,book,updated_at) VALUES(?,?,?,?,?,?)", (*key, revision, text, stamp))
+        revision = max(base + 1, _clock())
+        writes = json.loads(row["writes"]) if row else {}
+        if by:
+            writes.pop(by, None)
+            writes = dict([*writes.items(), (by, revision)][-MOST_BROWSERS:])
+        conn.execute(
+            "INSERT INTO reading_shelf(user_id,item_id,form,revision,writes,book,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id,item_id,form) "
+            "DO UPDATE SET revision=excluded.revision, writes=excluded.writes, removed=0, book=excluded.book, updated_at=excluded.updated_at",
+            (*key, revision, json.dumps(writes), text, stamp),
+        )
         if with_marks:
             conn.execute("UPDATE reading_shelf SET marks=?, marks_tag=? WHERE user_id=? AND item_id=? AND form=?", (marks, tag, *key))
         conn.commit()
@@ -124,7 +135,7 @@ def remove(conn: sqlite3.Connection, user, item_id: str, decided: str) -> bool:
     try:
         read_since = conn.execute("SELECT 1 FROM reading_shelf WHERE user_id=? AND item_id=? AND removed=0 AND updated_at>?", (*key, decided)).fetchone()
         if not read_since:
-            conn.execute("UPDATE reading_shelf SET revision=revision+1, removed=1, book='{}', marks=NULL, marks_tag=NULL, updated_at=? WHERE user_id=? AND item_id=? AND removed=0", (decided, *key))
+            conn.execute("UPDATE reading_shelf SET revision=max(revision+1,?), removed=1, book='{}', marks=NULL, marks_tag=NULL, updated_at=? WHERE user_id=? AND item_id=? AND removed=0", (_clock(), decided, *key))
         conn.commit()
     except BaseException:
         conn.rollback()

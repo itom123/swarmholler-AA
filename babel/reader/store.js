@@ -1,8 +1,9 @@
 import * as engine from '../js/store.js?engine'
 import * as files from './files.js'
 import { isPages, itemOf, otherOf } from './forms.js'
+import { isSetLike } from './merge.js'
 import { ticketOf } from './pdf.js'
-import { begin, bookOf, dropFileWith, gone, inFront, know, note, noteMarks } from './place.js'
+import { alone, begin, bookOf, dropFileWith, gone, inFront, isOffSince, know, note, noteMarks } from './place.js'
 import { host } from './realm.js'
 import { Source } from './source.js'
 
@@ -12,7 +13,9 @@ const READ_IN_PIECES = 24e6
 const sources = new Map()
 const here = new Set()
 let guest = null
+let arriving = Promise.resolve()
 let plain = false
+let read = Promise.resolve()
 
 export const addressOf = (id) => `/api/v2/items/${itemOf(id)}/${isPages(id) ? 'pages.pdf' : 'download'}`
 export const isHere = (id) => here.has(id)
@@ -26,36 +29,52 @@ function settleHere(id, there) {
 export const ready = files.ids().then((ids) => { ids.forEach((id) => here.add(id)); settleHere('', false) }, () => {})
 export const sourceOf = (id) => sources.get(id)
 
-export const listBooks = async () => inFront(know(await engine.listBooks()))
+export const listBooks = async () => inFront(await know())
+export const getMarks = (id) => (read = engine.getMarks(id))
+export const marksRead = () => read.then(() => {}, () => {})
 
-export function putBook(book) {
+const unlessGone = async (id, job) => (bookOf(id) ? job() : undefined)
+
+export const putBook = (book) => unlessGone(book.id, () => {
   note(book)
   return engine.putBook(book)
-}
+})
 
 export function putBooks(list) {
-  list.forEach((book) => note(book))
-  return engine.putBooks(list)
+  const known = list.filter(({ id }) => bookOf(id))
+  known.forEach((book) => note(book))
+  return engine.putBooks(known)
 }
 
-export async function receive(arrival, job) {
-  guest = arrival
-  try { return await job() } finally { guest = null }
-}
-
-export async function addBook(book, file, cover, made) {
-  guest.dress(book)
-  begin(book)
-  if (guest.source) sources.set(book.id, guest.source)
-  else sources.delete(book.id)
-  const whole = made ? file : guest.blob
-  const add = (kept, picture, src) => engine.addBook(book, kept, picture, made && { ...made, src })
-  await files.asFilesOrBytes([whole, cover, made?.src], add).catch((failure) => {
-    if (made) throw failure
-    sources.set(book.id, guest.source ?? new Source({ size: whole.size, url: addressOf(book.id), blob: whole }))
-    return add(null, null)
+export function receive(arrival, job) {
+  const done = arriving.then(async () => {
+    guest = arrival
+    try { return await job() } finally { guest = null }
   })
-  settleHere(book.id, true)
+  arriving = done.catch(() => {})
+  return done
+}
+
+export function addBook(book, file, cover, made) {
+  const arrival = guest
+  const { id, since, source, blob } = arrival
+  return alone(id, async () => {
+    if (isOffSince(id, since)) throw new Error('This book was taken off.')
+    arrival.isLate = !isSetLike(bookOf(id) ?? {}, book)
+    if (arrival.isLate) return
+    arrival.dress(book)
+    begin(book)
+    if (source) sources.set(id, source)
+    else sources.delete(id)
+    const whole = made ? file : blob
+    const add = (kept, picture, src) => engine.addBook(book, kept, picture, made && { ...made, src })
+    await files.asFilesOrBytes([whole, cover, made?.src], add).catch((failure) => {
+      if (made) throw failure
+      sources.set(id, source ?? new Source({ size: whole.size, url: addressOf(id), blob: whole }))
+      return add(null, null)
+    })
+    settleHere(id, !!bookOf(id))
+  })
 }
 
 export async function getFile(id) {
@@ -87,31 +106,29 @@ export async function forgetFile(id) {
   await files.remove(id)
 }
 
-export function putMarks(id, page, strokes) {
+export const putMarks = (id, page, strokes) => unlessGone(id, () => {
   noteMarks(id)
   return engine.putMarks(id, page, strokes)
-}
+})
 
-export async function resetBook(book, file, made, marks, cover) {
-  if (!bookOf(book.id)) return
+export const resetBook = (book, file, made, marks, cover) => unlessGone(book.id, () => {
   note(book, true)
-  await files.asFilesOrBytes([file, made.src, cover], (kept, src, picture) => engine.resetBook(book, kept, { ...made, src }, marks, picture))
-}
+  return files.asFilesOrBytes([file, made.src, cover], (kept, src, picture) => engine.resetBook(book, kept, { ...made, src }, marks, picture))
+})
 
-export async function turnBook(book, marks) {
-  if (!bookOf(book.id)) return
+export const turnBook = (book, marks) => unlessGone(book.id, () => {
   note(book, true)
-  await engine.turnBook(book, marks)
-}
+  return engine.turnBook(book, marks)
+})
 
 export async function deleteBook(id) {
   const forms = [id, otherOf(id)]
   forms.forEach(gone)
-  for (const form of forms) {
+  await Promise.all(forms.map((form) => {
     sources.delete(form)
     settleHere(form, false)
-    await engine.deleteBook(form)
-  }
+    return alone(form, () => engine.deleteBook(form))
+  }))
 }
 
 dropFileWith(forgetFile)

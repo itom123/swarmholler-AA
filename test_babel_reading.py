@@ -234,6 +234,9 @@ class ShelfTests(unittest.TestCase):
         cls.env.start()
         cls.mod = load("babel_server_reading_test", ROOT / "babel" / "server.py")
         cls.mod.init_db()
+        cls.shelf = sys.modules["reading_shelf"]
+        cls.clock = mock.patch.object(cls.shelf, "_clock", return_value=0)
+        cls.clock.start()
         cls.conn = sqlite3.connect(cls.mod.DB_PATH, timeout=10)
         cls.conn.row_factory = sqlite3.Row
         cls.tokens = {}
@@ -249,6 +252,7 @@ class ShelfTests(unittest.TestCase):
         cls.conn.close()
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        cls.clock.stop()
         cls.env.stop()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
@@ -293,6 +297,41 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual((status, answer["error"]["code"], answer["record"]["revision"], answer["record"]["book"]), (409, "changed", 2, {"spread": 2}))
         self.assertEqual(self.keep(item_id, 2)[1]["revision"], 3)
 
+    def test_a_restored_backup_is_not_written_over(self):
+        item_id, missing = self.item(), self.item()
+        notes = {"tag": "n", "data": base64.b64encode(b"notes").decode()}
+        self.keep(item_id, marks=notes)
+        status, answer = self.keep(item_id, 5)
+        self.assertEqual((status, answer["record"]["revision"], answer["record"]["marks"]), (409, 1, notes["data"]))
+        self.assertEqual(self.req("GET", f"/{item_id}")[1]["book"], {"spread": 1})
+        self.assertEqual(self.keep(missing, 5)[1]["error"]["code"], "not_found")
+        self.assertEqual(self.keep(missing)[0], 200)
+
+    def test_no_revision_is_given_twice(self):
+        item_id = self.item()
+        with mock.patch.object(self.shelf, "_clock", side_effect=[1000, 1000, 5000, 7000]):
+            self.assertEqual([self.keep(item_id, base)[1]["revision"] for base in (0, 1000)], [1000, 1001])
+            self.conn.execute("UPDATE reading_shelf SET revision=1000 WHERE item_id=?", (item_id,))
+            self.conn.commit()
+            self.assertEqual(self.keep(item_id, 1000)[1]["revision"], 5000)
+            self.req("DELETE", f"/{item_id}")
+        self.assertEqual(self.req("GET", f"/{item_id}")[1]["revision"], 7000)
+
+    def test_a_record_names_the_last_write_of_each_browser(self):
+        item_id = self.item()
+        writes = lambda: self.req("GET", f"?item={item_id}")[1]["books"][0]["writes"]
+        for base, by in enumerate(("one", "two", "one")):
+            self.keep(item_id, base, by=by)
+        self.assertEqual(writes(), {"one": 3, "two": 2})
+        self.req("DELETE", f"/{item_id}")
+        self.assertEqual(self.keep(item_id, 4)[0], 200)
+        self.assertEqual(writes(), {"one": 3, "two": 2})
+        with mock.patch.object(self.shelf, "MOST_BROWSERS", 2):
+            self.keep(item_id, 5, by="three")
+        self.assertEqual(writes(), {"one": 3, "three": 6})
+        for by in (7, None, "x" * 33):
+            self.assertEqual(self.keep(item_id, 6, by=by)[0], 400)
+
     def test_a_removed_book_is_remembered_as_removed_until_it_is_read_again(self):
         item_id = self.item()
         self.keep(item_id, marks={"tag": "t", "data": base64.b64encode(b"x").decode()})
@@ -336,22 +375,34 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual(self.req("DELETE", f"/{item_id}?since=60000"), (200, {"ok": True, "removed": True}))
         self.assertEqual([entry["removed"] for entry in self.req("GET", f"?item={item_id}")[1]["books"]], [True, True])
 
-    def test_records_from_before_the_forms_stay(self):
-        shelf = sys.modules["reading_shelf"]
+    def test_records_from_before_the_forms_stay_but_not_those_of_a_user_or_an_item_that_is_gone(self):
+        for missing in (("form", "writes"), ("writes",)):
+            with self.subTest(missing=missing):
+                self.check_that_records_stay(missing)
+
+    def check_that_records_stay(self, missing):
         schema = (ROOT / "babel" / "schema.sql").read_text(encoding="utf-8")
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
         conn.row_factory = sqlite3.Row
-        conn.executescript(schema.replace("  form       TEXT NOT NULL DEFAULT 'book' CHECK (form IN ('book', 'pages')),\n", "").replace("PRIMARY KEY (user_id, item_id, form)", "PRIMARY KEY (user_id, item_id)"))
-        self.assertNotIn("form", [row["name"] for row in conn.execute("PRAGMA table_info(reading_shelf)")])
+        old = re.search(r"CREATE TABLE IF NOT EXISTS reading_shelf \(.*?\n\)", schema, re.S)[0]
+        for name in missing:
+            old = re.sub(rf"(?m)^  {name} .*\n", "", old).replace(f", {name})", ")")
+        conn.executescript(schema)
+        conn.executescript(f"DROP TABLE reading_shelf; {old};")
+        self.assertEqual({"form", "writes"} - {row["name"] for row in conn.execute("PRAGMA table_info(reading_shelf)")}, set(missing))
         conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'one','one@example.invalid','One','x','member','active')")
         conn.execute("INSERT INTO items(id,owner_id,kind) VALUES('item-one',1,'book')")
-        conn.execute("INSERT INTO reading_shelf(user_id,item_id,revision,book,marks,marks_tag,updated_at) VALUES(1,'item-one',4,'{\"spread\":9}',x'0102','t','2026-12-25T10:00:00+00:00')")
         conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF")
+        for user_id, item_id in ((1, "item-one"), (1, "item-that-is-gone"), (2, "item-one")):
+            conn.execute("INSERT INTO reading_shelf(user_id,item_id,revision,book,marks,marks_tag,updated_at) VALUES(?,?,4,'{\"spread\":9}',x'0102','t','2026-12-25T10:00:00+00:00')", (user_id, item_id))
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=ON")
         for _ in range(2):
-            shelf.add_forms(conn, schema)
+            self.shelf.add_forms(conn, schema)
             conn.executescript(schema)
-        self.assertEqual([tuple(row) for row in conn.execute("SELECT item_id, form, revision, removed, book, marks, marks_tag FROM reading_shelf")], [("item-one", "book", 4, 0, '{"spread":9}', b"\x01\x02", "t")])
+        self.assertEqual([tuple(row) for row in conn.execute("SELECT user_id, item_id, form, revision, removed, book, marks, marks_tag FROM reading_shelf")], [(1, "item-one", "book", 4, 0, '{"spread":9}', b"\x01\x02", "t")])
         self.assertEqual([row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'reading_shelf%' ORDER BY name")], ["reading_shelf", "reading_shelf_item"])
 
     def test_books_that_the_reader_may_not_see_are_refused_with_their_own_code(self):

@@ -52,6 +52,11 @@ Object.defineProperty(document, 'hidden', { configurable: true, get: () => !show
 
 export const isShown = () => shown
 
+export function whenShown(job) {
+  if (shown) job()
+  else document.addEventListener('visibilitychange', () => whenShown(job), { once: true })
+}
+
 export function show(on) {
   if (shown === on) return
   shown = on

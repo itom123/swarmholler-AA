@@ -106,7 +106,7 @@ For the member it is one book:
 
 - **The shelf shows it once,** in the form that was read last.
 - **"Aa" changes the form.** Each EPUB has the control **Text / Original pages** there. If the pages of a book are not printed yet, the server prints them now, and the control shows the progress.
-- **The place goes along.** The other form opens at the same words. If they are not found in 4 seconds, it opens at the same share of the book. The way back leads to the exact place if nobody turned a page.
+- **The place goes along.** The other form opens at the same words. If they are not found in 12 seconds, it opens at the same share of the book. The way back leads to the exact place if nobody turned a page.
 - **Bookmarks and notes stay** with the form in which they were made. They are there again when this form opens.
 - **The binding, the paper and the shelf** are the same for both forms.
 
@@ -135,9 +135,9 @@ Each browser keeps the record that the account had last (`ledger.js`). It compar
 - **Another type:** pages have other numbers after a change of type. A closed book is then typeset again at its next opening. An open book, or one with notes that were not sent, is typeset at once with the type of the account, and its notes move with their words. The later place stays, also if the types are different.
 - **Removed books:** a removal takes both forms of a book from all devices. The time of the decision counts, not the time of its arrival. A removal without a connection is repeated later, with the time of the decision. A device keeps both forms if one of them is open there, or was read or marked after that time. It then sends them to the account again. On all other devices, nothing of the book stays in the browser: work on it that is under way ends first and cannot bring it back.
 - **One job at a time** works on a book in a browser (`alone` in `place.js`): its arrival, its opening, another type, another form, news from the account, its removal. So no job writes over the result of another one.
-- **The account went back** (a restored backup): each browser sends its books again.
+- **The account went back** (a restored backup): each browser sends its books again, also if another device wrote to the old record first. The record names the last write of each browser (`writes`). If the write that a browser knows is not there, the account lost it.
 
-Each record has a revision. The server refuses a record that does not follow the revision it has (409), and sends its own record with the answer. Each request names its account, so a tab of another member cannot write.
+Each record has a revision: the time of the write in milliseconds. Thus the server never gives a number twice, not even after a restored backup. The server refuses a record that does not follow the revision it has (409), and sends its own record with the answer. If it has no record of the book, the answer is 404 (`not_found`), and the browser sends the book again with all its notes. Each request names its account, so a tab of another member cannot write.
 
 A book leaves the browser without a removal only if the server says `no_item`. A 404 of an older server, or an empty answer, removes nothing.
 
@@ -225,3 +225,4 @@ The version is in the address, so browsers take the new files at once. An open t
 - The reader needs WebGL 2 and import maps (Chrome, Edge and Firefox of 2023 or later, Safari 16.4 or later). Other browsers keep the old behaviour.
 - If a newer Folio sets texts in another way, marks in a text that was set by the old version can be in the wrong place on a second device.
 - Two tabs of one browser with the same book are two devices for the account.
+- A note that was erased can come back if the account was set back to a backup, or if the book got another type on another device at the same time.
