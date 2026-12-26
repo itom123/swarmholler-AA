@@ -104,12 +104,17 @@ class Page {
     for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
   }
 
-  async drag(from, to) {
+  drag(from, to) {
+    return this.draw(Array.from({ length: 11 }, (_, k) => from.map((at, side) => at + ((to[side] - at) * k) / 10)))
+  }
+
+  async draw(path, rest = 0) {
     const move = (type, [x, y], more) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...more })
-    await move('mouseMoved', from, { button: 'none' })
-    await move('mousePressed', from, { buttons: 1, clickCount: 1 })
-    for (let k = 1; k <= 10; k += 1) await move('mouseMoved', from.map((at, side) => at + ((to[side] - at) * k) / 10), { buttons: 1 })
-    await move('mouseReleased', to, { clickCount: 1 })
+    await move('mouseMoved', path[0], { button: 'none' })
+    await move('mousePressed', path[0], { buttons: 1, clickCount: 1 })
+    for (const point of path.slice(1)) await move('mouseMoved', point, { buttons: 1 })
+    await wait(rest)
+    await move('mouseReleased', path.at(-1), { clickCount: 1 })
   }
 
   async key(key, code, number) {
@@ -312,6 +317,37 @@ async function desktop() {
     await page.picture('mark')
     await page.key('h', 'KeyH', 72)
     return []
+  })
+  await check('the pen makes a rough circle round and a held box straight, and undo brings back what was drawn', async () => {
+    const rough = Array.from({ length: 50 }, (_, k) => { const at = (k / 48) * 2 * Math.PI; const far = 70 + 5 * Math.sin(3 * at); return [720 + far * Math.cos(at), 520 + far * Math.sin(at)] })
+    const corners = [[600, 330], [800, 336], [794, 410], [604, 404], [601, 333]]
+    const box = corners.slice(1).flatMap((to, k) => Array.from({ length: 14 }, (_, i) => corners[k].map((at, side) => at + ((to[side] - at) * i) / 13 + 1.5 * Math.sin(i))))
+    const last = () => page.inside((_window, { reader }) => {
+      const { pts } = [...reader.ink.marks.values()].flat().at(-1)
+      const [xs, ys] = [0, 1].map((side) => pts.filter((_, k) => k % 2 === side).map((at) => (side ? at / reader.ink.aspect : at)))
+      const middle = [xs, ys].map((list) => (Math.min(...list) + Math.max(...list)) / 2)
+      const far = xs.map((x, k) => Math.hypot(x - middle[0], ys[k] - middle[1]))
+      const onSide = xs.filter((x, k) => [[x, xs], [ys[k], ys]].some(([at, list]) => Math.min(at - Math.min(...list), Math.max(...list) - at) < 0.001)).length
+      return { count: [...reader.ink.marks.values()].flat().length, uneven: (Math.max(...far) - Math.min(...far)) / Math.max(...far), onSide: onSide / xs.length }
+    })
+    const wrong = []
+    await page.inside((_window, folio) => folio.reader.setTool('pen'))
+    const { count } = await last()
+    await page.draw(rough)
+    const round = await last()
+    await page.inside((_window, folio) => folio.reader.undo())
+    const drawn = await last()
+    await page.inside((_window, folio) => folio.reader.undo(true))
+    if (round.uneven > 0.03) wrong.push(`the circle is not round (${round.uneven.toFixed(3)})`)
+    if (drawn.uneven < 0.05 || drawn.count !== round.count) wrong.push(`undo does not bring back what was drawn (${JSON.stringify(drawn)})`)
+    await page.draw(box, 900)
+    const straight = await last()
+    await page.picture('pen')
+    if (straight.onSide < 0.99) wrong.push(`the box is not straight (${straight.onSide.toFixed(2)})`)
+    for (let k = 0; k < 4; k += 1) await page.inside((_window, folio) => folio.reader.undo())
+    if ((await last()).count !== count) wrong.push('undo leaves something behind')
+    await page.inside((_window, folio) => folio.reader.setTool('pen'))
+    return wrong
   })
   await check('Back leads to the page before', async () => {
     await page.inside((_window, folio) => folio.ui.pokeChrome())

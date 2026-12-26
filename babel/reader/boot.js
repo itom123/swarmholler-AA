@@ -9,6 +9,7 @@ import { keepKeys } from './keys.js'
 import { followLight } from './light.js'
 import { markInOurs } from './marks.js'
 import { keepToOurs } from './parts.js'
+import { steadyThePen } from './pen.js'
 import * as place from './place.js'
 import * as store from './store.js'
 
@@ -65,6 +66,7 @@ function wear({ dress }, app, light) {
 async function start() {
   keepToOurs()
   markInOurs()
+  steadyThePen()
   borrowType()
   keepClear()
   keepKeys()
