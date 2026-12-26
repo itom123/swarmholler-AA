@@ -6,6 +6,7 @@ import http.client
 import importlib.util
 import json
 import os
+import random
 import shutil
 import sqlite3
 import sys
@@ -23,6 +24,7 @@ TOKEN = "sync-csrf-token-1234567890"
 JOB = "a" * 32
 BROKEN = "b" * 32
 FILE = bytes(range(256)) * 4096
+EXTRAS = ("shownAs", "readsAs", "found")
 
 
 class FakeCatalogue(BaseHTTPRequestHandler):
@@ -99,14 +101,40 @@ class LibrarySyncTests(unittest.TestCase):
         self.conn.execute(sql, values)
         self.conn.commit()
 
-    def make_item(self, owner=MEMBER, visibility="private"):
+    def make_item(self, owner=MEMBER, visibility="private", words=None, day=25):
         item_id = str(uuid.uuid4())
-        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility) VALUES(?,?,'book','Synthetic','[]',?)", (item_id, owner, visibility))
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility,created_at) VALUES(?,?,'book','Synthetic','[]',?,?)", (item_id, owner, visibility, f"2026-12-{day}T10:00:00.000Z"))
         self.change(
             "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,'notes.txt','txt','text/plain',10,?)",
-            str(uuid.uuid4()), item_id, f"uploads/{item_id}/original.txt", hashlib.sha256(item_id.encode()).hexdigest(),
+            str(uuid.uuid4()), item_id, f"uploads/{item_id}/original.txt", self.sha256(words or item_id),
         )
         return item_id
+
+    def sha256(self, words):
+        return hashlib.sha256(words.encode()).hexdigest()
+
+    def name(self, words, book_id, uid=MEMBER):
+        self.change("INSERT INTO reading_names(user_id,sha256,book_id) VALUES(?,?,?)", uid, self.sha256(words), book_id)
+
+    def show(self, item_id, visibility):
+        self.change("UPDATE items SET visibility=? WHERE id=?", visibility, item_id)
+
+    def trash(self, item_id, deleted_at="2026-12-25T12:00:00Z"):
+        self.change("UPDATE items SET deleted_at=?, visibility='private' WHERE id=?", deleted_at, item_id)
+
+    def purge(self, item_id):
+        self.conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
+        self.change("DELETE FROM items WHERE id=?", item_id)
+
+    def extras(self, items, *wanted):
+        return {item["id"]: {key: item[key] for key in EXTRAS if key in item} for item in items if not wanted or item["id"] in wanted}
+
+    def seen(self, *wanted, uid=MEMBER):
+        return self.extras(self.state(uid)["state"]["items"], *wanted)
+
+    def news(self, cursor, uid=MEMBER):
+        answer = self.state(uid, cursor)
+        return (self.extras(answer["items"]), answer["gone"]) if answer else None
 
     def get(self, path, uid=MEMBER, **headers):
         connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=20)
@@ -175,6 +203,169 @@ class LibrarySyncTests(unittest.TestCase):
         for uid, cursor in before.items():
             with self.subTest(uid=uid):
                 self.assertEqual(self.state(uid, cursor)["gone"], [item_id])
+
+    def test_a_page_that_slept_hears_of_a_book_that_was_withdrawn_and_then_deleted(self):
+        item_id, late = self.make_item(OTHER, "public"), self.make_item(OTHER)
+        cursor = self.state()["cursor"]
+        self.show(item_id, "private")
+        self.assertEqual(self.news(cursor), ({}, [item_id]))
+        self.purge(item_id)
+        self.assertEqual(self.news(cursor), ({}, [item_id]))
+        between = self.state(OTHER)["cursor"]
+        self.show(late, "public")
+        self.state(OTHER)
+        self.show(late, "private")
+        self.assertEqual(self.news(cursor), ({}, [item_id]))
+        self.assertEqual(self.news(between, OTHER), ({late: {}}, []))
+
+    def test_a_file_shows_once_and_the_own_item_stands_for_it(self):
+        words = "One file, three items"
+        late, early = self.make_item(ADMIN, "public", words, 9), self.make_item(OTHER, "public", words, 8)
+        self.assertEqual(self.seen(late, early), {early: {}, late: {"shownAs": early}})
+        own = self.make_item(words=words, day=10)
+        self.assertEqual(self.seen(late, early, own), {own: {}, early: {"shownAs": own}, late: {"shownAs": own}})
+        self.assertEqual(self.seen(late, early, own, uid=OTHER), {early: {}, late: {"shownAs": early}})
+        self.assertEqual(self.seen(late, early, own, uid=ADMIN), {late: {}, early: {"shownAs": late}, own: {}})
+        self.trash(own)
+        self.assertEqual(self.seen(late, early, own), {own: {}, early: {}, late: {"shownAs": early}})
+
+    def test_a_copy_and_its_way_back_reach_the_other_items_of_the_file(self):
+        words = "Copies in the news"
+        shared = self.make_item(OTHER, "public", words)
+        before = {uid: self.state(uid)["cursor"] for uid in (MEMBER, OTHER, ADMIN)}
+        own = self.make_item(words=words)
+        self.name(words, shared)
+        self.assertEqual(self.news(before[MEMBER]), ({own: {"readsAs": shared}, shared: {"shownAs": own}}, []))
+        self.assertIsNone(self.news(before[OTHER], OTHER))
+        self.assertEqual(self.news(before[ADMIN], ADMIN), ({own: {}}, []))
+        cursor = self.state()["cursor"]
+        self.trash(own)
+        self.assertEqual(self.news(cursor), ({own: {"readsAs": shared}, shared: {}}, []))
+        cursor = self.state()["cursor"]
+        self.trash(own, None)
+        self.assertEqual(self.news(cursor), ({own: {"readsAs": shared}, shared: {"shownAs": own}}, []))
+        cursor = self.state()["cursor"]
+        self.show(shared, "private")
+        self.assertEqual(self.news(cursor), ({}, [shared]))
+        self.assertEqual(self.seen(own, shared), {own: {"readsAs": shared}})
+
+    def test_the_oldest_public_item_hands_over_to_the_next(self):
+        words = "Handed over"
+        early, late = self.make_item(ADMIN, "public", words, 8), self.make_item(OTHER, "public", words, 9)
+        cursor = self.state()["cursor"]
+        self.show(early, "private")
+        self.assertEqual(self.news(cursor), ({late: {}}, [early]))
+        cursor = self.state()["cursor"]
+        self.show(early, "public")
+        self.assertEqual(self.news(cursor), ({early: {}, late: {"shownAs": early}}, []))
+
+    def test_the_private_twin_of_another_member_leaves_no_trace(self):
+        words = "Private twins"
+        mine, shared = self.make_item(words=words), self.make_item(ADMIN, "public", words)
+        self.name(words, shared)
+        cursor, before = self.state()["cursor"], self.seen()
+        theirs = self.make_item(OTHER, words=words)
+        self.name(words, theirs, OTHER)
+        for step in (lambda: None, lambda: self.trash(theirs), lambda: self.trash(theirs, None), lambda: self.purge(theirs)):
+            step()
+            self.assertIsNone(self.news(cursor))
+            self.assertEqual(self.seen(), before)
+        self.assertNotIn(theirs, json.dumps(self.state()))
+        self.assertEqual(before[mine], {"readsAs": shared})
+
+    def test_the_first_reading_of_a_book_is_no_news(self):
+        words = "First reading"
+        item_id = self.make_item(OTHER, "public", words)
+        cursor = self.state()["cursor"]
+        self.name(words, item_id)
+        self.assertIsNone(self.news(cursor))
+        again = self.make_item(ADMIN, "public", words, 26)
+        self.assertEqual(self.news(cursor), ({again: {"shownAs": item_id, "readsAs": item_id}}, []))
+
+    def test_the_owner_of_an_item_sees_what_it_was_found_as(self):
+        arrive = lambda uid, found, state, item_id: self.change("INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at) VALUES(?,?,?,'{}','{\"kind\":\"book\"}',?,?,'2026-12-25T10:00:00Z')", str(uuid.uuid4()), uid, found, state, item_id)
+        item_id = self.make_item(visibility="public")
+        cursors = {uid: self.state(uid)["cursor"] for uid in (MEMBER, OTHER, ADMIN)}
+        arrive(MEMBER, "zlive:made-up", "ready", item_id)
+        arrive(MEMBER, "md5:made-up", "ready", item_id)
+        arrive(MEMBER, "doi:made-up", "coming", None)
+        arrive(OTHER, "zlive:made-up", "coming", None)
+        self.assertEqual(self.news(cursors[MEMBER]), ({item_id: {"found": ["md5:made-up", "zlive:made-up"]}}, []))
+        for uid, news in ((OTHER, ({}, [])), (ADMIN, None)):
+            self.assertEqual(self.news(cursors[uid], uid), news)
+            self.assertEqual(self.seen(item_id, uid=uid), {item_id: {}})
+        cursor = self.state()["cursor"]
+        self.trash(item_id)
+        self.assertEqual(self.news(cursor), ({item_id: {}}, []))
+
+    def test_an_item_without_a_file_stands_for_itself(self):
+        bare = [str(uuid.uuid4()) for _ in range(2)]
+        for item_id in bare:
+            self.change("INSERT INTO items(id,owner_id,kind,title,authors,visibility) VALUES(?,?,'book','Synthetic','[]','public')", item_id, OTHER)
+        self.assertEqual(self.seen(*bare), dict.fromkeys(bare, {}))
+
+    def test_every_page_is_right_after_any_story(self):
+        for seed in range(int(os.environ.get("STORIES", "12"))):
+            with self.subTest(seed=seed):
+                self.tell_a_story(random.Random(seed))
+
+    def tell_a_story(self, chance):
+        for table in ("reading_names", "item_files", "items"):
+            self.change(f"DELETE FROM {table}")
+        viewers = [self.conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone() for uid in (ADMIN, MEMBER, OTHER)]
+        feed = self.mod.LibraryFeed(self.mod.db(shared=True), self.mod.item_object)
+        self.addCleanup(feed.close)
+        pages = {(viewer["id"], sleepy): (feed.changes(viewer).version, {}) for viewer in viewers for sleepy in (False, True)}
+        met = {viewer["id"]: set() for viewer in viewers}
+        for _ in range(60):
+            self.next_deed(chance, {viewer["id"]: pages[viewer["id"], False][1] for viewer in viewers})
+            for viewer in viewers:
+                whole = self.mod.LibraryFeed(self.conn, self.mod.item_object).changes(viewer).items
+                self.check_the_lists_of(viewer["id"], whole)
+                met[viewer["id"]] |= {item["id"] for item in whole}
+                self.assertLessEqual({item[key] for item in whole for key in ("shownAs", "readsAs") if key in item}, met[viewer["id"]])
+                for sleepy in (False, True):
+                    if sleepy and chance.random() < 0.8:
+                        continue
+                    version, known = pages[viewer["id"], sleepy]
+                    version, items, gone = feed.changes(viewer, version)
+                    self.assertLessEqual(set(gone), set(known))
+                    if not sleepy:
+                        self.assertEqual([item["id"] for item in items if known.get(item["id"]) == item], [])
+                    known = {item_id: item for item_id, item in known.items() if item_id not in gone} | {item["id"]: item for item in items}
+                    self.assertEqual(known, {item["id"]: item for item in whole})
+                    pages[viewer["id"], sleepy] = version, known
+
+    def next_deed(self, chance, seen):
+        items = [row["id"] for row in self.conn.execute("SELECT id FROM items ORDER BY rowid")]
+        deed = chance.choice(("make", "make", "show", "show", "hide", "trash", "restore", "purge", "read", "read", "rename"))
+        if deed == "make" or not items:
+            self.make_item(chance.choice((ADMIN, MEMBER, OTHER)), chance.choice(("private", "public")), chance.choice(("one", "two", "three")), chance.randint(10, 25))
+            return
+        item_id = chance.choice(items)
+        if deed == "read":
+            uid = chance.choice((ADMIN, MEMBER, OTHER))
+            if item_id in seen[uid]:
+                self.change("INSERT OR IGNORE INTO reading_names(user_id,sha256,book_id) VALUES(?,?,?)", uid, seen[uid][item_id]["file"]["sha256"], item_id)
+        elif deed in ("show", "hide"):
+            self.change("UPDATE items SET visibility=? WHERE id=? AND deleted_at IS NULL", "public" if deed == "show" else "private", item_id)
+        elif deed == "rename":
+            self.change("UPDATE items SET title=? WHERE id=?", str(chance.random()), item_id)
+        elif deed == "purge":
+            self.purge(item_id)
+        else:
+            self.trash(item_id, "2026-12-25T12:00:00Z" if deed == "trash" else None)
+
+    def check_the_lists_of(self, uid, items):
+        names = dict(self.conn.execute("SELECT sha256, book_id FROM reading_names WHERE user_id=?", (uid,)).fetchall())
+        self.assertEqual([item.get("readsAs", item["id"]) for item in items], [names.get(item["file"]["sha256"], item["id"]) for item in items])
+        listed = [item for item in items if item["deletedAt"] is None and (item["ownerId"] == uid or item["visibility"] == "public")]
+        entries = {item["file"]["sha256"]: item for item in listed if "shownAs" not in item}
+        self.assertEqual(len(entries), sum("shownAs" not in item for item in listed))
+        for item in items:
+            entry = entries.get(item["file"]["sha256"])
+            self.assertEqual(item.get("shownAs"), entry["id"] if item in listed and item is not entry else None)
+            self.assertTrue(entry is None or item not in listed or item["ownerId"] != uid or entry["ownerId"] == uid)
 
     def test_a_cursor_only_works_for_the_person_it_was_made_for(self):
         self.make_item(owner=ADMIN)

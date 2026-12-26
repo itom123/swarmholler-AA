@@ -17,6 +17,9 @@ export function mergeItems<T extends Listed>(items: readonly T[], changed: reado
   return fresh.size ? [...fresh.values(), ...merged].sort(newestFirst) : merged
 }
 
+export const putIn = <T extends { id: string }>(list: readonly T[], entry: T): T[] =>
+  list.some(({ id }) => id === entry.id) ? list.map((known) => (known.id === entry.id ? entry : known)) : [entry, ...list]
+
 export function applyAnswer<S extends { items: readonly Listed[] }>(known: S, { state, changes, items = [], gone = [] }: Answer<S>): S {
   if (state) return state
   return changes ? { ...known, ...changes, items: mergeItems(known.items, items, gone) } : known

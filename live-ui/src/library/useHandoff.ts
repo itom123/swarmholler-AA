@@ -11,10 +11,10 @@ function readPending(): string[] {
   } catch { return [] }
 }
 
-function saveFile({ file_url, filename }: Job) {
+export function saveFile(address: string, name = '') {
   const link = document.createElement('a')
-  link.href = file_url!
-  link.download = filename ?? ''
+  link.href = address
+  link.download = name
   link.rel = 'noopener'
   document.body.append(link)
   link.click()
@@ -33,7 +33,7 @@ export function useHandoff(jobs: readonly Job[]): (jobId: string) => void {
   const advance = useCallback(() => {
     const next = timer.current ? undefined : line.current.shift()
     if (!next) return
-    saveFile(next)
+    saveFile(next.file_url!, next.filename)
     timer.current = window.setTimeout(() => { timer.current = 0; advance() }, GAP_MS)
   }, [])
 

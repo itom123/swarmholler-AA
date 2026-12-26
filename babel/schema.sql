@@ -298,9 +298,19 @@ CREATE INDEX IF NOT EXISTS reading_room_remote_state ON reading_room_remote_file
 CREATE INDEX IF NOT EXISTS reading_room_remote_path ON reading_room_remote_files(relative_path);
 CREATE INDEX IF NOT EXISTS reading_room_remote_asset ON reading_room_remote_files(local_asset_id);
 
+CREATE TABLE IF NOT EXISTS reading_names (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sha256  TEXT NOT NULL CHECK (length(sha256) = 64),
+  book_id TEXT NOT NULL,
+  PRIMARY KEY (user_id, sha256),
+  UNIQUE (user_id, book_id)
+);
+
+CREATE INDEX IF NOT EXISTS reading_names_sha256 ON reading_names(sha256);
+
 CREATE TABLE IF NOT EXISTS reading_shelf (
-  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  item_id    TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  user_id    INTEGER NOT NULL,
+  sha256     TEXT NOT NULL,
   form       TEXT NOT NULL DEFAULT 'book' CHECK (form IN ('book', 'pages')),
   revision   INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   writes     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(writes) AND json_type(writes) = 'object'),
@@ -309,10 +319,9 @@ CREATE TABLE IF NOT EXISTS reading_shelf (
   marks      BLOB,
   marks_tag  TEXT CHECK (marks_tag IS NULL OR length(marks_tag) BETWEEN 1 AND 64),
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (user_id, item_id, form)
+  PRIMARY KEY (user_id, sha256, form),
+  FOREIGN KEY (user_id, sha256) REFERENCES reading_names(user_id, sha256) ON UPDATE CASCADE ON DELETE CASCADE
 );
-
-CREATE INDEX IF NOT EXISTS reading_shelf_item ON reading_shelf(item_id);
 
 CREATE TABLE IF NOT EXISTS enrichment_jobs (
   id                INTEGER PRIMARY KEY,
@@ -403,6 +412,42 @@ CREATE TABLE IF NOT EXISTS original_pages (
 );
 
 CREATE INDEX IF NOT EXISTS original_pages_claim ON original_pages(status, available_at);
+
+CREATE TABLE IF NOT EXISTS arrivals (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  found      TEXT NOT NULL,
+  result     TEXT NOT NULL CHECK (json_valid(result) AND json_type(result) = 'object'),
+  details    TEXT NOT NULL CHECK (json_valid(details) AND json_extract(details, '$.kind') IN ('book', 'journal')),
+  state      TEXT NOT NULL CHECK (state IN ('offered', 'coming', 'ready', 'failed')),
+  error      TEXT CHECK (error IS NULL OR error IN (
+               'no_downloads_left', 'not_found', 'no_space', 'too_large',
+               'unreadable', 'off', 'interrupted', 'unavailable'
+             )),
+  job_id     TEXT,
+  tries      INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  spent      INTEGER NOT NULL DEFAULT 0 CHECK (spent IN (0, 1)),
+  sent_at    REAL,
+  item_id    TEXT REFERENCES items(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  changed_at TEXT,
+  UNIQUE (user_id, found),
+  CHECK (state <> 'ready' OR item_id IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS arrivals_state ON arrivals(state, changed_at);
+CREATE INDEX IF NOT EXISTS arrivals_found ON arrivals(found);
+CREATE INDEX IF NOT EXISTS arrivals_item ON arrivals(item_id);
+
+CREATE TABLE IF NOT EXISTS member_jobs (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  job_id  TEXT NOT NULL,
+  hidden  INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+  started INTEGER NOT NULL CHECK (started IN (0, 1)),
+  PRIMARY KEY (user_id, job_id)
+);
+
+CREATE INDEX IF NOT EXISTS member_jobs_job ON member_jobs(job_id);
 
 CREATE TABLE IF NOT EXISTS enrichment_suggestions (
   item_id        TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
@@ -604,6 +649,39 @@ CREATE TRIGGER IF NOT EXISTS items_touch_updated_at AFTER UPDATE ON items
 WHEN NEW.updated_at = OLD.updated_at
 BEGIN
   UPDATE items SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS reading_goes_with_the_last_item BEFORE DELETE ON items BEGIN
+  DELETE FROM reading_names
+  WHERE sha256 = (SELECT sha256 FROM item_files WHERE item_id = OLD.id) AND NOT EXISTS (
+    SELECT 1 FROM item_files f JOIN items i ON i.id = f.item_id
+    WHERE f.sha256 = reading_names.sha256 AND i.id <> OLD.id AND (
+      i.owner_id = reading_names.user_id OR i.visibility = 'public'
+      OR i.id = reading_names.book_id AND OLD.owner_id <> reading_names.user_id
+    )
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS reading_follows_a_new_file AFTER UPDATE OF sha256 ON item_files
+WHEN NEW.sha256 <> OLD.sha256
+BEGIN
+  UPDATE OR IGNORE reading_names SET sha256 = NEW.sha256
+  WHERE sha256 = OLD.sha256 AND NOT EXISTS (
+    SELECT 1 FROM item_files f JOIN items i ON i.id = f.item_id
+    WHERE f.sha256 = OLD.sha256 AND (i.owner_id = reading_names.user_id OR i.visibility = 'public' OR i.id = reading_names.book_id)
+  ) AND EXISTS (
+    SELECT 1 FROM items i
+    WHERE i.id = NEW.item_id AND (i.owner_id = reading_names.user_id OR i.visibility = 'public' OR i.id = reading_names.book_id)
+  );
+  UPDATE reading_names
+  SET book_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a' || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
+  WHERE sha256 = OLD.sha256 AND book_id = NEW.item_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS reading_name_of_an_item_that_returns AFTER INSERT ON item_files BEGIN
+  UPDATE reading_names
+  SET book_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a' || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
+  WHERE book_id = NEW.item_id AND sha256 <> NEW.sha256;
 END;
 
 CREATE TRIGGER IF NOT EXISTS email_outbox_touch_updated_at AFTER UPDATE ON email_outbox

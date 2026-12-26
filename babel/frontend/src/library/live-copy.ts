@@ -2,6 +2,8 @@ import type { LiveAllowance, LiveLocalMatchState } from './live-types'
 
 const pool = (a: LiveAllowance) => (a.pool_limit != null ? `${a.pool_remaining} of ${a.pool_limit}` : String(a.pool_remaining))
 
+const LAST = 'uses the last live download today'
+
 export const LZ = {
   title: 'ZLIB',
   privacy: 'Live search sends your words to Source Z through the library’s account and keeps a copy of results on this computer. No local files are uploaded.',
@@ -37,6 +39,13 @@ export const LZ = {
   zipUnsupported: 'ZIP not supported',
   queueBehind: 'Another live download is running. Yours starts right after it.',
   slotRetrying: 'Waiting for the other live download to finish…',
+  why: {
+    none: 'No downloads left today',
+    off: 'Downloads are turned off',
+    busy: 'The source is busy',
+    signedOut: 'The source needs a new sign-in',
+    silent: 'The source did not answer',
+  },
   localLabel: { verified: '', catalogue: 'In local catalogue', possible: 'Possible local edition', none: '' } satisfies Record<LiveLocalMatchState, string>,
   left: (a: LiveAllowance) => {
     if (!a.unlimited) return `${a.remaining} left`
@@ -48,9 +57,14 @@ export const LZ = {
   },
   allowanceUse: (a: LiveAllowance) => {
     const left = a.unlimited ? a.pool_remaining : a.remaining
-    return left == null ? '' : left === 1 ? 'uses the last live download today' : `uses 1 of ${left} left today`
+    return left == null ? '' : left === 1 ? LAST : `uses 1 of ${left} left today`
   },
-  confirmTitle: (title: string) => `Download “${title}”?`,
+  last: LAST,
+  confirmTitle: {
+    read: (title: string) => `Read “${title}”?`,
+    add: (title: string) => `Add “${title}” to your vault?`,
+    download: (title: string) => `Download “${title}”?`,
+  },
   host: {
     lookup: 'Live lookup',
     search: 'Live search',

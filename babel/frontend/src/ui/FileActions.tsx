@@ -7,10 +7,11 @@ import { toast } from '@/app/toast'
 import { FILES } from '@/copy/files'
 import { copyWithToast } from '@/library/clipboard'
 import {
-  canManage, canPreview, copyCitation, downloadItems, itemLink, previewPath, purgeItems, removedByAdmin, restoreItems,
+  addToVault, canManage, canPreview, copyCitation, downloadItems, itemLink, previewPath, purgeItems, removedByAdmin, restoreItems,
   setItemsVisibility, splitFileName, titleOf, trashItems, type Selection,
 } from '@/library/file-actions'
 import { openBook, useCanRead } from '@/library/reader'
+import { canAdd } from '@/library/user-library'
 import { actions, formatSize, KIND_LABEL, useStore, userById, viewerOf, type Item } from '@/proto/store'
 import { ConfirmDialog } from './ConfirmDialog'
 import { GlassField } from './GlassField'
@@ -72,7 +73,7 @@ function InfoDialog({ item, onClose }: { item: Item; onClose: () => void }) {
     ...(item.file.pages == null ? [] : [[labels.pages, item.file.pages] as [string, ReactNode]]),
     [labels.owner, owner && (owner.showOnPublic || canManage(viewer, item)) ? owner.displayName : 'A member'],
     [labels.visibility, item.visibility === 'public' ? 'Public' : 'Private'],
-    [labels.uploaded, <Stamp at={item.createdAt} />],
+    [labels.added, <Stamp at={item.createdAt} />],
     [labels.changed, <Stamp at={item.updatedAt} />],
     [labels.checksum, <code>{item.file.sha256}</code>],
   ]
@@ -96,6 +97,7 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
   const [open, setOpen] = useState(false)
   const [dialog, setDialog] = useState<Open>(null)
   const canRead = useCanRead()
+  const free = useStore((s) => canAdd(item, s.items, s.viewerId))
   const trashed = item.deletedAt !== null
   const manage = canManage(viewer, item)
   const locked = trashed && removedByAdmin(viewer, item)
@@ -138,6 +140,7 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
           ? { label: FILES.read, onSelect: () => openBook(item) }
           : canPreview(item) && { label: FILES.open, onSelect: () => void window.open(previewPath(item), '_blank', 'noopener') },
         { label: FILES.download, onSelect: () => downloadItems([item]) },
+        free && { label: FILES.addToVault, onSelect: () => void addToVault([item]) },
         { label: FILES.cite, onSelect: () => void copyCitation(item) },
         { label: FILES.copyLink, onSelect: () => void copyWithToast(itemLink(item), item.visibility === 'public' ? FILES.linkCopied : FILES.privateLinkCopied) },
         '-',

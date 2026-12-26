@@ -45,6 +45,8 @@ Keep the pause. A new process that starts before the old one has let go of its p
 
 This works from the owner's normal account, without an administrator window. The service is back within a few seconds; confirm with `http://127.0.0.1:8743/api/info`.
 
+A book on its way into a vault survives a restart of each service. Only a Z-Library download that was running shows "Try again" ([VAULT.md](VAULT.md#what-is-asked-again-and-what-is-not)).
+
 A second server on the same queue database is refused by the instance lock before it can touch jobs. A second process on the same port also fails at bind before constructing `JobManager`.
 
 ## Worker deployment and rollback
@@ -85,6 +87,7 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 | Alternate archive is locked on Windows | Allow the 30 s cleanup retry; check antivirus/indexer and `intermediate_cleared` |
 | Job list 400 | Client token/header is missing on `GET /api/jobs` |
 | Client 403 | Client address is outside loopback/local `/24`; add `--allow-net` or use `--host 127.0.0.1` |
+| A found book does not come into the vault | [VAULT.md](VAULT.md#if-something-is-wrong) |
 | `/status` first call slow | Inventory scan populates a 10-minute cache; subsequent calls are fast |
 
 ## Sync, CI and issue automation

@@ -143,11 +143,19 @@ The Library of Babel (`babel/frontend/`) and the direct page (`live-ui/`) use th
 | Section rail | A click moves the lens to that section, also when it has no results. The lens stays there until the reader scrolls. | `library/section-spy.ts`, `ui/SectionRail.tsx` |
 | Tabs | Search, Profile and Admin keep their state when the reader moves between them. | `app/Shell.tsx` |
 | Reading | `/read` shows the books that the member opened, and `/read/<item>` opens one. Back, Forward, a reload and a shared link work. Only the library has it. | `ui/Reader.tsx`, [READER.md](READER.md) |
+| A book on its way | `/read/<arrival>` shows the cover at once, and the book opens when its file is there. A reload goes on. One bar shows the way to the library (the first 80%) and the way into the reader. It never goes back. If the member already had the file, the address changes to that item, and Back does not return to the old address. | `library/reader.ts`, `library/journey.ts`, `ui/Reader.tsx` |
+| One file, one entry | The library can hold the same file more than once. Lists and the search show it once (`isEntry`), and each old address leads to the entry (`bookAt`). The reader and its notes know a file by its reading name (`readingName`). Thus an open book stays open when its entry changes, and only the address follows. | `library/user-library.ts`, `library/reader.ts` |
+| Vault | The panel on the profile page with all books of the member. Books on their way are first. `/me?focus=vault` and `/me#vault` lead to it, and the old `uploads` addresses also. | `views/member/index.tsx` |
 | Keyboard | `/` and `Ctrl K` go to the search field. The arrow keys move between rows. `Esc` empties the search field, or else ends a selection. | `app/keys.ts`, `ui/FileActions.tsx` |
 | Job polling | One request at a time: 0.7 s while a job runs, 5 s when none runs. A failure waits longer each time, up to 15 s. Every tenth poll, and each return to the tab, reads the full list. A hidden tab polls only while a job runs. | `library/jobs.ts` |
 | Saved by itself | A download saves itself when it is ready, in the browser that asked for it, also after a reload. Several files go one second apart. `localStorage["swarmholler.pending"]` holds the ids. | `library/useHandoff.ts` |
 | Failed page turn | The page stays, and a message says why. | `library/useLibrary.ts` |
 | Refused search | For an answer in the 4xx range, the message of the service shows. "Try again" does not show for 400. | `ui/Results.tsx` |
+| No answer | If the library service does not start to answer in 30 seconds, the request ends and the page says that the service is offline. Administration, copies and uploads have no limit, because they can take minutes. | `proto/store.ts` |
+| Read a found book | The book opens only if the member did nothing after the click. If not, it goes into the vault and the notice offers "Read". | `library/useVault.tsx` |
+| Last download of the day | The page asks before it, also for "Try again". Books of Z-Library that wait count as used. | `library/found.ts`, `ui/LiveZ.tsx`, `ui/useRetry.tsx` |
+| Double click | A row changes its buttons under the pointer. Thus the second click does nothing if it comes in less than half a second, at the same place, on a different button. | `library/echo.ts` |
+| Notices | One download has one notice, and its text changes. After a sign-out, only "Signed out." stays. | `ui/SearchScreen.tsx`, `library/useVault.tsx`, `app/Shell.tsx` |
 | Source list | If it does not load, the page tries again after 1 s, 2 s, 4 s, and then up to 15 s. | `library/useLibrary.ts` |
 | Clear | It asks first only when a ready file was never saved. | `ui/Downloads.tsx` |
 
@@ -248,10 +256,14 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **Page actions.** Put an action or a view switch for the full page at the right of the page title, for example "Invite" and "Library | Trash".
 - **Covers.** The page draws a cover from the title, the author and a cloth colour. It uses no cover images.
 - **Read.** "Read" is the main action of each file that the reader can open. It is one click, on each page that shows the file. Use `ui/ReadLink.tsx`, or `openBook` in a menu.
+- **Vault.** The list of a member's own books is the "vault" on each page. The button to put a book into it is "Add to vault". It does not show if the member has the file (`canAdd`).
+- **A download does not wait.** It starts at the click. The notice then has one button, "Add to vault" (`offerVault`). Ask before a download only if it uses the last one of the day.
+- **Progress.** One wait has one bar, and the bar never goes back. If the length is not known, the bar moves but shows no part. Use `library/journey.ts` for a wait with two parts.
+- **Errors.** An error takes the place of the progress, with "Try again" next to it. The row or the page keeps its size, so nothing below it moves. Only a reason of more than 28 characters gets its own line above the buttons when the window is narrower than 1200 px.
 - **The reader looks like the library.** `babel/reader/skin.css` gives the engine our type, glass, colours and column, and always wins over the engine's styles. `babel/reader/parts.js` lists the controls that we show; a new control of the engine stays hidden until it is on that list. Its frame is a different document, so the glass there is CSS. Do not change the files of the engine.
 - **Glass is for controls.** Panels are plain. Keep 8 px or more between glass buttons. Do not put glass on glass. Use one `GlassActionButton` for the main action of a screen.
 - **One kind of glass.** All controls use the `liquid` surface. Section 6 gives the reason.
-- **Focus.** A focus ring has the shape of its control. Do not set `border-radius` in a `:focus-visible` rule.
+- **Focus.** A focus ring has the shape of its control. Do not set `border-radius` in a `:focus-visible` rule. If the control that has the focus goes away, the focus goes to the control that takes its place (`useKeptFocus`).
 - **Colour.** Take button colours from `ui/tones.ts`.
 - **Source words.** Show titles, authors, types and languages through `library/names.ts`. The sources write "en", "book_unknown" and `<i>`. The reader sees "English", no type, and a clean title. A long author list shows three names, the name that was asked for, and "et al."
 
@@ -284,6 +296,7 @@ The Babel functions are in `babel/frontend/src/library/time.ts`. Do not write a 
 - A right-click on an item opens the menu. The F2 key renames the file. The Delete key moves the item to the trash.
 - Shift and click selects all rows between two rows.
 - "Copy citation" gives a Chicago (18th edition) bibliography entry. The title is in italics when the reader pastes it into a document.
+- "Make public" and "Make private" work from the first second of a file, also while the server still reads its details.
 - The user can undo "Move to trash". "Delete permanently" is available only in the trash, and it asks first.
 - A member cannot restore or delete an item that an administrator removed.
 - "Delete permanently" never removes a file that belongs to the reading room.

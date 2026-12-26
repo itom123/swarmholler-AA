@@ -49,6 +49,15 @@ export const T = {
     ready: 'Ready · clears in {left}',
   },
   saveFile: 'Save',
+  vault: {
+    read: 'Read',
+    add: 'Add to vault',
+    download: 'Download',
+    added: 'Added to your vault.',
+    again: 'Try again',
+    cancel: 'Cancel download',
+    cancelA11y: 'Cancel {title}',
+  },
 
   results: 'Results',
   recent: 'Recently added',

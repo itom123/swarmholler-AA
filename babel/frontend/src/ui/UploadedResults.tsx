@@ -1,6 +1,7 @@
 import { GlassButton } from '@/components/liquid-glass'
 import { A } from '@/app/router'
 import { FILES } from '@/copy/files'
+import { downloadPath, offerVault } from '@/library/file-actions'
 import { languageName } from '@/library/names'
 import { useCanRead } from '@/library/reader'
 import type { UploadMatch } from '@/library/user-library'
@@ -41,7 +42,7 @@ export function UploadedResults({ matches, words }: { matches: UploadMatch[]; wo
             <div className="rec__side">
               {canRead(item) && <GlassButton asChild size="md" material="tinted" className={INK} icon={<BookIcon />} iconPosition="start"><ReadLink item={item}>{FILES.read}</ReadLink></GlassButton>}
               <GlassButton asChild size="md" material="tinted" className={SOFT} icon={<DownloadIcon />} iconPosition="start">
-                <a href={`/api/v2/items/${item.id}/download`}>Download</a>
+                <a href={downloadPath(item)} onClick={() => offerVault([item])}>Download</a>
               </GlassButton>
             </div>
           </li>

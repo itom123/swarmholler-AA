@@ -2,12 +2,13 @@ import { useMemo, useRef, useState } from 'react'
 import { toast } from '@/app/toast'
 import { FILES } from '@/copy/files'
 import { copyWithToast } from './clipboard'
-import { actions, type Item, type User, type Visibility } from '@/proto/store'
+import { actions, current, type Arrival, type Item, type User, type Visibility } from '@/proto/store'
 import { citationOf } from './citation'
-import { indexed } from './user-library'
+import { canAdd, indexed } from './user-library'
 
 const PREVIEW_TYPES = new Set(['application/pdf', 'text/plain', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'video/mp4', 'video/webm', 'video/quicktime'])
 const DOWNLOAD_GAP_MS = 700
+const OFFER_MS = 8000
 
 export const titleOf = (item: Item) => item.meta.title || item.file.name
 export const canPreview = (item: Item) => PREVIEW_TYPES.has(item.file.mime.split(';')[0].trim().toLowerCase())
@@ -31,7 +32,42 @@ export async function copyCitation(item: Item) {
   } catch { await copyWithToast(text, FILES.citationCopied) }
 }
 
+const notMine = (list: readonly Item[]) => list.filter((item) => canAdd(item, current().items, current().viewerId))
+
+export async function addToVault(list: readonly Item[]) {
+  let added = 0
+  let failed = 0
+  let full = false
+  for (const item of notMine(list)) {
+    try {
+      await actions.copyItem(item.id)
+      added += 1
+    } catch (failure) {
+      full = (failure as { code?: string }).code === 'quota_exceeded'
+      if (full) break
+      failed += 1
+    }
+  }
+  if (added) toast.success(FILES.added(added))
+  if (full) toast.error(FILES.vaultFull)
+  if (failed) toast.error(FILES.failed(failed))
+}
+
+export function offerVault(list: readonly Item[]) {
+  if (!notMine(list).length) return
+  toast(FILES.downloading(list.length), {
+    description: list.length === 1 ? titleOf(list[0]) : undefined,
+    duration: OFFER_MS,
+    action: { label: FILES.addToVault, onAction: () => { void addToVault(list) } },
+  })
+}
+
+const orSayWhy = (work: Promise<unknown>) => { work.catch((failure: Error) => { toast.error(failure.message) }) }
+export const retryArrival = ({ id }: Arrival) => orSayWhy(actions.retryArrival(id))
+export const dropArrival = ({ id }: Arrival) => orSayWhy(actions.dropArrival(id))
+
 export function downloadItems(list: readonly Item[]) {
+  offerVault(list)
   list.forEach((item, index) => {
     window.setTimeout(() => {
       const link = document.createElement('a')

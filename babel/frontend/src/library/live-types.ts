@@ -1,3 +1,6 @@
+import type { FoundDetails } from './found-name'
+import type { QueueResult } from './types'
+
 export type LiveLocalMatchState = 'verified' | 'catalogue' | 'possible' | 'none'
 
 export type LiveLocalMatch = {
@@ -69,8 +72,8 @@ export type LiveApi = {
   status(): Promise<LiveStatus>
   search(req: { q: string; page: number; refresh?: boolean; signal?: AbortSignal }): Promise<LiveSearchResult>
   book(id: string): Promise<LiveRow>
-  queueLive(row: LiveRow): Promise<{ job_id: string; already?: boolean }>
-  queueLocal(row: LiveRow): Promise<{ job_id: string; already?: boolean }>
+  queueLive(row: LiveRow, details?: FoundDetails): Promise<QueueResult>
+  queueLocal(row: LiveRow, details?: FoundDetails): Promise<QueueResult>
   openSaved(row: LiveRow): Promise<boolean>
 }
 

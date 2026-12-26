@@ -460,6 +460,18 @@ a.stat:hover {
   margin-top: 12px;
 }
 
+@media (pointer: coarse) {
+  [data-slot='toast-action'] {
+    position: relative;
+  }
+
+  [data-slot='toast-action']::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
+}
+
 .route-page {
   min-height: 60vh;
 }

@@ -62,7 +62,7 @@ def purge_expired(_args) -> int:
     server.load_env_file(); server.init_db(); conn = server.db()
     try:
         now = int(server.time.time() * 1000)
-        rows = conn.execute("SELECT i.id FROM items i WHERE i.deleted_at IS NOT NULL AND i.purge_after IS NOT NULL").fetchall()
+        rows = conn.execute("SELECT id, purge_after FROM items WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL").fetchall()
         removed = 0
         for r in rows:
             if (server.ms(r["purge_after"]) or 0) < now:

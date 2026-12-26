@@ -24,6 +24,7 @@ SECONDS = {
     "test_retrieval": 11.0,
     "test_owner_only": 7.0,
     "test_babel_pages": 66.0,
+    "test_babel_vault": 16.0,
     "test_scimag_fetch": 6.0,
     "test_babel_studio": 4.0,
     "test_babel_files": 4.0,

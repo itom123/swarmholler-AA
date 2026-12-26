@@ -5,6 +5,8 @@ const NO_TYPE = /^(?:other|unknown)$/i
 const LINE_BREAK = /<br\s*\/?>/gi
 const TAG = /<\/?(?:p|b|i|u|em|strong|italic|sub|sup|span|div|font|small|scp)(?:\s+[\w:-]+=[^<>]*)?\s*\/?>/gi
 const FIRST_AUTHORS = 3
+const LETTERS = [...'abcdefghijklmnopqrstuvwxyz']
+const CODES = new Map<string, string>()
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -14,6 +16,16 @@ function languageOf(word: string): string {
 }
 
 export const languageName = (value: string) => value.split(/[;,/|]/).map((word) => languageOf(word.trim())).filter(Boolean).join(', ')
+
+export function languageCode(names: string): string {
+  if (!CODES.size) {
+    for (const code of [...LETTERS.flatMap((first) => LETTERS.map((second) => first + second)), 'zh-Hans', 'zh-Hant']) {
+      const name = LANGUAGES.of(code)
+      if (name) CODES.set(name, Intl.getCanonicalLocales(code)[0])
+    }
+  }
+  return CODES.get(names.split(',')[0]) ?? ''
+}
 
 export function typeName(value: string): string {
   const type = value.replace(/_/g, ' ').replace(/^book\b/i, '').trim()

@@ -1,27 +1,33 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
 import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-glass'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { A, navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
+import { ARRIVAL } from '@/copy/arrival'
 import { FILES } from '@/copy/files'
 import { MB, memberFill } from '@/copy/member'
-import { canPreview, downloadPath, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
+import { addToVault, canPreview, downloadPath, dropArrival, offerVault, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
 import { useFileDrop } from '@/library/file-drop'
+import { filterArrivals } from '@/library/item-filter'
 import { languageName } from '@/library/names'
 import { usePaged } from '@/library/paging'
-import { useCanRead } from '@/library/reader'
+import { openBook, useCanRead, useReaderVersion } from '@/library/reader'
 import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
+import { canAdd, onTheWay } from '@/library/user-library'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
-import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
+import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Arrival, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions } from '@/ui/FileActions'
+import { useKeptFocus } from '@/ui/FoundActions'
 import { GlassField } from '@/ui/GlassField'
-import { BookIcon, ClearIcon, CloseIcon, DownloadIcon, ExternalIcon, FileIcon, TrayIcon } from '@/ui/icons'
+import { BookIcon, ClearIcon, CloseIcon, DownloadIcon, ExternalIcon, FileIcon, PlusIcon, TrayIcon } from '@/ui/icons'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
 import { Chip, Empty, Facts, Monogram, PageHead, Panel, Rows, Stamp, SuggestedMark, SwitchRow, TextArea, TextField, ValueRow, VisibilityChip } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
+import { MoreMenu } from '@/ui/MoreMenu'
 import { ReadLink } from '@/ui/ReadLink'
 import { INK } from '@/ui/tones'
+import { useRetry } from '@/ui/useRetry'
 import { NotFound } from '@/views/access'
 import './member.css'
 
@@ -186,6 +192,15 @@ function UploadDrop({ kind, onFile, error }: { kind: Kind; onFile: (file: Picked
   )
 }
 
+function Meter({ label, share, ...rest }: { label: string; share: number | null } & HTMLAttributes<HTMLSpanElement>) {
+  const known = share !== null
+  return (
+    <span className="meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(share * 100) : undefined} data-mode={known ? undefined : 'indeterminate'} style={{ '--p': share ?? 0 } as CSSProperties} {...rest}>
+      <span key={`${known}`} className="meter__fill" />
+    </span>
+  )
+}
+
 function UploadQueue() {
   const uploads = useUploads()
   const maxMiB = useStore((s) => s.settings.maxFileMiB)
@@ -201,7 +216,7 @@ function UploadQueue() {
               <button type="button" className="field-clear" aria-label={memberFill(MB.upload.dismiss, { name })} onClick={() => dismissUpload(id)}><ClearIcon /></button>
             </>
           ) : (
-            <span className="meter" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} style={{ '--p': progress / 100 } as CSSProperties}><span className="meter__fill" /></span>
+            <Meter label={name} share={progress / 100} />
           )}
         </li>
       ))}
@@ -214,6 +229,7 @@ type Shown = 'all' | Visibility | 'trash'
 export function ProfileHome() {
   const viewer = useStore(viewerOf)
   const items = useStore((s) => s.items)
+  const arrivals = useStore((s) => s.arrivals)
   const quota = useStore((s) => s.settings.quotaGiB)
   const route = useRoute()
   const [kind, setKind] = useState<Kind>('book')
@@ -225,7 +241,9 @@ export function ProfileHome() {
   const finder = useItemFinder(shown, { resetKey: filter })
   const { paged } = finder
   const selection = useSelection(finder.results)
-  const focus = route.query.get('focus')
+  const coming = useMemo(() => (filter === 'all' || filter === 'private' ? filterArrivals(onTheWay(arrivals), finder.filter) : []), [arrivals, filter, finder.filter])
+  const asked = route.query.get('focus') ?? location.hash.slice(1)
+  const focus = asked === 'uploads' ? 'vault' : asked
   useEffect(() => { if (focus) document.getElementById(focus)?.scrollIntoView({ block: 'start' }) }, [focus, route.query])
   if (!viewer) return null
   const used = formatSize(usedBytes(items, viewer.id))
@@ -237,11 +255,11 @@ export function ProfileHome() {
         <UploadQueue />
       </Panel>
       <Panel
-        id="uploads"
-        title={MB.profile.uploads}
+        id="vault"
+        title={MB.profile.vault}
         actions={(
           <GlassTabs
-            aria-label={MB.profile.uploadFilter}
+            aria-label={MB.profile.vaultFilter}
             value={filter}
             onValueChange={(next: Shown) => { setFilter(next); selection.clear() }}
             options={[{ value: 'all', label: MB.profile.all }, { value: 'public', label: MB.common.public }, { value: 'private', label: MB.common.private }, { value: 'trash', label: FILES.trashTab }]}
@@ -249,12 +267,15 @@ export function ProfileHome() {
           />
         )}
       >
-        {shown.length > 0 && <ItemFinder finder={finder} label="Search uploads" />}
-        {paged.total ? (
+        {shown.length > 0 && <ItemFinder finder={finder} label={MB.profile.searchVault} />}
+        {paged.total || coming.length ? (
           <div data-paged="">
-            <SelectionBar page={paged.items} selection={selection} trashed={inTrash}><FinderRange finder={finder} /></SelectionBar>
-            <ul className="mb-items">{paged.items.map((item) => <UploadRow key={item.id} item={item} selection={selection} />)}</ul>
-            <ListPager page={paged.page} pages={paged.pages} step={paged.step} label="Upload pages" />
+            {paged.total > 0 && <SelectionBar page={paged.items} selection={selection} trashed={inTrash}><FinderRange finder={finder} /></SelectionBar>}
+            <ul className="mb-items">
+              {paged.page === 1 && coming.map((arrival) => <ArrivalRow key={arrival.id} arrival={arrival} />)}
+              {paged.items.map((item) => <VaultRow key={item.id} item={item} selection={selection} />)}
+            </ul>
+            <ListPager page={paged.page} pages={paged.pages} step={paged.step} label={MB.profile.vaultPages} />
           </div>
         ) : <NothingFound finder={finder} empty={inTrash ? FILES.trashEmpty : MB.profile.empty} />}
       </Panel>
@@ -272,7 +293,37 @@ export function ProfileHome() {
   )
 }
 
-function UploadRow({ item, selection }: { item: Item; selection: Selection }) {
+function ArrivalRow({ arrival }: { arrival: Arrival }) {
+  const { id, title, authors, kind, share, error } = arrival
+  const failed = arrival.state === 'failed'
+  const canRead = useReaderVersion() !== null
+  const { retry, question } = useRetry()
+  const box = useKeptFocus<HTMLLIElement>(arrival.state)
+  useLayoutEffect(() => () => {
+    if (box.ref.current?.contains(document.activeElement)) requestAnimationFrame(() => document.querySelector<HTMLElement>(`li:has([data-cover="${id}"]) .more`)?.focus())
+  }, [box.ref, id])
+  return (
+    <li className="mb-item" data-state={arrival.state} {...box}>
+      <span className="mb-item__box" />
+      <Monogram title={title} hue={arrival.coverHue} size={36} of={arrival.id} />
+      <div className="mb-item__main">
+        <h3 className="mb-item__title">{canRead ? <ReadLink item={arrival} data-row="">{title}</ReadLink> : title}</h3>
+        <p className="mb-item__by" role="status">{failed ? ARRIVAL[error ?? 'unavailable'] : joined([authors.join(', '), KIND_LABEL[kind] ?? kind])}</p>
+      </div>
+      <div className="mb-item__tools">
+        {failed ? <GlassButton size="sm" onClick={() => retry(arrival)} data-main="">{MB.arrival.again}</GlassButton> : <Meter label={title} share={share} tabIndex={-1} data-main="" />}
+      </div>
+      <div className="mb-item__more">
+        {failed
+          ? <button type="button" className="field-clear" aria-label={memberFill(MB.arrival.remove, { title })} onClick={() => dropArrival(arrival)}><ClearIcon /></button>
+          : <MoreMenu label={FILES.more(title)} entries={[canRead && { label: MB.arrival.read, onSelect: () => openBook(arrival) }, { label: MB.arrival.cancel, onSelect: () => dropArrival(arrival), destructive: true }]} />}
+      </div>
+      {question}
+    </li>
+  )
+}
+
+function VaultRow({ item, selection }: { item: Item; selection: Selection }) {
   const { visibility } = item
   const files = useFileActions(item)
   const trashed = item.deletedAt !== null
@@ -457,8 +508,21 @@ export function ItemPage({ id }: { id: string }) {
   return canSee(state, item) ? <ItemView item={item} /> : <NotFound />
 }
 
+function useOwnCopy(item: Item): boolean {
+  const viewerId = useStore((s) => s.viewerId)
+  const free = useStore((s) => canAdd(item, s.items, s.viewerId))
+  const own = useStore((s) => s.items.find((other) => other.ownerId === viewerId && other.deletedAt === null && other.file.sha256 === item.file.sha256)?.id)
+  const wasFree = useRef<string | null>(null)
+  useEffect(() => {
+    if (free) wasFree.current = item.id
+    else if (own && wasFree.current === item.id) navigate(`/item/${own}`, { replace: true, keep: true })
+  }, [free, own, item.id])
+  return free
+}
+
 function ItemView({ item }: { item: Item }) {
   const viewer = useStore(viewerOf)
+  const free = useOwnCopy(item)
   const owner = useStore((s) => s.users.find((user) => user.id === item.ownerId))
   const files = useFileActions(item, { onTrashed: () => navigate('/me') })
   const readable = useCanRead()(item)
@@ -468,21 +532,21 @@ function ItemView({ item }: { item: Item }) {
   const about = journal ? meta.abstract : meta.description
   const tags = [...meta.subjects, ...meta.keywords]
   const named = owner && (owner.showOnPublic || viewer?.id === owner.id || viewer?.role === 'admin')
-  const facts: [string, React.ReactNode][] = [
+  const facts: [string, ReactNode][] = [
     [MB.common.format, item.file.ext.toUpperCase()],
     [MB.common.size, formatSize(item.file.size)],
     [MB.common.pages, item.file.pages],
-    [MB.common.uploaded, <Stamp at={item.createdAt} />],
+    [MB.common.added, <Stamp at={item.createdAt} />],
     [MB.common.sharedBy, named ? <A to={`/u/${owner.username}`}>{owner.displayName}</A> : MB.common.member],
   ]
-  const issue: [string, React.ReactNode][] = !journal ? [] : [
+  const issue: [string, ReactNode][] = !journal ? [] : [
     [MB.fields.journalName, meta.journalName],
     [MB.fields.volume, meta.volume],
     [MB.fields.issue, meta.issue],
     [MB.fields.pages, meta.pages],
     [MB.fields.doi, meta.doi && <a className="quiet-link" href={`https://doi.org/${meta.doi}`} target="_blank" rel="noopener noreferrer">{meta.doi}<ExternalIcon /></a>],
   ]
-  const known = (rows: [string, React.ReactNode][]) => rows.filter(([, value]) => value)
+  const known = (rows: [string, ReactNode][]) => rows.filter(([, value]) => value)
   return (
     <>
       <PageHead title={meta.title} byline={joined([meta.authors.join(', '), meta.year, languageName(meta.language)])} aside={item.visibility === 'private' && <VisibilityChip visibility="private" />} />
@@ -493,7 +557,8 @@ function ItemView({ item }: { item: Item }) {
             <Facts rows={known(facts)} />
             <div className="mb-hero__acts">
               {opens && <GlassButton asChild size="lg" material="tinted" className={INK} icon={<BookIcon />} iconPosition="start">{readable ? <ReadLink item={item}>{MB.item.read}</ReadLink> : <a href={previewPath(item)} target="_blank" rel="noopener">{MB.item.open}</a>}</GlassButton>}
-              <GlassButton asChild size="lg" {...(!opens && { material: 'tinted', className: INK })} icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)}>{MB.item.download}</a></GlassButton>
+              <GlassButton asChild size="lg" {...(!opens && { material: 'tinted', className: INK })} icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)} onClick={() => offerVault([item])}>{MB.item.download}</a></GlassButton>
+              {free && <GlassButton size="lg" icon={<PlusIcon />} iconPosition="start" onClick={() => void addToVault([item])}>{FILES.addToVault}</GlassButton>}
               {files.menu}
             </div>
           </div>
