@@ -1093,6 +1093,10 @@ class RepositoryTests(unittest.TestCase):
         self.assertNotIn("index.html", self.loaded("library"))
         self.assertNotIn("babel/worker.py", self.loaded("babel"))
 
+    def test_only_the_search_side_loads_the_remote_worker(self):
+        for name in ("babel", "worker", "mail", "reading-room"):
+            self.assertNotIn("sg_worker.py", self.loaded(name), name)
+
     def test_a_release_copy_without_data_refuses_to_run(self):
         with tempfile.TemporaryDirectory() as folder:
             shutil.copy(ROOT / "data_home.py", folder)

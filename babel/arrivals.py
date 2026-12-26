@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator
 
-import open_papers
+import doi_form
 import vault
 
 STARTED = time.time()
@@ -101,9 +101,9 @@ def identity(said: Any) -> tuple[str, dict]:
     if mode == "file" and MD5.fullmatch(md5) and 0 < len(name) <= 256:
         return f"md5:{md5}", {"mode": mode, "md5": md5, "id": name}
     if mode == "scimag" and MD5.fullmatch(md5):
-        return f"md5:{md5}", {"mode": mode, "doi": open_papers.normalize(doi), "md5": md5}
+        return f"md5:{md5}", {"mode": mode, "doi": doi_form.normalize(doi), "md5": md5}
     if mode == "open":
-        doi = open_papers.normalize(doi)
+        doi = doi_form.normalize(doi)
         return f"doi:{doi}", {"mode": mode, "doi": doi}
     raise ValueError("Unknown result")
 
@@ -140,7 +140,7 @@ def details_of(said: Any, result: dict) -> dict:
     language = _plain(said.get("language"), 20)
     doi = None
     with contextlib.suppress(ValueError):
-        doi = open_papers.normalize(_plain(said.get("doi"), 600) or result.get("doi", ""))
+        doi = doi_form.normalize(_plain(said.get("doi"), 600) or result.get("doi", ""))
     kind = said.get("kind")
     found = {
         "title": _plain(said.get("title"), 1000),

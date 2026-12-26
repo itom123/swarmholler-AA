@@ -12,6 +12,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `sg_tunnel.py` — per-invocation SSH client; typed errors; health/tunnel worker hash log.
 - `sg_worker.py` — remote one-shot protocol v1 worker; URL resolution guard, expected-size/disk checks, stall timer, slot locks, nice/ionice.
 - `open_papers.py` — DOI → open-access PDF through metadata gateway and HTTPS candidates.
+- `doi_form.py` — the one spelling of a DOI. It loads no other module, so Babel can use it without the download side: [going live](GOING_LIVE.md#what-a-run-does) restarts a service for each file that it loads, and waits for manual work if one of them is `sg_worker.py`.
 - `scimag_fetch.py` — DOI → SciMag ZIP member extraction; archive never delivered.
 - `ebook_convert.py` — legacy format → EPUB conversion and validation.
 - `fsutil.py` — atomic publish (hard link → rename) and retrying removal.
