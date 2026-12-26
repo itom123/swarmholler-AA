@@ -198,6 +198,8 @@ const letters = (page, within) => page.inside((window, _folio, within) => {
   return [...wrong]
 }, within)
 
+const atRest = (page) => page.until('the end of the jump', (_window, { reader }) => !reader.fan && !reader.flights.length, { ms: SLOW_MS, inside: true })
+
 async function desktop() {
   const page = await Page.open({ still: false })
   const { pdf, epub, txt } = items
@@ -278,11 +280,12 @@ async function desktop() {
       reader.ink.setFinds = (finds) => { window.rounds += 1; lay(finds) }
       ui.pokeChrome()
     })
+    await atRest(page)
     await page.tap('the button for the search', (window) => window.document.getElementById('find-btn'), { inside: true })
     await page.until('the search', (window) => window.document.activeElement.id === 'f-q', { inside: true })
     await page.inside((_window, { reader }) => reader.text.near.clear())
     await page.send('Input.insertText', { text: 'e' })
-    await page.until('the marks on the pages', (_window, { reader }) => [...reader.ink.finds.values()].filter((marks) => marks.length > 100).length > 2, { inside: true })
+    await page.until('the marks on the pages', (_window, { reader }) => [...reader.ink.finds.values()].filter((marks) => marks.length > 100).length > 2, { ms: SLOW_MS, inside: true })
     await page.picture('search')
     const rounds = await page.inside((window, { reader, ui }) => {
       delete reader.ink.setFinds
@@ -386,7 +389,7 @@ async function twoForms() {
       await wait(900)
     }
     await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.d.pages * 0.4)))
-    await page.until('the end of the jump', (_window, { reader }) => !reader.fan && !reader.flights.length, { ms: SLOW_MS, inside: true })
+    await atRest(page)
     words = bare(await printOf(page))
     await page.inside((_window, folio) => folio.ui.openType())
     const before = await layouts()
