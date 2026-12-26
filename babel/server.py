@@ -43,6 +43,7 @@ from library_feed import LibraryFeed  # noqa: E402
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import reading_shelf  # noqa: E402
+import site_icons  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
 from served_page import ServedPage, pack  # noqa: E402
@@ -1407,9 +1408,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"ok": True, "release": os.environ.get("SWARMHOLLER_RELEASE", ""), "active": ACTIVITY.others()})
 
     def serve_static(self, path: str):
-        if path == "/favicon.ico":
-            self.send_response(204)
+        icon = site_icons.find(path)
+        if icon:
+            self.send_response(200)
+            self.send_header("Content-Type", icon.mime)
+            self.send_header("Content-Length", str(len(icon.body)))
+            self.send_header("Cache-Control", site_icons.CACHE)
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
+            self.wfile.write(icon.body)
             return
         if not DIST.is_file():
             self.send_json(503, {"error": {"code": "unavailable", "message": "The frontend has not been built yet."}})

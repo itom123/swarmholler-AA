@@ -102,6 +102,12 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual((health["ok"], health["release"]), (True, "abc"))
         self.assertGreaterEqual(health["active"], 1)
 
+    def test_safari_icon_addresses_answer_with_images(self):
+        for path, kind in (("/favicon.ico", "image/x-icon"), ("/favicon.svg", "image/svg+xml"), ("/apple-touch-icon.png?v=2", "image/png")):
+            status, headers, raw = self.request("GET", path)
+            self.assertEqual((status, headers["content-type"]), (200, kind), path)
+            self.assertTrue(raw, path)
+
     def get_job(self, job_id):
         status, _, raw = self.request("GET", f"/api/jobs/{job_id}")
         self.assertEqual(status, 200)

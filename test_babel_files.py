@@ -88,6 +88,15 @@ class FileActionTests(unittest.TestCase):
     def row(self, item_id):
         return self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
 
+    def test_safari_icon_addresses_answer_with_images_to_visitors(self):
+        for path, kind in (("/favicon.ico", "image/x-icon"), ("/favicon.svg", "image/svg+xml"), ("/apple-touch-icon.png?v=2", "image/png")):
+            connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=20)
+            connection.request("GET", path, headers={"Connection": "close"})
+            response = connection.getresponse()
+            self.assertEqual((response.status, response.getheader("Content-Type")), (200, kind), path)
+            self.assertTrue(response.read(), path)
+            connection.close()
+
     def test_rename_changes_the_download_name_only(self):
         item_id, path = self.make_item()
         status, payload, _ = self.req("PATCH", f"/items/{item_id}", body={"fileName": "field notes.txt"})

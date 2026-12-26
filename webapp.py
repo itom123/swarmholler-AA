@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from data_home import data_root
 import federation as fed
 import served_page
+import site_icons
 import sg_tunnel
 from download_jobs import (
     DEFAULT_RETENTION_SECONDS,
@@ -865,8 +866,9 @@ class Handler(BaseHTTPRequestHandler):
                 suggestion = None
             return self._json({"suggestion": suggestion})
 
-        if path == "/favicon.ico":
-            return self._send_bytes(b"", "image/x-icon", status=204)
+        icon = site_icons.find(path)
+        if icon:
+            return self._send_bytes(icon.body, icon.mime, cache_control=site_icons.CACHE)
         return self.send_error(404)
 
     def _send_iacr(self, key):
