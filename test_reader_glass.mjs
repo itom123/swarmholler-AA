@@ -18,7 +18,10 @@ registerHooks({
 
 const { findPrint } = await import(new URL('reader-glass/print.ts', SRC))
 const { stopsOf } = await import(new URL('reader-glass/track.ts', SRC))
-const { openFromButtons, shade } = await import(new URL('reader-glass/setting.ts', SRC))
+const { colours, forgetColours } = await import(new URL('reader-glass/colours.ts', SRC))
+const { shade } = await import(new URL('reader-glass/setting.ts', SRC))
+const { arrangeWindows } = await import(new URL('reader-glass/windows.ts', SRC))
+const { lightRoom, paintWall, recallRoom } = await import(new URL('library/room.ts', SRC))
 const { followPress } = await import(new URL('reader-glass/press.ts', SRC))
 
 let copies = 0
@@ -181,33 +184,106 @@ test('the click of a press that was answered does not turn the switch again, how
   assert.deepEqual(heard, {})
 })
 
+test('a colour takes the light in every notation', () => {
+  const [tokens, pixels] = [{ 'var(--white, #fff)': 'rgb(255, 204, 102)' }, { 'color(srgb 1 0.5 0 / 0.5)': [255, 128, 0, 128] }]
+  const library = { style: { color: '' } }
+  const before = globalThis.getComputedStyle
+  globalThis.getComputedStyle = ({ style }) => ({ color: tokens[style.color] ?? 'rgb(255, 255, 255)' })
+  globalThis.document = {
+    getElementById: () => library,
+    createElement: () => ({ getContext: () => ({ clearRect() {}, fillRect() {}, getImageData() { return { data: pixels[this.fillStyle] } } }) }),
+  }
+  forgetColours()
+  const { knob, lit, shaded } = colours()
+  assert.deepEqual([knob, lit('#ffffff'), lit('rgba(100, 100, 100, 0.25)'), lit('color(srgb 1 0.5 0 / 0.5)')], ['#ffcc66', '#ffcc66', 'rgba(100,80,40, 0.25)', `rgba(255,102,0, ${128 / 255})`])
+  assert.equal(shaded('#0a6cff'), '#0a6cff')
+  assert.equal(library.style.color, '')
+  forgetColours()
+  globalThis.getComputedStyle = before
+})
+
 function parts(dataset, opener) {
-  const part = () => ({ dataset: {}, hidden: false, offsetLeft: 600, offsetTop: 60, offsetWidth: 350, offsetHeight: 400, style: { set: {}, setProperty(name, value) { this.set[name] = value } } })
+  const part = () => ({ dataset: {}, hidden: false, children: [], moves: [], offsetLeft: 600, offsetTop: 60, offsetWidth: 350, offsetHeight: 400, style: { set: {}, setProperty(name, value) { this.set[name] = value } }, querySelector: () => null, animate(frames) { this.moves.push(frames); return { pause() {}, play() {}, cancel() {} } } })
   const shown = { panel: part(), 'light-pop': part() }
+  Object.assign(globalThis, { innerWidth: 1000, innerHeight: 800, requestAnimationFrame: () => 1, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ translate: 'none', getPropertyValue: () => '' }) })
   globalThis.document = { body: { dataset }, getElementById: (id) => shown[id] ?? null, querySelector: () => opener }
   return shown
 }
 
-test('every part of the reader has the tone of the page', () => {
-  for (const [dataset, tone] of [[{ theme: 'light' }, 'light'], [{ theme: 'light', night: '' }, 'dark'], [{ theme: 'dark' }, 'dark']]) {
+test('every part of the reader has the tone of its light, or else of the page', () => {
+  for (const [dataset, tone] of [[{ theme: 'light' }, 'light'], [{ theme: 'light', night: '' }, 'dark'], [{ theme: 'dark' }, 'dark'], [{ theme: 'light', tone: 'dark' }, 'dark'], [{ theme: 'color', tone: 'light' }, 'light']]) {
     const { panel } = parts(dataset, null)
     shade()
     assert.deepEqual(panel.dataset, { theme: tone, glassSkip: '' })
   }
 })
 
-test('a panel opens from its button, once each time it opens', () => {
+test('a window opens from its button, once each time it opens', () => {
   const button = { box: { left: 900, top: 10, width: 40, height: 40 }, getBoundingClientRect() { return this.box } }
   const shown = parts({ theme: 'light' }, button)
   const place = ({ style }) => [style.set['--from-x'], style.set['--from-y']]
-  openFromButtons()
+  arrangeWindows()
   assert.deepEqual(place(shown.panel), ['320px', '0px'])
   button.box = { left: 700, top: 200, width: 40, height: 40 }
-  openFromButtons()
+  arrangeWindows()
   assert.deepEqual(place(shown.panel), ['320px', '0px'])
   shown.panel.hidden = true
-  openFromButtons()
+  arrangeWindows()
   shown.panel.hidden = false
-  openFromButtons()
+  arrangeWindows()
   assert.deepEqual([place(shown.panel), place(shown['light-pop'])], [['120px', '160px'], ['320px', '0px']])
+  assert.deepEqual([shown.panel.moves, shown['light-pop'].moves], [[], []])
+})
+
+test('an open window glides to its new size and place, and jumps with the screen', () => {
+  const shown = parts({ theme: 'light' }, null)
+  const pop = shown['light-pop']
+  const row = { offsetTop: 40, offsetHeight: 30, firstElementChild: null, children: [], moves: [], animate(frames) { this.moves.push(frames); return { pause() {}, cancel() {} } } }
+  pop.children = [row]
+  arrangeWindows()
+  Object.assign(pop, { offsetHeight: 520, offsetLeft: 580 })
+  row.offsetTop = 90
+  arrangeWindows()
+  assert.deepEqual(pop.moves, [{ height: ['400px', '520px'], translate: ['20px 0', '0 0'] }])
+  assert.deepEqual(row.moves, [{ translate: ['0 -50px', '0 0'] }])
+  assert.equal(pop.dataset.growing, '')
+  globalThis.innerWidth = 700
+  pop.offsetLeft = 300
+  arrangeWindows()
+  assert.equal(pop.moves.length, 1)
+  assert.equal('growing' in pop.dataset, false)
+})
+
+function page() {
+  const [style, told] = [new Map(), []]
+  const root = { dataset: {}, style: { setProperty: (name, value) => { style.set(name, value) } }, toggleAttribute(name, isOn) { if (isOn) this.dataset[name.slice(5)] = ''; else delete this.dataset[name.slice(5)] } }
+  globalThis.document = {
+    documentElement: root,
+    querySelectorAll: () => [{ dispatchEvent: ({ type }) => told.push(type) }],
+    createElementNS: () => ({ querySelector: () => ({ setAttribute() {} }) }),
+  }
+  return { style, told, root }
+}
+const FIRE = { tone: 'light', light: [0.9, 0.8, 0.7], lit: 0.8, shines: true, tint: 'rgb(230 204 178)', turned: 1 }
+
+test('the header takes the light of the room, and gives it back', () => {
+  const { style, told, root } = page()
+  lightRoom({ ...FIRE, turned: 0.5 })
+  assert.deepEqual(root.dataset, { lit: '', turning: '' })
+  lightRoom(FIRE)
+  assert.deepEqual([root.dataset, style.get('--room-r'), style.get('--room-b'), style.get('--room-tint'), told.length], [{ lit: '' }, '0.900', '0.700', FIRE.tint, 2])
+  lightRoom({ ...FIRE, light: [1, 1, 1], lit: 0, shines: false, tint: 'rgb(255 255 255)' })
+  assert.deepEqual(root.dataset, {})
+})
+
+test('the room of the last visit is there before the reader, unless the look has changed', () => {
+  const kept = new Map([['library.room@7', JSON.stringify({ ...FIRE, walls: ['#a08060', '#111111', '#eeeeee', '#222222'], theme: 'light' })], ['library.room@8', '{']])
+  globalThis.localStorage = { getItem: (name) => kept.get(name) ?? null }
+  const { style } = page()
+  for (const [account, theme] of [[7, 'dark'], [8, 'light'], [9, 'light']]) assert.equal(recallRoom(account, theme), null)
+  assert.equal(style.size, 0)
+  assert.equal(recallRoom(7, 'light'), 'light')
+  assert.deepEqual(['wall', 'wall-ink', 'ground', 'ground-ink', 'room-lit'].map((name) => style.get(`--${name}`)), ['#a08060', '#111111', '#eeeeee', '#222222', '0.80'])
+  paintWall('#000000', '#ffffff')
+  assert.deepEqual([style.get('--ground'), style.get('--ground-ink')], ['#000000', '#ffffff'])
 })

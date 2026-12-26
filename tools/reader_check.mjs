@@ -8,6 +8,7 @@ const SLOW_MS = 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
 const SLOW_ANSWER_MS = 700
+const LIGHT_MS = 400
 const EXPECTED = /status of 40[149]/
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -149,6 +150,25 @@ class Page {
     writeFileSync(join(pictures, `${name}.png`), Buffer.from(data, 'base64'))
   }
 
+  async see(name) {
+    const { data } = await this.send('Page.captureScreenshot', { format: 'png' })
+    if (pictures) {
+      mkdirSync(pictures, { recursive: true })
+      writeFileSync(join(pictures, `${name}.png`), Buffer.from(data, 'base64'))
+    }
+    await this.run(async (data) => {
+      const picture = new Image()
+      picture.src = `data:image/png;base64,${data}`
+      await picture.decode()
+      const { width, height } = picture
+      const drawing = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d', { willReadFrequently: true })
+      drawing.drawImage(picture, 0, 0)
+      const { data: seen } = drawing.getImageData(0, 0, width, height)
+      window.seenAt = (x, y) => { const at = 4 * (Math.min(height - 1, Math.max(0, Math.round(y))) * width + Math.min(width - 1, Math.max(0, Math.round(x)))); return [...seen.subarray(at, at + 3)] }
+      window.colorOf = (color) => { drawing.clearRect(0, 0, 1, 1); drawing.fillStyle = color; drawing.fillRect(0, 0, 1, 1); const [r, g, b, alpha] = drawing.getImageData(0, 0, 1, 1).data; return [r, g, b, alpha / 255] }
+    }, data)
+  }
+
   close() { return send('Target.disposeBrowserContext', { browserContextId: this.context }) }
 }
 
@@ -168,13 +188,15 @@ async function check(name, job) {
 }
 
 const LOOK = {
-  light: { '--accent': '#0a6cff', '--panel': '#fcfcfd' },
-  dark: { '--accent': '#3291ff' },
+  light: { '--accent': 'rgb(10, 108, 255)', '--panel': 'rgb(252, 252, 253)' },
+  dark: { '--accent': 'rgb(50, 145, 255)' },
   '.cap': { 'background-color': 'rgba(0, 0, 0, 0)', 'border-top-left-radius': '23px' },
   '#tray': { 'background-color': 'rgba(0, 0, 0, 0)', 'border-top-left-radius': '31px' },
+  '[data-tone="dark"] .cap': { 'background-color': 'rgba(0, 0, 0, 0.004)', 'border-top-left-radius': '23px' },
+  '[data-tone="dark"] #tray': { 'background-color': 'rgba(0, 0, 0, 0.004)', 'border-top-left-radius': '31px' },
   '#rb-pages': { 'font-size': '15px', 'font-weight': '500' },
-  '#panel': { 'backdrop-filter': 'blur(30px) saturate(1.8)', 'border-top-left-radius': '28px' },
-  '#light-pop': { 'backdrop-filter': 'blur(30px) saturate(1.8)', 'border-top-left-radius': '24px' },
+  '#panel': { 'backdrop-filter': 'blur(30px) saturate(1.8) brightness(1)', 'border-top-left-radius': '28px' },
+  '#light-pop': { 'backdrop-filter': 'blur(30px) saturate(1.8) brightness(1)', 'border-top-left-radius': '24px' },
 }
 const looks = async (page, ...parts) => Object.entries(await page.inside((window, _folio, parts) => Object.fromEntries(parts.map(([part, wanted]) => {
   const el = /^\w/.test(part) ? window.document.body : [...window.document.querySelectorAll(part)].find((el) => el.checkVisibility())
@@ -435,7 +457,7 @@ async function desktop() {
     const plain = await inGlass(page, '#bar, #tray')
     await page.until('the dark glass', (window) => window.document.getElementById('tray').dataset.glassTone === 'dark', { inside: true })
     await page.picture('dark')
-    return [plain, await looks(page, 'dark', '.cap', '#tray')]
+    return [plain, await looks(page, 'dark', '[data-tone="dark"] .cap', '[data-tone="dark"] #tray')]
   })
   await check('a book that is taken off the shelf leaves the account', async () => {
     await page.inside(async (_window, folio, id) => folio.removeBook(folio.metas.find((meta) => meta.id === id)), txt.id)
@@ -529,6 +551,133 @@ async function twoForms() {
   return page.close()
 }
 
+const LAMPS = [null, 'candle', 'oil', 'desk', 'fire', 'sun', 'rain']
+const ROOMS = {
+  book: [...LAMPS.map((lamp) => ({ wall: 'light', lamp })), ...['candle', 'rain'].map((lamp) => ({ wall: 'light', lamp, isDusk: true })), { wall: 'color', lamp: 'fire' }],
+  shelf: ['light', 'dark', 'color'].flatMap((wall) => LAMPS.map((lamp) => ({ wall, lamp }))),
+}
+const LEAST_CONTRAST = { text: 4.2, icon: 2.8 }
+const MOST_LEVELS_OFF = 8
+const OUR_MARK = [255, 226, 60]
+
+const setRoom = (page, { wall, lamp, isDusk = false }) => page.inside((_window, folio, wall, lamp, isDusk) => {
+  const { lighting, palette, ui } = folio
+  folio.setWall(wall)
+  lighting.dark = isDusk
+  for (const id of ['oil', 'desk', 'fire', 'sun', 'rain']) if (lighting.isOn(id)) lighting.toggle(id, false)
+  if (lighting.candleLit) lighting.snuffCandle()
+  if (lamp === 'candle') lighting.lightCandle(25)
+  else if (lamp) lighting.toggle(lamp, true)
+  for (let k = 0; k < 300; k += 1) {
+    lighting.update(1 / 30)
+    palette.update(1 / 30, lighting.evening)
+  }
+  ui.pokeChrome()
+  ui.toggleLightPop(true)
+  folio.invalidate()
+}, wall, lamp, isDusk)
+
+const clashes = (page, { wall, lamp, isDusk }, least, most) => page.inside((window, _folio, { wall, lamp, isDusk, least, most }) => {
+  const { document: inner } = window
+  const { seenAt, colorOf } = globalThis
+  const { left, top } = inner.defaultView.frameElement.getBoundingClientRect()
+  const look = inner.defaultView.getComputedStyle(inner.body)
+  const token = (name) => colorOf(look.getPropertyValue(name)).slice(0, 3)
+  const off = (a, b) => Math.max(...a.map((value, k) => Math.abs(value - b[k])))
+  const linear = (value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)
+  const bright = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+  const contrast = (a, b) => { const [high, low] = [bright(a), bright(b)].sort((one, other) => other - one); return (high + 0.05) / (low + 0.05) }
+  const wrong = []
+
+  const tone = inner.body.dataset.tone
+  if (wall === 'dark' || wall === 'color' || isDusk) { if (tone !== 'dark') wrong.push('the glass is not dark') }
+  else if (!lamp && tone !== 'light') wrong.push('the glass is not light')
+  const [r, , b] = token('--white')
+  if (lamp ? (lamp === 'rain' ? r > b : lamp !== 'sun' && r - b < 8) : off([r, b], [255, 255]) > 0) wrong.push(`white is ${token('--white')}`)
+
+  const slider = [...inner.querySelectorAll('#light-pop input[type="range"]')].find((el) => el.checkVisibility()).getBoundingClientRect()
+  const paintAt = (share) => seenAt(left + slider.left + slider.width * share, top + slider.top + slider.height / 2)
+  const ends = lamp ? [[0.05, '--blue'], [0.95, '--rail']] : [[0.05, '--blue']]
+  for (const [share, name] of ends) if (off(paintAt(share), token(name)) > most) wrong.push(`the slider is ${paintAt(share)}, not ${token(name)}`)
+
+  const words = inner.createTreeWalker(inner.body, window.NodeFilter.SHOW_TEXT)
+  const parts = [...inner.querySelectorAll('svg')].filter((el) => el.querySelector('path, circle, rect')).map((el) => ['icon', el.querySelector('path, circle, rect'), el.getBoundingClientRect(), el.closest('button')?.ariaLabel])
+  while (words.nextNode()) {
+    const range = inner.createRange()
+    range.selectNodeContents(words.currentNode)
+    if (/\w/.test(words.currentNode.data)) parts.push(['text', words.currentNode.parentElement, range.getClientRects()[0], words.currentNode.data.trim()])
+  }
+  const dim = parts.filter(([, el, box]) => {
+    if (!box?.width || !el.closest('#bar, #tray, #light-pop') || el.closest('[hidden], :disabled') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false
+    const within = el.closest('.pop')?.getBoundingClientRect()
+    return !within || (box.top > within.top && box.bottom < within.bottom)
+  }).flatMap(([kind, el, box, name]) => {
+    const { color, stroke, fill } = window.getComputedStyle(el)
+    const [red, green, blue, alpha] = colorOf(kind === 'text' ? color : stroke === 'none' ? fill : stroke)
+    const across = Array.from({ length: Math.ceil(box.width) }, (_, k) => k)
+    const ring = across.flatMap((k) => [seenAt(left + box.left + k, top + box.top), seenAt(left + box.left + k, top + box.bottom)]).sort((one, other) => bright(one) - bright(other))
+    const lowest = Math.min(...[0.2, 0.8].map((share) => ring[Math.floor(share * (ring.length - 1))]).map((behind) => contrast([red, green, blue].map((value, k) => value * alpha + behind[k] * (1 - alpha)), behind)))
+    return lowest < least[kind] ? [`“${name}” has a contrast of ${lowest.toFixed(1)}`] : []
+  })
+  wrong.push(...dim)
+
+  if (!document.querySelector('.page-band').hasAttribute('data-away')) {
+    const steps = Array.from({ length: 60 }, (_, k) => left + ((k + 0.5) * window.innerWidth) / 60).map((x) => off(seenAt(x, top - 2), seenAt(x, top + 2))).sort((one, other) => one - other)
+    if (steps[50] > most) wrong.push(`the header ends in an edge of ${steps[50]} levels`)
+  }
+  return wrong
+}, { wall, lamp, isDusk, least, most })
+
+async function marks(page) {
+  await page.inside((_window, { ui, reader }) => { ui.closePopovers(); reader.goToPage(6) })
+  await atRest(page)
+  await page.inside((_window, { reader }) => reader.lookFor('e'))
+  const end = Date.now() + SLOW_MS
+  let paints = []
+  const areOurs = () => paints.some((paint) => OUR_MARK.every((value, k) => Math.abs(value - paint[k]) < 6))
+  const paintsNow = (_window, folio) => {
+    folio.invalidate()
+    const counts = new Map()
+    for (const { canvas } of folio.reader.ink.layers.values()) {
+      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+      for (let at = 0; at < data.length; at += 28) if (data[at + 3] > 100) counts.set(`${data.subarray(at, at + 3)}`, (counts.get(`${data.subarray(at, at + 3)}`) ?? 0) + 1)
+    }
+    return [...counts].filter(([, count]) => count > 200).map(([paint]) => paint.split(',').map(Number))
+  }
+  while (!areOurs() && Date.now() < end) {
+    await wait(LOOK_AGAIN_MS)
+    paints = await page.inside(paintsNow)
+  }
+  return is(`the marks are painted in ${paints.join(' and ') || 'nothing'}`, areOurs())
+}
+
+async function lights() {
+  const page = await Page.open()
+  for (const [view, rooms] of Object.entries(ROOMS)) {
+    const isThere = await check(`the reader is ready for its lights (${view})`, async () => {
+      await page.scheme('light', view === 'shelf')
+      await page.visit(view === 'shelf' ? '/read' : `/read/${items.pdf.id}`)
+      await (view === 'shelf' ? page.shelf() : page.reading(items.pdf.id))
+      return inGlass(page, '#bar')
+    })
+    if (!isThere) continue
+    if (view === 'book') await check('the marks of a search have our colours', () => marks(page))
+    for (const room of rooms) {
+      const name = [view, room.wall, room.lamp ?? 'daylight', ...(room.isDusk ? ['dark pages'] : [])].join(', ')
+      await check(`our glass takes the light: ${name}`, async () => {
+        await setRoom(page, room)
+        await isOpen(page, '#light-pop')
+        await wait(LIGHT_MS)
+        await page.until('the end of the turn', ({ document }, folio) => { folio.invalidate(); return !('turning' in document.body.dataset) && !document.querySelector('[data-glass-moving]') }, { ms: SLOW_MS, inside: true })
+        await page.see(`light-${name.replaceAll(', ', '-').replaceAll(' ', '-')}`)
+        return clashes(page, room, LEAST_CONTRAST, MOST_LEVELS_OFF)
+      })
+    }
+  }
+  tell('no errors in any light', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
 const LEAST_TYPE_PX = 11
 const PHONE_PAGES = 4
 const printHere = (window, { reader }, after = 0, below = Infinity) => {
@@ -609,6 +758,7 @@ try {
   await desktop()
   await twoForms()
   await phone()
+  await lights()
 } catch (failure) {
   tell('the check', [failure.message])
 } finally {

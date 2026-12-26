@@ -4,7 +4,8 @@ import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, Gla
 import { GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { App } from '@/App'
 import { T } from '@/library/copy'
-import { endReading, leaveBook, readerBelongsTo, useReaderVersion } from '@/library/reader'
+import { endReading, leaveBook, readerBelongsTo, themeNow, useReader, useReaderVersion } from '@/library/reader'
+import { hangSky } from '@/library/room'
 import type { Adapter } from '@/library/types'
 import { bookAt, isArrival } from '@/library/user-library'
 import { actions, useStore, viewerOf, type Viewer } from '@/proto/store'
@@ -68,6 +69,8 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   const bookId = place === 'reading' ? route.parts[1] ?? null : null
   const book = useStore((s) => (bookId ? bookAt(bookId, s) : null))
   const reading = place === 'reading' && role !== 'visitor' && canRead && (!bookId || !!book)
+  const { tone, settled } = useReader()
+  const room = reading && tone ? { 'data-room': '', 'data-theme': tone } : {}
   const onItsWay = useRef<string | null>(null)
   if (role === 'visitor') onItsWay.current = null
   else if (book && isArrival(book)) onItsWay.current = bookId
@@ -113,8 +116,9 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   return (
     <>
       <a className="skip" href="#main">{T.skip}</a>
-      <div className="page-band" data-away={(reading && bookId !== null) || undefined}>
-        <Header route={route} place={from.current} addresses={last.current} />
+      <div className="page-band" data-away={(reading && bookId !== null) || undefined} {...room}>
+        {reading && <div className="sky" ref={hangSky} aria-hidden />}
+        <Header route={route} place={from.current} addresses={last.current} tone={(reading && settled) || themeNow()} />
       </div>
       <div id="main" className="content" ref={content} tabIndex={-1} onKeyDown={moveByRow}>
         {loaded && (
@@ -127,7 +131,7 @@ export function Shell({ adapter }: { adapter: Adapter }) {
           </Fragment>
         )}
       </div>
-      <GlassToaster toaster={toast} side="bottom" align="end" gather={matchMedia('(pointer: coarse)').matches ? false : undefined} />
+      <GlassToaster toaster={toast} side="bottom" align="end" gather={!reading && !matchMedia('(pointer: coarse)').matches} />
     </>
   )
 }
@@ -173,7 +177,7 @@ const PLACES: readonly Omit<LensTab<Place>, 'to'>[] = [
   { value: 'admin', label: S.nav.admin, icon: <ShieldIcon /> },
 ]
 
-function Header({ route, place, addresses }: { route: Route; place: Place; addresses: Addresses }) {
+function Header({ route, place, addresses, tone }: { route: Route; place: Place; addresses: Addresses; tone: string }) {
   const viewer = useStore(viewerOf)
   const here = placeOf(route)
   const shown: Partial<Record<Place, boolean>> = { admin: viewer?.role === 'admin', reading: useReaderVersion() !== null }
@@ -198,7 +202,7 @@ function Header({ route, place, addresses }: { route: Route; place: Place; addre
       {viewer && (
         <nav className="gh__nav" aria-label={S.navA11y} data-tabs={tabs.length} data-glass-host="">
           <GlassLayer swell={false} />
-          <LensTabs label={S.navA11y} value={place} tabs={tabs} className="lens-tabs--places" />
+          <LensTabs label={S.navA11y} value={place} tabs={tabs} className="lens-tabs--places" tone={tone} />
         </nav>
       )}
 

@@ -179,16 +179,16 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(upstream.missing(self.old, self.ours), ["shelf-map"])
 
     def test_names_of_our_glass_are_not_looked_for_in_the_engine(self):
-        parts = OURS["parts.js"].replace("'bar'", "'bar', 'library'")
-        write(self.ours, {"parts.js": parts, "skin.css": "#bar:not([data-glass-ready]) > .halo { top: 0 }\n#library .behind, .seat[data-leaving] { top: 0 }\n"})
+        parts = OURS["parts.js"].replace("'bar'", "'bar', 'lamp', 'library'")
+        write(self.ours, {"parts.js": parts, "skin.css": "#bar:not([data-glass-ready]) > .halo { top: 0 }\n#library .behind, .seat[data-leaving] { top: 0 }\nbody[data-lit][data-tone='dark'] #bar[data-growing] { top: 0 }\n"})
         self.assertEqual(upstream.missing(self.old, self.ours), [])
 
     def test_names_are_found_however_our_files_take_them(self):
         write(self.ours, {"more.js": "\n".join((
             "import * as engine from '../js/store.js?engine'", "engine.kept(engine.put)", "import('../js/late.js')", "const { first, width: w } = app",
-            "document.getElementById('bar')", "document.querySelector('#desk [data-room=\"now\"] [data-forms]')",
+            "document.getElementById('bar')", "document.querySelector('#desk [data-room=\"now\"] [data-forms]')", "lighting.lamps.forEach((light) => light.glow)",
         ))})
-        self.assertEqual(upstream.missing(self.old, self.ours), ["data-room", "desk", "now", "width", "put in js/store.js", "js/late.js"])
+        self.assertEqual(upstream.missing(self.old, self.ours), ["data-room", "desk", "forEach", "glow", "lamps", "now", "width", "put in js/store.js", "js/late.js"])
 
     def test_what_the_server_takes_to_look_at_a_book_is_missed(self):
         write(self.home, {"press/story.js": "import { readEpub } from '/js/type/epub.js'\nfetch('/assets/type/list.txt')\nfetch(`/book/${1}`)\n"})

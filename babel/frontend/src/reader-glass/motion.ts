@@ -1,7 +1,9 @@
 const LEAVE: KeyframeAnimationOptions = { duration: 180, easing: 'ease-out' }
 
 export const isStill = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-export const springOf = (el: Element) => getComputedStyle(el).getPropertyValue('--spring').trim() || 'ease-out'
+const curveOf = (el: Element, name: string) => getComputedStyle(el).getPropertyValue(name).trim() || 'ease-out'
+export const springOf = (el: Element) => curveOf(el, '--spring')
+export const glideOf = (el: Element) => curveOf(el, '--glide')
 
 export function fadeFrom(host: HTMLElement, gone: HTMLElement | null, to: Keyframe) {
   if (!gone || !host.isConnected || isStill()) return

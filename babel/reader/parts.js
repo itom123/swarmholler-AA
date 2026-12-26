@@ -1,6 +1,6 @@
 const list = (text) => text.trim().split(/\s*\n\s*/)
 
-export const PARTS = ['stage', 'library', 'bar', 'finder', 'tray', 'tray-mini', 'arrange-pop', 'light-pop', 'goto', 'picked', 'ink-pop', 'panel', 'flag-tip', 'toast']
+export const PARTS = ['stage', 'lamp', 'library', 'bar', 'finder', 'tray', 'tray-mini', 'arrange-pop', 'light-pop', 'goto', 'picked', 'ink-pop', 'panel', 'flag-tip', 'toast']
 
 export const CONTROLS = list(`
   #rb-close

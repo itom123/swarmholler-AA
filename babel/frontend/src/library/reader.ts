@@ -6,9 +6,9 @@ import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
 import { journey } from './journey'
+import { drawSky, lightRoom, paintWall, recallRoom, type Room, type Theme } from './room'
 import { indexed, isArrival, itemNamed, readingName, type Book } from './user-library'
 
-type Theme = 'light' | 'dark'
 type Guest = {
   id: string
   title: string
@@ -44,7 +44,9 @@ type Host = {
   choose(name: string): void
   leave(): void
   details(name: string): void
-  wall(paint: string, ink: string): void
+  wall(...walls: Parameters<typeof paintWall>): void
+  light(room: Room): void
+  sky(picture: HTMLCanvasElement): void
   count(books: number): void
   drawn(): void
   tooMuch(): void
@@ -66,6 +68,8 @@ export type ReaderView = {
   trouble: 'lost' | 'unreadable' | null
   count: number | null
   drawn: boolean
+  tone: Theme | null
+  settled: Theme | null
 }
 
 export const READABLE: ReadonlySet<string> = new Set(['pdf', 'epub', 'txt'])
@@ -76,7 +80,7 @@ const LAST_MS = 2500
 const WAKE_MS = 5000
 const REST_MS = 10 * 60_000
 const NO_WAY = { walk: 0, of: null, share: 0 }
-const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, count: null, drawn: false }
+const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, count: null, drawn: false, tone: null, settled: null }
 const NOWHERE: Place = { shown: false, id: null, book: null }
 
 type Place = { shown: boolean; id: string | null; book: Book | null }
@@ -168,7 +172,7 @@ function takeAhead(name: string): Promise<Response> | undefined {
   return answer
 }
 
-const themeNow = (): Theme => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
+export const themeNow = (): Theme => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 
 const idOf = (name: string) => itemNamed(name, current())?.id ?? name
 
@@ -197,10 +201,13 @@ function hostFor(account: number): Host {
     choose: (name) => navigate(`/read/${idOf(name)}`, { replace: !!place.book }),
     leave: () => leaveBook(),
     details: (name) => navigate(`/item/${idOf(name)}`),
-    wall: (paint, ink) => {
-      document.documentElement.style.setProperty('--wall', paint)
-      document.documentElement.style.setProperty('--wall-ink', ink)
+    wall: paintWall,
+    light: (room) => {
+      lightRoom(room)
+      const settled = room.turned < 1 ? view.settled : room.tone
+      if (room.tone !== view.tone || settled !== view.settled) set({ tone: room.tone, settled })
     },
+    sky: (picture) => { if (place.shown && !place.id) drawSky(picture) },
     count: (count) => set({ count }),
     drawn: () => set({ drawn: true }),
     tooMuch: () => { toast.error(READER.tooMuch) },
@@ -243,7 +250,8 @@ export function startReader() {
   account = viewerId
   window.libraryReader = hostFor(viewerId)
   starting = window.setTimeout(didNotStart, START_MS)
-  set({ address, trouble: null })
+  const tone = recallRoom(viewerId, themeNow())
+  set({ address, trouble: null, tone, settled: tone })
 }
 
 new MutationObserver(() => engine?.theme(themeNow())).observe(document.documentElement, { attributeFilter: ['data-theme'] })

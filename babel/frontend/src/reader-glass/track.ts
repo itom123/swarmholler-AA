@@ -1,26 +1,19 @@
 import { drawTrack as drawPlain, roundRect } from '@/components/liquid-glass/controls/glass/draw'
+import { colours } from './colours'
 
 export * from '@/components/liquid-glass/controls/glass/draw'
 
-export type Paint = { color: string; isWedge: boolean; isHeld: boolean }
+export type Paint = { scale: string | null; isWedge: boolean; isHeld: boolean }
 type Drawing = Parameters<typeof drawPlain>[1]
 
 const THIN = 0.3
 const THICK = 1.25
 const KNOB = { width: 4.125, height: 2.125 }
 const LIFT = { color: 'rgba(29, 29, 31, 0.24)', blur: 4, drop: 1 }
+const LINE = 1
 const STOP = /^(.+?)\s+([\d.]+)%$/
 
-let probe: CanvasRenderingContext2D | null = null
-
 export const written = (paint: Paint) => JSON.stringify(paint)
-
-function plainColor(color: string): string {
-  probe ??= document.createElement('canvas').getContext('2d')!
-  probe.fillStyle = '#000'
-  probe.fillStyle = color
-  return probe.fillStyle
-}
 
 function partsOf(list: string): string[] {
   const parts = ['']
@@ -44,10 +37,14 @@ export function stopsOf(gradient: string): [number, string][] {
 
 function drawGradient(ctx: CanvasRenderingContext2D, { x, y, length, height, accent }: Drawing) {
   const fill = ctx.createLinearGradient(x, 0, x + length, 0)
-  for (const [at, color] of stopsOf(accent)) fill.addColorStop(Math.min(1, Math.max(0, at)), plainColor(color))
+  for (const [at, color] of stopsOf(accent)) fill.addColorStop(Math.min(1, Math.max(0, at)), colours().lit(color))
   roundRect(ctx, x, y - height / 2, length, height, height / 2)
   ctx.fillStyle = fill
   ctx.fill()
+  if (!document.body.hasAttribute('data-lit')) return
+  roundRect(ctx, x + LINE / 2, y - (height - LINE) / 2, length - LINE, height - LINE, (height - LINE) / 2)
+  Object.assign(ctx, { strokeStyle: colours().edge, lineWidth: LINE })
+  ctx.stroke()
 }
 
 function drawWedge(ctx: CanvasRenderingContext2D, { x, y, length, height, fillEnd, track, accent }: Drawing) {
@@ -80,16 +77,16 @@ function liftKnob(ctx: CanvasRenderingContext2D, { x, y, length, height, fillEnd
   around.addPath(knob)
   ctx.save()
   ctx.clip(around, 'evenodd')
-  Object.assign(ctx, { shadowColor: LIFT.color, shadowBlur: LIFT.blur * ratio, shadowOffsetY: LIFT.drop * ratio, fillStyle: '#fff' })
+  Object.assign(ctx, { shadowColor: LIFT.color, shadowBlur: LIFT.blur * ratio, shadowOffsetY: LIFT.drop * ratio, fillStyle: colours().knob })
   ctx.fill(knob)
   ctx.restore()
 }
 
 export function drawTrack(ctx: CanvasRenderingContext2D, drawing: Drawing) {
-  const { color, isWedge, isHeld }: Paint = JSON.parse(drawing.accent)
-  const painted = { ...drawing, accent: color }
+  const { scale, isWedge, isHeld }: Paint = JSON.parse(drawing.accent)
+  const painted = { ...drawing, accent: scale ?? colours().accent }
   if (isWedge) drawWedge(ctx, painted)
-  else if (color.startsWith('linear-gradient(')) drawGradient(ctx, painted)
+  else if (scale?.startsWith('linear-gradient(')) drawGradient(ctx, painted)
   else drawPlain(ctx, painted)
   if (!isHeld) liftKnob(ctx, painted)
 }

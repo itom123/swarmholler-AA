@@ -30,6 +30,7 @@ function adopted(): Plugin {
       const from = slashed(importer)
       if (!from.includes(`${KIT}controls/`)) return null
       if (STANDS_IN.test(source)) return here('./src/reader-glass/adopt.tsx')
+      if (source === './glass/useGlassCanvas') return here('./src/reader-glass/lit.ts')
       return source === './glass/draw' && from.endsWith('/RangeSlider.tsx') ? here('./src/reader-glass/track.ts') : null
     },
   }
