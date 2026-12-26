@@ -18,7 +18,6 @@ OF_ITEMS = (
 )
 NAMES = "SELECT user_id, sha256, book_id FROM reading_names"
 FOUND = "SELECT user_id, item_id, found FROM arrivals WHERE state='ready' AND item_id IS NOT NULL ORDER BY found"
-HAS_ARRIVALS = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='arrivals'"
 
 
 class Entry(NamedTuple):
@@ -144,9 +143,7 @@ class LibraryFeed:
         if not nested:
             connection.execute("BEGIN")
         try:
-            has_arrivals = connection.execute(HAS_ARRIVALS).fetchone()
-            tables = [connection.execute(query).fetchall() for query in (NAMES, *OF_ITEMS)]
-            return [connection.execute(FOUND).fetchall() if has_arrivals else [], *tables]
+            return [connection.execute(query).fetchall() for query in (FOUND, NAMES, *OF_ITEMS)]
         finally:
             if not nested:
                 connection.rollback()

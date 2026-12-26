@@ -411,6 +411,42 @@ CREATE TABLE IF NOT EXISTS original_pages (
 
 CREATE INDEX IF NOT EXISTS original_pages_claim ON original_pages(status, available_at);
 
+CREATE TABLE IF NOT EXISTS arrivals (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  found      TEXT NOT NULL,
+  result     TEXT NOT NULL CHECK (json_valid(result) AND json_type(result) = 'object'),
+  details    TEXT NOT NULL CHECK (json_valid(details) AND json_extract(details, '$.kind') IN ('book', 'journal')),
+  state      TEXT NOT NULL CHECK (state IN ('offered', 'coming', 'ready', 'failed')),
+  error      TEXT CHECK (error IS NULL OR error IN (
+               'no_downloads_left', 'not_found', 'no_space', 'too_large',
+               'unreadable', 'off', 'interrupted', 'unavailable'
+             )),
+  job_id     TEXT,
+  tries      INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  spent      INTEGER NOT NULL DEFAULT 0 CHECK (spent IN (0, 1)),
+  sent_at    REAL,
+  item_id    TEXT REFERENCES items(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  changed_at TEXT,
+  UNIQUE (user_id, found),
+  CHECK (state <> 'ready' OR item_id IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS arrivals_state ON arrivals(state, changed_at);
+CREATE INDEX IF NOT EXISTS arrivals_found ON arrivals(found);
+CREATE INDEX IF NOT EXISTS arrivals_item ON arrivals(item_id);
+
+CREATE TABLE IF NOT EXISTS member_jobs (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  job_id  TEXT NOT NULL,
+  hidden  INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+  started INTEGER NOT NULL CHECK (started IN (0, 1)),
+  PRIMARY KEY (user_id, job_id)
+);
+
+CREATE INDEX IF NOT EXISTS member_jobs_job ON member_jobs(job_id);
+
 CREATE TABLE IF NOT EXISTS enrichment_suggestions (
   item_id        TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
   job_id         INTEGER REFERENCES enrichment_jobs(id) ON DELETE SET NULL,

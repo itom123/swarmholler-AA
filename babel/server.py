@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import hmac
 import logging
@@ -35,6 +36,7 @@ if str(ROOT.parent) not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
+import arrivals  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
 from library_feed import LibraryFeed  # noqa: E402
@@ -44,6 +46,7 @@ import reading_shelf  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
 from served_page import ServedPage, pack  # noqa: E402
+import vault  # noqa: E402
 
 HOME = data_root() / "babel"
 DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(HOME / "data"))).resolve()
@@ -239,6 +242,18 @@ def user_live_limit(conn: sqlite3.Connection, uid: int) -> int | None:
         return int(row["daily_limit"]) if row else None
     except sqlite3.Error:
         return None
+
+
+def live_limit_of(conn: sqlite3.Connection, user) -> int | None:
+    return -1 if user["role"] == "admin" else user_live_limit(conn, user["id"])
+
+
+def job_request(client: str, live_limit: int | None, asked: dict) -> dict:
+    request = {**asked, "client": client}
+    request.pop("client_limit", None)
+    if request.get("mode") == "zlive" and live_limit is not None:
+        request["client_limit"] = live_limit
+    return request
 
 
 def token_raw(nbytes: int = 32) -> str:
@@ -575,6 +590,60 @@ def audit(conn: sqlite3.Connection, actor: int | None, action: str, target_type:
     conn.execute("INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?)", (actor, action, target_type, str(target_id) if target_id is not None else None, json.dumps(detail or {}), now_iso()))
 
 
+def audit_live_jobs(user_id: int, payload) -> None:
+    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs, list):
+        return
+    conn = db()
+    try:
+        for job in jobs:
+            if not isinstance(job, dict) or job.get("mode") != "zlive":
+                continue
+            job_id = str(job.get("id") or "")
+            status = str(job.get("status") or "")
+            if not job_id or status not in ("ready", "failed"):
+                continue
+            action = "live.fetch.ready" if status == "ready" else "live.fetch.failed"
+            exists = conn.execute(
+                "SELECT 1 FROM audit_log WHERE action=? AND target_id=? LIMIT 1", (action, job_id)
+            ).fetchone()
+            if exists:
+                continue
+            detail = {"status": status}
+            audit(conn, user_id, action, "live_job", job_id, detail)
+            conn.commit()
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+
+
+def audit_live_request(user_id: int, request_body: dict, response_payload) -> None:
+    job = response_payload.get("job") if isinstance(response_payload, dict) else None
+    if not isinstance(job, dict) or not job.get("id"):
+        return
+    job_id = str(job["id"])
+    conn = db()
+    try:
+        exists = conn.execute(
+            "SELECT 1 FROM audit_log WHERE action='live.fetch.request' AND target_id=? AND actor_user_id=? LIMIT 1",
+            (job_id, user_id),
+        ).fetchone()
+        if not exists:
+            book_ref = str(request_body.get("id") or "")
+            audit(conn, user_id, "live.fetch.request", "live_job", job_id, {"book_ref": sha256_hex(book_ref)[:16], "reused": bool(response_payload.get("reused"))})
+            conn.commit()
+        if job.get("status") == "ready":
+            exists = conn.execute("SELECT 1 FROM audit_log WHERE action='live.fetch.ready' AND target_id=? LIMIT 1", (job_id,)).fetchone()
+            if not exists:
+                audit(conn, user_id, "live.fetch.ready", "live_job", job_id, {"status": "ready", "reused": True})
+                conn.commit()
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+
+
 def mail_configured(conn: sqlite3.Connection) -> bool:
     transport = os.environ.get("BABEL_MAIL_TRANSPORT") or setting(conn, "mail_transport", "console")
     if transport in ("console", "file"):
@@ -763,7 +832,8 @@ def title_from_filename(name: str) -> str:
 
 def sniff_file(path: Path, ext: str) -> bool:
     try:
-        head = path.open("rb").read(8192)
+        with path.open("rb") as stream:
+            head = stream.read(8192)
     except OSError:
         return False
     if not head:
@@ -771,7 +841,7 @@ def sniff_file(path: Path, ext: str) -> bool:
     if ext == "pdf":
         return head.lstrip().startswith(b"%PDF-")
     if ext in ("epub", "mobi", "azw3"):
-        if head[:2] != b"PK" and b"BOOKMOBI" not in path.open("rb").read(200):
+        if head[:2] != b"PK" and b"BOOKMOBI" not in head[:200]:
             return False
         if ext == "epub":
             try:
@@ -876,13 +946,13 @@ def item_object(row, frow, jobrow, srow, prow) -> dict:
             if camel in META_FIELDS:
                 confidence[camel] = val
         suggestion = {"fields": fields, "confidence": confidence, "source": srow["source"], "generatedAt": ms(srow["generated_at"]) or 0, "acceptedAt": ms(srow["accepted_at"])}
-    hue = int((frow["sha256"] if frow else "aa")[:2], 16) * 1.4
     try:
         extra = json.loads(row["extra"] or "{}")
     except Exception:
         extra = {}
     if not isinstance(extra, dict):
         extra = {}
+    hue = vault.cover_hue(extra, frow["sha256"] if frow else "aa")
     return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta, "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "deletedBy": row["deleted_by"], "purgeAfter": ms(row["purge_after"]), "moderatedAt": ms(row["moderated_at"])}
 
 
@@ -946,6 +1016,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
             "originalPages": bool(user) and original_pages.is_on(),
         },
         "worker": worker_health(conn), "backups": backups_list() if is_admin else [],
+        "arrivals": arrivals.section(HERE, conn, uid, FOLLOWER.share_of) if user else [],
         "turnstileSiteKey": turnstile_site_key(),
     }
     if user:
@@ -1088,6 +1159,15 @@ class _ModuleContext:
             raise AttributeError(name) from None
 
 
+HERE = _ModuleContext()
+FOLLOWER = arrivals.Follower(HERE)
+STORING_REFUSALS = {
+    "unreadable": (415, "unsupported_type", "That file could not be read as the chosen format.", "bad_type"),
+    "too_large": (413, "file_too_large", "That file is larger than the limit.", "too_large"),
+    "no_space": (413, "quota_exceeded", "There is not enough space left in this vault.", "quota"),
+}
+
+
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, fields: dict | None = None, extra: dict | None = None):
         super().__init__(message)
@@ -1096,6 +1176,11 @@ class ApiError(Exception):
         self.message = message
         self.fields = fields or {}
         self.extra = extra or {}
+
+
+def storing_refusal(reason: str, of_upload: bool = False) -> ApiError:
+    status, code, message, short = STORING_REFUSALS[reason]
+    return ApiError(status, code, message, extra={"ok": False, "error": short} if of_upload else None)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1153,6 +1238,11 @@ class Handler(BaseHTTPRequestHandler):
         data = self.rfile.read(size)
         self._body_unread -= len(data)
         return data
+
+    def body_blocks(self, length: int):
+        while length > 0 and (block := self.receive_body(min(vault.BLOCK_BYTES, length))):
+            length -= len(block)
+            yield block
 
     def discard_unread_body(self):
         if self._body_unread > MAX_JSON:
@@ -1353,64 +1443,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(answer.body)
 
-    def _legacy_audit_live_jobs(self, user_id: int, payload) -> None:
-        jobs = payload.get("jobs") if isinstance(payload, dict) else None
-        if not isinstance(jobs, list):
-            return
-        conn = db()
-        try:
-            for job in jobs:
-                if not isinstance(job, dict) or job.get("mode") != "zlive":
-                    continue
-                job_id = str(job.get("id") or "")
-                status = str(job.get("status") or "")
-                if not job_id or status not in ("ready", "failed"):
-                    continue
-                action = "live.fetch.ready" if status == "ready" else "live.fetch.failed"
-                exists = conn.execute(
-                    "SELECT 1 FROM audit_log WHERE action=? AND target_id=? LIMIT 1", (action, job_id)
-                ).fetchone()
-                if exists:
-                    continue
-                detail = {"status": status}
-                audit(conn, user_id, action, "live_job", job_id, detail)
-                conn.commit()
-        except sqlite3.Error:
-            pass
-        finally:
-            conn.close()
-
-    def _legacy_audit_live_request(self, user_id: int, request_body: dict, response_payload) -> None:
-        job = response_payload.get("job") if isinstance(response_payload, dict) else None
-        if not isinstance(job, dict) or not job.get("id"):
-            return
-        job_id = str(job["id"])
-        conn = db()
-        try:
-            exists = conn.execute(
-                "SELECT 1 FROM audit_log WHERE action='live.fetch.request' AND target_id=? AND actor_user_id=? LIMIT 1",
-                (job_id, user_id),
-            ).fetchone()
-            if not exists:
-                book_ref = str(request_body.get("id") or "")
-                audit(conn, user_id, "live.fetch.request", "live_job", job_id, {"book_ref": sha256_hex(book_ref)[:16], "reused": bool(response_payload.get("reused"))})
-                conn.commit()
-            if job.get("status") == "ready":
-                exists = conn.execute("SELECT 1 FROM audit_log WHERE action='live.fetch.ready' AND target_id=? LIMIT 1", (job_id,)).fetchone()
-                if not exists:
-                    audit(conn, user_id, "live.fetch.ready", "live_job", job_id, {"status": "ready", "reused": True})
-                    conn.commit()
-        except sqlite3.Error:
-            pass
-        finally:
-            conn.close()
-
     def handle_legacy(self, method: str, path: str, query: str):
         conn = db()
         try:
             user = self.require_user(conn)
             member_id = user["id"]
-            member_live_limit = -1 if user["role"] == "admin" else user_live_limit(conn, member_id)
+            member_live_limit = live_limit_of(conn, user)
+            hides_jobs = arrivals.has_hidden_jobs(conn, member_id)
         finally:
             conn.close()
         length = int(self.headers.get("Content-Length") or 0)
@@ -1422,11 +1461,20 @@ class Handler(BaseHTTPRequestHandler):
         member_client = legacy_client_id(user)
         target_path = path
         target_query = query
-        live_request_body: dict | None = None
+        asked: dict | None = None
+        details = None
+        leaving: list[str] = []
+        listed = 25
         is_live_read = path.startswith("/api/live/")
+        is_list = path == "/api/jobs" and method == "GET"
         is_jobs = path == "/api/jobs" or re.fullmatch(r"/api/jobs/[0-9a-f]{32}", path) is not None
-        if is_jobs and method in ("GET", "HEAD", "DELETE"):
+        if is_jobs and method in ("GET", "DELETE"):
             pairs = [(k, v) for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True) if k != "client"]
+            if is_list and hides_jobs:
+                listed = next((int(v) for k, v in pairs if k == "limit" and re.fullmatch(r"[0-9]{1,4}", v)), listed)
+                pairs = [(k, v) for k, v in pairs if k != "limit"] + [("limit", str(arrivals.MOST_LISTED))]
+            elif method == "DELETE":
+                pairs, leaving = self.let_jobs_go(member_id, path, pairs)
             pairs.append(("client", member_client))
             target_query = urllib.parse.urlencode(pairs)
         elif is_jobs and method == "POST" and body:
@@ -1435,14 +1483,10 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 parsed = None
             if isinstance(parsed, dict):
+                details = parsed.pop("details", None)
                 if "client" in parsed or parsed.get("mode") in ("file", "open", "scimag", "zlive"):
-                    parsed["client"] = member_client
-                    parsed.pop("client_limit", None)
-                    if parsed.get("mode") == "zlive":
-                        if member_live_limit is not None:
-                            parsed["client_limit"] = member_live_limit
-                        live_request_body = dict(parsed)
-                    body = json.dumps(parsed, separators=(",", ":")).encode("utf-8")
+                    asked = job_request(member_client, member_live_limit, parsed)
+                    body = json.dumps(asked, separators=(",", ":")).encode("utf-8")
         target = LEGACY_ORIGIN.rstrip("/") + target_path + (("?" + target_query) if target_query else "")
         headers = {"Host": urllib.parse.urlsplit(LEGACY_ORIGIN).netloc, "Origin": LEGACY_ORIGIN}
         for h in ("Content-Type", "Accept", "Range", "Cookie", "X-Client-Token"):
@@ -1472,18 +1516,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             status_code = source.status
             resp_headers = source.headers
-        if live_request_body is not None:
-            try:
-                parsed_response = json.loads(data.decode("utf-8")) if data else None
-            except Exception:
-                parsed_response = None
-            if status_code < 400 and isinstance(parsed_response, dict):
-                self._legacy_audit_live_request(member_id, live_request_body, parsed_response)
-        if path == "/api/jobs" and method in ("GET", "HEAD") and status_code == 200:
-            try:
-                self._legacy_audit_live_jobs(member_id, json.loads(data.decode("utf-8")))
-            except Exception:
-                pass
+        if asked is not None and status_code < 400:
+            self.note_requested_job(member_id, asked, details, data)
+        if leaving and status_code < 400:
+            self.with_db(arrivals.cleared, member_id, leaving)
+        if is_list and status_code == 200:
+            data = self.jobs_of_downloads(member_id, data, listed if hides_jobs else None)
         encoding = {}
         if "json" in (resp_headers.get("Content-Type") or "") and self.command != "HEAD":
             data, encoding = pack(data, self.headers)
@@ -1497,6 +1535,45 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
+
+    def with_db(self, action, *args):
+        conn = db()
+        try:
+            return action(conn, *args)
+        finally:
+            conn.close()
+
+    def let_jobs_go(self, user_id: int, path: str, pairs: list) -> tuple[list, list[str]]:
+        if path != "/api/jobs":
+            self.with_db(arrivals.cancelled, user_id, path.removeprefix("/api/jobs/"))
+            return pairs, []
+        named = [job_id for k, v in pairs if k == "ids" for job_id in v.split(",") if job_id]
+        if not named:
+            return pairs, []
+        leaving = self.with_db(arrivals.clearable, user_id, named)
+        return [*((k, v) for k, v in pairs if k != "ids"), ("ids", ",".join(leaving))], leaving
+
+    def note_requested_job(self, user_id: int, asked: dict, details, data: bytes):
+        try:
+            answer = json.loads(data.decode("utf-8"))
+            job = answer["job"]
+            if asked.get("mode") == "zlive":
+                audit_live_request(user_id, asked, answer)
+            if job["id"]:
+                self.with_db(functools.partial(arrivals.offer, HERE), user_id, asked, details, job)
+        except (KeyError, TypeError, ValueError, sqlite3.Error) as error:
+            logging.getLogger("arrivals").info("A download is not offered to the vault: %s", type(error).__name__)
+
+    def jobs_of_downloads(self, user_id: int, data: bytes, listed: int | None) -> bytes:
+        try:
+            answer = json.loads(data.decode("utf-8"))
+            audit_live_jobs(user_id, answer)
+            if listed is None:
+                return data
+            answer["jobs"] = self.with_db(arrivals.without_hidden, user_id, answer["jobs"])[:max(1, listed)]
+            return json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        except (AttributeError, KeyError, TypeError, ValueError, sqlite3.Error):
+            return data
 
     def relay_file(self, source):
         self.send_response(source.status)
@@ -1761,71 +1838,45 @@ class Handler(BaseHTTPRequestHandler):
             if kind not in ("book", "journal"):
                 raise ApiError(400, "invalid_request", "Unknown item kind.")
             filename = clean_filename(query.get("filename", "upload"))
-            ext = ext_of(filename)
-            if ext not in ALLOWED_EXT[kind]:
-                self.send_json(415, {"error": {"code": "unsupported_type", "message": "That file type is not supported for this kind."}, "ok": False, "error": "bad_type"}); return
+            if ext_of(filename) not in ALLOWED_EXT[kind]:
+                raise storing_refusal("unreadable", of_upload=True)
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 raise ApiError(400, "invalid_request", "Invalid length.")
-            max_bytes = int(setting(conn, "upload_max_bytes", GiB) or GiB)
             if length <= 0:
                 raise ApiError(400, "invalid_request", "The file is empty.", extra={"ok": False, "error": "bad_type"})
-            if length > max_bytes:
-                self.close_connection = True
-                self.send_json(413, {"error": {"code": "file_too_large", "message": "That file is larger than the limit."}, "ok": False, "error": "too_large"}); return
-            used = uploaded_bytes(conn, u["id"])
-            quota = int(setting(conn, "user_quota_bytes", 20 * GiB) or 20 * GiB)
-            if used + length > quota:
-                self.close_connection = True
-                self.send_json(413, {"error": {"code": "quota_exceeded", "message": "This upload would exceed your storage quota."}, "ok": False, "error": "quota"}); return
-            item_id, file_id = str(uuid.uuid4()), str(uuid.uuid4())
-            dest_dir = UPLOADS / item_id
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            tmp = dest_dir / (".incoming-" + secrets.token_hex(8))
-            h = hashlib.sha256(); received = 0
+            title = str(query.get("title", "")).strip()[:1000] or title_from_filename(filename)
+            visibility = "public" if query.get("visibility") == "public" else "private"
+            item_id = str(uuid.uuid4())
             try:
-                with tmp.open("wb") as out:
-                    remaining = length
-                    while remaining > 0:
-                        chunk = self.receive_body(min(1024 * 1024, remaining))
-                        if not chunk:
-                            break
-                        out.write(chunk); h.update(chunk); received += len(chunk); remaining -= len(chunk)
-                    out.flush(); os.fsync(out.fileno())
-                if received != length:
-                    raise ApiError(400, "upload_incomplete", "The upload did not finish. Please try again.", extra={"ok": False, "error": "network"})
-                if not sniff_file(tmp, ext):
-                    raise ApiError(415, "unsupported_type", "That file could not be read as the chosen format.", extra={"ok": False, "error": "bad_type"})
-                digest = h.hexdigest()
-                dup = conn.execute("SELECT i.id FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND f.sha256=? AND i.deleted_at IS NULL LIMIT 1", (u["id"], digest)).fetchone()
-                if dup:
-                    tmp.unlink(missing_ok=True)
-                    self.send_json(409, {"error": {"code": "duplicate", "message": "You already uploaded this file."}, "ok": False, "error": "duplicate", "existing_id": dup["id"], "existingId": dup["id"]}); return
-                final = dest_dir / f"original.{ext}"
-                os.replace(tmp, final)
-                stamp = now_iso()
-                title = str(query.get("title", "")).strip()[:1000] or title_from_filename(filename)
-                visibility = "public" if query.get("visibility") == "public" else "private"
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute("INSERT INTO items(id,owner_id,kind,title,authors,visibility,metadata_state,published_at,created_at,updated_at) VALUES(?,?,?,?,? ,?, 'queued', ?, ?, ?)", (item_id, u["id"], kind, title, "[]", visibility, stamp if visibility == "public" else None, stamp, stamp))
-                conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?)", (file_id, item_id, f"uploads/{item_id}/original.{ext}", filename, ext, MIME_BY_EXT[ext], length, digest, stamp))
-                conn.execute("INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,available_at,created_at) VALUES(?, 'queued','extract',0,0,3,?,?)", (item_id, stamp, stamp))
-                audit(conn, u["id"], "item.upload", "item", item_id)
-                if visibility == "public":
-                    audit(conn, u["id"], "item.publish", "item", item_id)
-                conn.commit()
-            except ApiError:
-                tmp.unlink(missing_ok=True)
-                try: dest_dir.rmdir()
-                except OSError: pass
-                raise
-            except Exception:
-                tmp.unlink(missing_ok=True)
-                raise
+                vault.check_room(HERE, conn, u["id"], length)
+                with vault.arriving(HERE, item_id) as incoming:
+                    file = vault.write(incoming, self.body_blocks(length))
+                    if file.size != length:
+                        raise ApiError(400, "upload_incomplete", "The upload did not finish. Please try again.", extra={"ok": False, "error": "network"})
+                    kept = vault.store(HERE, conn, u, item_id, file, filename, {"kind": kind, "title": title, "visibility": visibility}, from_trash=False)
+            except vault.Refused as refused:
+                self.close_connection = self.close_connection or self._body_unread > 0
+                raise storing_refusal(refused.reason, of_upload=True) from None
+            if not kept.fresh:
+                self.send_json(409, {"error": "duplicate", "ok": False, "existing_id": kept.item_id, "existingId": kept.item_id}); return
             row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
             self.send_json(201, {"ok": True, "item": item_from_row(conn, row)})
             return
+
+        if method == "POST" and path == "/arrivals":
+            u = self.require_user(conn)
+            row = arrivals.ask(HERE, conn, u, self.read_json())
+            FOLLOWER.wake()
+            self.send_json(200, {"ok": True, "arrival": arrivals.shown(HERE, row, FOLLOWER.share_of(row["id"]))}); return
+        m_arrival = re.fullmatch(r"/arrivals/([0-9a-fA-F-]{8,64})", path)
+        if m_arrival and method == "DELETE":
+            u = self.require_user(conn)
+            job_id = arrivals.drop(conn, u["id"], m_arrival.group(1))
+            if job_id:
+                FOLLOWER.cancel(u["id"], job_id)
+            self.send_json(200, {"ok": True}); return
 
         m_reading = re.fullmatch(r"/reading(?:/([0-9a-fA-F-]{8,64})(\.pages)?)?", path)
         if m_reading:
@@ -1844,6 +1895,9 @@ class Handler(BaseHTTPRequestHandler):
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
         m_pages = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/pages(\.pdf)?", path)
         m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
+        m_copy = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/copy", path)
+        if m_copy and method == "POST":
+            self.copy_item(conn, m_copy.group(1)); return
         if m_dl and method == "GET":
             self.item_download(conn, m_dl.group(1), query.get("inline") == "1"); return
         if m_pages and (method == "GET" or method == "POST" and not m_pages.group(2)):
@@ -1945,8 +1999,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(403, "forbidden", "An admin removed this item. Only an admin can restore it.")
                 if row["purge_after"] and (ms(row["purge_after"]) or 0) < int(time.time() * 1000):
                     raise ApiError(410, "expired_token", "This item can no longer be restored.")
-                conn.execute("UPDATE items SET deleted_at=NULL, deleted_by=NULL, purge_after=NULL, updated_at=? WHERE id=?", (now_iso(), item_id))
-                audit(conn, u["id"], "item.restore", "item", item_id); conn.commit()
+                vault.restore(HERE, conn, u["id"], item_id); conn.commit()
                 row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
                 self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
             active = conn.execute("SELECT 1 FROM enrichment_jobs WHERE item_id=? AND status IN ('queued','running')", (item_id,)).fetchone()
@@ -2258,6 +2311,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_request", f"Keep the .{current['extension']} extension.")
         return None if name == current["original_filename"] else name
 
+    def copy_item(self, conn: sqlite3.Connection, item_id: str):
+        u = self.require_user(conn)
+        row = conn.execute("SELECT * FROM items WHERE id=? AND visibility='public' AND deleted_at IS NULL", (item_id,)).fetchone()
+        if not row:
+            raise ApiError(404, "not_found", "Nothing here.")
+        try:
+            kept = vault.copy(HERE, conn, u, row, done=lambda held, own_id: arrivals.name_copy(HERE, held, u["id"], item_id, own_id))
+        except vault.Refused as refused:
+            raise storing_refusal(refused.reason) from None
+        except OSError:
+            raise ApiError(503, "unavailable", "This file cannot be read at the moment.") from None
+        self.send_json(200, {"ok": True, "item": item_from_row(conn, conn.execute("SELECT * FROM items WHERE id=?", (kept.item_id,)).fetchone())})
+
     def purge_item(self, conn: sqlite3.Connection, u, row):
         if row["deleted_at"] is None:
             raise ApiError(409, "invalid_request", "Move the item to the trash first.")
@@ -2375,11 +2441,13 @@ def run_server():
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))
     httpd = LibraryServer((host, port), Handler)
+    FOLLOWER.start()
     print(f"The Library of Babel listening on {host}:{port}", flush=True)
     try:
         httpd.serve_forever()
     finally:
         httpd.server_close()
+        FOLLOWER.stop()
         instance_lock.release(lock)
 
 

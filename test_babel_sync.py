@@ -283,8 +283,7 @@ class LibrarySyncTests(unittest.TestCase):
         self.assertEqual(self.news(cursor), ({again: {"shownAs": item_id, "readsAs": item_id}}, []))
 
     def test_the_owner_of_an_item_sees_what_it_was_found_as(self):
-        self.conn.execute("CREATE TABLE IF NOT EXISTS arrivals(id TEXT PRIMARY KEY, user_id INTEGER, found TEXT, result TEXT, details TEXT, state TEXT, item_id TEXT, created_at TEXT)")
-        arrive = lambda uid, found, state, item_id: self.change("INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at) VALUES(?,?,?,'{}','{}',?,?,'2026-12-25T10:00:00Z')", str(uuid.uuid4()), uid, found, state, item_id)
+        arrive = lambda uid, found, state, item_id: self.change("INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at) VALUES(?,?,?,'{}','{\"kind\":\"book\"}',?,?,'2026-12-25T10:00:00Z')", str(uuid.uuid4()), uid, found, state, item_id)
         item_id = self.make_item(visibility="public")
         cursors = {uid: self.state(uid)["cursor"] for uid in (MEMBER, OTHER, ADMIN)}
         arrive(MEMBER, "zlive:made-up", "ready", item_id)
@@ -292,8 +291,8 @@ class LibrarySyncTests(unittest.TestCase):
         arrive(MEMBER, "doi:made-up", "coming", None)
         arrive(OTHER, "zlive:made-up", "coming", None)
         self.assertEqual(self.news(cursors[MEMBER]), ({item_id: {"found": ["md5:made-up", "zlive:made-up"]}}, []))
-        for uid in (OTHER, ADMIN):
-            self.assertIsNone(self.news(cursors[uid], uid))
+        for uid, news in ((OTHER, ({}, [])), (ADMIN, None)):
+            self.assertEqual(self.news(cursors[uid], uid), news)
             self.assertEqual(self.seen(item_id, uid=uid), {item_id: {}})
         cursor = self.state()["cursor"]
         self.trash(item_id)
