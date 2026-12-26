@@ -10,13 +10,14 @@ type Props = {
   onClose: () => void
   disabled?: boolean
   form?: boolean
+  back?: string
   children?: ReactNode
 }
 
-export function ConfirmDialog({ title, text, confirm, onConfirm, onClose, disabled, form = false, children }: Props) {
+export function ConfirmDialog({ title, text, confirm, onConfirm, onClose, disabled, form = false, back, children }: Props) {
   return (
     <GlassDialog alert={!form} open onOpenChange={(open: boolean) => !open && onClose()}>
-      <GlassDialogContent>
+      <GlassDialogContent finalFocus={back}>
         <GlassDialogTitle>{title}</GlassDialogTitle>
         {text && <GlassDialogDescription>{text}</GlassDialogDescription>}
         {children}

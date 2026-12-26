@@ -4,7 +4,6 @@ import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
-import { retryArrival } from './file-actions'
 import { journey } from './journey'
 import { indexed, isArrival, itemNamed, readingName, type Book } from './user-library'
 
@@ -324,8 +323,6 @@ export function readAsText() {
 }
 
 export function tryAgain() {
-  const { book } = place
-  if (book && isArrival(book)) return void retryArrival(book)
   setOut(false)
   go(place)
 }

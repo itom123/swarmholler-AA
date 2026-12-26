@@ -11,7 +11,7 @@ import type { LiveLookup } from '@/library/useLiveZ'
 import { SECTION_PAGE_SIZE } from '@/library/paging'
 import { ageStamp } from '@/library/time'
 import { ConfirmDialog } from './ConfirmDialog'
-import { FoundActions, comingLabel, useRoom } from './FoundActions'
+import { FoundActions, comingLabel, useKeptFocus, useRoom } from './FoundActions'
 import { AlertIcon, DownloadIcon, ExternalIcon, GlobeIcon } from './icons'
 import { Chip, Facts, Meter } from './parts'
 import { revealSection } from './ListPager'
@@ -106,8 +106,9 @@ function deskOf(row: LiveRow, vault: Vault, { lookup, jobs, onQueued }: Pick<Pro
     lookup.mark(row)
     return vault[deed](resultOfRow(row), details).then(lookup.lookAgain)
   }
-  const press = (deed: Deed) => (asksFirst(free, lookup.status?.allowance) ? lookup.askFetch(row, deed) : run(deed))
-  return { place, deeds, off: !free && !!laneGate(lookup), busy: order === 'busy', trouble, run, press, again: () => press(trouble ? 'download' : 'add') }
+  const press = (deed: Deed) => (asksFirst(free, lookup.status?.allowance, vault.waiting(jobs)) ? lookup.askFetch(row, deed) : run(deed))
+  const again = () => press(trouble ? 'download' : place.at === 'failed' ? place.again : 'add')
+  return { place, deeds, off: !free && !!laneGate(lookup), busy: order === 'busy', trouble, run, press, again }
 }
 
 export function LiveZ({ lookup, alone, vault, jobs, onQueued }: Props) {
@@ -117,6 +118,13 @@ export function LiveZ({ lookup, alone, vault, jobs, onQueued }: Props) {
     previousQueue.current = lookup.queued.job_id
     onQueued(lookup.queued, lookup.queued.title)
   }, [lookup.queued, onQueued])
+  const { lookAgain } = lookup
+  const waiting = vault?.waiting(jobs) ?? 0
+  const waited = useRef(waiting)
+  useEffect(() => {
+    if (waited.current !== waiting) lookAgain()
+    waited.current = waiting
+  }, [waiting, lookAgain])
   const desk = vault && ((row: LiveRow) => deskOf(row, vault, { lookup, jobs, onQueued }))
 
   return (
@@ -218,7 +226,7 @@ function LiveAction({ row, lookup, gate }: { row: LiveRow; lookup: LiveLookup; g
 function LiveRowCard({ row, n, width, lookup, children }: { row: LiveRow; n: number; width: number; lookup: LiveLookup; children: ReactNode }) {
   const size = sizeOf(row)
   return (
-    <li className="rec rec--zlib" data-source="ZLIB">
+    <li className="rec rec--zlib" data-source="ZLIB" data-live={row.id}>
       <span className="rec__n">{String(n).padStart(width, '0')}</span>
       <div className="rec__body">
         <h4 className="rec__title">
@@ -242,7 +250,7 @@ function LiveRowCard({ row, n, width, lookup, children }: { row: LiveRow; n: num
 function ConfirmFetch({ lookup, row, deed, desk }: { lookup: LiveLookup; row: LiveRow; deed: Deed; desk?: Desk }) {
   const allowance = lookup.status?.allowance
   const waiting = lookup.slotRetrying ? LZ.slotRetrying : lookup.status?.download_active ? LZ.queueBehind : ''
-  const cost = lookup.status?.quota === 'unknown' ? LZ.quotaUnknown : allowance ? LZ.allowanceUse(allowance) : ''
+  const cost = desk ? LZ.last : lookup.status?.quota === 'unknown' ? LZ.quotaUnknown : allowance ? LZ.allowanceUse(allowance) : ''
   return (
     <ConfirmDialog
       title={LZ.confirmTitle[deed](row.title)}
@@ -250,6 +258,7 @@ function ConfirmFetch({ lookup, row, deed, desk }: { lookup: LiveLookup; row: Li
       confirm={T.vault[deed]}
       onConfirm={desk ? () => void desk.run(deed) : lookup.confirmFetch}
       onClose={lookup.cancelFetch}
+      back={desk && `[data-live="${row.id}"] [role="progressbar"]`}
     >
       {waiting && <p className="file-note" role="status">{waiting}</p>}
     </ConfirmDialog>
@@ -272,7 +281,7 @@ function DetailDialog({ lookup, row, desk }: { lookup: LiveLookup; row: LiveRow;
         <GlassDialogTitle>{row.title}</GlassDialogTitle>
         {row.authors.length > 0 && <GlassDialogDescription>{row.authors.join(' · ')}</GlassDialogDescription>}
         <div className="file-info" aria-busy={lookup.detailLoading}><Facts rows={rows.filter(([, value]) => value)} /></div>
-        {desk ? <FoundAnswers lookup={lookup} row={row} desk={desk} /> : <LiveAnswers lookup={lookup} row={row} />}
+        {desk ? <KeptFocus state={desk.place.at}><FoundAnswers lookup={lookup} row={row} desk={desk} /></KeptFocus> : <LiveAnswers lookup={lookup} row={row} />}
       </GlassDialogContent>
     </GlassDialog>
   )
@@ -292,9 +301,13 @@ function LiveAnswers({ lookup, row }: { lookup: LiveLookup; row: LiveRow }) {
   )
 }
 
+function KeptFocus({ state, children }: { state: string; children: ReactNode }) {
+  return <div className="contents" {...useKeptFocus(state)}>{children}</div>
+}
+
 function FoundAnswers({ lookup, row, desk }: { lookup: LiveLookup; row: LiveRow; desk: Desk }) {
   const { place, deeds, off, trouble, press, again } = desk
-  const close = <GlassDialogClose key="close">{LZ.close}</GlassDialogClose>
+  const close = <GlassDialogClose key="close" data-main="">{LZ.close}</GlassDialogClose>
   const answer = (label: string, onClick: () => unknown, main = false) => (
     <GlassDialogClose key={label} variant={main ? 'solid' : 'quiet'} onClick={() => void onClick()}>{label}</GlassDialogClose>
   )

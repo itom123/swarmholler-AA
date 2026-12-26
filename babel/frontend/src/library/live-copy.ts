@@ -2,6 +2,8 @@ import type { LiveAllowance, LiveLocalMatchState } from './live-types'
 
 const pool = (a: LiveAllowance) => (a.pool_limit != null ? `${a.pool_remaining} of ${a.pool_limit}` : String(a.pool_remaining))
 
+const LAST = 'uses the last live download today'
+
 export const LZ = {
   title: 'ZLIB',
   privacy: 'Live search sends your words to Source Z through the library’s account and keeps a copy of results on this computer. No local files are uploaded.',
@@ -55,8 +57,9 @@ export const LZ = {
   },
   allowanceUse: (a: LiveAllowance) => {
     const left = a.unlimited ? a.pool_remaining : a.remaining
-    return left == null ? '' : left === 1 ? 'uses the last live download today' : `uses 1 of ${left} left today`
+    return left == null ? '' : left === 1 ? LAST : `uses 1 of ${left} left today`
   },
+  last: LAST,
   confirmTitle: {
     read: (title: string) => `Read “${title}”?`,
     add: (title: string) => `Add “${title}” to your vault?`,

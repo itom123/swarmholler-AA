@@ -21,6 +21,7 @@ SHARED = (
     "src/library/clipboard.ts",
     "src/library/copy.ts",
     "src/library/csrf.ts",
+    "src/library/echo.ts",
     "src/library/found-name.ts",
     "src/library/found.ts",
     "src/library/jobs.ts",

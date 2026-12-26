@@ -13,6 +13,7 @@ const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line
 const { bookAt, canAdd, indexed, isArrival, isEntry, itemNamed, labelOf, onTheWay, readingName, searchUploads } = await from('user-library')
 const { filterArrivals, NO_FILTER } = await from('item-filter')
 const { journey } = await from('journey')
+const { isEcho } = await from('echo')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
 const ids = (items) => items.map(({ id }) => id)
@@ -369,4 +370,16 @@ test('the line of an opening menu is on the menu, not on its button', () => {
   assert.deepEqual(blob.material, { frost: 0.6, blur: 10 })
   const plain = { r: 24 }
   assert.equal(frameToLine({ blob: plain, frame: { ...FRAMES.light, body: 0 } }).blob, plain)
+})
+
+test('a second click at the same place does not press what took the place of the first control', () => {
+  const cancel = {}
+  const download = {}
+  const click = (control, at, x = 100, y = 100) => ({ control, at, x, y })
+  const first = click(cancel, 1000)
+  assert.equal(isEcho(first, click(download, 1200, 103, 98)), true)
+  assert.equal(isEcho(first, click(cancel, 1200)), false)
+  assert.equal(isEcho(first, click(download, 1600)), false)
+  assert.equal(isEcho(first, click(download, 1200, 160)), false)
+  assert.equal(isEcho(null, click(download, 1200)), false)
 })

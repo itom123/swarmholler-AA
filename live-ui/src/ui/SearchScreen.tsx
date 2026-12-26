@@ -3,6 +3,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { T, fill } from '@/library/copy'
+import { guardEchoes } from '@/library/echo'
 import { detailsOfRecord, isTaken, noticeAtEnd, type Vault } from '@/library/found'
 import { addressOf, hasTerms, termsOf, type SearchTerms } from '@/library/search-address'
 import type { Action, Adapter, LibraryError, LibraryRecord, QueueResult, SpellSuggestion } from '@/library/types'
@@ -45,10 +46,15 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   const downloads = useRef<HTMLElement>(null)
   const results = useRef<HTMLElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
+  const guarded = !!vault
+  useEffect(() => (guarded ? guardEchoes() : undefined), [guarded])
 
   const typed = useDeferredValue(params)
   const [look, setLook] = useState(0)
-  const lookAnew = useCallback(() => setLook((n) => n + 1), [])
+  const lookAnew = useCallback(() => {
+    setLook((n) => n + 1)
+    vault?.look()
+  }, [vault])
   const seenAt = `${look} ${route.path} ${addressOf(typed)}`
   const held = useRef<{ seenAt: string; files?: ReadonlySet<string> }>({ seenAt: '' })
   const local = useMemo(() => {
@@ -203,7 +209,8 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
         const end = known ? noticeAtEnd(job, known.placeOfJob(job.id), known) : 'plain'
         const notice = { description: job.title, ...(known && { id: job.id }) }
         if (job.status === 'ready' && end !== 'quiet') toast.success(T.toast.ready, { ...notice, ...(end === 'offer' && !unoffered.current.has(job.id) && offerOf(job.id, job.title)) })
-        if (job.status === 'failed') toast.error(T.toast.failed, { ...notice, action: undefined })
+        const isTold = toast.toasts().some(({ id, type }) => id === job.id && type === 'error')
+        if (job.status === 'failed' && !isTold) toast.error(T.toast.failed, { ...notice, action: undefined })
       }
       seen.current[job.id] = job.status
     }

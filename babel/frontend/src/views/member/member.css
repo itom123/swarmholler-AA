@@ -345,7 +345,9 @@
   .mb-item[data-state] .mb-item__tools {
     height: 24px;
   }
+}
 
+@media (max-width: 639px), (pointer: coarse) {
   .mb-item[data-state] .mb-item__tools button::after {
     position: absolute;
     inset: -7px 0;

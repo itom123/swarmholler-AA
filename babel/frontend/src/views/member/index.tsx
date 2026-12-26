@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
 import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-glass'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { A, navigate, useRoute } from '@/app/router'
@@ -6,7 +6,7 @@ import { toast } from '@/app/toast'
 import { ARRIVAL } from '@/copy/arrival'
 import { FILES } from '@/copy/files'
 import { MB, memberFill } from '@/copy/member'
-import { addToVault, canPreview, downloadPath, dropArrival, offerVault, previewPath, retryArrival, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
+import { addToVault, canPreview, downloadPath, dropArrival, offerVault, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
 import { useFileDrop } from '@/library/file-drop'
 import { filterArrivals } from '@/library/item-filter'
 import { languageName } from '@/library/names'
@@ -18,6 +18,7 @@ import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Arrival, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions } from '@/ui/FileActions'
+import { useKeptFocus } from '@/ui/FoundActions'
 import { GlassField } from '@/ui/GlassField'
 import { BookIcon, ClearIcon, CloseIcon, DownloadIcon, ExternalIcon, FileIcon, PlusIcon, TrayIcon } from '@/ui/icons'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
@@ -26,6 +27,7 @@ import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
 import { ReadLink } from '@/ui/ReadLink'
 import { INK } from '@/ui/tones'
+import { useRetry } from '@/ui/useRetry'
 import { NotFound } from '@/views/access'
 import './member.css'
 
@@ -190,10 +192,10 @@ function UploadDrop({ kind, onFile, error }: { kind: Kind; onFile: (file: Picked
   )
 }
 
-function Meter({ label, share }: { label: string; share: number | null }) {
+function Meter({ label, share, ...rest }: { label: string; share: number | null } & HTMLAttributes<HTMLSpanElement>) {
   const known = share !== null
   return (
-    <span className="meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(share * 100) : undefined} data-mode={known ? undefined : 'indeterminate'} style={{ '--p': share ?? 0 } as CSSProperties}>
+    <span className="meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(share * 100) : undefined} data-mode={known ? undefined : 'indeterminate'} style={{ '--p': share ?? 0 } as CSSProperties} {...rest}>
       <span key={`${known}`} className="meter__fill" />
     </span>
   )
@@ -292,11 +294,16 @@ export function ProfileHome() {
 }
 
 function ArrivalRow({ arrival }: { arrival: Arrival }) {
-  const { title, authors, kind, share, error } = arrival
+  const { id, title, authors, kind, share, error } = arrival
   const failed = arrival.state === 'failed'
   const canRead = useReaderVersion() !== null
+  const { retry, question } = useRetry()
+  const box = useKeptFocus<HTMLLIElement>(arrival.state)
+  useLayoutEffect(() => () => {
+    if (box.ref.current?.contains(document.activeElement)) requestAnimationFrame(() => document.querySelector<HTMLElement>(`li:has([data-cover="${id}"]) .more`)?.focus())
+  }, [box.ref, id])
   return (
-    <li className="mb-item" data-state={arrival.state}>
+    <li className="mb-item" data-state={arrival.state} {...box}>
       <span className="mb-item__box" />
       <Monogram title={title} hue={arrival.coverHue} size={36} of={arrival.id} />
       <div className="mb-item__main">
@@ -304,13 +311,14 @@ function ArrivalRow({ arrival }: { arrival: Arrival }) {
         <p className="mb-item__by" role="status">{failed ? ARRIVAL[error ?? 'unavailable'] : joined([authors.join(', '), KIND_LABEL[kind] ?? kind])}</p>
       </div>
       <div className="mb-item__tools">
-        {failed ? <GlassButton size="sm" onClick={() => retryArrival(arrival)}>{MB.arrival.again}</GlassButton> : <Meter label={title} share={share} />}
+        {failed ? <GlassButton size="sm" onClick={() => retry(arrival)} data-main="">{MB.arrival.again}</GlassButton> : <Meter label={title} share={share} tabIndex={-1} data-main="" />}
       </div>
       <div className="mb-item__more">
         {failed
           ? <button type="button" className="field-clear" aria-label={memberFill(MB.arrival.remove, { title })} onClick={() => dropArrival(arrival)}><ClearIcon /></button>
           : <MoreMenu label={FILES.more(title)} entries={[canRead && { label: MB.arrival.read, onSelect: () => openBook(arrival) }, { label: MB.arrival.cancel, onSelect: () => dropArrival(arrival), destructive: true }]} />}
       </div>
+      {question}
     </li>
   )
 }

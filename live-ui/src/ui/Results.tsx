@@ -274,7 +274,7 @@ function FoundRecord({ rec, first, st, entries, vault, room, onQueue, onForget }
   }
   const again = () => {
     if (slip) return press('download', slip)
-    press('add', rec.actions.find(({ result }) => result && place.at === 'failed' && foundAs(result) === place.found))
+    press(place.at === 'failed' ? place.again : 'add', rec.actions.find(({ result }) => result && place.at === 'failed' && foundAs(result) === place.found))
   }
   return (
     <FoundActions

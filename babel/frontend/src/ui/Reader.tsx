@@ -11,6 +11,7 @@ import { useStore } from '@/proto/store'
 import { BooksIcon, ChevronRightIcon, DownloadIcon } from './icons'
 import { Empty, useTitle } from './kit'
 import { INK } from './tones'
+import { useRetry } from './useRetry'
 import './reader.css'
 
 const EASING = 'cubic-bezier(0.22, 0.9, 0.24, 1)'
@@ -90,6 +91,7 @@ function troubleWith(book: Book, view: ReaderView): string | null {
 function Opening({ book, view, open }: { book: Book; view: ReaderView; open: boolean }) {
   const { title } = labelOf(book)
   const item = isArrival(book) ? null : book
+  const { retry, question } = useRetry()
   const cover = useRef<HTMLDivElement>(null)
   const fresh = useRef(!open)
   useTitle(title)
@@ -126,7 +128,8 @@ function Opening({ book, view, open }: { book: Book; view: ReaderView; open: boo
             <>
               <p className="reader__trouble">{trouble}</p>
               <div className="reader__acts">
-                {!view.failed && (!item || view.trouble === 'lost') && <GlassButton size="lg" material="tinted" className={INK} onClick={tryAgain}>{READER.again}</GlassButton>}
+                {!view.failed && (!item || view.trouble === 'lost') && <GlassButton size="lg" material="tinted" className={INK} onClick={() => (isArrival(book) ? retry(book) : tryAgain())}>{READER.again}</GlassButton>}
+                {question}
                 {item && view.trouble !== 'lost' && canPreview(item) && <GlassButton asChild size="lg" material="tinted" className={INK}><a href={previewPath(item)} target="_blank" rel="noopener">{READER.open}</a></GlassButton>}
                 {item && <GlassButton asChild size="lg" icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)} onClick={() => offerVault([item])}>{READER.download}</a></GlassButton>}
               </div>

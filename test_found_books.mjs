@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 
 const from = (name) => import(new URL(`./babel/frontend/src/library/${name}.ts`, import.meta.url))
-const { arrivesAs, asksFirst, deedsFor, detailsOfRecord, detailsOfRow, hasFile, isTaken, keepsFile, kindOf, namesOfRecord, namesOfRow, noticeAtEnd, offersVault, resultOfRow, spotOfJob, spotOfNames, stockOf } = await from('found')
+const { arrivesAs, asksFirst, deedsFor, detailsOfRecord, detailsOfRow, hasFile, isTaken, keepsFile, kindOf, namesOfRecord, namesOfRow, noticeAtEnd, offersVault, resultOfRow, spotOfJob, spotOfNames, stockOf, zlibWaiting } = await from('found')
 const { createLiveAdapter } = await from('live-adapter')
 const { createLiveApi } = await from('live-api')
 const { languageCode, languageName } = await from('names')
@@ -61,6 +61,23 @@ test('one click is enough until the last download of the day', () => {
   assert.equal(asksFirst(false, allowance({ remaining: 6, pool_remaining: 1 })), false)
   assert.equal(asksFirst(false, null), false)
   assert.equal(asksFirst(false, undefined), false)
+})
+
+test('a book that waits for its download counts as taken', () => {
+  for (const [remaining, waiting, asks] of [[2, 0, false], [2, 1, true], [3, 1, false], [3, 2, true], [1, 1, true], [0, 1, false]]) {
+    assert.equal(asksFirst(false, allowance({ remaining }), waiting), asks, `${remaining} left, ${waiting} waiting`)
+  }
+  assert.equal(asksFirst(false, allowance({ unlimited: true, pool_remaining: 2 }), 1), true)
+  assert.equal(asksFirst(true, allowance({ remaining: 2 }), 1), false)
+})
+
+test('a book that waits in Downloads and for the vault is counted once, and not after it starts', () => {
+  const inDownloads = (id, status, mode = 'Source Z live') => ({ id, status, mode })
+  const arriving = (found, state, jobId, share = null) => ({ found, state, jobId, share, itemId: null })
+  assert.equal(zlibWaiting([inDownloads('a', 'queued'), inDownloads('b', 'preparing'), inDownloads('c', 'downloading'), inDownloads('d', 'queued', 'File')], []), 2)
+  assert.equal(zlibWaiting([inDownloads('a', 'queued')], [arriving('zlive:1:abcd', 'coming', 'a'), arriving('zlive:2:abcd', 'coming', null)]), 2)
+  assert.equal(zlibWaiting([inDownloads('a', 'downloading')], [arriving('zlive:1:abcd', 'coming', 'a')]), 0)
+  assert.equal(zlibWaiting([], [arriving('zlive:1:abcd', 'coming', 'b', 0.2), arriving('md5:x', 'coming', null), arriving('zlive:2:abcd', 'offered', 'c'), arriving('zlive:3:abcd', 'failed', null)]), 0)
 })
 
 test('a member without a limit is asked at the last download of the pool', () => {
