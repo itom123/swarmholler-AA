@@ -7,16 +7,27 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import site_icons
+
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "babel" / "frontend" / "src"
 
 
 class FaviconTests(unittest.TestCase):
-    def test_single_file_build_inlines_the_book_favicon(self):
-        page = (FRONTEND.parent / "index.html").read_text(encoding="utf-8")
-        head, body = page.split("</head>")
-        self.assertIn('rel="icon" type="image/svg+xml" href="/src/favicon.svg?inline"', head)
-        self.assertNotIn("favicon.svg", body)
+    def test_both_pages_name_icons_that_safari_can_load(self):
+        for page in ("babel/frontend/index.html", "live-ui/index.html"):
+            head = (ROOT / page).read_text(encoding="utf-8").split("</head>")[0]
+            links = re.findall(r'<link rel="(?:apple-touch-)?icon"[^>]*href="([^"]+)"', head)
+            self.assertEqual(len(links), 3, page)
+            for link in links:
+                self.assertIsNotNone(site_icons.find(link.split("?")[0]), link)
+
+    def test_icon_files_are_real_images(self):
+        self.assertTrue(site_icons.find("/favicon.ico").body.startswith(b"\x00\x00\x01\x00"))
+        self.assertTrue(site_icons.find("/apple-touch-icon.png").body.startswith(b"\x89PNG"))
+        self.assertIsNone(site_icons.find("/"))
+
+    def test_the_book_favicon_keeps_its_colours(self):
         icon = ET.parse(FRONTEND / "favicon.svg").getroot()
         self.assertEqual(icon.get("viewBox"), "0 0 64 64")
         fills = {path.get("fill") for path in icon.findall("{*}path")}
