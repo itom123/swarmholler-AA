@@ -534,6 +534,14 @@ class ShelfTests(unittest.TestCase):
         self.assertRegex(tag, "^[0-9a-f]{16}$")
         self.assertEqual(json.loads(conn.execute("SELECT writes FROM reading_shelf").fetchone()[0]), {"one": 7, "two": 5, "three": 2})
 
+    def test_a_joined_record_names_the_latest_browsers_only(self):
+        conn, schema = self.database_of_items(SHELF_OF_ITEMS)
+        self.keep_old(conn, "item-two", 0, 20, writes='{"one": 7, "two": 3}', **self.kept_as(spread=1))
+        self.keep_old(conn, "item-twin", 0, 22, writes='{"two": 5, "three": 2}', **self.kept_as(spread=5))
+        with mock.patch.object(sys.modules["reading_shelf"], "MOST_BROWSERS", 2):
+            self.start(conn, schema)
+        self.assertEqual(conn.execute("SELECT writes FROM reading_shelf").fetchone()[0], '{"two": 5, "one": 7}')
+
     def test_notes_of_the_earlier_record_stay_if_the_later_one_has_none(self):
         conn, schema = self.database_of_items(WITHOUT_FORMS)
         self.keep_old(conn, "item-two", 0, 20, **self.kept_as((3, "ab"), spread=3))
@@ -547,7 +555,7 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT name FROM sqlite_master WHERE name='reading_shelf_of_items'").fetchall(), [])
 
     def test_records_that_do_not_fit_together_are_not_thrown_away(self):
-        for label, other in (("another type", {"pages": 280}), ("damaged notes", {"pages": 300})):
+        for label, other in (("another type", {"pages": 280}), ("damaged notes", {"pages": 300}), ("too many notes", {"pages": 300})):
             with self.subTest(label):
                 conn, schema = self.database_of_items(SHELF_OF_ITEMS)
                 earlier = self.kept_as((3, "ab"), spread=3, **other)
@@ -555,8 +563,10 @@ class ShelfTests(unittest.TestCase):
                     earlier["marks"] = b"\x01"
                 self.keep_old(conn, "item-two", 0, 20, **earlier)
                 self.keep_old(conn, "item-twin", 0, 22, **self.kept_as((4, "c"), spread=5))
-                for _ in range(2):
-                    self.start(conn, schema)
+                limit = len(earlier["marks"]) if label == "too many notes" else 1000
+                with mock.patch.object(sys.modules["reading_shelf"], "MARKS_BYTES", limit):
+                    for _ in range(2):
+                        self.start(conn, schema)
                 self.assertEqual(self.record_of(conn), (5, {"pages": 300, "spread": 5}, [[4, [{"line": "c"}]]], "tag 1"))
                 self.assertEqual([row["marks"] for row in conn.execute("SELECT marks FROM reading_shelf_of_items WHERE item_id='item-two'")], [earlier["marks"]])
 

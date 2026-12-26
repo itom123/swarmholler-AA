@@ -144,6 +144,24 @@ class Account {
   }
 }
 
+class AccountOfFiles extends Account {
+  names = new Map()
+
+  nameOf(id) {
+    const item = id && itemOf(id)
+    return this.names.has(item) ? id.replace(item, this.names.get(item)) : id
+  }
+
+  answer(method, id, body, asked) {
+    const [status, data] = super.answer(method, this.nameOf(id), body, { ...asked, item: this.nameOf(asked.item) })
+    const askedAs = (record) => ({ ...record, id: (id ? itemOf(id) : asked.item ?? itemOf(record.id)) + (record.id.endsWith(PAGES) ? PAGES : '') })
+    if (data.books) return [status, { books: data.books.map(askedAs) }]
+    if (data.record) return [status, { ...data, record: askedAs(data.record) }]
+    if (method === 'PUT' && status === 200) return [status, { ...data, id: this.nameOf(id) }]
+    return [status, data.revision && method === 'GET' ? askedAs(data) : data]
+  }
+}
+
 const leafOf = (x, pages) => Math.floor((x * pages) / 2)
 const isFlagged = ({ pages, bookmarks, flagNames }, x) => bookmarks.some((leaf) => flagNames?.[leaf] === x && Math.abs((2 * leaf) / pages - x) < 0.03)
 function flagAt(x, { pages, bookmarks, flagNames }) {
@@ -982,6 +1000,139 @@ test('an account that denies every record is not asked for ever', async () => {
   assert.ok(asked < 10)
 })
 
+const shelfOf = async (tab) => (await tab.store.listBooks()).map(({ id }) => id)
+
+async function twoNames() {
+  const account = new AccountOfFiles()
+  const laptop = await Tab.open(browserFor(account))
+  account.names.set('b', 'a')
+  await laptop.read('b')
+  laptop.write(31, stroke(0.3), 'b')
+  await laptop.close()
+  return { account, laptop }
+}
+
+test('two books of one file are one on the shelf, with what was written in both', async () => {
+  const account = new AccountOfFiles()
+  let laptop = await Tab.open(browserFor(account))
+  for (const [id, x] of [['a', 0.1], ['b', 0.2]]) {
+    await laptop.read(id)
+    laptop.write(1 + Math.floor(100 * x), stroke(x), id)
+    await laptop.close()
+  }
+  laptop.browser.offline = true
+  await laptop.read('b')
+  laptop.turn(30, 'b')
+  laptop.write(41, stroke(0.4), 'b')
+  await calmly(laptop.close())
+  laptop.browser.offline = false
+  account.names.set('b', 'a')
+  account.rows.delete('b')
+  laptop = await laptop.reload()
+  await settle(laptop)
+  assert.deepEqual(await shelfOf(laptop), ['a'])
+  for (const id of ['a', 'b']) assert.deepEqual([await strokesOf(laptop, id), laptop.book(id).spread], [[0.1, 0.2, 0.4], 30])
+  assert.equal(account.log.some(({ method }) => method === 'DELETE'), false)
+  assert.equal(await laptop.place.leave(), true)
+  const phone = await Tab.open(browserFor(account))
+  await phone.read()
+  assert.deepEqual([[...phone.browser.books.keys()], await strokesOf(phone), phone.book().spread], [['a'], [0.1, 0.2, 0.4], 30])
+})
+
+test('a second tab that learns the other name of a file takes no note away', async () => {
+  const { account, laptop } = await twoNames()
+  await laptop.read('b')
+  const second = await Tab.open(laptop.browser)
+  await settle(second)
+  assert.deepEqual(await shelfOf(second), ['a'])
+  laptop.write(61, stroke(0.6), 'b')
+  await laptop.close()
+  const phone = await Tab.open(browserFor(account))
+  await phone.read()
+  assert.deepEqual(await strokesOf(phone), [0.3, 0.6])
+})
+
+test('a book with another name gives everything again after the account was set back', async () => {
+  for (const hasRecord of [true, false]) {
+    const account = new AccountOfFiles()
+    const laptop = await Tab.open(browserFor(account))
+    account.names.set('b', 'a')
+    await laptop.bring('b')
+    await laptop.place.flush()
+    const backup = structuredClone(account.rows)
+    await laptop.read('b')
+    laptop.write(31, stroke(0.3), 'b')
+    await laptop.close()
+    await laptop.place.pull()
+    account.rows = hasRecord ? backup : new Map()
+    await laptop.place.pull()
+    await laptop.place.flush()
+    const phone = await Tab.open(browserFor(account))
+    await phone.read()
+    assert.deepEqual(await strokesOf(phone), [0.3], `the backup has the book: ${hasRecord}`)
+  }
+})
+
+test('what is written under one name does not hide that a note under the other name was lost', async () => {
+  const { account, laptop } = await twoNames()
+  await settle(laptop)
+  for (const [name, other] of [['a', 'b'], ['b', 'a']]) {
+    const backup = structuredClone(account.rows)
+    const x = name === 'a' ? 0.6 : 0.8
+    await laptop.read(name)
+    laptop.write(1 + Math.floor(100 * x), stroke(x), name)
+    await laptop.close()
+    account.rows = backup
+    await laptop.read(other)
+    laptop.turn(50 * x, other)
+    await laptop.close()
+    await settle(laptop)
+  }
+  const phone = await Tab.open(browserFor(account))
+  await phone.read()
+  assert.deepEqual(await strokesOf(phone), [0.3, 0.6, 0.8])
+})
+
+test('what is erased elsewhere stays erased in a book with another name, and nothing is sent twice', async () => {
+  const { account, laptop } = await twoNames()
+  await settle(laptop)
+  const phone = await Tab.open(browserFor(account))
+  await phone.read()
+  phone.ink.set(31, [])
+  phone.unsaved.add(31)
+  await phone.close()
+  await settle(laptop, phone)
+  for (const [tab, id] of [[laptop, 'a'], [laptop, 'b'], [phone, 'a']]) assert.deepEqual(await strokesOf(tab, id), [])
+  const sent = account.log.filter(({ method }) => method === 'PUT').length
+  await settle(await laptop.reload())
+  assert.equal(account.log.filter(({ method }) => method === 'PUT').length, sent)
+})
+
+test('a file is taken off under all its names', async () => {
+  for (const [name, offline] of [['a', false], ['b', false], ['a', true], ['b', true]]) {
+    const { account, laptop } = await twoNames()
+    if (name === 'a') await settle(laptop)
+    laptop.browser.offline = offline
+    await laptop.takeOff(name)
+    assert.deepEqual([...laptop.browser.books.keys()], [])
+    laptop.browser.offline = false
+    const later = await laptop.reload()
+    await settle(later)
+    assert.deepEqual([[...later.browser.books.keys()], account.rows.get('a').removed, await later.place.leave()], [[], true, true], `${name}, ${offline}`)
+  }
+})
+
+test('the shelf shows one book also when the names of a file change places', async () => {
+  const { account, laptop } = await twoNames()
+  await settle(laptop)
+  account.names = new Map([['a', 'b']])
+  account.rows = new Map([['b', { ...account.rows.get('a'), id: 'b' }]])
+  await settle(laptop)
+  assert.deepEqual(await shelfOf(laptop), ['b'])
+  for (const id of ['a', 'b']) assert.deepEqual(await strokesOf(laptop, id), [0.3])
+  assert.equal(await laptop.place.leave(), true)
+})
+
 test('a book that this browser knows of but does not have comes again', async () => {
   const { phone } = await two()
   phone.browser.books.clear()
@@ -1237,7 +1388,7 @@ test('the last words tell the place, but not another type without its notes', as
   laptop.turn(30)
   assert.deepEqual(await told(), [100, 30])
   const { writes, revision } = account.rows.get('a')
-  assert.deepEqual(writes, { [laptop.browser.storage.getItem('library.browser@7')]: revision })
+  assert.deepEqual(writes, { [`${laptop.browser.storage.getItem('library.browser@7')}.a`]: revision })
   await laptop.place.pull()
   await laptop.typeset('a', 2)
   assert.deepEqual(await told(), [100, 30])

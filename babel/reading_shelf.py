@@ -73,8 +73,11 @@ def _joined(later: dict, earlier: dict) -> dict | None:
         except (OSError, EOFError, ValueError, TypeError, zlib.error):
             return None
         marks, tag = gzip.compress(json.dumps(sorted(pages.items()), ensure_ascii=False, separators=(",", ":")).encode("utf-8")), secrets.token_hex(8)
+        if len(marks) > MARKS_BYTES:
+            return None
     known, more = _writes(later), _writes(earlier)
     writes = {by: max(known.get(by, 0), more.get(by, 0)) for by in {**more, **known}}
+    writes = dict(sorted(writes.items(), key=lambda one: one[1])[-MOST_BROWSERS:])
     return {"book": json.dumps(both, ensure_ascii=False, separators=(",", ":")), "writes": json.dumps(writes), "marks": marks, "marks_tag": tag}
 
 

@@ -1888,7 +1888,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 self.send_json(200, reading_shelf.book(conn, u, item_id, form) if item_id else {"books": reading_shelf.books(conn, u, query.get("item"))}); return
             if method == "PUT" and item_id:
-                self.send_json(200, {"ok": True, "revision": reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso())}); return
+                self.send_json(200, {"ok": True, **reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso())}); return
             if method == "DELETE" and item_id:
                 since = re.fullmatch(r"\d{1,12}", query.get("since", "0"))
                 self.send_json(200, {"ok": True, "removed": reading_shelf.remove(conn, u, item_id, moment(-int(since[0]) if since else 0))}); return

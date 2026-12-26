@@ -76,7 +76,8 @@ function isInUse({ id, placeAt, bookmarks }) {
   return !!(placeAt || bookmarks?.length || tag || marked)
 }
 
-const standing = (book) => [hand.isOpen(book.id), book.id === chosen, book.placeAt ?? 0, isInUse(book), book.openedAt ?? 0, !isPages(book.id)].map(Number)
+const nameOf = (id) => itemOf(entryOf(id)?.as ?? entryOf(otherOf(id))?.as ?? id)
+const standing = (book) => [hand.isOpen(book.id), book.id === chosen, !entryOf(book.id)?.as, book.placeAt ?? 0, isInUse(book), book.openedAt ?? 0, !isPages(book.id)].map(Number)
 
 function isBefore(one, other) {
   const [ours, theirs] = [standing(one), standing(other)]
@@ -85,9 +86,15 @@ function isBefore(one, other) {
 }
 
 export function inFront(list) {
-  const here = new Map(list.map((book) => [book.id, book]))
-  return list.filter((book) => !here.has(otherOf(book.id)) || isBefore(book, here.get(otherOf(book.id))))
+  const front = new Map()
+  for (const book of list) {
+    const name = nameOf(book.id)
+    if (!front.has(name) || isBefore(book, front.get(name))) front.set(name, book)
+  }
+  return list.filter((book) => front.get(nameOf(book.id)) === book)
 }
+
+export const allOf = (id) => [...new Set([id, otherOf(id), ...books.keys()])].filter((other) => nameOf(other) === nameOf(id))
 
 export const formInUse = (id) => inFront([itemOf(id), pagesOf(id)].map(bookOf).filter((book) => book && isInUse(book)))[0]?.id
 
@@ -154,6 +161,7 @@ function plan(ms) {
 }
 
 const knownFrom = ({ revision, book, writes = {} }) => ({ revision, book, by: Object.keys(writes).find((who) => writes[who] === revision) })
+const writerOf = (id) => `${browser}.${itemOf(id).slice(0, 8)}`
 const isLost = ({ revision, by }, { writes = {} }) => !!by && !(writes[by] >= revision)
 const isNews = (id) => !entryOf(id)?.revision || !same(plain(books.get(id)), entryOf(id).book)
 
@@ -174,7 +182,7 @@ function isSettled(id) {
 
 const everyId = () => new Set([...books.keys(), ...noted()])
 const allSettled = () => [...everyId()].every(isSettled)
-const fromNothing = (id, patch) => write(id, { ...NOTHING, marked: (entryOf(id)?.marked ?? 0) + 1, markedAt: entryOf(id)?.markedAt, ...patch })
+const fromNothing = (id, patch) => write(id, { ...NOTHING, as: entryOf(id)?.as, marked: (entryOf(id)?.marked ?? 0) + 1, markedAt: entryOf(id)?.markedAt, ...patch })
 const instead = (id, revision) => fromNothing(id, { revision, tag: ANY })
 
 export function note(book, marked = false) {
@@ -198,11 +206,11 @@ export function noteMarks(id) {
 }
 
 export function gone(id) {
-  const { revision } = entryOf(id) ?? NOTHING
+  const { revision, as } = entryOf(id) ?? NOTHING
   books.delete(id)
   off.set(id, turn += 1)
   unsettle()
-  write(id, revision ? { revision, gone: Date.now() } : null)
+  write(id, revision ? { revision, as, gone: Date.now() } : null)
   if (revision) void inLine(id, () => send(id)).catch(() => plan(LATER_MS))
 }
 
@@ -406,20 +414,21 @@ async function send(id, tries = 0) {
   if (entry.wanted && entry.marked) await look(id)
   const { since, base, tag, marked, over, book, marks } = await alone(id, () => copyOf(id))
   if (!book) return
-  const body = { base, book, by: browser }
+  const body = { base, book, by: writerOf(id) }
   const packed = marks && await packMarks(marks)
   const tooMany = packed?.data?.length > MOST_MARKS
   if (packed && !tooMany && packed.tag !== tag) body.marks = packed.data ? packed : null
   try {
     if (tooMany) throw Object.assign(new Error('There are too many notes for the account.'), { status: 413 })
-    const { revision } = await ask('PUT', `/${id}`, body)
+    const { id: name = id, revision } = await ask('PUT', `/${id}`, body)
+    const as = name === id ? undefined : name
     if (isOffSince(id, since)) {
       if (books.has(id)) instead(id, revision)
-      else write(id, { revision, gone: Date.now() })
+      else write(id, { revision, as, gone: Date.now() })
       return send(id)
     }
     const now = { ...NOTHING, ...entryOf(id) }
-    write(id, { ...now, revision, by: browser, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
+    write(id, { ...now, as, revision, by: body.by, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
   } catch (failure) {
     if (failure.status === 413 && (tooMany || 'marks' in body)) {
       if (!over) host.tooMuch()
@@ -468,10 +477,12 @@ export async function leave() {
 export function lastWords() {
   for (const [id, book] of books) {
     if (!isNews(id) || apart.has(id) || !isKnownType(id)) continue
-    const body = { base: entryOf(id)?.revision ?? 0, book: plain(book), by: browser }
+    const body = { base: entryOf(id)?.revision ?? 0, book: plain(book), by: writerOf(id) }
     if (JSON.stringify(body).length < LAST_WORDS) void ask('PUT', `/${id}`, body, { keepalive: true }).catch(() => {})
   }
 }
+
+const namesakes = (name) => [...everyId()].filter((id) => entryOf(id)?.as === name && (books.has(id) || entryOf(id).gone))
 
 export async function pull(item = null) {
   const isMeant = (id) => !item || itemOf(id) === item
@@ -482,8 +493,11 @@ export async function pull(item = null) {
   const there = new Set()
   let changed = false
   for (const record of answer.books) {
-    there.add(record.id)
-    if (await inLine(record.id, () => !(offThere.get(record.id) > since) && settle(record, before.get(record.id) ?? 0))) changed = true
+    if (!item && entryOf(record.id)?.as) change(record.id, { as: undefined })
+    for (const id of [record.id, ...namesakes(record.id)]) {
+      there.add(id)
+      if (await inLine(id, () => !(offThere.get(id) > since) && settle({ ...record, id }, before.get(id) ?? 0))) changed = true
+    }
   }
   for (const id of everyId()) {
     if (there.has(id) || !isMeant(id)) continue

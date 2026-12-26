@@ -1,9 +1,9 @@
 import * as engine from '../js/store.js?engine'
 import * as files from './files.js'
-import { isPages, itemOf, otherOf } from './forms.js'
+import { isPages, itemOf } from './forms.js'
 import { isSetLike } from './merge.js'
 import { ticketOf } from './pdf.js'
-import { alone, begin, bookOf, dropFileWith, gone, inFront, isOffSince, know, note, noteMarks } from './place.js'
+import { allOf, alone, begin, bookOf, dropFileWith, gone, inFront, isOffSince, know, note, noteMarks } from './place.js'
 import { host } from './realm.js'
 import { Source } from './source.js'
 
@@ -122,7 +122,7 @@ export const turnBook = (book, marks) => unlessGone(book.id, () => {
 })
 
 export async function deleteBook(id) {
-  const forms = [id, otherOf(id)]
+  const forms = allOf(id)
   forms.forEach(gone)
   await Promise.all(forms.map((form) => {
     sources.delete(form)
