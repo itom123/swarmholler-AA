@@ -166,6 +166,7 @@ export function holdTheNib(app) {
 
   reader.pointerUp = (event) => {
     wanting = null
+    if (reader.ink) reader.ink.clock = event.timeStamp / 1000
     up(event)
   }
 

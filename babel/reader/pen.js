@@ -139,20 +139,25 @@ function pictureUnder(layer, page, box) {
   return { picture, x, y }
 }
 
-function rest(layer) {
-  const { live } = layer
-  if (!live?.trail || live.shape || live.ruler) return
+function findShape(live) {
+  if (!live?.trail || live.shape || live.ruler) return false
   const path = pathOf(live.trail.raw.slice(0, live.restsFrom + 1))
   const shape = shapeIn(path, true)
-  if (!shape) return
-  Object.assign(live, { shape, path, hand: live.stroke, grip: live.raw })
+  if (shape) Object.assign(live, { shape, path, hand: live.stroke, grip: live.raw })
+  return !!shape
+}
+
+function rest(layer) {
+  const { live } = layer
+  if (!findShape(live)) return
   navigator.vibrate?.(10)
   morph(layer, live)
 }
 
-function arm(layer, live) {
+function arm(layer, live, at) {
   clearTimeout(live.timer)
   live.anchor = live.raw
+  live.restsSince = at
   live.restsFrom = live.trail.raw.length
   live.timer = setTimeout(() => { live.timer = setTimeout(rest, HEARD_MS, layer) }, HOLD_MS)
 }
@@ -238,7 +243,7 @@ export function steadyThePen() {
       const [strength, at] = [live.k, this.clock ?? performance.now() / 1000]
       const [quick, slow] = (FEEL[this.by] ?? FEEL.touch).map((seconds) => strength && seconds * (0.4 + 2 * strength))
       Object.assign(live, { strength, k: 0, raw: first, trail: new Trail(first, at, { quick, slow }), sure: nowhere(), isFelt: force !== null, usual: USUAL[TOOL_KIND[tool]], sens: inkSettings.get(tool).pressure ?? 0 })
-      arm(this, live)
+      arm(this, live, at)
     },
 
     extend(u, v, force = null, lean = null, at = performance.now() / 1000) {
@@ -252,7 +257,7 @@ export function steadyThePen() {
         return void show(this, live, drawn(shape, live.path))
       }
       live.trail.add(live.raw, at)
-      if (apart(live.anchor, live.raw) > STILL) arm(this, live)
+      if (apart(live.anchor, live.raw) > STILL) arm(this, live, at)
     },
 
     follow(isRuled = false) {
@@ -301,6 +306,8 @@ export function steadyThePen() {
       live.pred = null
       this.touchLive(0)
       const { page, stroke: shown } = live
+      const isHeld = 1000 * (this.clock - live.restsSince) >= HOLD_MS + HEARD_MS
+      if (isHeld && findShape(live)) live.stroke = even(this, live, live.hand, drawn(live.shape, live.path))
       const done = finish(this, live)
       const picture = this.layers.get(page)
       const box = picture && join(boxOf(shown, picture.canvas), boxOf(done.stroke, picture.canvas))

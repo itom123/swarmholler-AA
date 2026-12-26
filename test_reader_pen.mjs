@@ -302,6 +302,14 @@ test('a device that stalls while the pen moves on does not take that for a rest'
   assert.equal(ink.live.shape?.kind, 'polygon')
 })
 
+test('a shape that was held is made when the pen is lifted, also if the device is too busy for its clock', () => {
+  const lifted = (after) => { const ink = draw(byHand(box, chance(13))); ink.clock = 1 + after; ink.end(); return ink.undoStack.at(-1) }
+  const held = lifted(0.9)
+  assert.equal(new Set(held.strokes[0].wf).size, 1)
+  assert.ok(held.hand && held.strokes[0].wf.length < 50)
+  assert.equal(lifted(0.2).hand, undefined)
+})
+
 test('nothing is made of writing, of a rest in the middle of it, or without steadiness', () => {
   const word = byHand((t) => [0.2 + 0.1 * t, 0.4 + 0.008 * Math.sin(40 * t)], chance(14), { shaky: 0.01 })
   const ink = draw(byHand(oval(0.012, 0.09, { turns: 0.6 }), chance(15)), { hold: true, then: word })
