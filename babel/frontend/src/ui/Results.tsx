@@ -2,7 +2,7 @@ import { forwardRef, useMemo, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
 import { copyWithToast } from '@/library/clipboard'
 import { T, fill, pad } from '@/library/copy'
-import { deedsFor, detailsOfRecord, formatOf, kindOf, namesOfRecord, type Deed, type Vault } from '@/library/found'
+import { deedsFor, detailsOfRecord, formatOf, isTaken, kindOf, namesOfRecord, type Deed, type Vault } from '@/library/found'
 import { foundAs } from '@/library/found-name'
 import { shortAuthors } from '@/library/names'
 import type { Action, LibraryRecord, Source } from '@/library/types'
@@ -259,7 +259,7 @@ export function RecordCard({
 }
 
 const deedsOf = (rec: LibraryRecord, action: Action, vault: Vault) => deedsFor(formatOf(rec, action), kindOf(rec, action), vault)
-const offered = (rec: LibraryRecord, action: Action, vault: Vault) => deedsOf(rec, action, vault).includes('add') && !['here', 'coming'].includes(vault.place(namesOfRecord(rec)).at)
+const offered = (rec: LibraryRecord, action: Action, vault: Vault) => deedsOf(rec, action, vault).includes('add') && !isTaken(vault.place(namesOfRecord(rec)))
 
 function FoundRecord({ rec, first, st, entries, vault, room, onQueue, onForget }: Found & {
   rec: LibraryRecord; first: Action; st: (a: Action) => ActState | undefined; entries: MenuEntry[]; onQueue: Queue

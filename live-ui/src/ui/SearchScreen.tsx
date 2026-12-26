@@ -3,7 +3,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { T, fill } from '@/library/copy'
-import { detailsOfRecord, type Vault } from '@/library/found'
+import { detailsOfRecord, isTaken, noticeAtEnd, type Vault } from '@/library/found'
 import { addressOf, hasTerms, termsOf, type SearchTerms } from '@/library/search-address'
 import type { Action, Adapter, LibraryError, LibraryRecord, QueueResult, SpellSuggestion } from '@/library/types'
 import { useLiveZ } from '@/library/useLiveZ'
@@ -152,22 +152,35 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   const onTry = (q: string) => search({ source: params.source, q, title: '', author: '' })
 
   const expectFile = useHandoff(lib.jobs)
-  const announce = useCallback(({ job_id, already, file_url }: QueueResult, title: string, offer = false) => {
-    const show = { label: T.toast.show, onAction: showDownloads }
+  const vaultNow = useRef(vault)
+  vaultNow.current = vault
+  const offerOf = useCallback((jobId: string, title: string) => {
     const add = async () => {
-      const why = await vault?.addJob(job_id)
+      const why = await vaultNow.current?.addJob(jobId)
       if (why) toast.error(why, { description: title })
     }
+    return { duration: OFFER_MS, action: { label: T.vault.add, onAction: add } }
+  }, [])
+  const unoffered = useRef(new Set<string>())
+  const announce = useCallback(({ job_id, already, file_url }: QueueResult, title: string, offer = false) => {
+    const show = { label: T.toast.show, onAction: showDownloads }
     if (!vault) {
       if (!already) expectFile(job_id)
       toast(already ? T.note.already : T.toast.queued, { description: title, action: show })
       return
     }
-    if (file_url) saveFile(file_url)
-    else expectFile(job_id)
+    if (offer) unoffered.current.delete(job_id)
+    else unoffered.current.add(job_id)
+    const notice = { id: job_id, description: title, ...(offer ? offerOf(job_id, title) : { action: show }) }
+    if (file_url) {
+      saveFile(file_url)
+      toast.success(T.toast.ready, notice)
+    } else {
+      expectFile(job_id)
+      toast(T.toast.queued, { ...notice, type: 'default' })
+    }
     vault.look()
-    toast(file_url ? T.toast.ready : T.toast.queued, { description: title, ...(offer ? { duration: OFFER_MS, action: { label: T.vault.add, onAction: add } } : { action: show }) })
-  }, [expectFile, showDownloads, vault])
+  }, [expectFile, offerOf, showDownloads, vault])
 
   const onQueue = (rec: LibraryRecord, action: Action, offer?: boolean) =>
     lib.queue(rec, action, vault && detailsOfRecord(rec, action)).then(
@@ -182,25 +195,37 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   }, [poll, announce])
 
   const seen = useRef<Record<string, string>>({})
-  const vaultNow = useRef(vault)
-  vaultNow.current = vault
   useEffect(() => {
     for (const job of lib.jobs) {
       const before = seen.current[job.id]
       if (before && before !== job.status) {
-        const place = vaultNow.current?.placeOfJob(job.id).at
-        if (job.status === 'ready' && place !== 'coming' && place !== 'here') toast.success(T.toast.ready, { description: job.title })
-        if (job.status === 'failed') toast.error(T.toast.failed, { description: job.title })
+        const known = vaultNow.current
+        const end = known ? noticeAtEnd(job, known.placeOfJob(job.id), known) : 'plain'
+        const notice = { description: job.title, ...(known && { id: job.id }) }
+        if (job.status === 'ready' && end !== 'quiet') toast.success(T.toast.ready, { ...notice, ...(end === 'offer' && !unoffered.current.has(job.id) && offerOf(job.id, job.title)) })
+        if (job.status === 'failed') toast.error(T.toast.failed, { ...notice, action: undefined })
       }
       seen.current[job.id] = job.status
     }
-  }, [lib.jobs])
+  }, [lib.jobs, offerOf])
+
+  useEffect(() => {
+    for (const { id, action } of toast.toasts()) {
+      if (vault && action?.label === T.vault.add && isTaken(vault.placeOfJob(id))) toast.dismiss(id)
+    }
+  }, [vault])
 
   const onClearJobs = (ids: string[]) => clearJobs(ids).then(
-    () => { toast.success(T.toast.cleared) },
+    () => {
+      ids.forEach((id) => toast.dismiss(id))
+      toast.success(T.toast.cleared)
+    },
     (err: Error) => { toast.error(T.toast.clearFailed, { description: err.message }) },
   )
-  const onCancelJob = (id: string) => cancelJob(id).catch((err: Error) => { toast.error(T.toast.cancelFailed, { description: err.message }) })
+  const onCancelJob = (id: string) => cancelJob(id).then(
+    () => { toast.dismiss(id) },
+    (err: Error) => { toast.error(T.toast.cancelFailed, { description: err.message }) },
+  )
 
   useEffect(() => {
     const el = sentinel.current

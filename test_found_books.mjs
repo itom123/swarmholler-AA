@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 
 const from = (name) => import(new URL(`./babel/frontend/src/library/${name}.ts`, import.meta.url))
-const { arrivesAs, asksFirst, deedsFor, detailsOfRecord, detailsOfRow, hasFile, keepsFile, kindOf, namesOfRecord, namesOfRow, offersVault, resultOfRow, spotOfJob, spotOfNames, stockOf } = await from('found')
+const { arrivesAs, asksFirst, deedsFor, detailsOfRecord, detailsOfRow, hasFile, isTaken, keepsFile, kindOf, namesOfRecord, namesOfRow, noticeAtEnd, offersVault, resultOfRow, spotOfJob, spotOfNames, stockOf } = await from('found')
 const { createLiveAdapter } = await from('live-adapter')
 const { createLiveApi } = await from('live-api')
 const { languageCode, languageName } = await from('names')
@@ -199,6 +199,16 @@ test('a line shows why its book did not arrive, and can try again', () => {
   assert.equal(offersVault(job('ready'), failed, withReader), true)
   assert.equal(offersVault(job('expired'), failed, withReader), false)
   assert.equal(offersVault(job('downloading'), { at: 'coming', share: 0.4 }, withReader), true)
+})
+
+test('the notice of a finished download keeps the offer, and is quiet for a book that is in the vault or on its way there', () => {
+  const end = (place, more) => noticeAtEnd(job('ready', more), place, withReader)
+  assert.equal(end(OFFERED), 'offer')
+  assert.equal(end(NOWHERE), 'plain')
+  assert.equal(end(OFFERED, { filename: 'harbour.cbr' }), 'plain')
+  assert.equal(end({ at: 'failed', why: 'Your vault is full', found: LIVE, kept: true }), 'plain')
+  for (const place of [{ at: 'coming', share: null }, { at: 'here', file: '/api/v2/items/own/download', link: null, open() {} }]) assert.deepEqual([isTaken(place), end(place)], [true, 'quiet'], place.at)
+  assert.deepEqual([isTaken(OFFERED), isTaken({ at: 'failed' })], [false, false])
 })
 
 function service(made) {
