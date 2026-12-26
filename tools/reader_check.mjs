@@ -1,0 +1,348 @@
+import { spawn } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CONTROLS, PARTS } from '../babel/reader/parts.js'
+
+const { base, session, items, chapters, chrome, profile, graphics, pictures } = JSON.parse(process.argv[2])
+const SLOW_MS = 120_000
+const STEP_MS = 30_000
+const LOOK_AGAIN_MS = 120
+const EXPECTED = /status of 40[149]/
+const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+
+const drawing = graphics === 'device' ? ['--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', ...drawing, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const address = await new Promise((found, failed) => {
+  let said = ''
+  browser.stderr.on('data', (part) => { said += part; const match = said.match(/ws:\/\/\S+/); if (match) found(match[0]) })
+  browser.once('exit', () => failed(new Error(`Chrome did not start: ${said.slice(-400)}`)))
+})
+const line = new WebSocket(address)
+await new Promise((open, failed) => { line.onopen = open; line.onerror = failed })
+const asked = new Map()
+const heard = new Map()
+let count = 0
+line.onmessage = ({ data }) => {
+  const { id, result, error, method, params, sessionId } = JSON.parse(data)
+  if (id) { const [done, failed] = asked.get(id); asked.delete(id); if (error) failed(new Error(error.message)); else done(result) } else heard.get(sessionId)?.(method, params)
+}
+const send = (method, params = {}, sessionId = undefined) => new Promise((done, failed) => { count += 1; asked.set(count, [done, failed]); line.send(JSON.stringify({ id: count, method, params, sessionId })) })
+
+class Page {
+  static async open({ width = 1000, height = 720, phone = false, theme = 'light', still = true } = {}) {
+    const page = new Page()
+    const { browserContextId } = await send('Target.createBrowserContext')
+    await send('Storage.setCookies', { browserContextId, cookies: [{ name: 'babel_session', value: session, url: base, httpOnly: true, sameSite: 'Lax' }] })
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+    Object.assign(page, { id: sessionId, context: browserContextId, phone, problems: [] })
+    heard.set(sessionId, (method, params) => {
+      if (method === 'Runtime.exceptionThrown') page.problems.push(params.exceptionDetails.exception?.description?.slice(0, 300) ?? params.exceptionDetails.text)
+      if (method === 'Log.entryAdded' && params.entry.level === 'error') page.problems.push(params.entry.text.slice(0, 300))
+      if (method === 'Runtime.consoleAPICalled' && params.type === 'error') page.problems.push(params.args.map((part) => part.value ?? part.description).join(' ').slice(0, 300))
+    })
+    for (const domain of ['Page', 'Runtime', 'Log']) await page.send(`${domain}.enable`)
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone })
+    if (phone) await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    await page.scheme(theme, still)
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: "try { localStorage.setItem('babel.live.privacy.v1', '1') } catch {}" })
+    return page
+  }
+
+  send(method, params) { return send(method, params, this.id) }
+
+  scheme(theme, still = true) {
+    return this.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: still ? 'reduce' : 'no-preference' }] })
+  }
+
+  async run(job, ...values) {
+    const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression: `(${job})(${values.map((value) => JSON.stringify(value)).join(',')})`, awaitPromise: true, returnByValue: true })
+    if (exceptionDetails) throw new Error((exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0])
+    return result.value
+  }
+
+  inside(job, ...values) {
+    return this.run(`(...values) => { const { contentWindow } = document.querySelector('.reader__frame'); return (${job})(contentWindow, contentWindow.folio, ...values) }`, ...values)
+  }
+
+  async until(what, job, { ms = STEP_MS, values = [], inside = false } = {}) {
+    const end = Date.now() + ms
+    let last = null
+    while (Date.now() < end) {
+      try { last = await (inside ? this.inside(job, ...values) : this.run(job, ...values)); if (last) return last } catch (failure) { last = failure.message }
+      await wait(LOOK_AGAIN_MS)
+    }
+    throw new Error(`${what} did not happen in ${ms / 1000} s (${JSON.stringify(last)}). The page says: ${await this.run(() => document.body?.innerText.slice(0, 160).replace(/\s+/g, ' '))}. Problems: ${this.problems.slice(-3).join(' | ') || 'none'}`)
+  }
+
+  async visit(path) {
+    await this.send('Page.navigate', { url: base + path })
+    await this.until(`the page ${path}`, (path) => location.pathname === path && document.querySelector('#root')?.children.length > 0, { values: [path.split('?')[0]] })
+  }
+
+  async tap(what, job, { inside = false, values = [] } = {}) {
+    const place = `(...all) => { const el = (${job})(...all); if (!el || !el.checkVisibility()) return null; const box = el.getBoundingClientRect(); const frame = el.ownerDocument.defaultView.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }; return [frame.left + box.left + box.width / 2, frame.top + box.top + box.height / 2] }`
+    const [x, y] = await this.until(what, place, { inside, values })
+    if (this.phone) {
+      await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      return this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+  }
+
+  async drag(from, to) {
+    const move = (type, [x, y], more) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...more })
+    await move('mouseMoved', from, { button: 'none' })
+    await move('mousePressed', from, { buttons: 1, clickCount: 1 })
+    for (let k = 1; k <= 10; k += 1) await move('mouseMoved', from.map((at, side) => at + ((to[side] - at) * k) / 10), { buttons: 1 })
+    await move('mouseReleased', to, { clickCount: 1 })
+  }
+
+  async key(key, code, number) {
+    for (const type of ['keyDown', 'keyUp']) await this.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: number })
+  }
+
+  reading(id) {
+    return this.until('the book', (_window, folio, id) => folio?.reader?.isOpen && folio.reader.phase === 'reading' && folio.reader.meta.id === id && !!document.querySelector('.reader[data-shown]'), { ms: SLOW_MS, values: [id], inside: true })
+  }
+
+  shelf() {
+    return this.until('the shelf', (window, folio) => location.pathname === '/read' && folio?.shelf && !folio.reader.isOpen && !window.document.hidden, { ms: SLOW_MS, inside: true })
+  }
+
+  records() {
+    return this.run(async () => {
+      const { state } = await (await fetch('/api/v2/client-state')).json()
+      const { books } = await (await fetch('/api/v2/reading', { headers: { 'X-Library-Account': String(state.viewerId) } })).json()
+      return Object.fromEntries(books.map(({ id, removed, book, marksTag }) => [id, { removed, spread: book?.spread ?? 0, notes: !!marksTag }]))
+    })
+  }
+
+  async account(id, isSo) {
+    const end = Date.now() + STEP_MS
+    let saved = null
+    while (Date.now() < end) {
+      saved = (await this.records())[id]
+      if (saved && isSo(saved)) return []
+      await wait(500)
+    }
+    return [`the account has ${JSON.stringify(saved)}`]
+  }
+
+  async picture(name) {
+    if (!pictures) return
+    mkdirSync(pictures, { recursive: true })
+    const { data } = await this.send('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(pictures, `${name}.png`), Buffer.from(data, 'base64'))
+  }
+
+  close() { return send('Target.disposeBrowserContext', { browserContextId: this.context }) }
+}
+
+let number = 0
+let failures = 0
+function tell(name, wrong) {
+  number += 1
+  if (wrong.length) failures += 1
+  console.log(wrong.length ? `not ok ${number} - ${name}: ${wrong.slice(0, 6).join('; ')}` : `ok ${number} - ${name}`)
+}
+const same = (what, is, wanted) => (JSON.stringify(is) === JSON.stringify(wanted) ? [] : [`${what} is ${JSON.stringify(is)}, not ${JSON.stringify(wanted)}`])
+const is = (what, truth) => (truth ? [] : [what])
+async function check(name, job) {
+  const before = failures
+  try { tell(name, (await job()).flat()) } catch (failure) { tell(name, [failure.message]) }
+  return failures === before
+}
+
+const LOOK = {
+  light: { '--accent': '#0a6cff', '--panel': '#fcfcfd' },
+  dark: { '--accent': '#3291ff' },
+  '.cap': { 'backdrop-filter': 'blur(18px) saturate(1.7)', 'border-top-left-radius': '23px' },
+  '#tray': { 'backdrop-filter': 'blur(18px) saturate(1.7)', 'border-top-left-radius': '31px' },
+  '#rb-pages': { 'font-size': '15px', 'font-weight': '500' },
+  '#panel': { 'backdrop-filter': 'blur(30px) saturate(1.8)', 'border-top-left-radius': '28px' },
+  '#light-pop': { 'backdrop-filter': 'blur(30px) saturate(1.8)', 'border-top-left-radius': '24px' },
+}
+const looks = async (page, ...parts) => Object.entries(await page.inside((window, _folio, parts) => Object.fromEntries(parts.map(([part, wanted]) => {
+  const el = /^\w/.test(part) ? window.document.body : [...window.document.querySelectorAll(part)].find((el) => el.checkVisibility())
+  const style = el && window.getComputedStyle(el)
+  return [part, Object.keys(wanted).map((name) => (style ? style.getPropertyValue(name).trim() : 'not on the screen'))]
+})), parts.map((part) => [part, LOOK[part]]))).flatMap(([part, found]) => Object.entries(LOOK[part]).flatMap(([name, wanted], k) => same(`${name} of ${part}`, found[k], wanted)))
+
+const strangers = (page) => page.inside((window, _folio, known, places) => {
+  const shown = [...window.document.querySelectorAll('button, input, select, textarea, a, summary, [role="button"], [contenteditable]')].filter((el) => el.checkVisibility())
+  const parts = [...window.document.body.children].filter((el) => el.checkVisibility() && !places.includes(el.id))
+  return [...shown.filter((el) => !el.matches(known)), ...parts].map((el) => `${el.outerHTML.slice(0, 90)} is on the screen but not on our list`)
+}, CONTROLS.join(','), PARTS)
+const letters = (page, within) => page.inside((window, _folio, within) => {
+  const walk = window.document.createTreeWalker(window.document.body, window.NodeFilter.SHOW_TEXT)
+  const wrong = new Set()
+  for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+    const el = text.parentElement
+    if (!text.data.trim() || !el.closest(within) || !el.checkVisibility() || /^(STYLE|SCRIPT)$/.test(el.tagName)) continue
+    const family = window.getComputedStyle(el).fontFamily
+    if (!family.startsWith('"Geist Variable"')) wrong.add(`“${text.data.trim().slice(0, 24)}” is set in ${family.slice(0, 40)}`)
+  }
+  return [...wrong]
+}, within)
+
+async function desktop() {
+  const page = await Page.open({ still: false })
+  const { pdf, epub, txt } = items
+  const opened = await check('one click on Read opens a PDF', async () => {
+    await page.visit(`/item/${pdf.id}`)
+    await page.tap('the button Read', () => [...document.querySelectorAll('a')].find((a) => a.textContent.trim() === 'Read'))
+    await page.until('the cover', () => !!document.querySelector('.reader[data-shown]'), { ms: 5000 })
+    await page.reading(pdf.id)
+    await page.scheme('light')
+    return [same('the address', await page.run(() => location.pathname), `/read/${pdf.id}`), same('the title', await page.inside((window) => window.document.getElementById('bar-name').textContent), pdf.title)]
+  })
+  if (!opened) return page.close()
+  await check('the bars have our look', async () => {
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    await page.picture('pdf')
+    return [await looks(page, 'light', '.cap', '#tray', '#rb-pages'), await letters(page, '#bar, #tray'), await strangers(page)]
+  })
+  await check('our look stays, however hard the engine insists on its own', async () => {
+    await page.inside((window, folio) => {
+      const loud = '{ border-radius: 1px !important; font: 700 40px "Made Up" !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: red !important }'
+      const names = ':is(html, body):is(html, body) { --ui: "Made Up" !important; --accent: red !important; --panel: red !important; --glass: red !important }'
+      const many = ':is(html, body, .cap, #tray, #rb-pages, #panel, #bar-name)'
+      window.document.head.insertAdjacentHTML('beforeend', `<style id="loud">@layer engine { ${many}${many}${many} ${loud} ${names} } ${many}${many} ${loud} ${names}</style>`)
+      window.document.getElementById('tray').style.setProperty('border-radius', '2px')
+      folio.ui.openSettings()
+    })
+    await wait(300)
+    await page.picture('loud')
+    const wrong = [...await looks(page, 'light', '.cap', '#tray', '#rb-pages', '#panel'), ...await letters(page, '#bar, #tray, #panel .line, #panel h3')]
+    await page.inside((window, folio) => { window.document.getElementById('loud').remove(); window.document.getElementById('tray').style.removeProperty('border-radius'); folio.ui.closePanel() })
+    return wrong
+  })
+  await check('a control that is not on our list stays hidden', () => page.inside(async (window, folio) => {
+    folio.ui.openSettings()
+    window.document.querySelector('[data-pane="app"]').insertAdjacentHTML('beforeend', '<section id="made-up"><h3>New</h3><div class="line"><span>New</span><button type="button" class="switch"></button></div></section>')
+    window.document.body.insertAdjacentHTML('beforeend', '<div id="news">New</div>')
+    await new Promise((done) => { setTimeout(done, 50) })
+    const wrong = ['made-up', 'news'].filter((id) => window.document.getElementById(id).checkVisibility())
+    for (const id of ['made-up', 'news']) window.document.getElementById(id).remove()
+    folio.ui.closePanel()
+    return wrong
+  }))
+  await check('an arrow key turns the page', async () => {
+    await page.key('ArrowRight', 'ArrowRight', 39)
+    return is('the next page did not come', await page.until('the next page', (_window, folio) => folio.reader.meta.spread > 0, { ms: SLOW_MS, inside: true }))
+  })
+  await check('the highlighter leaves a mark', async () => {
+    await page.key('h', 'KeyH', 72)
+    await page.until('the highlighter', (window) => window.document.getElementById('rb-yellow').getAttribute('aria-pressed') === 'true', { inside: true })
+    await page.drag([620, 300], [800, 300])
+    await page.until('the mark', (_window, folio) => folio.reader.ink.marks.size > 0, { inside: true })
+    await page.picture('mark')
+    await page.key('h', 'KeyH', 72)
+    return []
+  })
+  await check('Back leads to the page before', async () => {
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
+    await page.until('the page before', (id) => location.pathname === `/item/${id}` && !document.querySelector('.reader[data-shown]'), { values: [pdf.id] })
+    return []
+  })
+  await check('place and mark reach the account', () => page.account(pdf.id, ({ spread, notes }) => spread > 0 && notes))
+  await check('an EPUB becomes a book with its chapters', async () => {
+    await page.visit(`/read/${epub.id}`)
+    await page.reading(epub.id)
+    await page.inside((_window, folio) => folio.ui.openBook('contents'))
+    await wait(500)
+    await page.picture('contents')
+    const rows = await page.inside((window) => window.document.querySelectorAll('#panel [data-pane="contents"] li').length)
+    return [same('the number of chapters', rows, chapters), await looks(page, '#panel'), await letters(page, '#panel'), await strangers(page)]
+  })
+  await check('each panel of a book has our look and our controls', async () => {
+    const wrong = []
+    for (const open of ['openType', 'openDetails', 'toggleLightPop', 'toggleGoto']) {
+      await page.inside(async (_window, folio, open) => { folio.ui.closePanel(); folio.ui.closePopovers(); await folio.ui[open](open === 'openDetails' ? folio.reader.meta : true) }, open)
+      await wait(400)
+      await page.picture(open)
+      wrong.push(...await strangers(page))
+      if (open === 'toggleLightPop') wrong.push(...await looks(page, '#light-pop'))
+      if (open === 'openDetails') wrong.push(...is('“Show in library” is missing', await page.inside((window) => /Show in library/.test(window.document.getElementById('panel').textContent))))
+    }
+    await page.inside((_window, folio) => { folio.ui.closePanel(); folio.ui.closePopovers() })
+    return wrong
+  })
+  await check('a text becomes a book', async () => {
+    await page.visit(`/read/${txt.id}`)
+    await page.reading(txt.id)
+    return [same('the title', await page.inside((window) => window.document.getElementById('bar-name').textContent), txt.title)]
+  })
+  await check('the tab Reading shows the three books under our header', async () => {
+    await page.run(() => document.querySelector('a[href="/read"]').click())
+    await page.shelf()
+    await wait(600)
+    await page.picture('shelf')
+    const found = await page.inside((window, folio) => {
+      const header = document.querySelector('header')?.getBoundingClientRect()
+      const { top } = document.querySelector('.reader__frame').getBoundingClientRect()
+      const caps = [...window.document.querySelectorAll('.cap')].filter((el) => el.checkVisibility()).map((el) => top + el.getBoundingClientRect().top)
+      return { books: folio.metas.map((meta) => `${meta.title} / ${meta.author}`).sort(), header: Boolean(header?.height), below: Math.min(...caps) >= (header?.bottom ?? Infinity) - 1 }
+    })
+    return [same('the shelf', found.books, Object.values(items).map(({ title, author }) => `${title} / ${author}`).sort()), is('our header is not there', found.header), is('the shelf bar is under our header', found.below), await strangers(page)]
+  })
+  await check('a book from the shelf opens at its place', async () => {
+    await page.inside((_window, folio, id) => folio.openBookById(id), pdf.id)
+    await page.reading(pdf.id)
+    return is('the place was lost', await page.inside((_window, folio) => folio.reader.meta.spread > 0))
+  })
+  await check('the reader follows the dark look', async () => {
+    await page.scheme('dark')
+    await page.until('the dark room', (window) => window.document.body.dataset.theme === 'dark', { inside: true })
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    await wait(900)
+    await page.picture('dark')
+    return looks(page, 'dark', '.cap', '#tray')
+  })
+  await check('a book that is taken off the shelf leaves the account', async () => {
+    await page.inside(async (_window, folio, id) => folio.removeBook(folio.metas.find((meta) => meta.id === id)), txt.id)
+    return page.account(txt.id, ({ removed }) => removed)
+  })
+  tell('no errors on the desktop', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
+async function phone() {
+  const page = await Page.open({ width: 390, height: 780, phone: true })
+  const opened = await check('a phone opens a book and keeps every bar on the screen', async () => {
+    await page.visit(`/read/${items.pdf.id}`)
+    await page.reading(items.pdf.id)
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    await wait(500)
+    await page.picture('phone')
+    const outside = await page.inside((window) => ['.cap', '#tray'].flatMap((part) => [...window.document.querySelectorAll(part)]).filter((el) => el.checkVisibility()).filter((el) => {
+      const box = el.getBoundingClientRect()
+      return box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1
+    }).map((el) => `${el.id || el.className} is outside the screen`))
+    return [outside, await looks(page, '.cap', '#tray'), await strangers(page)]
+  })
+  if (!opened) return page.close()
+  await check('another browser of the member has the same place and mark', () => page.inside((_window, folio) => [folio.reader.meta.spread > 0 ? '' : 'the place is missing', folio.reader.ink.marks.size ? '' : 'the mark is missing'].filter(Boolean)))
+  await check('a tap on Back leads to the library', async () => {
+    await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
+    await page.until('the library', () => !document.querySelector('.reader[data-shown]'))
+    return []
+  })
+  tell('no errors on the phone', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
+const began = Date.now()
+try {
+  await desktop()
+  await phone()
+} catch (failure) {
+  tell('the check', [failure.message])
+} finally {
+  await send('Browser.close').catch(() => {})
+}
+console.log(`# ${number - failures} of ${number} in ${Math.round((Date.now() - began) / 1000)} s`)
+process.exit(failures ? 1 : 0)

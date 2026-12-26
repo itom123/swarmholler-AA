@@ -46,6 +46,15 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - The engine listens on the loopback address only, on a random port, with a new random key at each start.
 - The model reads text from a file that a member supplied. This text is marked as untrusted for the model service, like all other document text.
 
+## The reader in the Library of Babel
+
+- The engine is a download with a fixed commit and one checksum over all files. If a file does not match, nothing is installed.
+- Its content policy lets it talk to the library only, so it cannot send a book elsewhere. It answers only to a signed-in member.
+- A newer version comes in by itself after a day, a comparison with its commit, a check of what its code asks for, and a test in Chrome. The check finds plain requests for more power, not hidden ones. [READER.md](READER.md#newer-versions-of-folio) has the limits.
+- Books, places and notes are in the browser, in databases with the account number in their name. Signing out removes them when the account has everything.
+- Each request for the shelf names its account. The server refuses it if another member is signed in.
+- The database shows which books a member reads. [READER.md](READER.md) has the details.
+
 ## Z-Library live lookup
 
 - The CLI runs with fixed argument arrays (`shell=False`, no stdin); queries starting with `-` and malformed book ids are refused before any process starts.

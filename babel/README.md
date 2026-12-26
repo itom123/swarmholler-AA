@@ -218,6 +218,7 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 |---|---|
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
 | `library_feed.py` | The items in memory, and what changed since a cursor |
+| `reader_engine.py`, `reading_shelf.py`, `reader/` | [The reader](../docs/READER.md): its engine, the shelf of each member, and our modules in the reader page |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
@@ -234,7 +235,7 @@ With 2,500 items, an empty poll takes under 1 ms and sends nothing. Before, each
 | `.env` | Non-secret runtime config (public origin, ports, transport) |
 | `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
 | `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
-| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `ADMIN-CREDENTIALS.txt` |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `ADMIN-CREDENTIALS.txt` |
 | `logs/` | Rotating service logs |
 
 ## Rebuild frontend

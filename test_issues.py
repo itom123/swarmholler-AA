@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -5,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -155,9 +157,12 @@ class WorkerFlow(unittest.TestCase):
         self.approvals = []
         self.view = pull(headRefName="feature")
         self.calls = []
+        self.filed = []
         self.prompts = []
         self.edits = {}
         self.pulls = []
+        self.queue = [issue()]
+        self.folio = {}
         self.ci = "pending"
         self.states = {self.g(self.origin, "rev-parse", "main"): "success"}
         self.seed = seed
@@ -177,7 +182,12 @@ class WorkerFlow(unittest.TestCase):
     def gh(self, *args, stdin=None, timeout=60):
         self.calls.append(args)
         if args[:2] == ("issue", "list"):
-            return json.dumps([issue()])
+            return json.dumps(self.queue if "--label" in args else [])
+        if args[:2] == ("issue", "create"):
+            self.filed.append(stdin)
+            return "https://example.invalid/issues/11"
+        if args[0] == "api" and "/folio" in args[1]:
+            return next((text for part, text in self.folio.items() if part in args[1]), "")
         if args[:2] == ("issue", "view"):
             return json.dumps(issue())
         if args[:2] == ("pr", "list"):
@@ -428,6 +438,136 @@ class WorkerFlow(unittest.TestCase):
             self.assertEqual(self.tool.tick(), ("没事可做：main fails CI, new fixes wait", None))
         self.assertEqual(self.branches(), ["main"])
 
+    def folio_version(self, commit, files, status="ahead"):
+        self.versions[commit] = files
+        tree = [{"path": name, "type": "blob", "sha": hashlib.sha1(b"blob %d\0" % len(text) + text.encode()).hexdigest()} for name, text in files.items()]
+        self.folio = {
+            "/commits/main": commit,
+            "/compare/": json.dumps({"status": status, "titles": ["Better pages"]}),
+            "/git/trees/": json.dumps({"tree": tree, "truncated": False}),
+        }
+
+    def reader(self):
+        import reader_upstream as upstream
+
+        def fetch(target, commit):
+            with zipfile.ZipFile(target, "w") as out:
+                for name, text in self.versions[commit].items():
+                    out.writestr("folio/" + name, text)
+
+        self.enterContext(patch.object(upstream.engine, "fetch", fetch))
+        self.enterContext(patch.object(upstream.engine.install, "__defaults__", (fetch, "", "")))
+        self.versions, self.queue = {}, []
+        first = {"index.html": '<header id="bar"></header>', "js/main.js": "export const shelf = 1\n"}
+        self.folio_version("a" * 40, first)
+        with tempfile.TemporaryDirectory() as folder:
+            _, unpacked = upstream.bring(Path(folder), "a" * 40)
+            content = upstream.engine.content_of(unpacked)
+        files = {
+            "babel/reader_engine.py": 'COMMIT = "%s"\nCONTENT = "%s"\n' % ("a" * 40, content), "babel/.gitignore": "data/\n",
+            "babel/reader/parts.js": "PARTS = ['bar']\nCONTROLS = list(`\n  #bar\n`)\n", "babel/reader/skin.css": "#bar { top: 0 }\n",
+        }
+        (self.seed / "babel" / "reader").mkdir(parents=True)
+        self.states[self.push("main", files)] = "success"
+        live = self.tool.WORK_DIR.parent / "live"
+        (live / "babel").mkdir(parents=True)
+        (live / "babel" / "reader_engine.py").write_text(files["babel/reader_engine.py"], encoding="utf-8")
+        self.enterContext(patch.object(self.tool.base, "ROOT", live))
+        self.folio_version("b" * 40, {**first, "js/main.js": "export const shelf = 2\n"})
+        return upstream, live
+
+    def test_a_new_version_of_the_engine_becomes_a_pull_request_after_a_day(self):
+        upstream, live = self.reader()
+        self.assertIn("no queued issue", self.tool.tick()[0])
+        self.assertEqual(self.called("pr", "create"), [])
+        with self.later(upstream.CHECK_SECONDS):
+            self.assertIn("no queued issue", self.tool.tick()[0])
+        self.tool.prepare("earlier", "origin/main")
+        old = self.tool.CLONE / "babel" / "data" / "reader" / ("0" * 12)
+        old.mkdir(parents=True)
+        os.utime(old, (0, 0))
+        with self.later(upstream.REST_SECONDS + upstream.CHECK_SECONDS + 60):
+            line, notice = self.tool.tick()
+        self.assertIn("PR #9 takes Folio bbbbbbb", line)
+        self.assertIsNone(notice)
+        branch = "agent/folio-" + "b" * 12
+        self.assertEqual(self.g(self.origin, "diff", "--name-only", "main", branch), "babel/reader_engine.py")
+        pin = upstream.pin_of(self.g(self.origin, "show", branch + ":babel/reader_engine.py"))
+        self.assertEqual(pin.commit, "b" * 40)
+        ready = live / "babel" / "data" / "reader" / ("b" * 12)
+        self.assertEqual((ready / "js" / "main.js").read_text(encoding="utf-8"), "export const shelf = 2\n")
+        self.assertIn("--auto", self.called("pr", "merge")[0])
+        self.assertFalse(old.exists())
+
+    def test_folio_is_not_asked_again_while_its_pull_request_is_open(self):
+        self.reader()
+        self.pulls = [pull(headRefName="agent/folio-" + "b" * 12, isDraft=True)]
+        with self.later(10 * 24 * 3600):
+            self.tool.tick()
+        self.assertEqual([call for call in self.called("api") if "/folio" in call[1]], [])
+
+    def test_a_version_that_wants_more_than_a_reader_needs_is_refused_once(self):
+        upstream, live = self.reader()
+        self.folio_version("b" * 40, {"index.html": '<header id="bar"></header>', "js/main.js": "export const shelf = document.cookie\n"})
+        state = {}
+        with patch.object(self.tool, "write_state"):
+            line, notice = self.tool.engine_step(state, [], True)
+            self.assertIn("was refused, the reader stays on aaaaaaa", line)
+            self.assertIn("reads the sign-in or the library: cookie (js/main.js)", notice["text"])
+            self.assertIn("engine --accept " + "b" * 40, self.filed[0])
+            self.assertEqual(self.tool.engine_step(state, [], True), (line, None))
+        self.assertEqual((len(self.filed), self.branches()), (1, ["main"]))
+        self.assertFalse((live / "babel" / "data").exists())
+        with patch.object(self.tool, "write_state"):
+            self.assertIn("PR #9 takes Folio bbbbbbb", self.tool.engine_step(state, [], True, "b" * 40)[0])
+
+    def test_files_that_differ_from_the_commit_are_not_taken(self):
+        self.reader()
+        self.versions["b" * 40] = {**self.versions["b" * 40], "js/more.js": "extra"}
+        with patch.object(self.tool, "write_state"), self.assertRaisesRegex(RuntimeError, "js/more.js"):
+            self.tool.engine_step({}, [], True)
+        self.assertEqual(self.branches(), ["main"])
+
+    def engine_pull(self, **changes):
+        branch = "agent/folio-" + "b" * 12
+        with patch.object(self.tool, "write_state"):
+            self.tool.engine_step({}, [], True)
+        self.pulls = [pull(headRefName=branch, headRefOid=self.g(self.origin, "rev-parse", branch), **changes)]
+        return branch
+
+    def test_a_repair_can_read_both_versions_of_the_engine(self):
+        self.reader()
+        branch = self.engine_pull()
+        self.ci, self.edits = "failure", {"babel/reader/skin.css": "#bar { top: 1px }\n"}
+        self.tool.tick()
+        self.assertIn("repaired, round 1", self.tool.tick()[0])
+        for name in ("a", "b"):
+            place = "babel/data/reader/" + name * 12
+            self.assertIn(place, self.prompts[-1])
+            self.assertTrue((self.tool.CLONE / place / "js" / "main.js").is_file())
+        self.assertIn("our look and our way to use the reader come first", self.prompts[-1])
+        self.assertEqual(self.g(self.origin, "diff", "--name-only", "main", branch).split(), ["babel/reader/skin.css", "babel/reader_engine.py"])
+
+    def test_a_version_that_cannot_be_repaired_is_dropped_without_the_owner(self):
+        self.reader()
+        self.engine_pull()
+        self.ci = "failure"
+        self.tool.tick()
+        self.tool.write_state({**self.tool.read_state(), "rounds": {"pr-9": self.tool.MAX_ROUNDS}})
+        line, notice = self.tool.tick()
+        self.assertIn("The reader stays on its version", line)
+        self.assertIsNone(notice)
+        self.assertEqual(self.called("pr", "close")[0][2], "9")
+        self.assertEqual(list(self.tool.read_state()["engine"]["refused"]), ["b" * 12])
+        self.pulls = []
+        with self.later(10 * 24 * 3600):
+            self.assertIn("no queued issue", self.tool.tick()[0])
+
+    def test_a_conflict_brings_a_fresh_pull_request(self):
+        self.reader()
+        self.engine_pull(mergeable="CONFLICTING")
+        self.assertIn("A new pull request follows", self.tool.tick()[0])
+        self.assertEqual(self.tool.read_state()["engine"], {"next": 0})
 
 
 class WorkerRunTests(unittest.TestCase):

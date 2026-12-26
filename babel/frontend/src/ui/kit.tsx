@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { A } from '@/app/router'
+import { clothOf } from '@/library/cloth'
 import { initials, type Visibility } from '@/proto/store'
 import { GlassField } from './GlassField'
 import { Chip, digits, type ChipTone } from './parts'
@@ -87,12 +88,10 @@ export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
   )
 }
 
-export const clothOf = (hue: number) => Math.floor((hue % 360) / 45)
-
-export function Monogram({ title, hue, size = 56 }: { title: string; hue: number; size?: number }) {
+export function Monogram({ title, hue, size = 56, of }: { title: string; hue: number; size?: number; of?: string }) {
   const letters = title.replace(/[^A-Za-z0-9 ]/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '·'
   return (
-    <span className="mono-cover" data-cloth={clothOf(hue)} style={{ width: size, height: Math.round(size * 1.36), fontSize: Math.max(11, Math.round(size * 0.26)) }} aria-hidden>
+    <span className="mono-cover" data-cover={of} data-cloth={clothOf(hue)} style={{ width: size, height: Math.round(size * 1.36), fontSize: Math.max(11, Math.round(size * 0.26)) }} aria-hidden>
       {letters}
     </span>
   )

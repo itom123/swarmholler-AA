@@ -1,0 +1,229 @@
+:root,
+body {
+  --ui: 'Geist Variable', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --accent: #0a6cff;
+  --t: var(--safe-top, 0px);
+  --b: var(--safe-bottom, 0px);
+}
+
+body {
+  --panel: #fcfcfd;
+  --raised: #fff;
+  --fill: color-mix(in srgb, var(--fg) 6%, transparent);
+  --fill2: color-mix(in srgb, var(--fg) 14%, transparent);
+  --text2: color-mix(in srgb, var(--fg) 63%, transparent);
+  --glass: color-mix(in srgb, #fff 66%, transparent);
+  --glass-deep: color-mix(in srgb, #fcfcfd 84%, transparent);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.55), inset 0 1.5px 1px rgb(255 255 255 / 0.95), inset 0 -2px 3px rgb(29 29 31 / 0.05);
+  --lift: var(--rim), 0 0 0 0.5px rgb(29 29 31 / 0.1), 0 12px 30px -14px rgb(29 29 31 / 0.36), 0 2px 6px rgb(29 29 31 / 0.06);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+}
+
+body,
+#bar,
+#tray,
+#finder,
+#panel,
+#toast,
+.pop,
+button,
+input,
+select {
+  font-family: var(--ui);
+}
+
+body[data-theme='dark'],
+body[data-theme='color'],
+body[data-night] {
+  --accent: #3291ff;
+  --panel: color-mix(in srgb, var(--bg) 82%, #fff);
+  --raised: color-mix(in srgb, var(--fg) 22%, var(--panel));
+  --fill: color-mix(in srgb, var(--fg) 9%, transparent);
+  --fill2: color-mix(in srgb, var(--fg) 20%, transparent);
+  --text2: color-mix(in srgb, var(--fg) 67%, transparent);
+  --glass: color-mix(in srgb, color-mix(in srgb, var(--bg) 78%, #fff) 60%, transparent);
+  --glass-deep: color-mix(in srgb, color-mix(in srgb, var(--bg) 88%, #fff) 84%, transparent);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1.5px 1px rgb(255 255 255 / 0.16), inset 0 -2px 3px rgb(0 0 0 / 0.18);
+  --lift: var(--rim), 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 14px 34px -12px rgb(0 0 0 / 0.75);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.cap,
+body[data-mode='reading'] .cap,
+body[data-mode='reading'] #bar-name,
+#finder,
+#tray,
+#tray-mini,
+#flag-tip,
+#toast,
+#picked {
+  background: var(--glass);
+  box-shadow: var(--lift);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  backdrop-filter: blur(18px) saturate(1.7);
+}
+
+.pop:not(#picked),
+#panel {
+  background: var(--glass-deep);
+  box-shadow: var(--lift);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  body,
+  body[data-theme],
+  body[data-night] {
+    --glass: var(--panel);
+    --glass-deep: var(--panel);
+  }
+}
+
+.cap,
+.ib {
+  border-radius: 23px;
+}
+
+.ib svg {
+  width: 21px;
+  height: 21px;
+}
+
+body[data-mode='shelf'] #bar {
+  --side: max(16px, calc((100vw - 1120px) / 2));
+  padding-right: var(--side);
+  padding-left: var(--side);
+}
+
+@media (min-width: 640px) {
+  body[data-mode='shelf'] #bar {
+    --side: max(24px, calc((100vw - 1120px) / 2));
+  }
+}
+
+@media (min-width: 1024px) {
+  body[data-mode='shelf'] #bar {
+    --side: max(32px, calc((100vw - 1120px) / 2));
+  }
+}
+
+body[data-mode='reading'] #bar-name {
+  height: 46px;
+  border-radius: 23px;
+  font: 600 14px/46px var(--ui);
+  letter-spacing: -0.01em;
+}
+
+body[data-mode='shelf'] #bar-name {
+  font: 500 15px/38px var(--ui);
+}
+
+#tray {
+  border-radius: 31px;
+}
+
+#rb-pages {
+  border-radius: 23px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.pop {
+  border-radius: 24px;
+}
+
+.menu button {
+  border-radius: 16px;
+}
+
+.menu h3 {
+  font-weight: 500;
+}
+
+#panel {
+  border-radius: 28px;
+}
+
+.panel-head h2 {
+  letter-spacing: -0.02em;
+}
+
+.panel-body h3 {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.this-book h1 {
+  font: 600 21px/1.2 var(--ui);
+  letter-spacing: -0.025em;
+}
+
+.seg {
+  border-radius: 22px;
+}
+
+.seg button {
+  border-radius: 19px;
+}
+
+.btn,
+.more {
+  border-radius: 24px;
+  font-weight: 500;
+}
+
+.more {
+  padding: 0 16px 0 18px;
+}
+
+.back {
+  border-radius: 0;
+  padding: 0;
+}
+
+.find {
+  border-radius: 22px;
+}
+
+.card {
+  border-radius: 18px;
+}
+
+.rows button,
+.rows label {
+  border-radius: 14px;
+}
+
+.switch[aria-checked='true'],
+.styles [aria-busy] .pg::after {
+  background: var(--accent);
+}
+
+.pic[aria-checked='true'],
+.pic[aria-pressed='true'],
+.dot[aria-checked='true'],
+.leads [aria-checked='true'] canvas,
+.thumbs .here i,
+.covers [aria-pressed='true'],
+.papers button[aria-checked='true'] .pic,
+.styles [aria-checked='true'] .pg {
+  outline-color: var(--accent);
+}
+
+.find input:focus-visible,
+.card :is(input, select):focus-visible {
+  outline: none;
+}
+
+body[data-mode='shelf'] #find-btn,
+body[data-mode='reading'] #settings-btn,
+#st-keep,
+[data-held] {
+  display: none;
+}

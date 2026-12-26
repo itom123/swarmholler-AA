@@ -298,6 +298,20 @@ CREATE INDEX IF NOT EXISTS reading_room_remote_state ON reading_room_remote_file
 CREATE INDEX IF NOT EXISTS reading_room_remote_path ON reading_room_remote_files(relative_path);
 CREATE INDEX IF NOT EXISTS reading_room_remote_asset ON reading_room_remote_files(local_asset_id);
 
+CREATE TABLE IF NOT EXISTS reading_shelf (
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id    TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  revision   INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  removed    INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
+  book       TEXT NOT NULL CHECK (json_valid(book) AND json_type(book) = 'object'),
+  marks      BLOB,
+  marks_tag  TEXT CHECK (marks_tag IS NULL OR length(marks_tag) BETWEEN 1 AND 64),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS reading_shelf_item ON reading_shelf(item_id);
+
 CREATE TABLE IF NOT EXISTS enrichment_jobs (
   id                INTEGER PRIMARY KEY,
   item_id           TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
