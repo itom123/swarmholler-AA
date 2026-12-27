@@ -4,13 +4,14 @@ import base64
 import json
 import struct
 import sys
-from collections import Counter
 from pathlib import Path
-from typing import NamedTuple
+from statistics import median
 
 from lxml import etree
 
 import closed_browser
+import cover_sense
+import covers
 import epub_source
 import ocr_render
 from closed_browser import Answer, Browser
@@ -20,17 +21,15 @@ DESK = "https://cover.invalid/"
 RULES = "default-src 'none'; img-src 'self'"
 LOAD_SECONDS = 20
 
-LONG_EDGE = 960
+LONG_EDGE = 1600
 LEAST_EDGE = 300
-SHAPES = (0.45, 1.3)
-
-GLANCE_EDGE = 240
-FEWEST_PAGES = 8
-MOST_LETTERS = 800
-MOST_PAPER = 0.5
-LEAST_DETAIL = 0.01
-SAME_COLOUR = 48
-SHEET_SHARE = 1.5
+QUALITY = 0.84
+QUARTERS = (1, 2, 3)
+LETTERS_READ = 3000
+FEW_PAGES = 8
+ENOUGH_PAGES = 20
+PALE = 0.5
+LEAST_STRENGTH = 0.1
 
 MOBI_HAS_EXTH = 0x40
 MOBI_COVER = 201
@@ -39,12 +38,6 @@ MOBI_NOTHING = 0xFFFFFFFF
 
 class NoCover(Exception):
     pass
-
-
-class Glance(NamedTuple):
-    colour: tuple[int, int, int]
-    paper: float
-    detail: float
 
 
 def kind_of(picture: bytes) -> str | None:
@@ -57,62 +50,71 @@ def kind_of(picture: bytes) -> str | None:
     return "image/webp" if picture[:4] == b"RIFF" and picture[8:12] == b"WEBP" else None
 
 
-def has_cover_shape(width: float, height: float) -> bool:
-    return SHAPES[0] <= width / height <= SHAPES[1]
-
-
-def is_paper(red: int, green: int, blue: int) -> bool:
-    light, tint = (3 * red + 6 * green + blue) / 10, max(red, green, blue) - min(red, green, blue)
-    return light >= 110 and tint <= 30 or light >= 150 and tint <= 80 and red >= green >= blue
-
-
-def is_near(one: tuple[int, int, int], two: tuple[int, int, int]) -> bool:
-    return all(abs(a - b) <= SAME_COLOUR for a, b in zip(one, two))
-
-
-def glance(width: int, height: int, rows: list[bytes]) -> Glance:
-    top, side = height // 10, width // 10
-    pixels = Counter(tuple(row[at:at + 3]) for row in rows[top:height - top] for at in range(side * 3, (width - side) * 3, 3))
-    tones: Counter = Counter()
-    for pixel, count in pixels.items():
-        tones[tuple(value // 32 for value in pixel)] += count
-    colour = tuple(value * 32 + 16 for value in tones.most_common(1)[0][0])
-    whole = pixels.total()
-    paper = sum(count for pixel, count in pixels.items() if is_paper(*pixel)) / whole
-    detail = sum(count for pixel, count in pixels.items() if not is_near(pixel, colour)) / whole
-    return Glance(colour, paper, detail)
-
-
-def look_at(page, form: int, edge: int) -> tuple[int, int, list[bytes]]:
+def drawn(page, form: int, edge: int) -> tuple[int, int, list[bytes]]:
     return ocr_render.picture(page, edge, force_bitmap_format=form, rev_byteorder=True)
 
 
-def is_part_of_a_sheet(page) -> bool:
-    left, bottom, right, top = page.get_cropbox()
-    boxes = [thing.get_bounds() for thing in page.get_objects(filter=[3], max_depth=3)]
-    return any(box[2] - box[0] > SHEET_SHARE * (right - left) or box[3] - box[1] > SHEET_SHARE * (top - bottom) for box in boxes)
+def words_on(page) -> tuple[int, str]:
+    text = page.get_textpage()
+    return text.count_chars(), text.get_text_range()[:LETTERS_READ]
 
 
-def cover_page(document, form: int) -> bytes:
+def pictures_on(page) -> list:
+    return list(page.get_objects(filter=[3], max_depth=3))
+
+
+def read_page(page, form: int) -> dict[str, float]:
+    return {
+        **cover_sense.seen(*drawn(page, form, cover_sense.GLANCE)), **cover_sense.said(*words_on(page)),
+        **cover_sense.pictured(*page.get_size(), [thing.get_bounds() for thing in pictures_on(page)]),
+    }
+
+
+def cover_page(document, form: int) -> int:
     count = len(document)
-    if count < FEWEST_PAGES:
-        raise NoCover("too few pages")
-    page = document[0]
-    if not has_cover_shape(*page.get_size()):
+    inside = [cover_sense.seen(*drawn(document[count * part // 4], form, cover_sense.GLANCE)) for part in QUARTERS] if count > FEW_PAGES else []
+
+    def chance(page: dict[str, float]) -> float:
+        return cover_sense.chance(cover_sense.signals(page, inside, count))
+
+    if chance(read_page(document[0], form)) >= cover_sense.SURE:
+        return 0
+    if count >= ENOUGH_PAGES:
+        second = read_page(document[1], form)
+        if second["white"] < PALE and second["strength"] >= LEAST_STRENGTH and chance(second) >= cover_sense.VERY_SURE:
+            return 1
+    raise NoCover("the first pages have no cover")
+
+
+def shape_inside(document) -> float | None:
+    count = len(document)
+    shapes = [width / height for width, height in (document[count * part // 4].get_size() for part in QUARTERS)] if count > FEW_PAGES else []
+    return median(shapes) if shapes else None
+
+
+def finest(page, width: float, height: float) -> float:
+    scales = []
+    for thing in pictures_on(page):
+        left, bottom, right, top = thing.get_bounds()
+        if (right - left) * (top - bottom) >= width * height / 2:
+            across, down = thing.get_px_size()
+            scales.append(max(across / (right - left), down / (top - bottom)))
+    return max(scales, default=float("inf"))
+
+
+def cover_of(document, form: int) -> bytes:
+    page = document[cover_page(document, form)]
+    wide, high = page.get_size()
+    box = cover_sense.frame(*drawn(page, form, cover_sense.STUDY), shape_inside(document))
+    if box is None:
+        raise NoCover("the front cannot be told from the back")
+    width, height = (box.right - box.left) * wide, (box.bottom - box.top) * high
+    if not cover_sense.has_cover_shape(width, height):
         raise NoCover("the first page has not the shape of a cover")
-    if is_part_of_a_sheet(page):
-        raise NoCover("the first page is a part of a sheet")
-    if page.get_textpage().count_chars() > MOST_LETTERS:
-        raise NoCover("the first page is a page of text")
-    front = glance(*look_at(page, form, GLANCE_EDGE))
-    if front.paper > MOST_PAPER:
-        raise NoCover("the first page is plain paper")
-    if front.detail < LEAST_DETAIL:
-        raise NoCover("the first page is empty")
-    inside = [glance(*look_at(document[count * part // 4], form, GLANCE_EDGE)) for part in (1, 2, 3)]
-    if sum(is_near(front.colour, other.colour) for other in inside) >= 2:
-        raise NoCover("the first page looks like the pages inside")
-    return ocr_render.png(*look_at(page, form, LONG_EDGE))
+    scale = min(LONG_EDGE / max(width, height), finest(page, width, height))
+    bitmap = page.render(scale=scale, crop=(box.left * wide, (1 - box.bottom) * high, (1 - box.right) * wide, box.top * high), force_bitmap_format=form, rev_byteorder=True)
+    data, line = bytes(bitmap.buffer), bitmap.width * 3
+    return ocr_render.png(bitmap.width, bitmap.height, [data[start:start + line] for start in range(0, bitmap.stride * bitmap.height, bitmap.stride)])
 
 
 def of_pdf(path: Path, library: str) -> bytes:
@@ -125,7 +127,7 @@ def of_pdf(path: Path, library: str) -> bytes:
         document = pypdfium2.PdfDocument(path)
     except pypdfium2.PdfiumError as problem:
         raise NoCover("the file cannot be opened") from problem
-    return cover_page(document, raw.FPDFBitmap_BGR)
+    return cover_of(document, raw.FPDFBitmap_BGR)
 
 
 def of_epub(path: Path) -> bytes:
@@ -203,7 +205,7 @@ def picture_in(path: Path, extension: str, library: str = "") -> bytes:
     raise NoCover("this type of file has no cover")
 
 
-def as_jpeg(picture: bytes) -> tuple[bytes, int, int]:
+def as_pictures(picture: bytes) -> dict:
     kind = kind_of(picture)
     if not kind:
         raise NoCover("the cover is not a picture that is known")
@@ -217,26 +219,27 @@ def as_jpeg(picture: bytes) -> tuple[bytes, int, int]:
         tab = browser.tab(answer, scripts=True)
         if not tab.visit(DESK, LOAD_SECONDS):
             raise closed_browser.Trouble("the page did not open")
-        said = tab.run(SCRIPT.read_text(encoding="utf-8"), f"{DESK}picture", LONG_EDGE)
+        said = tab.run(SCRIPT.read_text(encoding="utf-8"), f"{DESK}picture", list(covers.WIDTHS), LONG_EDGE, QUALITY)
     if not said:
         raise NoCover("the cover cannot be drawn")
-    if max(said["natural"]) < LEAST_EDGE:
+    if max(said["width"], said["height"]) < LEAST_EDGE:
         raise NoCover("the cover is too small")
-    if not has_cover_shape(*said["natural"]):
+    if not cover_sense.has_cover_shape(said["width"], said["height"]):
         raise NoCover("the picture has not the shape of a cover")
-    return base64.b64decode(said["data"]), *said["made"]
+    return said
 
 
 def main(source: str, extension: str, target: str, library: str = "") -> int:
     try:
-        data, width, height = as_jpeg(picture_in(Path(source), extension, library))
-        Path(target).write_bytes(data)
-        said = {"done": {"width": width, "height": height}}
+        said = as_pictures(picture_in(Path(source), extension, library))
+        for width, data in said.pop("pictures"):
+            covers.part_of(Path(target), width).write_bytes(base64.b64decode(data))
+        answer = {"done": said}
     except NoCover as reason:
-        said = {"none": str(reason)}
+        answer = {"none": str(reason)}
     except closed_browser.NoBrowser as problem:
-        said = {"later": str(problem)}
-    print(json.dumps(said), flush=True)
+        answer = {"later": str(problem)}
+    print(json.dumps(answer), flush=True)
     return 0
 
 

@@ -3,12 +3,12 @@ import { GlassButton } from '@/components/liquid-glass'
 import { navigate } from '@/app/router'
 import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
-import { clothOf } from '@/library/cloth'
 import { leaveFullScreen } from '@/library/full-screen'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
 import { byline, go, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
 import { useStore } from '@/proto/store'
+import { Cover } from './Cover'
 import { ChevronRightIcon, DownloadIcon } from './icons'
 import { useTitle } from './kit'
 import { INK } from './tones'
@@ -61,16 +61,6 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
   )
 }
 
-function Cover({ book, className = '', ref }: { book: Book; className?: string; ref?: Ref<HTMLDivElement> }) {
-  const { title, authors } = labelOf(book)
-  return (
-    <div ref={ref} className={`cover reader__cover ${className}`} data-kind="book" data-cloth={clothOf(book.coverHue)}>
-      <span className="cover__title">{title}</span>
-      {authors.length > 0 && <span className="cover__by">{byline(authors)}</span>}
-    </div>
-  )
-}
-
 function troubleWith(book: Book, view: ReaderView): string | null {
   if (view.failed) return READER.failed
   if (!isArrival(book)) return view.trouble && READER[view.trouble]
@@ -81,7 +71,7 @@ function Opening({ book, view, open }: { book: Book; view: ReaderView; open: boo
   const { title } = labelOf(book)
   const item = isArrival(book) ? null : book
   const { retry, question } = useRetry()
-  const cover = useRef<HTMLDivElement>(null)
+  const cover = useRef<HTMLElement>(null)
   const fresh = useRef(!open)
   useTitle(title)
 
@@ -111,7 +101,7 @@ function Opening({ book, view, open }: { book: Book; view: ReaderView; open: boo
     <div className="reader__arrival" data-gone={open || undefined} inert={open} role="status" aria-label={trouble || READER.arriving(title)}>
       <GlassButton size="md" className="more reader__back" aria-label={READER.back} title={READER.back} onClick={() => leaveBook()}><ChevronRightIcon className="size-6 rotate-180" /></GlassButton>
       <div className="reader__book">
-        <Cover ref={cover} book={book} />
+        <Cover ref={cover} book={book} className="reader__cover" sizes="300px" eager />
         <div className="reader__status">
           {trouble ? (
             <>

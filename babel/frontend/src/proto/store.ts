@@ -87,6 +87,7 @@ export type ItemFile = {
   countsTowardQuota?: boolean
   pages: number | null
   designed?: boolean | null
+  cover?: { width: number; height: number; tint: string; version: string } | null
 }
 
 export type Suggestion = {
@@ -546,6 +547,7 @@ export const actions = {
     )
   },
 
+  showCover: (id: string, shown: boolean) => write(() => send(`/api/v2/items/${id}/cover`, 'PATCH', { shown })),
   retryJob: (id: string) =>
     write(() => send(`/api/v2/items/${id}/enrichment/retry`, 'POST', {}), onItem(id, (item) => ({ ...item, job: { ...item.job, state: 'queued', progress: 0, errorCode: null, attempts: 0 } }))),
 

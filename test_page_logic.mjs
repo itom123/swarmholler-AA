@@ -15,6 +15,7 @@ const { filterArrivals, NO_FILTER } = await from('item-filter')
 const { journey } = await from('journey')
 const shelf = await from('shelf-list')
 const { isEcho } = await from('echo')
+const { picturesOf } = await from('covers')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
 const ids = (items) => items.map(({ id }) => id)
@@ -518,4 +519,12 @@ test('a damaged or missing choice is no problem', () => {
   assert.deepEqual(readChoice(undefined), {})
   assert.deepEqual(readChoice({ getItem: () => { throw new Error('closed') }, setItem: () => {} }), {})
   assert.doesNotThrow(() => saveChoice({ getItem: () => null, setItem: () => { throw new Error('full') } }, {}))
+})
+
+test('a cover offers each size that it has, with its true width', () => {
+  const book = (width) => ({ id: 'a1', file: { cover: { width, height: width * 1.5, tint: '102030', version: 'abc-1' } } })
+  const at = (size) => `/api/v2/items/a1/cover/${size}?v=abc-1`
+  assert.deepEqual(picturesOf(book(1000)), { src: at(320), srcSet: `${at(160)} 160w, ${at(320)} 320w, ${at(640)} 640w, ${at(1200)} 1000w` })
+  assert.equal(picturesOf(book(320)).srcSet, `${at(160)} 160w, ${at(320)} 320w`)
+  assert.equal(picturesOf(book(120)).srcSet, `${at(160)} 120w`)
 })

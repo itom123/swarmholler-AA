@@ -17,8 +17,9 @@ import { SelectBox, SelectionBar, useFileActions, type Moderation } from '@/ui/F
 import { SearchField } from '@/ui/GlassField'
 import { GlassStrip } from '@/ui/GlassStrip'
 import { ItemCell } from '@/ui/ItemCell'
+import { Thumb } from '@/ui/Cover'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
-import { Avatar, Chip, Empty, Facts, Monogram, Notice, NumberRow, PageHead, Panel, Rows, Stamp, Stat, SwitchRow, TextArea, TextField, VisibilityChip } from '@/ui/kit'
+import { Avatar, Chip, Empty, Facts, Notice, NumberRow, PageHead, Panel, Rows, Stamp, Stat, SwitchRow, TextArea, TextField, VisibilityChip } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
 import { INK } from '@/ui/tones'
@@ -145,7 +146,7 @@ function Overview() {
             <div className="librarian-list">
               {failed.slice(0, 3).map((item) => (
                 <div className="librarian-list__row" key={item.id}>
-                  <Monogram title={item.meta.title} hue={item.coverHue} size={28} />
+                  <Thumb book={item} size={28} />
                   <strong>{item.meta.title}</strong>
                   <span className="mono">{item.job.errorCode}</span>
                 </div>

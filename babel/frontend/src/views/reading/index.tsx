@@ -5,7 +5,6 @@ import Checkbox from '@/components/liquid-glass/controls/Checkbox'
 import { navigate } from '@/app/router'
 import { READER } from '@/copy/reader'
 import { SHELF } from '@/copy/shelf'
-import { clothOf } from '@/library/cloth'
 import { useSelection, type Selection } from '@/library/file-actions'
 import { usePaged } from '@/library/paging'
 import { byline, enterRoom, openAt, openBook, startReader, tellReader, themeNow, useReader } from '@/library/reader'
@@ -16,6 +15,7 @@ import { useStore } from '@/proto/store'
 import { SearchField } from '@/ui/GlassField'
 import { GlassStrip } from '@/ui/GlassStrip'
 import { BooksIcon, CloseIcon, SlidersIcon } from '@/ui/icons'
+import { Cover } from '@/ui/Cover'
 import { Empty, PageHead } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu, type MenuEntry } from '@/ui/MoreMenu'
@@ -33,16 +33,16 @@ const ON_A_PAGE = 24
 const USUAL_ASPECT = 2 / 3
 const [NARROWEST, WIDEST] = [0.58, 0.86]
 const MOST_MARKS = 8
+const NOW = '(max-width: 767px) 34vw, 232px'
+const STAND = '(max-width: 767px) 44vw, 190px'
 const CONTROLS = 'input,textarea,select,label,button'
 
 type Moving = { names: string[]; from: string | null }
 type Tools = { selection: Selection; move: (moving: Moving) => void }
 
 const titleOf = ({ item }: Shelved) => indexed(item).name
-const coverStyle = ({ aspect, cloth }: Shelved) => ({
-  aspectRatio: Math.min(WIDEST, Math.max(NARROWEST, aspect ?? USUAL_ASPECT)),
-  ...(cloth && { '--cloth': cloth, '--cloth-deep': `color-mix(in srgb, ${cloth}, #000 34%)` }),
-}) as CSSProperties
+const shapeOf = ({ aspect }: Shelved) => Math.min(WIDEST, Math.max(NARROWEST, aspect ?? USUAL_ASPECT))
+const bindingOf = ({ cloth }: Shelved) => (cloth ? { '--cloth': cloth, '--cloth-deep': `color-mix(in srgb, ${cloth}, #000 34%)` } : {}) as CSSProperties
 
 function entriesFor(book: Shelved, { selection, move }: Tools): MenuEntry[] {
   return [
@@ -70,21 +70,15 @@ function Line({ book, open = false }: { book: Shelved; open?: boolean }) {
   )
 }
 
-function Cover({ book, ...rest }: { book: Shelved } & { className?: string; tabIndex?: number; 'data-row'?: string }) {
-  const { meta, name } = indexed(book.item)
-  return (
-    <ReadLink item={book.item} {...rest} className={`cover ${rest.className ?? ''}`} data-kind="book" data-cover={book.item.id} data-cloth={clothOf(book.item.coverHue)} style={coverStyle(book)} aria-label={SHELF.goOn(name)}>
-      <span className="cover__title">{name}</span>
-      {meta.authors.length > 0 && <span className="cover__by">{byline(meta.authors)}</span>}
-    </ReadLink>
-  )
+function Bound({ book, sizes, ...rest }: { book: Shelved; sizes: string; className?: string; tabIndex?: number; eager?: boolean; 'data-row'?: string }) {
+  return <Cover as={ReadLink} item={book.item} book={book.item} sizes={sizes} shape={shapeOf(book)} style={bindingOf(book)} aria-label={SHELF.goOn(titleOf(book))} {...rest} />
 }
 
 function Now({ book, tools }: { book: Shelved; tools: Tools }) {
   const { meta, name } = indexed(book.item)
   return (
     <section className="now" aria-label={name}>
-      <div className="now__stand"><Cover book={book} className="now__cover" tabIndex={-1} /></div>
+      <div className="now__stand"><Bound book={book} sizes={NOW} className="now__cover" eager tabIndex={-1} /></div>
       <div className="now__text">
         <h2 className="now__title">{name}</h2>
         {meta.authors.length > 0 && <p className="now__by">{byline(meta.authors)}</p>}
@@ -104,10 +98,11 @@ function Stand({ book, tools }: { book: Shelved; tools: Tools }) {
   const range = useRef(false)
   const isPicking = selection.selected.length > 0
   const isPicked = selection.has(book.item.id)
+  const { authors } = indexed(book.item).meta
   const pick = (on: boolean) => selection.pick(book.item, on, range.current)
   const onClickCapture = (event: MouseEvent<HTMLElement>) => {
     range.current = event.shiftKey
-    if (!isPicking || !(event.target as HTMLElement).closest('.cover')) return
+    if (!isPicking || !(event.target as HTMLElement).closest('.cover, .caption')) return
     event.preventDefault()
     event.stopPropagation()
     pick(!isPicked)
@@ -125,8 +120,12 @@ function Stand({ book, tools }: { book: Shelved; tools: Tools }) {
       }}
     >
       <div className="stand__book">
-        <Cover book={book} data-row="" />
+        <Bound book={book} sizes={STAND} data-row="" />
       </div>
+      <ReadLink item={book.item} className="caption" tabIndex={-1} aria-hidden>
+        <span className="caption__title">{titleOf(book)}</span>
+        {authors.length > 0 && <span className="caption__by">{byline(authors)}</span>}
+      </ReadLink>
       <div className="stand__foot">
         <Line book={book} />
         <span className="stand__page">{SHELF.place(book.page, book.last)}</span>
@@ -195,7 +194,7 @@ function Picked({ page, selection, move }: { page: readonly Shelved[]; selection
 }
 
 function Waiting() {
-  return <ul className="stands" aria-busy="true" aria-label={SHELF.books}>{Array.from({ length: WAITING }, (_, k) => <li key={k} className="stand"><div className="stand__book"><span className="stand__waits sk" /></div><div className="stand__foot"><span className="sk stand__line" /></div></li>)}</ul>
+  return <ul className="stands" aria-busy="true" aria-label={SHELF.books}>{Array.from({ length: WAITING }, (_, k) => <li key={k} className="stand"><div className="stand__book"><span className="stand__waits sk" /></div><span className="sk stand__line" /><div className="stand__foot"><span className="sk stand__line" /></div></li>)}</ul>
 }
 
 export function ReadingPage() {

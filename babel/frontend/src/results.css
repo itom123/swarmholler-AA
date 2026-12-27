@@ -150,6 +150,42 @@
   white-space: nowrap;
 }
 
+.rec__cover {
+  display: grid;
+  grid-area: cover;
+  align-self: center;
+  place-items: center;
+  width: 56px;
+  height: 81px;
+}
+
+.rec.rec--mylib {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'cover body' 'side side';
+  column-gap: 14px;
+}
+
+@media (max-width: 767px) {
+  .rec--mylib > .rec__n {
+    display: none;
+  }
+
+  .rec__cover {
+    align-self: start;
+  }
+}
+
+@media (min-width: 768px) {
+  .rec.rec--mylib {
+    grid-template-columns: 32px auto minmax(0, 1fr) auto;
+    grid-template-areas: 'n cover body side';
+  }
+}
+
+.rec__cover > .cover {
+  width: min(100%, calc(81px * var(--shape)));
+}
+
 .rec__n {
   grid-area: n;
   align-self: start;

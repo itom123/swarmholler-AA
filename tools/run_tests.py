@@ -27,6 +27,7 @@ SECONDS = {
     "test_repositories": 150.0,
     "test_repository_api": 20.0,
     "test_repository_search": 40.0,
+    "test_babel_covers": 16.0,
     "test_babel_vault": 16.0,
     "test_scimag_fetch": 6.0,
     "test_babel_studio": 4.0,

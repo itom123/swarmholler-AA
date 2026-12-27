@@ -1966,9 +1966,11 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})", path)
         m_dl = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/download", path)
         m_pages = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/pages(\.pdf)?", path)
-        m_cover = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/cover", path)
-        if m_cover and method == "GET":
-            self.item_cover(conn, m_cover.group(1)); return
+        m_cover = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/cover(?:/(\d{1,4}))?", path)
+        if m_cover and m_cover[2] and method == "GET":
+            self.item_cover(conn, m_cover[1], int(m_cover[2]), query.get("v", "")); return
+        if m_cover and not m_cover[2] and method == "PATCH":
+            self.choose_cover(conn, m_cover[1]); return
         m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
         m_keep = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(keep|copy)", path)
         if m_keep and (method == "POST" or method in ("PATCH", "DELETE") and m_keep.group(2) == "keep"):
@@ -2453,15 +2455,17 @@ class Handler(BaseHTTPRequestHandler):
         f = self.readable_file(conn, item_id)
         self.send_stored_file(resolve_storage_path(f["storage_key"]), f["mime_type"], f["original_filename"], f["extension"], inline)
 
-    def item_cover(self, conn: sqlite3.Connection, item_id: str):
-        data = covers.read(conn, DATA_DIR, self.readable_file(conn, item_id)["sha256"])
-        if data is None:
+    def item_cover(self, conn: sqlite3.Connection, item_id: str, width: int, known: str):
+        self.readable_file(conn, item_id)
+        found = covers.read(conn, DATA_DIR, item_id, width)
+        if not found:
             raise ApiError(404, "not_found", "Nothing here.")
-        tag = f'"{sha256_hex(data)[:32]}"'
+        data, version = found
+        tag = f'"{version}-{width}"'
         is_known = tag in (self.headers.get("If-None-Match") or "")
         self.send_response(304 if is_known else 200)
         self.send_header("ETag", tag)
-        self.send_header("Cache-Control", "private, no-cache")
+        self.send_header("Cache-Control", "private, max-age=31536000, immutable" if known == version else "private, no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         if not is_known:
             self.send_header("Content-Type", covers.MIME)
@@ -2469,6 +2473,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if not is_known and self.command != "HEAD":
             self.wfile.write(data)
+
+    def choose_cover(self, conn: sqlite3.Connection, item_id: str):
+        self.require_admin(conn)
+        is_shown = self.read_json().get("shown")
+        if not isinstance(is_shown, bool):
+            raise ApiError(400, "invalid_request", "Say if the cover is shown.")
+        if not covers.choose(conn, item_id, is_shown):
+            raise ApiError(404, "not_found", "Nothing here.")
+        self.send_json(200, {"ok": True})
 
     def item_pages(self, conn: sqlite3.Connection, method: str, item_id: str, as_pdf: bool):
         f = self.readable_file(conn, item_id)

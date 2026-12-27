@@ -88,15 +88,6 @@ export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
   )
 }
 
-export function Monogram({ title, hue, size = 56, of }: { title: string; hue: number; size?: number; of?: string }) {
-  const letters = title.replace(/[^A-Za-z0-9 ]/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '·'
-  return (
-    <span className="mono-cover" data-cover={of} data-cloth={clothOf(hue)} style={{ width: size, height: Math.round(size * 1.36), fontSize: Math.max(11, Math.round(size * 0.26)) }} aria-hidden>
-      {letters}
-    </span>
-  )
-}
-
 export function Notice({ tone = 'warn', title, children, action }: { tone?: 'warn' | 'crit' | 'info' | 'good'; title?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className={`callout notice notice--${tone} callout--${tone}`} role={tone === 'crit' ? 'alert' : 'status'}>

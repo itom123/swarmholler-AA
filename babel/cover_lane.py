@@ -9,10 +9,10 @@ import time
 import traceback
 from pathlib import Path
 
+import server  # isort: skip
 import covers
 import ocr_engine
 import pages_lane
-import server
 from pages_lane import Later
 from watchdog import Watched
 
@@ -44,26 +44,34 @@ def fill(conn: sqlite3.Connection) -> None:
 
 def claim(conn: sqlite3.Connection, kinds: tuple[str, ...]) -> sqlite3.Row | None:
     row = conn.execute(
-        "SELECT c.sha256, c.attempts+1 AS attempts, f.storage_key, f.extension FROM covers c JOIN item_files f ON f.sha256=c.sha256 JOIN items i ON i.id=f.item_id "
-        f"WHERE c.status='queued' AND c.available_at<=? AND f.extension IN {among(kinds)} AND i.deleted_at IS NULL ORDER BY c.created_at DESC, c.sha256 LIMIT 1",
-        (server.now_iso(),)).fetchone()
+        "SELECT c.sha256, CASE c.status WHEN 'queued' THEN c.attempts+1 ELSE 1 END AS attempts, f.storage_key, f.extension FROM covers c JOIN item_files f ON f.sha256=c.sha256 JOIN items i ON i.id=f.item_id "
+        f"WHERE (c.status='queued' AND c.available_at<=? OR c.status IN ('made','none','failed') AND c.recipe<?) AND f.extension IN {among(kinds)} AND i.deleted_at IS NULL "
+        "ORDER BY c.status<>'queued', c.created_at DESC, c.sha256 LIMIT 1", (server.now_iso(), covers.RECIPE)).fetchone()
     if row:
         conn.execute("UPDATE covers SET status='running', attempts=? WHERE sha256=?", (row["attempts"], row["sha256"]))
         conn.commit()
     return row
 
 
-def settle(conn: sqlite3.Connection, sha256: str, status: str, reason: str | None = None, width: int | None = None, height: int | None = None) -> bool:
+def settle(conn: sqlite3.Connection, sha256: str, status: str, reason: str | None = None, made: dict | None = None) -> bool:
+    made = made or {}
     changed = conn.execute(
-        "UPDATE covers SET status=?, reason=?, width=?, height=?, finished_at=? WHERE sha256=?",
-        (status, reason and reason[:300], width, height, server.now_iso(), sha256)).rowcount
+        "UPDATE covers SET status=?, reason=?, width=?, height=?, tint=?, recipe=?, finished_at=? WHERE sha256=?",
+        (status, reason and reason[:300], made.get("width"), made.get("height"), made.get("tint"), covers.RECIPE, server.now_iso(), sha256)).rowcount
     conn.commit()
     return changed > 0
 
 
+def give_up(conn: sqlite3.Connection, sha256: str, reason: str) -> None:
+    conn.execute(
+        "UPDATE covers SET status=CASE WHEN width IS NULL THEN 'failed' ELSE 'made' END, reason=?, recipe=?, finished_at=? WHERE sha256=?",
+        (reason[:300], covers.RECIPE, server.now_iso(), sha256))
+    conn.commit()
+
+
 def try_later(conn: sqlite3.Connection, row: sqlite3.Row, reason: str, seconds: float | None = None) -> None:
     if seconds is None and row["attempts"] >= MAX_ATTEMPTS:
-        settle(conn, row["sha256"], "failed", reason)
+        give_up(conn, row["sha256"], reason)
         return
     conn.execute(
         "UPDATE covers SET status='queued', attempts=?, available_at=?, reason=? WHERE sha256=?",
@@ -78,12 +86,12 @@ def recover(conn: sqlite3.Connection) -> None:
 
 def sweep(conn: sqlite3.Connection, folder: Path) -> None:
     conn.execute("DELETE FROM covers WHERE sha256 NOT IN (SELECT sha256 FROM item_files)")
-    kept = {f"{row['sha256']}.jpg" for row in conn.execute("SELECT sha256 FROM covers WHERE status='made'")}
+    made = {row["sha256"] for row in conn.execute("SELECT sha256 FROM covers WHERE width IS NOT NULL")}
     here = {path.name: path for path in folder.iterdir() if path.is_file()} if folder.is_dir() else {}
-    for name in kept - here.keys():
-        conn.execute("UPDATE covers SET status='queued', attempts=0, available_at=?, finished_at=NULL WHERE sha256=?", (server.now_iso(), name.removesuffix(".jpg")))
+    for sha256 in made - {name.partition("-")[0] for name in here if name.endswith(f"-{covers.WIDTHS[0]}.webp")}:
+        conn.execute("UPDATE covers SET status='queued', attempts=0, width=NULL, height=NULL, tint=NULL, available_at=?, finished_at=NULL WHERE sha256=?", (server.now_iso(), sha256))
     conn.commit()
-    for name in here.keys() - kept:
+    for name in here.keys() - {f"{sha256}-{width}.webp" for sha256 in made for width in covers.WIDTHS}:
         with contextlib.suppress(OSError):
             here[name].unlink()
 
@@ -136,10 +144,14 @@ class Lane(Watched):
         if "none" in said:
             settle(conn, sha256, "none", said["none"])
             return
-        target = covers.file_of(self.maker.data, sha256)
-        os.replace(part, target)
-        if not settle(conn, sha256, "made", None, said["done"]["width"], said["done"]["height"]):
-            target.unlink(missing_ok=True)
+        for width in covers.WIDTHS:
+            made, target = covers.part_of(part, width), covers.file_of(self.maker.data, sha256, width)
+            if made.is_file():
+                os.replace(made, target)
+            else:
+                target.unlink(missing_ok=True)
+        if not settle(conn, sha256, "made", None, said["done"]):
+            covers.remove(self.maker.data, sha256)
 
     def interrupt(self) -> None:
         self.maker.interrupt()
