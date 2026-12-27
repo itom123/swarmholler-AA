@@ -47,11 +47,11 @@ WHOLE_TEXT = 0.85
 SHORT_LETTERS = 150_000
 FEW_PASSAGES = 8
 FEW_LETTERS = 2000
-SAME_LENGTH = 0.12
+SAME_LENGTH = 0.03
 PART_OF_BOOK = 0.3
 SETTLED = ("ready", "review", "failed", "draft")
 PART = re.compile(r"(?i)\b(?:excerpts?|extracts?|chapters?|ch\s?\d+|pages from|pp?[.\s]*\d+)\b")
-NUMBER = re.compile(r"(?i)\b(?:vol(?:ume)?|band|bd|tome|part|book|issue|no|[ivxl]+|\d{1,3})\b|第[\d一二三四五六七八九十]+[卷册冊]|[上中下]$")
+NUMBER = re.compile(r"(?i)\b(?:vol(?:ume)?|band|bd|tome|part|book|issue|no|[ivxl]+)\b|\d+|第[\d一二三四五六七八九十]+[卷册冊]|[上中下]$")
 
 
 class Gone(Exception):
@@ -276,13 +276,14 @@ def by_its_name(shown: str, user: sqlite3.Row) -> dict:
     return {"id": "", "owner_id": user["id"], "title": first_title(shown), "subtitle": None, "authors": "[]", "year": None, "publisher": None, "isbn": None, "journal_name": None}
 
 
-def already_there(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, seen: dict, beat) -> sqlite3.Row | None:
+def already_there(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, seen: dict, beat) -> tuple[sqlite3.Row, bool] | None:
     for row in candidates(conn, item, seen["pages"]):
         beat()
         path = Path(server._long_path(server.resolve_storage_path(row["storage_key"])))
         with contextlib.suppress(ValueError, OSError, subprocess.TimeoutExpired):
-            if is_twin(item, row, seen, reader.ask("share", path, seen["passages"])):
-                return row
+            theirs = reader.ask("share", path, seen["passages"])
+            if is_twin(item, row, seen, theirs):
+                return row, theirs["share"] > 0
     return None
 
 
@@ -326,7 +327,7 @@ def mark_part(conn: sqlite3.Connection, item: sqlite3.Row, shown: str, pages: in
 def notice(titles: list[str]) -> None:
     home = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "SwarmhollerAutoSync" / "notices"
     shown = "\n".join(f"“{title[:70]}”" for title in titles[:4]) + (f"\nand {len(titles) - 4} more" if len(titles) > 4 else "")
-    text = f"Not added from reMarkable\n{shown}\nIt can be a private paper, or the file cannot be read. To add it, move it into a reMarkable folder named {CHOSEN}."
+    text = f"Not added from reMarkable\n{shown}\nIt can be a private paper, a book that you have already, or a file that cannot be read. To add it, move it into a reMarkable folder named {CHOSEN}."
     home.mkdir(parents=True, exist_ok=True)
     target = home / f"{hashlib.sha256(f'{time.time()}{shown}'.encode()).hexdigest()[:16]}.json"
     part = target.with_suffix(".new")
@@ -439,8 +440,8 @@ class Lane(Watched):
                 conn.commit()
                 return
             if verdict != published.PUBLISHED:
-                if twin := already_there(conn, self.reader, by_its_name(shown, user), with_words(seen, row["text"]), self.beat):
-                    settle(conn, row["id"], "double", "the library has this text", twin["id"])
+                if found := already_there(conn, self.reader, by_its_name(shown, user), with_words(seen, row["text"]), self.beat):
+                    settle(conn, row["id"], "double", "the library has this text", found[0]["id"])
                     return
                 self.leave_out(conn, row, shown, "it can be a private paper" if verdict == published.PRIVATE_PAPER else "it does not show where it was published")
                 return
@@ -458,13 +459,16 @@ class Lane(Watched):
             return
         seen = self.reader.ask("read", Path(server._long_path(server.resolve_storage_path(item["storage_key"]))))
         seen = with_words(seen, row["text"])
-        twin = already_there(conn, self.reader, item, seen, self.beat)
-        if twin and not has_notes(conn, item):
+        twin, by_text = already_there(conn, self.reader, item, seen, self.beat) or (None, False)
+        if twin and (by_text or not row["is_chosen"]) and not has_notes(conn, item):
             if twin["owner_id"] != item["owner_id"]:
                 vault.refer(server, conn, item["owner_id"], twin["id"])
             take_back(conn, item["id"])
             conn.execute("UPDATE remarkable_documents SET item_id=? WHERE id=?", (twin["id"], row["id"]))
-            settle(conn, row["id"], "double", "the library has this text")
+            if by_text:
+                settle(conn, row["id"], "double", "the library has this text")
+            else:
+                self.leave_out(conn, row, json.loads(item["extra"] or "{}").get("original_filename") or item["title"], "the library has a book with this title, author and length")
             return
         mark_part(conn, item, json.loads(item["extra"] or "{}").get("original_filename") or "", seen["pages"], seen["is_pdf"])
         settle(conn, row["id"], "taken")

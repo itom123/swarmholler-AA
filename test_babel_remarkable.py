@@ -200,7 +200,7 @@ class Intake(unittest.TestCase):
     def test_books_without_words_are_compared_by_name_and_length(self):
         ours = {"title": "Made Works, Volume II", "subtitle": None, "authors": '["Ann Writer"]', "year": 1950, "publisher": "Old Press"}
         seen = {"passages": [], "letters": 0, "pages": 100}
-        for row, pages, is_double in ((ours, 202, True), (ours, 140, False), ({**ours, "title": "Made Works, Volume III"}, 100, False), ({**ours, "authors": "[]"}, 100, False), ({**ours, "year": 1999}, 100, True), ({**ours, "year": 1999, "publisher": "New House"}, 100, False)):
+        for row, pages, is_double in ((ours, 202, True), (ours, 108, False), ({**ours, "title": "Made Works, Volume III"}, 100, False), ({**ours, "authors": "[]"}, 100, False), ({**ours, "year": 1999}, 100, True), ({**ours, "year": 1999, "publisher": "New House"}, 100, False)):
             self.assertEqual(remarkable.is_twin(ours, row, seen, {"share": 0, "letters": 0, "pages": pages}), is_double)
 
     def test_the_same_file_again_makes_no_second_entry(self):
@@ -329,6 +329,16 @@ class Intake(unittest.TestCase):
         self.assertEqual((self.status("two"), self.status("three"), [item["id"] for item in self.items()]), ("double", "double", [kept]))
         self.assertEqual(self.lane.left_out, [])
 
+    def test_a_twin_by_name_only_is_named_and_the_owner_can_add_it(self):
+        self.document("new", "Volume Without Number")
+        with mock.patch.object(remarkable, "already_there", side_effect=lambda conn, reader, item, seen, beat: (item, False)):
+            self.work(self.BOOK)
+            self.assertEqual((self.status("new"), self.items(), self.lane.left_out), ("left_out", [], ["Volume Without Number"]))
+            self.describe("folder", remarkable.CHOSEN, kind="CollectionType")
+            self.describe("new", "Volume Without Number", "folder")
+            self.work(self.BOOK)
+        self.assertEqual((self.status("new"), len(self.items())), ("taken", 1))
+
     def test_an_entry_with_notes_is_never_taken_back(self):
         self.held("The Made Book", ["Ann Writer"], "Another scan", STORY)
         self.document("new", "The Made Book")
@@ -369,7 +379,8 @@ class Intake(unittest.TestCase):
         self.work(self.BOOK)
         self.assertIn("excerpt", json.loads(self.items()[0]["keywords"]))
         self.assertTrue(remarkable.near(100, 201) and remarkable.near(200, 101) and not remarkable.near(100, 140))
-        self.assertNotEqual(remarkable.numbers("Works, Volume II"), remarkable.numbers("Works, Volume III"))
+        for one, two in (("Works, Volume II", "Works, Volume III"), ("红宝书考试N1文字", "红宝书考试 N2 文字"), ("新版 初级 上", "新版 初级 下")):
+            self.assertNotEqual(remarkable.numbers(one), remarkable.numbers(two))
 
     def test_it_is_off_without_a_folder(self):
         with mock.patch.dict(os.environ, {"BABEL_REMARKABLE": ""}):
