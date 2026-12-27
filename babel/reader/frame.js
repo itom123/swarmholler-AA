@@ -206,7 +206,7 @@ export function connect({ reader }) {
     if (!reader.solo || !frame || pageOn(reader.side) !== n) return
     const { rest, zoomed } = reader
     const { z, x, y } = reader.setRest()
-    if (!zoomed && !reader.riding && !reader.gesture && (z !== rest.z || x !== rest.x || y !== rest.y)) reader.home()
+    if (!zoomed && !reader.isLooking && !reader.riding && !reader.gesture && (z !== rest.z || x !== rest.x || y !== rest.y)) reader.home()
   }
 
   function take(made) {

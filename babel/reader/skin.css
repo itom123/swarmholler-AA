@@ -781,6 +781,71 @@ body[data-mode='shelf'] #bar-name {
   margin-inline: auto;
 }
 
+#ink-pop:has([data-cut]) #ip-preview {
+  width: 100%;
+}
+
+#ink-pop .seg {
+  margin-top: 10px;
+}
+
+#flag-tip[data-words] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: min(calc(100vw - 16px), 320px);
+  white-space: nowrap;
+}
+
+#flag-tip[data-words] b {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+[data-cut] {
+  gap: 8px;
+  font-weight: 500;
+}
+
+[data-cut] svg {
+  width: 22px;
+  height: 22px;
+}
+
+@media (max-width: 640px) {
+  .tray-tools {
+    flex: 0 1 252px;
+    min-width: 0;
+  }
+
+  .tray-tools button {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
+  #rb-pages {
+    min-width: 52px;
+  }
+
+  #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) #rb-pages {
+    min-width: 40px;
+  }
+}
+
+@media (max-width: 380px) {
+  #bar .ib {
+    min-width: 38px;
+  }
+}
+
+@media (max-width: 340px) {
+  #tray:has(#rb-back:not([hidden])) #rb-pages {
+    display: none;
+  }
+}
+
 .tk,
 .goto-track {
   height: 33.5px;

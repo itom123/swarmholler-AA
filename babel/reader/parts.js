@@ -25,6 +25,7 @@ export const CONTROLS = list(`
   #rb-pencil
   #rb-yellow
   #rb-pink
+  #rb-strip
   #rb-eraser
   #rb-undo
   #rb-redo

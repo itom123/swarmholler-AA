@@ -5,6 +5,7 @@ import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
+import { fillScreen } from './full-screen'
 import { journey } from './journey'
 import { clearRoom, lightRoom, paintWall, recallRoom, type Lamp, type Room, type Theme, type Wall } from './room'
 import { finishRemovals, forgetShelf, keepOnShelf, takeStock } from './shelf'
@@ -361,6 +362,7 @@ export function tryAgain() {
 }
 
 export function noteCover(id: string) {
+  fillScreen()
   const cover = document.querySelector(`[data-cover="${CSS.escape(id)}"]`)
   if (cover) origins.set(id, cover.getBoundingClientRect())
 }

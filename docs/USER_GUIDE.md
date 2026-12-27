@@ -107,6 +107,8 @@ Your **vault** is on your profile page. It holds the books that you added and th
 - **Devices.** Your place and your notes are the same on all your devices.
 - **Stylus or Apple Pencil.** Touch the page and write; you do not have to choose a tool first. The line follows your pressure. The eraser end or the button on the side erases. Swipe with a finger to turn the page.
 - **Mouse.** Choose a tool; the pointer is then that tool, and the line starts at its tip. Hold Shift for a straight line.
+- **Sticky strips.** Take the strips in the bar and tap a line: a coloured tab then stands out of the book beside it. Drag over words or a paragraph for a long strip. Tap a strip again to take it off. Hold the tool to choose the colour, and Short or Long. The end of a strip leads back to its page.
+- **On a phone.** Swipe quickly to turn the page. Drag slowly to look at the edge of the book with your strips, or pull down for your bookmarks. Android phones read in full screen. On an iPhone, add the library to the Home Screen for this.
 - **Shapes.** A rough circle or oval and an almost straight line become even when you lift the pen. For a triangle or a box, hold the pen still at the end; you can then pull the shape larger. Undo brings back what you drew.
 
 ## Prerequisites
