@@ -122,9 +122,12 @@ def sweep(conn: sqlite3.Connection, folder: Path) -> None:
 
 
 class Press:
+    program = PRINTER
+    kept_in = original_pages.FOLDER
+
     def __init__(self, data: Path):
         self.data = data
-        self.folder = data / original_pages.FOLDER
+        self.folder = data / self.kept_in
         self.beat: Callable[[], None] = lambda: None
         self.child: subprocess.Popen | None = None
 
@@ -153,7 +156,7 @@ class Press:
         job = 0
         with (work / "trouble.log").open("w+b") as trouble:
             child = self.child = subprocess.Popen(
-                [str(console if console.is_file() else exe), "-B", str(PRINTER), *task], cwd=work, env=environment, stdin=subprocess.DEVNULL,
+                [str(console if console.is_file() else exe), "-B", str(self.program), *task], cwd=work, env=environment, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=trouble, creationflags=ocr_engine.hidden(), start_new_session=os.name != "nt")
             limit = threading.Timer(seconds, self.interrupt)
             limit.start()

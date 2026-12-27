@@ -258,7 +258,7 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **Navigation.** The tab bar shows on each screen size, with an icon and a word. A lens shows the current place. It moves when the reader clicks, also when the section is empty. An item page keeps the tab that the reader came from.
 - **Lists of files.** Each row is a box, a cover, the text and three dots. On a phone, the details go below the title. A selection changes the bar above the list, and the list does not move.
 - **Page actions.** Put an action or a view switch for the full page at the right of the page title, for example "Invite" and "Library | Trash".
-- **Covers.** The page draws a cover from the title, the author and a cloth colour. It uses no cover images.
+- **Covers.** Real covers are allowed (owner decision of 27 December 2026). The server makes them from the files of the books ([babel/README.md](../babel/README.md#covers)), and `file.cover` of an item gives the size. Take no cover from another source. Do not stretch or crop a cover. If a book has none, the page draws one from the title, the author and a cloth colour. Until the views use the real covers, they draw all covers.
 - **Read.** "Read" is the main action of each file that the reader can open. It is one click, on each page that shows the file. Use `ui/ReadLink.tsx`, or `openBook` in a menu.
 - **Vault.** The list of a member's own books is the "vault" on each page. The button to put a book into it is "Add to vault". It does not show if the member has the file (`canAdd`).
 - **A download does not wait.** It starts at the click. The notice then has one button, "Add to vault" (`offerVault`). Ask before a download only if it uses the last one of the day.
