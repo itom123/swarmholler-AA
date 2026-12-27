@@ -1090,8 +1090,21 @@ class RepositoryTests(unittest.TestCase):
         self.assertLessEqual({"swarmholler", "spelling.py", "papers.py", "sg_worker.py", "zlib3.py", "data_home.py"}, self.loaded("library"))
         self.assertLessEqual({"babel/studio_api.py", "babel/schema.sql", "data_home.py", "instance_lock.py"}, self.loaded("babel"))
         self.assertLessEqual({"babel/enrichment.schema.json", "babel/worker-system-prompt.md"}, self.loaded("worker"))
+        self.assertLessEqual({"babel/repository_sync.py", "babel/repository_extras.py", "babel/repositories.py"}, self.loaded("worker"))
         self.assertNotIn("index.html", self.loaded("library"))
         self.assertNotIn("babel/worker.py", self.loaded("babel"))
+
+    def test_each_table_change_backs_up_its_own_database(self):
+        self.assertEqual(go_live.database_of("babel/repositories.py"), "babel/data/repositories.sqlite3")
+        self.assertEqual(go_live.database_of("babel/schema.sql"), go_live.USER_LIBRARY)
+        self.assertEqual((go_live.database_of("zlib_live.py"), go_live.database_of("other.py")), ("zlib_live.db", ""))
+
+    def test_a_database_that_its_service_did_not_make_yet_needs_no_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            site = go_live.Site(Path(folder) / "live", Path(folder) / "home")
+            self.assertEqual(list(site.back_up("a" * 40, ["babel/data/repositories.sqlite3"]).iterdir()), [])
+            with self.assertRaises(FileNotFoundError):
+                site.back_up("b" * 40, [go_live.USER_LIBRARY])
 
     def test_only_the_search_side_loads_the_remote_worker(self):
         for name in ("babel", "worker", "mail", "reading-room"):

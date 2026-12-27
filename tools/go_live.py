@@ -107,7 +107,10 @@ DATABASES = {
     "download_jobs.py": "swarmholler-jobs.db",
     "zlib_accounts.py": "data/zlib-accounts/account_pool.db",
     "zlib_live.py": "zlib_live.db",
+    "babel/repositories.py": "babel/data/repositories.sqlite3",
 }
+
+MADE_BY_SERVICES = ("babel/data/repositories.sqlite3",)
 
 
 @dataclass(frozen=True)
@@ -241,7 +244,7 @@ def rows(path: Path, query: str, values: tuple = ()) -> list[tuple]:
 
 
 def database_of(path: str) -> str:
-    return USER_LIBRARY if path.startswith("babel/") else DATABASES.get(path, "")
+    return DATABASES.get(path) or (USER_LIBRARY if path.startswith("babel/") else "")
 
 
 def contents(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -399,6 +402,8 @@ class Site:
         try:
             for name in files:
                 source = self.live / name
+                if not source.exists() and name in MADE_BY_SERVICES:
+                    continue
                 if shutil.disk_usage(folder).free < 2 * source.stat().st_size + BACKUP_SPARE_BYTES:
                     raise Failure("there is not enough free space")
                 copy_database(source, folder / source.name)

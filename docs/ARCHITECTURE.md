@@ -25,11 +25,13 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `babel/vault.py`, `babel/arrivals.py` — the vault: one function that stores each file of a member, references to public books instead of copies, and the follower that brings found books from the job service into the vault. Contract: [VAULT.md](VAULT.md).
 - `babel/reading_room.py` — metadata-only import of the Reading Room manifest into The Library of Babel, with local Chicago-style naming recommendations and no book-body reads.
 - `babel/reading_room_sync.py` — scheduled Google Drive folder monitor: recursive metadata scan, baseline reconciliation, native exports, checksum-verified downloads, public item indexing, and local vault placement under `I:\The Reading Room\Incoming`.
+- `babel/repository_lane.py`, `babel/repository_sync.py`, `babel/repository_copy.py`, `babel/repository_extras.py`, `babel/repository_commands.py`, `babel/repositories.py`, `babel/beta.py` — the backup of the owner's GitHub repositories: a process of its own under the worker, bare Git copies on another disk, and the rule that only the owner sees it. Contract: [REPOSITORIES.md](REPOSITORIES.md).
 
 ## Stores
 
 - `*.db` SQLite catalogs and mappings; `archive_map.db` reverse member index (WAL); `swarmholler-jobs.db` operational queue; `manifests/` cached `.torrent` files; `aa-index/` pinned inputs/raw shards; `downloads/` final and staging media; `zlib_live.db` disposable live-lookup metadata cache (WAL) and `zlib_live.json` runtime flags; `logs/` rotating server log.
 - Babel stores `babel/data/user-library.sqlite3` (items, files, enrichment suggestions, `kept_books`, `file_editions`, `file_sums`, `arrivals`, `member_jobs`, `reading_room_assets`, `reading_room_remote_files`, `reading_shelf`, `reading_names`, `original_pages`), keeps the printed pages in `babel/data/original-pages/` (derived files), serves the Reading Room snapshot from `I:\The Reading Room`, and places future Drive uploads in `I:\The Reading Room\Incoming`. `00_Manifests/google_drive_index.json` is the monitored remote index; `babel/logs/reading-room-sync.log` is the monitor log.
+- The backup of the repositories keeps its list and history in `babel/data/repositories.sqlite3` and the copies in `G:\Repository Backups`.
 
 ## Request flow
 
@@ -44,4 +46,5 @@ Browser → HTTP edge (host, origin, client allowlist) → federation search/hyd
 5. Untrusted manifests/archives/legacy files → fingerprint, fixed output names, digest checks.
 6. Same-user maintenance tools → direct store writes and locks.
 7. Workstation → `zlib` CLI → Z-Library mirrors (the operator's signed-in account; untrusted JSON and files; members never see account data, hosts or upstream URLs).
-8. EPUB files and the code of the reading engine → a closed Chrome on the workstation (no network, a new profile each time, each request answered or refused by our code).
+8. Workstation → GitHub, only reading commands, with the login of this PC. Repository contents are data: nothing in a copy is checked out or started.
+9. EPUB files and the code of the reading engine → a closed Chrome on the workstation (no network, a new profile each time, each request answered or refused by our code).

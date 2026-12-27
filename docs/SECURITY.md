@@ -82,6 +82,16 @@ An EPUB is a set of web pages from a stranger. The server draws them to print th
 - A copy of an uploaded book is a hard link, so two items share the same bytes. No code writes into a stored file. To delete one item removes only its own name of the file.
 - The log has the id of an arrival, not its title. The database shows which books a member asked for.
 
+## The backup of the GitHub repositories
+
+[REPOSITORIES.md](REPOSITORIES.md) describes the parts.
+
+- **Only the owner has access,** not each administrator. The owner is the account that `admin_cli.py` made first. All other persons get 404, also for addresses that exist.
+- **It cannot change anything on GitHub.** One module starts all commands and accepts only reading ones.
+- **The login** goes only to the `git` and `gh` commands that talk to GitHub, in their environment.
+- **Nothing from a repository runs.** The copies have no working files, hooks are off, and only HTTPS to `github.com` is allowed. Submodules are not followed.
+- **The copies are not encrypted.** The folder is open only to the Windows account of the owner and the system. A person who takes the disk can read it, also the private repositories.
+
 ## Z-Library live lookup
 
 - The CLI runs with fixed argument arrays (`shell=False`, no stdin); queries starting with `-` and malformed book ids are refused before any process starts.
