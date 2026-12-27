@@ -64,7 +64,8 @@ const { apart, lengthOf, resampled, settled, sizeOf, thinned, TICK, Trail } = aw
 const { drawn, pulled, ruled, shapeIn } = await import('./babel/reader/shapes.js')
 const { lastPart, steadyThePen } = await import('./babel/reader/pen.js')
 const { pictureOf, samplesOf } = await import('./babel/reader/nib.js')
-const { inHand, lookOf, standing } = await import('./babel/reader/tools.js')
+const { lookOf, standing } = await import('./babel/reader/tools.js')
+const { BEFORE, cellOf, REACH } = await import('./babel/reader/hand.js')
 const { InkLayer } = await import('../js/ink.js')
 steadyThePen()
 
@@ -400,58 +401,64 @@ test('a quick mouse is thinned out, the last place counts, and a browser without
   assert.deepEqual(samplesOf(event(7), 0).map(({ time }) => time), [7])
 })
 
-test('under a hovering stylus there is only the mark, in its size and colour', () => {
-  assert.match(pictureOf('pen', 600, 'pen').draw, /circle r="1.6" fill="rgb\(30,28,52\)"/)
-  assert.match(pictureOf('yellow', 600, 'pen').draw, /rotate\(-72\).*width="12.0"/)
-  assert.ok(pictureOf('eraser', 600, 'pen').size > 20)
-  for (const tool of ['pen', 'pencil', 'yellow', 'eraser']) {
-    const { size, before, draw } = pictureOf(tool, 600, 'pen')
-    assert.equal(size, 2 * before)
-    assert.doesNotMatch(draw, /url\(#white\)/)
-  }
+const TOOLS = ['pen', 'pencil', 'yellow', 'eraser']
+
+test('a stylus and a mouse that rests have only the mark, in its size and colour', () => {
+  const alone = (tool, wide = 600) => pictureOf(tool, wide, { isAlone: true })
+  assert.deepEqual(alone('pen').mark, { shape: 'dot', across: 2.4, fill: 'rgb(30,28,52)', line: 0.18 })
+  assert.deepEqual([alone('yellow').mark.shape, alone('yellow').mark.across], ['edge', 12])
+  assert.equal(alone('eraser').mark.shape, 'ring')
+  for (const tool of TOOLS) assert.deepEqual([alone(tool).cell, alone(tool).size], [null, 2 * alone(tool).before])
+  assert.ok(alone('pen').size <= 8)
 })
 
-test('the pointer of a mouse is the tool itself, and no browser refuses its size', () => {
-  for (const tool of ['pen', 'pencil', 'yellow', 'eraser']) for (let wide = 200; wide < 9000; wide += 37) {
+test('a mouse that moves holds the tool, its tip is the place of the ink, and no browser refuses its size', () => {
+  for (const tool of TOOLS) for (let wide = 200; wide < 9000; wide += 37) {
     const picture = pictureOf(tool, wide)
     if (!picture) continue
-    assert.ok(picture.size <= 128 && picture.before < picture.size / 2 + 1, `${tool} ${wide} ${picture.size}`)
-    assert.match(picture.draw, /url\(#white\)/)
+    assert.ok(picture.size <= 128 && picture.before >= BEFORE && picture.size - picture.before >= REACH, `${tool} ${wide} ${picture.size}`)
+    assert.ok(picture.mark.across / 2 < picture.before)
   }
   assert.deepEqual([pictureOf('eraser', 6000), pictureOf('yellow', 9000)], [null, null])
 })
 
-const edgeOf = (draw) => {
-  const [, turn, scale, down] = draw.match(/rotate\((-?[\d.]+)\) scale\(([\d.]+)\) translate\(0 (-?[\d.]+)\)/).map(Number)
-  const [, left, , low] = draw.match(/d="M(-[\d.]+) ([\d.]+)V([\d.]+)Q/).map(Number)
-  const place = (x, y) => { const at = (turn * Math.PI) / 180; const [a, b] = [scale * x, scale * (y + down)]; return [a * Math.cos(at) - b * Math.sin(at), a * Math.sin(at) + b * Math.cos(at)] }
-  return [place(left, low - 0.5), place(-left, 0)]
-}
-
-test('the edge of the highlighter at the pointer lies on the edge of its ink', () => {
-  for (const wide of [300, 540, 640]) {
-    const [low, high] = edgeOf(pictureOf('yellow', wide).draw)
-    const [across, up] = [high[0] - low[0], high[1] - low[1]]
-    assert.ok(Math.abs(Math.atan2(up, across) * (180 / Math.PI) + 72) < 0.1)
-    assert.ok(Math.abs(Math.hypot(across, up) - 0.02 * wide) < 0.1, `${wide}: ${Math.hypot(across, up)}`)
-    assert.ok(Math.hypot(high[0] + low[0], high[1] + low[1]) < 0.1)
-  }
-  assert.doesNotMatch(pictureOf('yellow', 540).draw, /<rect/)
-  assert.match(pictureOf('yellow', 2000).draw, /<rect/)
+test('each tool and each colour has a picture of its own, and an unknown colour has the first of its kind', () => {
+  assert.deepEqual(TOOLS.map((tool) => cellOf(tool)), [0, 5, 8, 20])
+  const inked = (color, tip) => ({ get: () => ({ color, tip }) })
+  const pens = ['ink', 'black', 'red', 'blue', 'green'].map((color) => cellOf('pen', inked(color)))
+  const marks = ['chisel', 'round'].flatMap((tip) => ['yellow', 'pink', 'green', 'blue', 'orange', 'violet'].map((color) => cellOf('yellow', inked(color, tip))))
+  assert.deepEqual([...pens, ...marks], [0, 1, 2, 3, 4, ...Array.from({ length: 12 }, (_, k) => 8 + k)])
+  assert.deepEqual([cellOf('pen', inked('gold')), cellOf('pencil', inked('gold')), cellOf('yellow', inked('gold', 'round'))], [0, 5, 14])
 })
 
-test('each tool shows its ink at the tip and on the band, and the band is as thick as the line', () => {
-  const plain = (tool) => decodeURIComponent(standing(lookOf(tool)))
-  const bandOf = (tool) => Number(plain(tool).match(/H[\d.]+v([\d.]+)H/)[1])
+test('the mark of a dark ink is light on a dark page', () => {
+  assert.equal(pictureOf('pen', 600, { isNight: true }).mark.fill, 'rgb(170,169,178)')
+  assert.equal(pictureOf('yellow', 600, { isNight: true }).mark.fill, '#f4e400')
+})
+
+const plain = (tool) => decodeURIComponent(standing(lookOf(tool)))
+
+test('each tool shows its ink, and a thicker line has a thicker core or felt', () => {
   assert.match(plain('pen'), /fill="rgb\(30,28,52\)"/)
-  assert.match(plain('pencil'), /fill="rgb\(48,48,52\)".*>HB</)
-  assert.match(plain('yellow'), /fill="#f4e400".*>80</)
-  assert.doesNotMatch(plain('eraser'), /<text|v[\d.]+H-7Z/)
-  for (const tool of ['pen', 'pencil', 'yellow']) {
-    const thick = [0.5, 1, 1.8].map((size) => { made.size = size; return bandOf(tool) })
+  assert.match(plain('pencil'), /fill="rgb\(48,48,52\)"/)
+  assert.match(plain('yellow'), /fill="rgb\(244,228,0\)"/)
+  for (const [tool, part] of [['pen', 'core'], ['yellow', 'felt']]) {
+    const thick = [0.5, 1, 1.8].map((size) => { made.size = size; return lookOf(tool)[part] })
     assert.ok(thick[0] < thick[1] && thick[1] < thick[2], `${tool} ${thick}`)
   }
   delete made.size
+})
+
+test('no tool has a white outline or a sign: white is only a gleam along the barrel', () => {
+  for (const drawing of ['pen', 'pencil', 'yellow', 'strip', 'eraser'].map(plain)) {
+    const lines = drawing.match(/<path d="[^"]*" fill="none" stroke="#fff"[^>]*>/g) ?? []
+    for (const line of lines) {
+      assert.doesNotMatch(line, /d="[^"]*Z"/)
+      assert.ok(Number(line.match(/stroke-width="([\d.]+)"/)[1]) <= 2 && Number(line.match(/stroke-opacity="([\d.]+)"/)[1]) < 0.9, line)
+    }
+    assert.equal(drawing.split('stroke="#fff"').length - 1, lines.length)
+    assert.doesNotMatch(drawing, /<text/)
+  }
 })
 
 test('the strips stand in the tray in their colour, and the pointer is a strip', () => {
@@ -459,7 +466,7 @@ test('the strips stand in the tray in their colour, and the pointer is a strip',
   assert.deepEqual([look.shape, look.ink, look.others], ['film', '#f4e400', ['#ff5fa8', '#5fd35a']])
   const pad = decodeURIComponent(standing(look))
   for (const colour of ['#f4e400', '#ff5fa8', '#5fd35a']) assert.match(pad, new RegExp(`fill="${colour}"`))
-  for (const [wide, high] of [[200, 9], [900, 18], [4000, 26]]) assert.match(pictureOf('strip', wide).draw, new RegExp(`width="46" height="${high}.0"`))
+  for (const [wide, high] of [[200, 9], [900, 18], [4000, 26]]) assert.deepEqual([pictureOf('strip', wide).mark.across, pictureOf('strip', wide).mark.thin], [46, high])
   const { size, before } = pictureOf('strip', 900)
   assert.deepEqual([size, before], [52, 26])
 })
@@ -468,9 +475,7 @@ test('a round highlighter has a round tip, as wide as its line', () => {
   made.tip = 'round'
   const look = lookOf('yellow')
   assert.equal(look.shape, 'round')
-  assert.match(decodeURIComponent(standing(look)), /A4 4 0 0 1 4 4/)
-  const { draw, covers } = inHand(look, 9)
-  assert.ok(covers >= 9 && covers < 10)
-  assert.match(draw, /rotate\(-45\)/)
+  const half = look.felt / 2
+  assert.ok(decodeURIComponent(standing(look)).includes(`A${half} ${half} 0 0 1 ${half} ${half}`))
   delete made.tip
 })
