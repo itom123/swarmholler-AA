@@ -6,14 +6,14 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 
 ## Licence of the engine
 
-**Newer versions of Folio have the licence GPL-3.0.** Its author added it on 26 December 2026, in commit `ea1160e36cd8`. The version that we use (`COMMIT` in `babel/reader_engine.py`) is four commits older and has no licence text. The updater does not take a version with GPL-3.0 by itself: `OPEN_LICENCES` in `tools/reader_upstream.py` does not contain it, because the owner must decide what the licence means for our files. Until then:
+**Folio has the licence GPL-3.0** since commit `ea1160e36cd8` of 26 December 2026. Older versions have no licence text. On 27 December 2026 the owner decided to take the newer versions under this licence.
 
-- Folio's files are not in this repository. Do not add them, and do not add extracts or patches of them.
-- `babel/reader/` contains only files that we wrote. `test_babel_reading.py` fails if another file is there.
-- The server downloads one fixed version and gives it to signed-in members only.
+- **The updater accepts GPL-3.0** (`OPEN_LICENCES` in `tools/reader_upstream.py`). Any other new licence still stops a version. If you do not know a licence, ask the owner.
+- **Our files that run together with Folio are under GPL-3.0 too:** `babel/reader/` and `babel/frontend/src/reader-glass/`. The text is in `babel/reader/LICENSE`. Before you copy code from another project into them, make sure that its licence permits this.
+- **Each member can get the licence and the source.** The first line of the reader page names both, with the exact commit. The server gives `LICENSE` and `COPYRIGHT` of Folio, and `library/LICENSE` for our files. Do not remove this (`notice` in `babel/reader_engine.py`).
+- **Folio's files are not in this repository.** Do not add them, and do not add extracts or patches of them. `babel/reader/` contains only files that we wrote and the licence text. `test_babel_reading.py` fails if another file is there. Thus updates stay simple, and it stays clear which code is whose.
+- The server downloads one fixed version and gives it to signed-in members only. It leaves out what no member needs, for example Folio's desktop app (`UNUSED` in `babel/reader_engine.py`).
 - `BABEL_READER=0` in `babel/.env` switches the reader and the original pages off. **Read** then opens a PDF in a new tab, as before.
-
-If the version in use changes, write its licence here and in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Parts
 

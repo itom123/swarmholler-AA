@@ -157,6 +157,7 @@ class CheckTests(unittest.TestCase):
     def test_other_licence_terms_wait_and_an_open_licence_is_told(self):
         self.assertIn("read them in its folder", self.compare({"LICENSE": "Ask me first."}).refused[0])
         self.assertIn("AGPL-3.0", self.compare({"LICENSE": "GNU"}, licence="AGPL-3.0").refused[0])
+        self.assertEqual(self.compare({"LICENSE": "GNU"}, licence="GPL-3.0"), upstream.Findings([], [], [], "GPL-3.0"))
         self.assertEqual(self.compare({"LICENCE.md": "MIT"}, licence="MIT"), upstream.Findings([], [], [], "MIT"))
         write(self.old, {"LICENSE": "MIT"})
         self.assertEqual(self.compare({"LICENSE": "MIT"}, licence="MIT").licence, "")

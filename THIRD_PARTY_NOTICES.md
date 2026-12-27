@@ -145,11 +145,13 @@ These files are not in this repository. The server downloads them when it starts
 
 | Component | Licence | Version |
 |---|---|---|
-| [proclus381/folio](https://github.com/proclus381/folio) | **None in the version in use.** Versions since 26 December 2026 have GPL-3.0. See [docs/READER.md](docs/READER.md#licence-of-the-engine) | the commit in `babel/reader_engine.py` |
+| [proclus381/folio](https://github.com/proclus381/folio) | GPL-3.0 since commit `ea1160e36cd8` of 26 December 2026. Older versions have no licence text. See [docs/READER.md](docs/READER.md#licence-of-the-engine) | the commit in `babel/reader_engine.py` |
 | In it: [three.js](https://github.com/mrdoob/three.js) | MIT | r170 |
 | In it: [PDF.js](https://github.com/mozilla/pdf.js) | Apache-2.0 | 4.10.38 |
 | In it: [pdf-lib](https://github.com/Hopding/pdf-lib) | MIT | as in the commit |
 | In it: typefaces and word-division tables | SIL Open Font License, GUST Font License, Arphic Public License and others | listed in its `assets/type/LICENSES.txt` |
+
+**Our own files that run together with Folio** are under GPL-3.0 too: `babel/reader/` and `babel/frontend/src/reader-glass/`, Copyright (C) 2026 itom123. The text of the licence is in [babel/reader/LICENSE](babel/reader/LICENSE).
 
 ## Scan reading in The Library of Babel
 
