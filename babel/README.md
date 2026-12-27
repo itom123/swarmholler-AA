@@ -215,38 +215,52 @@ The worker makes one cover for each file, for new books and for the books that a
 
 | File | Role |
 |---|---|
-| `covers.py` | The state of each file, in the table `covers`, and the place of its cover |
+| `covers.py` | The state of each file, in the table `covers`, and the place of its pictures |
 | `cover_lane.py` | The lane of the worker: the order, the attempts and the clean-up |
-| `cover_make.py`, `press/cover.js` | Finds the cover and draws it as a JPEG of 960 px at most, in a child process |
+| `cover_make.py`, `press/cover.js` | Finds the cover and draws it in all sizes, in a child process |
+| `cover_sense.py`, `cover_model.json` | Decide if a page is a cover, and where the cover lies on the page |
+| `frontend/src/ui/Cover.tsx` | [Shows it](../docs/UI.md#10-design-rules), or the jacket that we design for a book without one |
 
-**Accuracy is more important than quantity.** If a file has no reliable cover, the state is `none` with the reason, and the pages keep the drawn cover.
+**Accuracy is more important than quantity.** If a file has no reliable cover, the state is `none` with the reason, and the pages show our own jacket.
 
 | Type | The cover is |
 |---|---|
 | EPUB | The picture that the package names as its cover, or the only picture on the page that its guide names |
 | FB2, MOBI, AZW3 | The picture that the file names as its cover |
-| PDF | The first page, if it passes all checks below |
+| PDF | The first page, if the model is sure. The second page, if the first is not a cover and the model is very sure |
 | TXT, DjVu | None |
 
-A picture must have a long side of 300 px or more. Its width must be between 0.45 and 1.3 of its height. It is never stretched, cropped or enlarged.
+A cover must have a long side of 300 px or more. Its width must be between 0.5 and 1.45 of its height. It is never stretched or enlarged.
 
-The first page of a PDF is a cover only if:
+**The model** looks at the first page as a reader does: how much is white paper, how strong the colours are, where print and pictures lie, what the text says, and how the page differs from three pages inside. It is a small set of decision trees in `cover_model.json`. Python reads it without other packages. The file has only numbers, nothing from a book.
 
-- the file has 8 pages or more, and the page has the shape of a cover;
-- the page is not one half of a cut sheet, because that half can be the back cover;
-- it has 800 letters or less in its text layer;
-- not more than half of it is plain paper, also grey or yellow paper, and it is not empty;
-- its main colour is not the main colour of the pages inside.
+It learned from 3,362 first pages that were sorted by eye. On pages that it did not learn from, 98.4% of its covers were covers, and it found 97.3% of all covers. The rules before it (little text, little paper) found 59%. The pages and the labels are private, so they are not in this repository. `SURE` (0.7) and `VERY_SURE` (0.99) in `cover_sense.py` are the limits.
 
-Thus a white cover with only a title stays a drawn cover: it looks the same as a title page.
+**The frame.** A page can have more on it than the cover. `frame` in `cover_sense.py` takes away:
 
-A PDF needs the PDF renderer of the [OCR engine](#scans). Without it, PDF files wait and other books continue. Chrome draws each picture, [closed to the outside](../docs/SECURITY.md#covers-in-the-library-of-babel).
+- the white or black edge of a scan, if a solid picture starts behind it;
+- the strip below the cover that sends the reader to the printed book;
+- the back and the spine, if a scan shows the full jacket. If it cannot tell the front from the back, there is no cover.
 
-**The cover is a derived file,** `data/covers/<SHA-256>.jpg`. It does not count for the quota. It is deleted with the last item that has the file. If it gets lost, it is made again. A failure gets 3 attempts. A missing file, a missing browser or a full disk costs no attempt.
+**Sizes.** Chrome draws each cover as WebP with a width of 160, 320, 640 and 1,200 px, but never above the resolution of the source. A page takes the size that fits its screen. A cover on a shelf has 3 to 30 KB. Chrome also names the main colour (`tint`), which shows until the picture is there. Chrome is [closed to the outside](../docs/SECURITY.md#covers-in-the-library-of-babel).
+
+A PDF needs the PDF renderer of the [OCR engine](#scans). Without it, PDF files wait and other books continue.
+
+**The pictures are derived files,** `data/covers/<SHA-256>-<width>.webp`. They do not count for the quota. They are deleted with the last item that has the file. If one gets lost, it is made again. A failure gets 3 attempts. A missing file, a missing browser or a full disk costs no attempt.
+
+**A better method makes all covers again.** If you change how a cover is found or drawn, add 1 to `RECIPE` in `covers.py`. New books come first. The old cover stays until the new one is ready, also if the new attempt fails.
+
+**A wrong cover.** An administrator selects **This is not the cover** in the menu of the book. The book then has our jacket, for all members. Undo brings the cover back.
 
 `BABEL_COVERS=0` in `.env` sets the feature to off. Covers that are made stay in use.
 
-**API:** `file.cover` of an item has the `width` and `height` of its cover, or `null`. `GET /api/v2/items/<item>/cover` gives the image to each member who can download the file. The browser can keep it, but asks the server each time before it shows it.
+**API**
+
+| Request | Answer |
+|---|---|
+| `file.cover` of an item | `width`, `height`, `tint` and `version` of its cover, or `null` |
+| `GET /api/v2/items/<item>/cover/<160, 320, 640 or 1200>?v=<version>` | The picture, for each member who can download the file. With the correct version, the browser keeps it. Without it, the browser asks again each time |
+| `PATCH /api/v2/items/<item>/cover` with `{"shown": false}` | An administrator rejects the cover. `true` takes this back |
 
 ### Queues
 
@@ -333,7 +347,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `cut_lane.py`, `page_cut.py` | [Two-page sheets](#two-page-sheets) become single pages |
 | `plain_title.py` | Titles without the leftovers of file names |
 | `original_pages.py`, `pages_lane.py`, `epub_source.py`, `epub_print.py`, `closed_browser.py`, `press/` | The [original pages](#original-pages) of EPUB files |
-| `covers.py`, `cover_lane.py`, `cover_make.py`, `press/cover.js` | The [covers](#covers) from the files of the books |
+| `covers.py`, `cover_lane.py`, `cover_make.py`, `cover_sense.py`, `cover_model.json`, `press/cover.js` | The [covers](#covers) from the files of the books |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
 | `watchdog.py` | [Restarts](#watchdog) what stops or hangs |
 | `repository_lane.py`, `repository_sync.py`, `repository_copy.py`, `repository_extras.py`, `repository_commands.py`, `repositories.py`, `repository_api.py`, `repository_reader.py`, `repository_search.py`, `repository_text.py` | [The backup of the GitHub repositories](../docs/REPOSITORIES.md) |

@@ -39,6 +39,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `place.js` | Decides when a book is sent to the account and taken from it |
 | `account.js`, `ledger.js`, `merge.js` | Talk to the account, keep what it had last, and join two versions of a book |
 | `books.js` | Brings a book, dresses it and opens it |
+| `jacket.js` | Puts [the cover of the library](#the-cover-of-the-book) on the 3D book |
 | `forms.js` | The names of the [two forms of a book](#two-forms-of-a-book) |
 | `print.js` | Asks the server for the original pages and follows the print |
 | `change.js` | The control **Text / Original pages**, and the change of form |
@@ -74,6 +75,14 @@ Folio marks all matches of a search again for each match on a page that it did n
 5. The book opens at the last place, without the shelf behind it.
 
 The second time, the book is already in the browser and opens at once. If the library has [a new edition](#a-new-edition-of-a-file), the browser fetches it first. Without a connection, the edition that is there opens.
+
+## The cover of the book
+
+The 3D book has [the cover of the library](../babel/README.md#covers), so it is the same book on the page and in the hand. `jacket.js` gets the picture once and gives it to Folio. The cloth of the back and the spine has the main colour of the cover, and the lettering on it is light or dark, whichever is easier to read.
+
+- **Only the drawing changes, never the record.** Folio's `coverMode` also decides at which page a book starts. If the module stored it, the notes and the last page of each member would move by one page. Thus the cover goes on the `look` of the moment, not on the stored `meta.look`. `test_reader_jacket.mjs` checks this.
+- **The choice of the member wins.** A member who selects a cover or a cloth in the panel keeps it.
+- **A book without a cover** keeps the cloth binding of Folio.
 
 ## Original pages
 
@@ -170,7 +179,7 @@ The tab **Reading** (`/read`) is a page of the library, not of Folio: `babel/fro
 
 - **First the last book,** with one main button. **Continue** opens the same page.
 - **One line for each book** shows the part that was read and where the bookmarks are. A bookmark in the line of the last book opens that page. For each other book, the bookmarks are in the menu of the three dots. A reload then opens the last page, not the bookmark again.
-- **Covers stand in rows,** in the size of the real book. The page draws them, like on all other pages. There are no ledges below them.
+- **Covers stand in rows,** each in its own shape and on one line. They are [the covers of the library](UI.md#10-design-rules), like on all other pages. There are no ledges below them.
 - **Groups, search, shelves and order** work together. A group without books does not show.
 - **Shelves of the member** are in the menu of each book and in the menu of the page. They are the same shelves as before.
 - **Select** in the menu of a book starts a selection. Then a click selects, and Shift selects a range.
