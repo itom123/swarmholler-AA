@@ -1063,6 +1063,9 @@ class GoLiveTests(unittest.TestCase):
 
 
 class RepositoryTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(go_live.base, "ROOT", ROOT))
+
     def loaded(self, name):
         paths = [p for folder in (ROOT, ROOT / "babel") for p in folder.iterdir() if p.is_file()]
         site = go_live.Site(ROOT, ROOT / "unused")
