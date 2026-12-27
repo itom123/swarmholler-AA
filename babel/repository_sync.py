@@ -75,9 +75,8 @@ def close_to_others(place: Path) -> None:
         return
     said = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, creationflags=hidden(), check=True).stdout
     person = said.strip().rsplit(",", 1)[1].strip('"')
-    subprocess.run(
-        ["icacls", str(place), "/inheritance:r", "/grant:r", f"*{person}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"],
-        stdin=subprocess.DEVNULL, capture_output=True, timeout=60, creationflags=hidden(), check=True)
+    for rights in (["/reset"], ["/inheritance:r", "/grant:r", f"*{person}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"]):
+        subprocess.run(["icacls", str(place), *rights], stdin=subprocess.DEVNULL, capture_output=True, timeout=60, creationflags=hidden(), check=True)
 
 
 class Keeper:

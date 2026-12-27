@@ -946,6 +946,7 @@ class Safety(KeeperCase):
     def test_the_folder_is_closed_to_others(self):
         place = self.home / "closed"
         place.mkdir()
+        subprocess.run(["icacls", str(place), "/grant", "*S-1-5-32-544:(OI)(CI)F", "*S-1-3-4:(OI)(CI)F"], capture_output=True, timeout=30, check=True)
         mock.patch.stopall()
         import importlib
         importlib.reload(sync).close_to_others(place)
