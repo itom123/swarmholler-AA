@@ -61,7 +61,8 @@ export const T = {
 
   results: 'Results',
   recent: 'Recently added',
-  sections: { local: 'Local', index: 'Index' },
+  sections: { local: 'Local', github: 'GitHub', index: 'Index' },
+  filterSections: 'Sections to search',
   tryLabel: 'Suggested searches',
   didYouMean: 'Did you mean',
   didYouMeanA11y: 'Search for {text} instead',

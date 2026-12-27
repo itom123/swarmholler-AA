@@ -55,11 +55,19 @@
 }
 
 .lens-tab[data-tone='local'] .lens-tab__icon,
+.section-chip[aria-pressed='true'][data-tone='local'] .section-chip__orb,
 .lane-head[data-tone='local'] .lane-head__orb {
   background: linear-gradient(145deg, #4fd887, #1e9e4a 55%, #157a38);
 }
 
+.lens-tab[data-tone='github'] .lens-tab__icon,
+.section-chip[aria-pressed='true'][data-tone='github'] .section-chip__orb,
+.lane-head[data-tone='github'] .lane-head__orb {
+  background: linear-gradient(145deg, #b79bff, #7d4df0 55%, #5b2fc4);
+}
+
 .lens-tab[data-tone='zlib'] .lens-tab__icon,
+.section-chip[aria-pressed='true'][data-tone='zlib'] .section-chip__orb,
 .lane-head[data-tone='zlib'] .lane-head__orb {
   background: linear-gradient(145deg, #5cc2ff, #0a84ff 55%, #0866e0);
 }
@@ -73,6 +81,12 @@
 
 @media (max-width: 379px) {
   .lens-tabs--orbs .lens-tab__count {
+    display: none;
+  }
+}
+
+@media (max-width: 459px) {
+  .lens-tabs--orbs:has(> :nth-last-child(4 of .lens-tab)) .lens-tab__count {
     display: none;
   }
 }
@@ -130,5 +144,57 @@
     right: calc(100% + 14px);
     bottom: 0;
     width: 92px;
+  }
+}
+
+.section-filter {
+  max-width: 100%;
+}
+
+.section-chip.section-chip {
+  gap: 7px;
+  padding-inline: 8px 12px;
+}
+
+.section-chip__orb {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  color: #fff;
+}
+
+.section-chip .section-chip__orb svg {
+  width: 12px;
+  height: 12px;
+}
+
+.section-chip[aria-pressed='true'][data-tone='index'] .section-chip__orb {
+  border-color: transparent;
+  background: linear-gradient(145deg, #8e8e93, #5b5b60);
+}
+
+.section-chip[aria-pressed='false'] {
+  color: var(--ink-3);
+}
+
+.section-chip[aria-pressed='false'] .section-chip__orb {
+  border: 1.5px dashed var(--line-strong);
+  color: var(--ink-3);
+}
+
+@media (max-width: 767px) {
+  .section-filter[data-open='false'] {
+    display: none;
+  }
+
+  .section-chip.section-chip {
+    gap: 5px;
+    padding-inline: 5px 8px;
+    font-size: 13px;
   }
 }

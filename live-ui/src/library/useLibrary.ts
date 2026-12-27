@@ -154,6 +154,13 @@ export function useLibrary(adapter: Adapter) {
 
   const submit = useCallback(() => run(params, 1), [run, params])
 
+  const settleEmpty = useCallback(() => {
+    ctrl.current?.abort()
+    seq.current++
+    setSuggestion(null)
+    setView({ ...START, phase: 'none', shown: params, shownKey: keyOf(params) })
+  }, [params])
+
   const fill = useCallback((terms: SearchTerms) => {
     const known = sources.find((s) => s.code === terms.source)
     ctrl.current?.abort()
@@ -224,7 +231,7 @@ export function useLibrary(adapter: Adapter) {
 
   return {
     ready, sources, src, remote, remoteOptions, source, form, setForm, view, acts, jobs, online,
-    params, formKey, empty, settled, lit, submit, fill, goPage, reload, selectSource,
+    params, formKey, empty, settled, lit, submit, settleEmpty, fill, goPage, reload, selectSource,
     suggestion: suggestion && suggestion.key === view.shownKey ? suggestion.s : null, queue, forget, poll, clearJobs, cancelJob,
   }
 }

@@ -1,0 +1,21 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { readChoice, saveChoice, shownSections, turn, type Choice } from './section-filter'
+import type { SectionId } from './section-spy'
+
+const store = () => { try { return window.localStorage } catch { return undefined } }
+
+export function useSections(present: readonly SectionId[]) {
+  const [choice, setChoice] = useState<Choice>(() => readChoice(store()))
+  useEffect(() => {
+    const look = () => setChoice(readChoice(store()))
+    window.addEventListener('storage', look)
+    return () => window.removeEventListener('storage', look)
+  }, [])
+  const on = useMemo(() => new Set(shownSections(choice, present)), [choice, present])
+  const toggle = useCallback((id: SectionId) => {
+    const next = turn(choice, present, id)
+    saveChoice(store(), next)
+    setChoice(next)
+  }, [choice, present])
+  return { on, toggle }
+}

@@ -303,6 +303,10 @@ class SharedPageTests(unittest.TestCase):
         for path in own_sources(direct, ".ts", ".tsx"):
             self.assertNotIn("api/v2/repositories", path.read_text(encoding="utf-8"), path.name)
         self.assertFalse((direct / "library" / "repositories.ts").exists())
+        self.assertNotIn("repositories=", (direct / "App.tsx").read_text(encoding="utf-8"))
+        library = (FRONTEND / "App.tsx").read_text(encoding="utf-8")
+        self.assertIn("useRepositorySearch(seesRepositories)", library)
+        self.assertIn("!!s.beta?.includes('repositories')", library)
 
     def test_the_direct_page_keeps_its_button_and_its_question(self):
         live = (FRONTEND / "ui" / "LiveZ.tsx").read_text(encoding="utf-8")

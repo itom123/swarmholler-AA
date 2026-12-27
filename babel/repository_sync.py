@@ -21,6 +21,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent))
 import instance_lock  # noqa: E402
 import repositories as store  # noqa: E402
 import repository_extras as extras  # noqa: E402
+import repository_search as search  # noqa: E402
 from repository_commands import EVERYWHERE, Commands, Trouble, hidden  # noqa: E402
 from repository_copy import Copy  # noqa: E402
 
@@ -36,6 +37,8 @@ CHECK_MS = 7 * 24 * 3600 * 1000
 ALERT_MS = 30 * 60 * 1000
 DAY_MS = 24 * 3600 * 1000
 COPIES_AT_ONCE = 2
+INDEX_FREE_BYTES = 5 * 1024 ** 3
+INDEX_AGAIN_SECONDS = 60
 PLACE_TROUBLE = ("no_disk", "disk_full", "in_use")
 NOTICES = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "SwarmhollerAutoSync" / "notices"
 LISTING = "user/repos?affiliation=owner&sort=pushed&direction=desc&per_page=100"
@@ -86,6 +89,8 @@ class Keeper:
         self.halt = threading.Event()
         self.copying: dict[int, Future] = {}
         self.adding: Future | None = None
+        self.indexing: Future | None = None
+        self.index_at = 0.0
         self.locks: dict[int, threading.Lock] = {}
         self.known_quiet: set[int] = set()
         self.etag = ""
@@ -97,6 +102,9 @@ class Keeper:
         self.index_lock = threading.Lock()
         self.shares: dict[int, float] = {}
         store.create(self.data)
+        search.create(self.data)
+        with contextlib.closing(search.connect(self.data)) as index:
+            self.indexed: dict[int, int | None] = {row[0]: None for row in index.execute("SELECT DISTINCT repository_id FROM tips")}
         self.conn = store.connect(self.data)
         self.conn.execute("UPDATE repositories SET state=CASE WHEN copied_at IS NULL THEN 'waiting' ELSE 'ready' END, share=0, due=1, busy=0 WHERE state='copying' OR busy=1")
         self.conn.execute("UPDATE keeper SET started_at=?, seen_at=?, root=?", (store.now_ms(), store.now_ms(), str(self.root)))
@@ -415,6 +423,33 @@ class Keeper:
             copy.drop_kept(store.now_ms() - days * DAY_MS)
             store.note_refs(conn, row["id"], copy)
 
+    def hand_out_index(self, pool: ThreadPoolExecutor, now: float) -> None:
+        if (self.indexing and not self.indexing.done()) or now < self.index_at:
+            return
+        rows = self.conn.execute("SELECT id, changed_at FROM repositories WHERE copied_at IS NOT NULL AND remove=0 ORDER BY pushed_at DESC").fetchall()
+        changed = {row["id"]: row["changed_at"] or 0 for row in rows}
+        number = next((number for number in [*(self.indexed.keys() - changed.keys()), *changed] if number not in changed or self.indexed.get(number) != changed[number]), None)
+        if number is not None:
+            self.indexing = pool.submit(self.index, number, changed.get(number))
+
+    def index(self, number: int, changed: int | None) -> None:
+        try:
+            if shutil.disk_usage(self.data).free < INDEX_FREE_BYTES:
+                raise Trouble("disk_full")
+            with contextlib.closing(store.connect(self.data)) as conn, contextlib.closing(search.connect(self.data)) as index:
+                row = conn.execute("SELECT * FROM repositories WHERE id=?", (number,)).fetchone()
+                copy = self.folder(row) if row and changed is not None else None
+                started = time.monotonic()
+                if search.index(index, number, copy, copy.current("heads") if copy else {}):
+                    print(f"repository {number} can be searched after {time.monotonic() - started:.1f}s", flush=True)
+            if changed is None:
+                self.indexed.pop(number, None)
+            else:
+                self.indexed[number] = changed
+        except Exception as failure:
+            self.index_at = time.monotonic() + INDEX_AGAIN_SECONDS
+            print(f"repository {number} could not be indexed: {failure.code if isinstance(failure, Trouble) else type(failure).__name__}", flush=True)
+
     def tell_owner(self) -> None:
         now, late = store.now_ms(), set()
         keeper = self.conn.execute("SELECT * FROM keeper").fetchone()
@@ -471,7 +506,7 @@ class Keeper:
             self.failures = 0
             self.set_trouble(None)
 
-    def turn(self, pool: ThreadPoolExecutor, side: ThreadPoolExecutor) -> None:
+    def turn(self, pool: ThreadPoolExecutor, side: ThreadPoolExecutor, reading: ThreadPoolExecutor | None = None) -> None:
         now = time.monotonic()
         if now >= self.sign_at:
             self.sign_at = now + SIGN_SECONDS
@@ -483,13 +518,15 @@ class Keeper:
         if not self.trouble():
             self.hand_out(pool)
             self.hand_out_extras(side)
+        if reading and self.trouble() not in PLACE_TROUBLE:
+            self.hand_out_index(reading, now)
         self.tell_owner()
 
     def run(self, pause: float = 1.0) -> None:
-        with ThreadPoolExecutor(COPIES_AT_ONCE, "copy") as pool, ThreadPoolExecutor(1, "extras") as side:
+        with ThreadPoolExecutor(COPIES_AT_ONCE, "copy") as pool, ThreadPoolExecutor(1, "extras") as side, ThreadPoolExecutor(1, "index") as reading:
             while not self.halt.is_set():
                 try:
-                    self.turn(pool, side)
+                    self.turn(pool, side, reading)
                 except sqlite3.Error:
                     sys.stderr.write(traceback.format_exc())
                 self.halt.wait(pause)

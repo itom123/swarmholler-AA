@@ -137,3 +137,25 @@ export function blocksOf(text: string): { blocks: Block[]; lines: number } {
   }
   return { blocks, lines: lines.length }
 }
+
+export type FoundLine = { line: number; text: string }
+export type FoundFile = { repository: number; path: string; branch: string | null; size: number; tip: string | null; lines: FoundLine[] }
+export type SearchAnswer = { named: number[]; files: FoundFile[]; more: boolean; repositories: Record<string, { name: string; private: boolean }> }
+export type RepositoryMatch = { key: string; id: number; repository: string; private: boolean; file: FoundFile | null }
+export type RepositoryMatches = { list: RepositoryMatch[]; more: boolean }
+
+export function queryOf({ q, title }: { q: string; title: string }): string {
+  return [q, title].join(' ').split(/\s+/).map((word) => word.replace(/\*$/, '')).filter(Boolean).join(' ')
+}
+
+export const searchAddress = (query: string) => `${API}/search?${new URLSearchParams({ q: query })}`
+
+export function foundIn({ named, files, more, repositories }: SearchAnswer): RepositoryMatches {
+  const match = (id: number, file: FoundFile | null): RepositoryMatch => ({ key: `${id} ${file?.path ?? ''}`, id, repository: repositories[id]?.name ?? '', private: repositories[id]?.private ?? false, file })
+  return { list: [...named.map((id) => match(id, null)), ...files.map((file) => match(file.repository, file))], more }
+}
+
+export function splitPath(path: string): { folder: string; name: string } {
+  const at = path.lastIndexOf('/')
+  return { folder: path.slice(0, Math.max(at, 0)), name: path.slice(at + 1) }
+}

@@ -27,6 +27,8 @@ type Props = {
   onLocal: () => void
   onClear: () => void
   uploadedSlot: ReactNode
+  githubSlot?: ReactNode
+  hasIndex: boolean
   shelf: ReactNode
   othersShown: boolean
   liveSlot: ReactNode
@@ -35,7 +37,7 @@ type Props = {
   refreshing: boolean
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
   const { view, src } = lib
   const room = useRoom()
   const remote = usePaged(view.remote ? view.items : [], view.shownKey ?? '')
@@ -60,12 +62,13 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
       </header>
 
       <div id="sec-library" data-paged="">{uploadedSlot}</div>
+      {githubSlot !== undefined && <div id="sec-github" data-paged="">{githubSlot}</div>}
       <div id="sec-zlib" data-paged="" data-stale={stale || undefined}>{liveSlot}</div>
       <div id="sec-index" data-paged="" data-stale={stale || undefined}>
         {idle && (shelf || <Initial src={src} onTry={onTry} />)}
         {view.phase === 'searching' && <Searching />}
         {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} refusal={view.refusal} onRetry={lib.submit} onLocal={onLocal} />}
-        {view.phase === 'none' && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onLocal={onLocal} onClear={onClear} />}
+        {view.phase === 'none' && (hasIndex || !othersShown) && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onLocal={onLocal} onClear={onClear} />}
         {view.phase === 'results' && (
           <section className="lane" aria-labelledby="index-title">
             <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index} id="index-title" from={from} count={items.length} />
