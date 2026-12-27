@@ -6,9 +6,6 @@ async (address, widths, longest, quality) => {
   })
   picture.src = address
   if (!(await arrived) || !picture.naturalWidth || !picture.naturalHeight) return null
-  const share = Math.min(1, longest / Math.max(picture.naturalWidth, picture.naturalHeight))
-  const [width, height] = [picture.naturalWidth, picture.naturalHeight].map((side) => Math.max(1, Math.round(side * share)))
-
   const sheet = (wide, high) => {
     const canvas = document.createElement('canvas')
     Object.assign(canvas, { width: wide, height: high })
@@ -17,19 +14,49 @@ async (address, widths, longest, quality) => {
     return { canvas, brush }
   }
 
+  const [fullWidth, fullHeight] = [picture.naturalWidth, picture.naturalHeight]
+  const isFar = (data, one, other) => [0, 1, 2].some((part) => Math.abs(data[one + part] - data[other + part]) > 40)
+
+  const hairline = (isUpright, isFromEnd) => {
+    const [along, across] = isUpright ? [fullHeight, fullWidth] : [fullWidth, fullHeight]
+    const deep = Math.max(3, Math.round(Math.min(fullWidth, fullHeight) * 0.008)) + 1
+    if (across < deep * 4) return 0
+    const from = isFromEnd ? across - deep : 0
+    const area = isUpright ? [from, 0, deep, along] : [0, from, along, deep]
+    const [, , wide, high] = area
+    const { brush } = sheet(wide, high)
+    brush.drawImage(picture, ...area, 0, 0, wide, high)
+    const { data } = brush.getImageData(0, 0, wide, high)
+    const at = (line, place) => {
+      const depth = isFromEnd ? deep - 1 - line : line
+      return 4 * (isUpright ? place * wide + depth : depth * wide + place)
+    }
+    const places = Array.from({ length: Math.min(along, 400) }, (_, number) => Math.floor(((number + 0.5) * along) / Math.min(along, 400)))
+    const unlike = (line, other) => places.filter((place) => isFar(data, at(line, place), other(place))).length / places.length
+    const middle = at(0, places[places.length >> 1])
+    if (unlike(0, () => middle) > 0.1 || unlike(0, (place) => at(deep - 1, place)) < 0.9) return 0
+    for (let line = 1; line < deep; line += 1) if (unlike(line, (place) => at(deep - 1, place)) < 0.1) return line
+    return 0
+  }
+
+  const [left, right, top, bottom] = [hairline(true, false), hairline(true, true), hairline(false, false), hairline(false, true)]
+  const [innerWidth, innerHeight] = [fullWidth - left - right, fullHeight - top - bottom]
+  const share = Math.min(1, longest / Math.max(innerWidth, innerHeight))
+  const [width, height] = [innerWidth, innerHeight].map((side) => Math.max(1, Math.round(side * share)))
+
   const drawnAt = (wide) => {
     const high = Math.max(1, Math.round((wide * height) / width))
     let from = picture
-    let [now, tall] = [picture.naturalWidth, picture.naturalHeight]
+    let [x, y, now, tall] = [left, top, innerWidth, innerHeight]
     for (;;) {
       const last = now <= wide * 2
       const next = last ? [wide, high] : [Math.ceil(now / 2), Math.ceil(tall / 2)]
       const { canvas, brush } = sheet(...next)
       brush.fillStyle = '#fff'
       brush.fillRect(0, 0, ...next)
-      brush.drawImage(from, 0, 0, ...next)
+      brush.drawImage(from, x, y, now, tall, 0, 0, ...next)
       if (last) return canvas
-      ;[from, now, tall] = [canvas, ...next]
+      ;[from, x, y, now, tall] = [canvas, 0, 0, ...next]
     }
   }
 

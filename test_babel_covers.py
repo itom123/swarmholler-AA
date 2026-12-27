@@ -32,6 +32,7 @@ import cover_lane  # noqa: E402
 import cover_make  # noqa: E402
 import cover_sense  # noqa: E402
 import covers  # noqa: E402
+import ocr_render  # noqa: E402
 import pages_lane  # noqa: E402
 import server  # noqa: E402
 
@@ -39,7 +40,7 @@ from tools import go_live  # noqa: E402
 from tools.made_up_books import epub, page, png  # noqa: E402
 
 server.init_db()
-MEMBER, OTHER = 1, 2
+MEMBER, OTHER = 8301, 8302
 TOKEN = "covers-csrf-token-1234567890"
 CHROME = closed_browser.program()
 PICTURE = b"RIFF\0\0\0\0WEBPmade up"
@@ -258,6 +259,16 @@ class DrawnTests(unittest.TestCase):
                 self.assertEqual(((said["width"], said["height"]), [width for width, _ in said["pictures"]]), (wanted, widths))
                 self.assertRegex(said["tint"], r"^[0-9a-f]{6}$")
                 self.assertEqual({cover_make.kind_of(base64.b64decode(data)) for _, data in said["pictures"]}, {covers.MIME})
+
+    def test_a_line_around_a_picture_is_cut_off_and_a_frame_is_not(self):
+        def framed(left, top, right, bottom):
+            edge, inner = bytes((12, 12, 10)), bytes((240, 236, 220))
+            return ocr_render.png(500, 750, [b"".join(edge if x < left or y < top or x >= 500 - right or y >= 750 - bottom else inner for x in range(500)) for y in range(750)])
+
+        for edges, wanted in (((1, 1, 1, 1), (498, 748)), ((0, 0, 0, 2), (500, 748)), ((3, 0, 1, 0), (496, 750)), ((9, 9, 9, 9), (500, 750)), ((0, 0, 0, 0), (500, 750))):
+            with self.subTest(edges=edges):
+                said = cover_make.as_pictures(framed(*edges))
+                self.assertEqual((said["width"], said["height"]), wanted)
 
     def test_a_picture_that_cannot_be_a_cover_is_refused(self):
         for reason, picture in (
