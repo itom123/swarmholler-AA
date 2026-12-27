@@ -419,8 +419,11 @@ A strip of see-through film marks a line or a paragraph, and its end stands out 
 | Taps a line, **Short** is chosen | A tab in the margin beside the line. No word is covered. |
 | Taps a line, **Long** is chosen | Film over the full line and out of the page |
 | Drags over words or lines | Film over these words. The first line gets the tab. If the words end before the line does, the tab stands alone in the margin. |
-| Taps a strip with the tool | It comes off. Undo brings it back. The eraser also takes it off. |
-| Taps the end of a strip without the tool | On another page: its words and its page, and a second tap goes there. On the open page: **Remove**. |
+| Taps a strip with the tool | **Remove** appears above it. |
+| Taps the end of a strip | On the open page: **Remove**. On another page: its words and its page, and a second tap goes there. |
+| Taps **Remove** | The strip comes off. Undo brings it back. The eraser also takes a strip off. |
+
+The label closes with a second tap on the strip, a tap elsewhere, Escape, a new mark, a turned page, or after 6 seconds. One tap never removes a strip.
 
 - **A strip is a mark like all others.** It is a stroke in the marks of its page (`tool: 'strip'` or `'tab'`) with the words below it. Thus the account, two devices, undo, the list of notes, new editions and a change of type treat it like a highlighter. The server and the tables did not change. A tab of the browser with older code shows it as highlighter.
 - **Lines of one paragraph are one strip.** Neighbouring lines with the same colour have one tab (`runsOf` in `film.js`).

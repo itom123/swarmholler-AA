@@ -789,7 +789,7 @@ body[data-mode='shelf'] #bar-name {
   margin-top: 10px;
 }
 
-#flag-tip[data-words] {
+#flag-tip[data-words]:not([hidden]) {
   display: grid;
   grid-auto-flow: column;
   grid-template-columns: minmax(0, 1fr);
