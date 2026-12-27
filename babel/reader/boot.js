@@ -8,6 +8,7 @@ import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
 import { followLight } from './light.js'
 import { markInOurs } from './marks.js'
+import { connect as offerToMemorise } from './memorise.js'
 import { holdTheNib } from './nib.js'
 import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
@@ -108,6 +109,7 @@ async function start() {
   holdTheNib(app)
   books.connect(app)
   offerForms(app)
+  offerToMemorise(app)
   markOnce(app.reader)
   const light = followLight(app, { DAY, roomLight }, host)
   if (lent) wear(lent, app, light)

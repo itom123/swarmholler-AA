@@ -133,7 +133,7 @@ class Page {
     return this.run(async () => {
       const { state } = await (await fetch('/api/v2/client-state')).json()
       const { books } = await (await fetch('/api/v2/reading', { headers: { 'X-Library-Account': String(state.viewerId) } })).json()
-      return Object.fromEntries(books.map(({ id, removed, book, marksTag }) => [id, { removed, spread: book?.spread ?? 0, notes: !!marksTag }]))
+      return Object.fromEntries(books.map(({ id, removed, book, marksTag }) => [id, { removed, spread: book?.spread ?? 0, flags: book?.bookmarks?.length ?? 0, notes: !!marksTag }]))
     })
   }
 
@@ -229,6 +229,13 @@ const tooBig = (page, part) => page.inside((window, _folio, part) => {
   const wrong = body.scrollWidth > body.clientWidth ? [`${part} can be moved sideways`] : []
   return body === whole && whole.scrollHeight > whole.clientHeight ? [...wrong, `${part} scrolls although everything fits`] : wrong
 }, part)
+
+const cutWords = (page) => page.inside((window) => [...window.document.querySelectorAll('.sift button')].filter((el) => {
+  const range = window.document.createRange()
+  range.selectNodeContents([...el.childNodes].find(({ nodeType }) => nodeType === window.Node.TEXT_NODE))
+  const [word, box] = [range, el].map((part) => part.getBoundingClientRect())
+  return word.left < box.left - 1 || word.right > box.right + 1
+}).map((el) => `the word ${el.textContent} is cut`))
 
 const BARS = '#bar > .cap, #bar-name, #finder, #tray, #tray-mini, #flag-tip, #toast'
 const oldPictures = (page) => page.none((window, folio, bars) => {
@@ -486,6 +493,21 @@ async function desktop() {
     await page.reading(txt.id)
     return [same('the title', await page.inside((window) => window.document.getElementById('bar-name').textContent), txt.title)]
   })
+  await check('the flag memorises the pages and says so, and a reload keeps them', async () => {
+    const press = async (words) => {
+      await page.inside((_window, { ui }) => ui.pokeChrome())
+      await page.tap('the flag', (window) => window.document.getElementById('rb-bookmark'), { inside: true })
+      await page.until(`the message “${words}”`, (window, _folio, words) => new RegExp(words).test(window.document.getElementById('toast').textContent), { inside: true, values: [words] })
+      return page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
+    }
+    const pressed = [await press('^Pages? \\S+ memorised'), await press('no longer memorised'), await press('^Pages? \\S+ memorised')]
+    await page.picture('memorised')
+    const saved = await page.account(txt.id, ({ flags }) => flags === 1)
+    await page.visit(`/read/${txt.id}`)
+    await page.reading(txt.id)
+    const later = await page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
+    return [same('the flag', pressed, ['true', 'false', 'true']), saved, same('the flag after a reload', later, 'true')]
+  })
   await check('the tab Reading shows the books that were read under our header', async () => {
     await page.run(() => document.querySelector('a[href="/read"]').click())
     await page.shelf()
@@ -498,6 +520,37 @@ async function desktop() {
       return { books: folio.metas.map((meta) => `${meta.title} / ${meta.author}`).sort(), header: Boolean(header?.height), below: Math.min(...caps) >= (header?.bottom ?? Infinity) - 1 }
     })
     return [same('the shelf', found.books, [pdf, epub, txt].map(({ title, author }) => `${title} / ${author}`).sort()), is('our header is not there', found.header), is('the shelf bar is under our header', found.below), await strangers(page)]
+  })
+  await check('the list of books shows the memorised ones alone, and a memorised page opens from it', async () => {
+    const shown = () => page.inside((window) => [...window.document.querySelectorAll('#panel .books [data-id]')].filter((el) => el.checkVisibility()).map((el) => el.dataset.id).sort())
+    const isChosen = (key) => page.until(`the group ${key}`, (window, _folio, key) => window.document.querySelector(`.sift [data-sift="${key}"]`).getAttribute('aria-checked') === 'true', { inside: true, values: [key] })
+    await page.inside((_window, { ui }) => ui.openIndex())
+    await isOpen(page, '#panel')
+    const whole = await shown()
+    await page.tap('the group Memorised', (window) => window.document.querySelector('.sift [data-sift="memorised"]'), { inside: true })
+    await isChosen('memorised')
+    const narrow = await shown()
+    await page.picture('shelf-memorised')
+    const look = [await letters(page, '#panel'), await strangers(page), await tooBig(page, '#panel'), await cutWords(page)]
+    const nothing = await page.inside((window) => {
+      const find = window.document.getElementById('f-books')
+      const type = (words) => { find.value = words; find.dispatchEvent(new window.Event('input')) }
+      type('made-up words that no book has')
+      const said = window.document.querySelector('#panel [role="status"]').textContent
+      type('')
+      return said
+    })
+    await page.inside((window) => window.document.querySelector('.sift [aria-checked="true"]').focus())
+    await page.key('ArrowRight', 'ArrowRight', 39)
+    const byKey = await page.inside((window) => ['all', 'finished'].includes(window.document.activeElement.dataset.sift) && window.document.activeElement.getAttribute('aria-checked') === 'true')
+    await page.tap('the group Memorised', (window) => window.document.querySelector('.sift [data-sift="memorised"]'), { inside: true })
+    await isChosen('memorised')
+    await page.tap('the memorised page', (window) => window.document.querySelector('#panel .books .strip'), { inside: true })
+    await page.reading(txt.id)
+    const flag = await page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
+    await page.run(() => history.back())
+    await page.shelf()
+    return [same('the whole list', whole, [pdf, epub, txt].map(({ id }) => id).sort()), same('the memorised books', narrow, [txt.id]), ...look, same('the message', nothing, 'No books found'), is('the arrow key does not move to the next group', byKey), same('the flag on the page', flag, 'true')]
   })
   await check('a book from the shelf opens at its place', async () => {
     await page.inside((_window, folio, id) => folio.openBookById(id), pdf.id)
@@ -801,6 +854,14 @@ async function phone() {
     const wrong = await fillsThePhone(page)
     await page.picture('phone-pages')
     return [same('the marks', marks, 1), wrong]
+  })
+  await check('the list of books fits the phone', async () => {
+    await page.visit('/read')
+    await page.shelf()
+    await page.inside((_window, { ui }) => ui.openIndex())
+    await isOpen(page, '#panel')
+    await page.picture('phone-shelf')
+    return [is('the groups are not there', await page.inside((window) => !!window.document.querySelector('.sift')?.checkVisibility())), await tooBig(page, '#panel'), await cutWords(page), await strangers(page)]
   })
   tell('no errors on the phone', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
