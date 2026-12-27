@@ -476,6 +476,7 @@ a.stat:hover {
   min-height: 60vh;
 }
 
+.content:focus,
 .route-page:focus {
   outline: none;
 }

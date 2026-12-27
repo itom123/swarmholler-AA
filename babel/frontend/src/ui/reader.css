@@ -101,33 +101,14 @@
   filter: url('#lamplight');
 }
 
-.sky {
-  position: fixed;
-  inset: 0 0 auto;
-  height: var(--reader-top);
-  pointer-events: none;
-  transition: opacity 0.28s ease, visibility 0.28s;
-}
-
-.sky canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-:root:not([data-lit]) .sky,
-:root:has(.reader__arrival:not([data-gone]), .reader__note) .sky {
-  visibility: hidden;
-  opacity: 0;
-}
-
-.sky svg {
+.lamp,
+.lamp svg {
   position: absolute;
   width: 0;
   height: 0;
 }
 
-:root[data-reading] {
+:root[data-reading='book'] {
   overflow: hidden;
   scrollbar-gutter: auto;
 }
@@ -137,7 +118,11 @@
   background: var(--wall);
 }
 
-:root[data-reading] .page-band {
+:root[data-reading='shelf'] body {
+  background: none;
+}
+
+:root[data-reading='book'] .page-band {
   padding-right: var(--gutter-width, 0px);
 }
 
@@ -148,7 +133,9 @@
 .reader {
   position: fixed;
   inset: 0;
-  z-index: 4;
+  --wall: var(--ground);
+  --wall-ink: var(--ground-ink);
+  z-index: 50;
   visibility: hidden;
   background: var(--wall);
   color: var(--wall-ink);
@@ -156,19 +143,6 @@
 
 .reader[data-shown] {
   visibility: visible;
-}
-
-.reader[data-view='shelf'] {
-  top: var(--reader-top);
-}
-
-.reader[data-view='book'] {
-  --wall: var(--ground);
-  --wall-ink: var(--ground-ink);
-}
-
-.reader[data-view='book'][data-shown] {
-  z-index: 50;
 }
 
 .reader__frame {
@@ -220,11 +194,6 @@
   padding: calc(var(--cover) * 0.13) calc(var(--cover) * 0.11) calc(var(--cover) * 0.1) calc(var(--cover) * 0.155);
   transform-origin: 0 0;
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 30px 60px -26px rgba(15, 18, 30, 0.6), 0 6px 16px rgba(15, 18, 30, 0.18);
-}
-
-.reader__cover--shelf {
-  --cover: min(49vw, 40dvh);
-  margin-top: 2dvh;
 }
 
 .reader__cover .cover__title {
@@ -322,7 +291,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sky,
   .reader__arrival,
   .reader .reader__meter::after {
     transition: none;

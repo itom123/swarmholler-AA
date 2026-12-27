@@ -5,7 +5,7 @@ import { GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { App } from '@/App'
 import { T } from '@/library/copy'
 import { endReading, leaveBook, readerBelongsTo, themeNow, useReader, useReaderVersion } from '@/library/reader'
-import { hangSky } from '@/library/room'
+import { hangLamp } from '@/library/room'
 import type { Adapter } from '@/library/types'
 import { bookAt, isArrival } from '@/library/user-library'
 import { actions, useStore, viewerOf, type Viewer } from '@/proto/store'
@@ -16,6 +16,7 @@ import { Reader } from '@/ui/Reader'
 import { AdminOnly, ForgotPassword, Login, NotFound, Register, ResetPassword, VisitorHome, Waitlist, WaitlistStatus } from '@/views/access'
 import { AdminArea } from '@/views/admin'
 import { ItemEditPage, ItemPage, ProfileHome, PublicShelf, UploadPage } from '@/views/member'
+import { ReadingPage } from '@/views/reading'
 import { S } from './copy'
 import { focusSearch, moveByRow, wantsSearch } from './keys'
 import { A, navigate, useRoute, type Route } from './router'
@@ -69,8 +70,9 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   const bookId = place === 'reading' ? route.parts[1] ?? null : null
   const book = useStore((s) => (bookId ? bookAt(bookId, s) : null))
   const reading = place === 'reading' && role !== 'visitor' && canRead && (!bookId || !!book)
-  const { tone, settled } = useReader()
-  const room = reading && tone ? { 'data-room': '', 'data-theme': tone } : {}
+  const shelf = reading && bookId === null
+  const { room, settled } = useReader()
+  const lit = reading && room ? { 'data-room': '', 'data-theme': room.tone } : {}
   const onItsWay = useRef<string | null>(null)
   if (role === 'visitor') onItsWay.current = null
   else if (book && isArrival(book)) onItsWay.current = bookId
@@ -116,17 +118,18 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   return (
     <>
       <a className="skip" href="#main">{T.skip}</a>
-      <div className="page-band" data-away={(reading && bookId !== null) || undefined} {...room}>
-        {reading && <div className="sky" ref={hangSky} aria-hidden />}
+      <div className="page-band" data-away={(reading && !shelf) || undefined} {...lit}>
+        <div className="lamp" ref={hangLamp} aria-hidden />
         <Header route={route} place={from.current} addresses={last.current} tone={(reading && settled) || themeNow()} />
       </div>
       <div id="main" className="content" ref={content} tabIndex={-1} onKeyDown={moveByRow}>
         {loaded && (
           <Fragment key={viewer?.id ?? 'visitor'}>
             <Kept show={search}><App adapter={adapter} /></Kept>
+            <Kept show={shelf}><Page><ReadingPage /></Page></Kept>
             <Kept show={profile}><Page><ProfileHome /></Page></Kept>
             <Kept show={admin}><Page><AdminArea section={section.current} /></Page></Kept>
-            {viewer && <Reader shown={reading} id={bookId} />}
+            {viewer && <Reader shown={reading && !shelf} id={bookId} />}
             {!search && !profile && !admin && !reading && !takenAway && !needsSignIn && <Page><View route={route} role={role} /></Page>}
           </Fragment>
         )}

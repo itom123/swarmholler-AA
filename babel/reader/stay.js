@@ -1,9 +1,12 @@
+import { fromOf } from '../js/leaves.js'
+import { carry } from './relay.js'
 import * as store from './store.js'
 
 const NEAR_ENOUGH = 0.02
 const PARTS = ['u', 'v', 'cm']
 
 let reader = null
+let left = null
 
 const leafNow = () => (reader.fan ? reader.fan.s1 : reader.ahead)
 const isNear = (one, other) => one.page === other.page && PARTS.every((part) => Math.abs(one[part] - other[part]) < NEAR_ENOUGH)
@@ -35,6 +38,7 @@ function keep() {
     else meta[key] = value
   }
   meta.openedAt = Date.now()
+  left = structuredClone({ id: meta.id, from: fromOf(meta), spread: meta.spread, side: meta.side, bookmarks: meta.bookmarks, flagNames: meta.flagNames, at: meta.text?.at })
   store.putBook(meta).catch(() => {})
 }
 
@@ -53,10 +57,20 @@ function dropFinger() {
   reader.syncFinger()
 }
 
+function relay(book, was, now) {
+  if (left?.id !== book.id || left.from !== 1 || book.rtl || !was || !now) return
+  const { spread, side, bookmarks, flagNames } = carry(left, was, now)
+  book.spread = spread
+  if (side !== undefined) book.side = side
+  if (left.bookmarks) book.bookmarks = bookmarks
+  if (Object.keys(flagNames).length) book.flagNames = flagNames
+}
+
 export function connect(app) {
   ({ reader } = app)
   const changed = reader.onSpreadChanged.bind(reader)
   reader.saveSpread = keep
+  store.relayWith(relay)
   reader.onSpreadChanged = () => {
     dropFinger()
     changed()

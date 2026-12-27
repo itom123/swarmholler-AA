@@ -127,8 +127,14 @@ class Page {
     return this.until('the book', (_window, folio, id) => folio?.reader?.isOpen && folio.reader.phase === 'reading' && folio.reader.meta.id === id && !!document.querySelector('.reader[data-shown]'), { ms: SLOW_MS, values: [id], inside: true })
   }
 
-  shelf() {
-    return this.until('the shelf', (window, folio) => location.pathname === '/read' && folio?.shelf && !folio.reader.isOpen && !window.document.hidden, { ms: SLOW_MS, inside: true })
+  async shelf(books = 1) {
+    await this.until('the shelf', (books) => location.pathname === '/read' && !document.querySelector('.reader[data-shown]') && document.querySelectorAll('.stand .cover').length >= books, { ms: SLOW_MS, values: [books] })
+    await this.until('the shelf at rest', async () => {
+      const place = () => [scrollY, ...[...document.querySelectorAll('.stand .cover')].map((el) => el.getBoundingClientRect().top)].join()
+      const before = place()
+      await new Promise((done) => { requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done), 400)) })
+      return place() === before
+    }, { ms: SLOW_MS })
   }
 
   records() {
@@ -172,6 +178,31 @@ class Page {
       drawing.drawImage(picture, 0, 0)
       const { data: seen } = drawing.getImageData(0, 0, width, height)
       window.seenAt = (x, y) => { const at = 4 * (Math.min(height - 1, Math.max(0, Math.round(y))) * width + Math.min(width - 1, Math.max(0, Math.round(x)))); return [...seen.subarray(at, at + 3)] }
+      window.dimParts = (inner, left, top, within, least) => {
+        const linear = (value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)
+        const bright = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        const contrast = (a, b) => { const [high, low] = [bright(a), bright(b)].sort((one, other) => other - one); return (high + 0.05) / (low + 0.05) }
+        const words = inner.createTreeWalker(inner.body, window.NodeFilter.SHOW_TEXT)
+        const parts = [...inner.querySelectorAll('svg')].filter((el) => el.querySelector('path, circle, rect')).map((el) => ['icon', el.querySelector('path, circle, rect'), el.getBoundingClientRect(), el.closest('button')?.ariaLabel])
+        while (words.nextNode()) {
+          const range = inner.createRange()
+          range.selectNodeContents(words.currentNode)
+          if (/\w/.test(words.currentNode.data)) parts.push(['text', words.currentNode.parentElement, range.getClientRects()[0], words.currentNode.data.trim()])
+        }
+        return parts.filter(([, el, box]) => {
+          if (!box?.width || !el.closest(within) || el.closest('[hidden], :disabled, .cover, .visually-hidden') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false
+          if (top + box.bottom > height || top + box.top < 0) return false
+          const pop = el.closest('.pop')?.getBoundingClientRect()
+          return !pop || (box.top > pop.top && box.bottom < pop.bottom)
+        }).flatMap(([kind, el, box, name]) => {
+          const { color, stroke, fill } = inner.defaultView.getComputedStyle(el)
+          const [red, green, blue, alpha] = window.colorOf(kind === 'text' ? color : stroke === 'none' ? fill : stroke)
+          const across = Array.from({ length: Math.ceil(box.width) }, (_, k) => k)
+          const ring = across.flatMap((k) => [window.seenAt(left + box.left + k, top + box.top), window.seenAt(left + box.left + k, top + box.bottom)]).sort((one, other) => bright(one) - bright(other))
+          const lowest = Math.min(...[0.2, 0.8].map((share) => ring[Math.floor(share * (ring.length - 1))]).map((behind) => contrast([red, green, blue].map((value, k) => value * alpha + behind[k] * (1 - alpha)), behind)))
+          return lowest < least[kind] ? [`“${name}” has a contrast of ${lowest.toFixed(1)}`] : []
+        })
+      }
       window.colorOf = (color) => { drawing.clearRect(0, 0, 1, 1); drawing.fillStyle = color; drawing.fillRect(0, 0, 1, 1); const [r, g, b, alpha] = drawing.getImageData(0, 0, 1, 1).data; return [r, g, b, alpha / 255] }
     }, data)
   }
@@ -232,12 +263,21 @@ const tooBig = (page, part) => page.inside((window, _folio, part) => {
   return body === whole && whole.scrollHeight > whole.clientHeight ? [...wrong, `${part} scrolls although everything fits`] : wrong
 }, part)
 
-const cutWords = (page) => page.inside((window) => [...window.document.querySelectorAll('.sift button')].filter((el) => {
-  const range = window.document.createRange()
-  range.selectNodeContents([...el.childNodes].find(({ nodeType }) => nodeType === window.Node.TEXT_NODE))
-  const [word, box] = [range, el].map((part) => part.getBoundingClientRect())
-  return word.left < box.left - 1 || word.right > box.right + 1
-}).map((el) => `the word ${el.textContent} is cut`))
+const pageGlass = async (page) => {
+  const look = () => [...document.querySelectorAll('.gh [data-glass-host], .nook [data-glass-host]')].filter((el) => { const { top, bottom } = el.getBoundingClientRect(); return el.checkVisibility() && bottom > 0 && top < innerHeight }).filter((el) => ![...el.querySelectorAll('canvas')].some((canvas) => canvas.width > 1)).map((el) => `${el.ariaLabel || el.className.slice(0, 40)} is not drawn in glass`)
+  const end = Date.now() + SLOW_MS
+  let left = await page.run(look)
+  while (left.length && Date.now() < end) {
+    await wait(LOOK_AGAIN_MS)
+    left = await page.run(look)
+  }
+  return left
+}
+const fitsThePage = (page) => page.run(() => {
+  const { clientWidth, scrollWidth } = document.documentElement
+  const outside = [...document.querySelectorAll('.nook :is(a, button, h1, h2, p, span, input)')].filter((el) => el.checkVisibility() && !el.closest('.finder__tabs')).filter((el) => { const { left, right, width } = el.getBoundingClientRect(); return width > 1 && (left < -1 || right > clientWidth + 1) })
+  return [...(scrollWidth > clientWidth ? ['the page can be moved sideways'] : []), ...outside.map((el) => `${el.className || el.tagName} is outside the screen`)]
+})
 
 const BARS = '#bar > .cap, #bar-name, #finder, #tray, #tray-mini, #flag-tip, #toast'
 const oldPictures = (page) => page.none((window, folio, bars) => {
@@ -510,54 +550,35 @@ async function desktop() {
     const later = await page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
     return [same('the flag', pressed, ['true', 'false', 'true']), saved, same('the flag after a reload', later, 'true')]
   })
-  await check('the tab Reading shows the books that were read under our header', async () => {
+  const shelved = () => page.run(() => [...document.querySelectorAll('.stand .cover')].map((el) => el.innerText.replace(/\s*\n\s*/g, ' / ')).sort())
+  await check('the tab Reading shows the books that were read, in our own glass', async () => {
     await page.run(() => document.querySelector('a[href="/read"]').click())
-    await page.shelf()
-    await wait(600)
+    await page.shelf(3)
+    await wait(900)
     await page.picture('shelf')
-    const found = await page.inside((window, folio) => {
-      const header = document.querySelector('header')?.getBoundingClientRect()
-      const { top } = document.querySelector('.reader__frame').getBoundingClientRect()
-      const caps = [...window.document.querySelectorAll('.cap')].filter((el) => el.checkVisibility()).map((el) => top + el.getBoundingClientRect().top)
-      return { books: folio.metas.map((meta) => `${meta.title} / ${meta.author}`).sort(), header: Boolean(header?.height), below: Math.min(...caps) >= (header?.bottom ?? Infinity) - 1 }
-    })
-    return [same('the shelf', found.books, [pdf, epub, txt].map(({ title, author }) => `${title} / ${author}`).sort()), is('our header is not there', found.header), is('the shelf bar is under our header', found.below), await strangers(page)]
+    return [same('the shelf', await shelved(), [pdf, epub, txt].map(({ title, author }) => `${title} / ${author}`).sort()), await pageGlass(page), await fitsThePage(page)]
   })
-  await check('the list of books shows the bookmarked ones alone, and a bookmark opens from it', async () => {
-    const shown = () => page.inside((window) => [...window.document.querySelectorAll('#panel .books [data-id]')].filter((el) => el.checkVisibility()).map((el) => el.dataset.id).sort())
-    const isChosen = (key) => page.until(`the group ${key}`, (window, _folio, key) => window.document.querySelector(`.sift [data-sift="${key}"]`).getAttribute('aria-checked') === 'true', { inside: true, values: [key] })
-    await page.inside((_window, { ui }) => ui.openIndex())
-    await isOpen(page, '#panel')
-    const whole = await shown()
-    await page.tap('the group Bookmarked', (window) => window.document.querySelector('.sift [data-sift="bookmarked"]'), { inside: true })
-    await isChosen('bookmarked')
-    const narrow = await shown()
+  await check('the group Bookmarked shows its books alone, and a bookmark opens its page', async () => {
+    await page.tap('the group Bookmarked', () => [...document.querySelectorAll('.finder__tabs [role="radio"], .finder__tabs label, .finder__tabs button')].find((el) => /^Bookmarked/.test(el.innerText)))
+    await page.until('one book', () => document.querySelectorAll('.stand .cover').length === 1)
+    const found = await shelved()
     await page.picture('shelf-bookmarked')
-    const look = [await letters(page, '#panel'), await strangers(page), await tooBig(page, '#panel'), await cutWords(page)]
-    const nothing = await page.inside((window) => {
-      const find = window.document.getElementById('f-books')
-      const type = (words) => { find.value = words; find.dispatchEvent(new window.Event('input')) }
-      type('made-up words that no book has')
-      const said = window.document.querySelector('#panel [role="status"]').textContent
-      type('')
-      return said
-    })
-    await page.inside((window) => window.document.querySelector('.sift [aria-checked="true"]').focus())
-    await page.key('ArrowRight', 'ArrowRight', 39)
-    const byKey = await page.inside((window) => ['all', 'finished'].includes(window.document.activeElement.dataset.sift) && window.document.activeElement.getAttribute('aria-checked') === 'true')
-    await page.tap('the group Bookmarked', (window) => window.document.querySelector('.sift [data-sift="bookmarked"]'), { inside: true })
-    await isChosen('bookmarked')
-    await page.tap('the bookmark', (window) => window.document.querySelector('#panel .books .strip'), { inside: true })
+    await page.tap('the group All', () => [...document.querySelectorAll('.finder__tabs [role="radio"], .finder__tabs label, .finder__tabs button')].find((el) => /^All/.test(el.innerText)))
+    await page.shelf(3)
+    await page.tap('the bookmark', () => document.querySelector('.now button.line__mark'))
     await page.reading(txt.id)
+    await atRest(page)
     const flag = await page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
     await page.run(() => history.back())
-    await page.shelf()
-    return [same('the whole list', whole, [pdf, epub, txt].map(({ id }) => id).sort()), same('the bookmarked books', narrow, [txt.id]), ...look, same('the message', nothing, 'No books found'), is('the arrow key does not move to the next group', byKey), same('the flag on the page', flag, 'true')]
+    await page.shelf(3)
+    return [same('the books', found, [`${txt.title} / ${txt.author}`]), same('the flag on the page', flag, 'true')]
   })
-  await check('a book from the shelf opens at its place', async () => {
-    await page.inside((_window, folio, id) => folio.openBookById(id), pdf.id)
+  await check('the shelf names the page that the reader shows, and the book opens there', async () => {
+    const named = await page.run((title) => [...document.querySelectorAll('.stand')].find((el) => el.innerText.includes(title)).querySelector('.stand__page').textContent.split(' of ')[0], pdf.title)
+    await page.tap('the book', (title) => { const el = [...document.querySelectorAll('.stand .cover')].find((el) => el.innerText.includes(title)); el.scrollIntoView({ block: 'center' }); return el }, { values: [pdf.title] })
     await page.reading(pdf.id)
-    return is('the place was lost', await page.inside((_window, folio) => folio.reader.meta.spread > 0))
+    await atRest(page)
+    return same('the page', await page.inside((_window, { reader }) => reader.pageName(reader.pageHere())), named)
   })
   await check('the reader follows the dark look', async () => {
     await page.scheme('dark')
@@ -567,8 +588,21 @@ async function desktop() {
     await page.picture('dark')
     return [plain, await looks(page, 'dark', '[data-tone="dark"] .cap', '[data-tone="dark"] #tray')]
   })
-  await check('a book that is taken off the shelf leaves the account', async () => {
-    await page.inside(async (_window, folio, id) => folio.removeBook(folio.metas.find((meta) => meta.id === id)), txt.id)
+  await check('a removed book can come back, and leaves the account when the notice is gone', async () => {
+    const remove = async () => {
+      await page.tap('the three dots', (title) => [...document.querySelectorAll('.stand')].find((el) => el.innerText.includes(title)).querySelector('.more'), { values: [txt.title] })
+      await page.until('the menu at rest', () => { const list = document.querySelector('[role="menu"]'); return list && !list.closest('[inert]') && !document.querySelector('[data-glass-popup]').getAnimations().length })
+      await wait(400)
+      await page.tap('Remove from Reading', () => [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === 'Remove from Reading'))
+      await page.until('the book leaves the shelf', () => document.querySelectorAll('.stand .cover').length === 2)
+    }
+    await page.run(() => history.back())
+    await page.shelf(3)
+    await remove()
+    await page.tap('Undo', () => [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Undo'))
+    await page.shelf(3)
+    await wait(600)
+    await remove()
     return page.account(txt.id, ({ removed }) => removed)
   })
   tell('no errors on the desktop', page.problems.filter((text) => !EXPECTED.test(text)))
@@ -759,8 +793,10 @@ async function twoForms() {
     await page.inside((_window, folio) => folio.ui.closePanel())
     await page.visit('/read')
     await page.shelf()
+    await page.until('the reader behind the shelf', (_window, folio) => folio?.metas.length, { ms: SLOW_MS, inside: true })
     const found = await page.inside((_window, folio) => folio.metas.filter(({ title }) => title === 'The Measure of the Tide').map(({ id }) => id))
-    return [same('the shelf', found, [pages])]
+    const shown = await page.run(() => [...document.querySelectorAll('.stand .cover__title')].filter((el) => el.textContent === 'The Measure of the Tide').length)
+    return [same('the reader', found, [pages]), same('the shelf', shown, 1)]
   })
   tell('no errors with two forms', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
@@ -769,13 +805,13 @@ async function twoForms() {
 const LAMPS = [null, 'candle', 'oil', 'desk', 'fire', 'sun', 'rain']
 const ROOMS = {
   book: [...LAMPS.map((lamp) => ({ wall: 'light', lamp })), ...['candle', 'rain'].map((lamp) => ({ wall: 'light', lamp, isDusk: true })), { wall: 'color', lamp: 'fire' }],
-  shelf: ['light', 'dark', 'color'].flatMap((wall) => LAMPS.map((lamp) => ({ wall, lamp }))),
+  shelf: [...LAMPS.map((lamp) => ({ wall: 'light', lamp })), ...['dark', 'color'].flatMap((wall) => [null, 'candle', 'fire', 'rain'].map((lamp) => ({ wall, lamp })))],
 }
 const LEAST_CONTRAST = { text: 4.2, icon: 2.8 }
 const MOST_LEVELS_OFF = 8
 const OUR_MARK = [255, 226, 60]
 
-const setRoom = (page, { wall, lamp, isDusk = false }) => page.inside((_window, folio, wall, lamp, isDusk) => {
+const setRoom = (page, { wall, lamp, isDusk = false }) => page.inside(async (_window, folio, wall, lamp, isDusk) => {
   const { lighting, palette, ui } = folio
   folio.setWall(wall)
   lighting.dark = isDusk
@@ -787,6 +823,11 @@ const setRoom = (page, { wall, lamp, isDusk = false }) => page.inside((_window, 
     lighting.update(1 / 30)
     palette.update(1 / 30, lighting.evening)
   }
+  for (let k = 0; k < 9 && !folio.reader.isOpen; k += 1) {
+    await new Promise((done) => { setTimeout(done, 90) })
+    palette.update(1 / 30, lighting.evening)
+  }
+  if (!folio.reader.isOpen) return
   ui.pokeChrome()
   ui.toggleLightPop(true)
   folio.invalidate()
@@ -799,9 +840,6 @@ const clashes = (page, { wall, lamp, isDusk }, least, most) => page.inside((wind
   const look = inner.defaultView.getComputedStyle(inner.body)
   const token = (name) => colorOf(look.getPropertyValue(name)).slice(0, 3)
   const off = (a, b) => Math.max(...a.map((value, k) => Math.abs(value - b[k])))
-  const linear = (value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)
-  const bright = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-  const contrast = (a, b) => { const [high, low] = [bright(a), bright(b)].sort((one, other) => other - one); return (high + 0.05) / (low + 0.05) }
   const wrong = []
 
   const tone = inner.body.dataset.tone
@@ -815,31 +853,8 @@ const clashes = (page, { wall, lamp, isDusk }, least, most) => page.inside((wind
   const ends = lamp ? [[0.05, '--blue'], [0.95, '--rail']] : [[0.05, '--blue']]
   for (const [share, name] of ends) if (off(paintAt(share), token(name)) > most) wrong.push(`the slider is ${paintAt(share)}, not ${token(name)}`)
 
-  const words = inner.createTreeWalker(inner.body, window.NodeFilter.SHOW_TEXT)
-  const parts = [...inner.querySelectorAll('svg')].filter((el) => el.querySelector('path, circle, rect')).map((el) => ['icon', el.querySelector('path, circle, rect'), el.getBoundingClientRect(), el.closest('button')?.ariaLabel])
-  while (words.nextNode()) {
-    const range = inner.createRange()
-    range.selectNodeContents(words.currentNode)
-    if (/\w/.test(words.currentNode.data)) parts.push(['text', words.currentNode.parentElement, range.getClientRects()[0], words.currentNode.data.trim()])
-  }
-  const dim = parts.filter(([, el, box]) => {
-    if (!box?.width || !el.closest('#bar, #tray, #light-pop') || el.closest('[hidden], :disabled') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false
-    const within = el.closest('.pop')?.getBoundingClientRect()
-    return !within || (box.top > within.top && box.bottom < within.bottom)
-  }).flatMap(([kind, el, box, name]) => {
-    const { color, stroke, fill } = window.getComputedStyle(el)
-    const [red, green, blue, alpha] = colorOf(kind === 'text' ? color : stroke === 'none' ? fill : stroke)
-    const across = Array.from({ length: Math.ceil(box.width) }, (_, k) => k)
-    const ring = across.flatMap((k) => [seenAt(left + box.left + k, top + box.top), seenAt(left + box.left + k, top + box.bottom)]).sort((one, other) => bright(one) - bright(other))
-    const lowest = Math.min(...[0.2, 0.8].map((share) => ring[Math.floor(share * (ring.length - 1))]).map((behind) => contrast([red, green, blue].map((value, k) => value * alpha + behind[k] * (1 - alpha)), behind)))
-    return lowest < least[kind] ? [`“${name}” has a contrast of ${lowest.toFixed(1)}`] : []
-  })
-  wrong.push(...dim)
+  wrong.push(...globalThis.dimParts(inner, left, top, '#bar, #tray, #light-pop', least))
 
-  if (!document.querySelector('.page-band').hasAttribute('data-away')) {
-    const steps = Array.from({ length: 60 }, (_, k) => left + ((k + 0.5) * window.innerWidth) / 60).map((x) => off(seenAt(x, top - 2), seenAt(x, top + 2))).sort((one, other) => one - other)
-    if (steps[50] > most) wrong.push(`the header ends in an edge of ${steps[50]} levels`)
-  }
   return wrong
 }, { wall, lamp, isDusk, least, most })
 
@@ -866,17 +881,59 @@ async function marks(page) {
   return is(`the marks are painted in ${paints.join(' and ') || 'nothing'}`, areOurs())
 }
 
+const shelfClashes = (page, { wall, lamp }, least) => page.run(({ wall, lamp, least }) => {
+  const wrong = globalThis.dimParts(document, 0, 0, '.gh, .nook', least)
+  const { dataset } = document.querySelector('.nook')
+  const [r, , b] = globalThis.colorOf(getComputedStyle(document.querySelector('.nook__pill')).backgroundColor)
+  if (wall !== 'light' && dataset.theme !== 'dark') wrong.push('the page is not dark')
+  if (wall === 'light' && !lamp && dataset.theme !== 'light') wrong.push('the page is not light')
+  if (wall === 'color' ? r < b : lamp ? (lamp === 'rain' ? r > b : lamp !== 'sun' && r <= b) : r !== b) wrong.push(`the chosen group is ${[r, b]}`)
+  if (!!document.querySelector('.nook__light') !== !!lamp) wrong.push('the wall does not show the lamp')
+  return wrong
+}, { wall, lamp, least })
+
+async function shelfLights() {
+  const page = await Page.open()
+  const isThere = await check('the shelf is ready for its lights', async () => {
+    await page.visit('/read')
+    await page.shelf(2)
+    await page.until('the reader behind the shelf', (_window, folio) => !!folio?.metas?.length, { ms: SLOW_MS, inside: true })
+    await wait(LIGHT_MS)
+    return pageGlass(page)
+  })
+  for (const room of isThere ? ROOMS.shelf : []) {
+    const name = ['shelf', room.wall, room.lamp ?? 'daylight'].join(', ')
+    await check(`our glass takes the light: ${name}`, async () => {
+      await setRoom(page, room)
+      await page.until('the light on the page', (lamp) => !!document.querySelector('.nook__light') === lamp && !document.documentElement.hasAttribute('data-turning'), { ms: SLOW_MS, values: [!!room.lamp] })
+      await wait(900)
+      await page.see(`light-${name.replaceAll(', ', '-')}`)
+      return shelfClashes(page, room, LEAST_CONTRAST)
+    })
+  }
+  await check('the menu of the shelf lights a lamp', async () => {
+    await setRoom(page, { wall: 'light', lamp: null })
+    await page.tap('the light', () => document.querySelector('.light-menu'))
+    await wait(700)
+    await page.tap('Candle', () => [...document.querySelectorAll('[role="menuitemradio"]')].find((el) => el.textContent === 'Candle'))
+    await page.until('the light of the candle', () => document.querySelector('.nook__light')?.dataset.kind === 'near', { ms: SLOW_MS })
+    return is('the reader has no candle', await page.inside((_window, { lighting }) => !!lighting.candleLit))
+  })
+  tell('no errors in any light of the shelf', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
 async function lights() {
   const page = await Page.open()
-  for (const [view, rooms] of Object.entries(ROOMS)) {
-    const isThere = await check(`the reader is ready for its lights (${view})`, async () => {
-      await page.scheme('light', view === 'shelf')
-      await page.visit(view === 'shelf' ? '/read' : `/read/${items.pdf.id}`)
-      await (view === 'shelf' ? page.shelf() : page.reading(items.pdf.id))
+  for (const [view, rooms] of [['book', ROOMS.book]]) {
+    const isThere = await check('the reader is ready for its lights', async () => {
+      await page.scheme('light', false)
+      await page.visit(`/read/${items.pdf.id}`)
+      await page.reading(items.pdf.id)
       return inGlass(page, '#bar')
     })
     if (!isThere) continue
-    if (view === 'book') await check('the marks of a search have our colours', () => marks(page))
+    await check('the marks of a search have our colours', () => marks(page))
     for (const room of rooms) {
       const name = [view, room.wall, room.lamp ?? 'daylight', ...(room.isDusk ? ['dark pages'] : [])].join(', ')
       await check(`our glass takes the light: ${name}`, async () => {
@@ -964,19 +1021,18 @@ async function phone() {
     await page.picture('phone-pages')
     return [same('the marks', marks, 1), wrong]
   })
-  await check('the list of books fits the phone', async () => {
+  await check('the shelf fits the phone', async () => {
     await page.visit('/read')
-    await page.shelf()
-    await page.inside((_window, { ui }) => ui.openIndex())
-    await isOpen(page, '#panel')
+    await page.shelf(3)
+    await wait(900)
     await page.picture('phone-shelf')
-    return [is('the groups are not there', await page.inside((window) => !!window.document.querySelector('.sift')?.checkVisibility())), await tooBig(page, '#panel'), await cutWords(page), await strangers(page)]
+    return [await pageGlass(page), await fitsThePage(page)]
   })
   tell('no errors on the phone', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
 }
 
-const STEPS = { desktop, samePage, twoForms, phone, lights }
+const STEPS = { desktop, samePage, twoForms, phone, shelfLights, lights }
 const began = Date.now()
 try {
   for (const part of parts) await STEPS[part]()

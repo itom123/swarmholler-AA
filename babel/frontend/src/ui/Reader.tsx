@@ -1,15 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type Ref } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { navigate } from '@/app/router'
 import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
 import { clothOf } from '@/library/cloth'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
-import { byline, go, lastRead, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
+import { byline, go, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
 import { useStore } from '@/proto/store'
-import { BooksIcon, ChevronRightIcon, DownloadIcon } from './icons'
-import { Empty, useTitle } from './kit'
+import { ChevronRightIcon, DownloadIcon } from './icons'
+import { useTitle } from './kit'
 import { INK } from './tones'
 import { useRetry } from './useRetry'
 import './reader.css'
@@ -44,16 +44,15 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
     startReader()
     const root = document.documentElement
     if (!root.dataset.reading) root.style.setProperty('--gutter-width', `${window.innerWidth - root.clientWidth}px`)
-    root.dataset.reading = id ? 'book' : 'shelf'
+    root.dataset.reading = 'book'
     return () => { delete root.dataset.reading }
-  }, [shown, id])
-  useEffect(() => { if (shown && view.ready && (open || !id)) frame.current?.contentWindow?.focus() }, [shown, view.ready, open, id])
+  }, [shown])
+  useEffect(() => { if (shown && view.ready && open) frame.current?.contentWindow?.focus() }, [shown, view.ready, open])
 
   return (
-    <section className="reader" data-view={id ? 'book' : 'shelf'} data-shown={shown || undefined} data-room="" data-theme={view.tone ?? undefined} inert={!shown}>
-      {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!!id && !open} />}
+    <section className="reader" data-shown={shown || undefined} data-room="" data-theme={view.room?.tone} inert={!shown}>
+      {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!open} />}
       {shown && book && <Opening book={book} view={view} open={open} />}
-      {shown && !id && <Shelf view={view} />}
     </section>
   )
 }
@@ -64,23 +63,6 @@ function Cover({ book, className = '', ref }: { book: Book; className?: string; 
     <div ref={ref} className={`cover reader__cover ${className}`} data-kind="book" data-cloth={clothOf(book.coverHue)}>
       <span className="cover__title">{title}</span>
       {authors.length > 0 && <span className="cover__by">{byline(authors)}</span>}
-    </div>
-  )
-}
-
-function Shelf({ view }: { view: ReaderView }) {
-  const [last] = useState(lastRead)
-  useTitle(READER.shelf)
-  if (!view.failed && !view.trouble && view.count !== 0) {
-    return <div className="reader__arrival" data-gone={view.drawn || undefined} role="status" aria-label={READER.shelf}>{last && <Cover book={last} className="reader__cover--shelf" />}</div>
-  }
-  return (
-    <div className="reader__note">
-      <Empty
-        icon={<BooksIcon className="size-6" />}
-        title={view.failed ? READER.failed : view.trouble ? READER.shelfLost : READER.empty}
-        action={!view.failed && <GlassButton size="lg" material="tinted" className={INK} onClick={view.trouble ? tryAgain : () => navigate('/')}>{view.trouble ? READER.again : READER.find}</GlassButton>}
-      />
     </div>
   )
 }

@@ -2,18 +2,23 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
+const FAKES = {
+  './store.js': 'export const putBook = async (book) => { w.kept.push(structuredClone(book)) }; export const relayWith = (job) => { w.relay = job }',
+  '../js/leaves.js': 'export const fromOf = (book) => book.from ?? 1',
+}
 registerHooks({
-  resolve: (specifier, context, next) => (specifier === './store.js' ? { url: 'fake:store', shortCircuit: true } : next(specifier, context)),
-  load: (url, context, next) => (url === 'fake:store' ? { format: 'module', source: 'export const putBook = async (book) => { w.kept.push(structuredClone(book)) }', shortCircuit: true } : next(url, context)),
+  resolve: (specifier, context, next) => (FAKES[specifier] ? { url: `fake:${encodeURIComponent(specifier)}`, shortCircuit: true } : next(specifier, context)),
+  load: (url, context, next) => (url.startsWith('fake:') ? { format: 'module', source: FAKES[decodeURIComponent(url.slice(5))], shortCircuit: true } : next(url, context)),
 })
 const heard = {}
 const listen = (name, job) => { heard[name] = job }
 globalThis.document = { hidden: false, addEventListener: listen }
 globalThis.window = { addEventListener: listen }
 const { connect } = await import('./babel/reader/stay.js')
+const { carry, samePage } = await import('./babel/reader/relay.js')
 
 function open({ meta: more = {}, ...now } = {}) {
-  const world = (globalThis.w = { kept: [], said: [] })
+  const world = (globalThis.w = { kept: [], said: [], relay: null })
   const meta = { id: 'a', spread: 10, ...more }
   const reader = {
     isOpen: true, phase: 'reading', held: null, fan: null, finger: null, jumpLanded: null, solo: false, zoomed: false, side: 0, s: meta.spread, meta,
@@ -106,4 +111,53 @@ test('a tab that is hidden or closed keeps a page that nothing kept yet, and onl
     leave()
     assert.deepEqual(world.kept.map(({ spread }) => spread), [30])
   }
+})
+
+const layout = (front, words, perPage) => ({ places: Float32Array.from([...Array.from({ length: front }, () => [-1, 0]), ...Array.from({ length: Math.ceil(words / perPage) }, (_, k) => [Math.floor((k * perPage) / 100), (k * perPage) % 100])].flat()) })
+const [wide, tight] = [layout(6, 5000, 40), layout(6, 5000, 55)]
+
+test('another type keeps the words that were read', () => {
+  for (const leaf of [3, 4, 20, 60]) {
+    const { spread } = carry({ spread: leaf }, wide, tight)
+    const back = carry({ spread }, tight, wide).spread
+    assert.ok(Math.abs(back - leaf) <= 1, `${leaf} came back as ${back}`)
+    assert.ok(spread <= leaf)
+  }
+})
+
+test('the first pages of a book, which have no words, keep their number', () => {
+  for (const leaf of [0, 1, 2, 3]) assert.equal(carry({ spread: leaf }, wide, tight).spread, leaf)
+  assert.equal(samePage(wide, layout(2, 5000, 40), 6), 2)
+  assert.equal(samePage(wide, layout(0, 5000, 40), 4), 1)
+})
+
+test('a phone on the right page stays with the words of that page', () => {
+  const { spread, side } = carry({ spread: 20, side: 1 }, wide, tight)
+  const page = 2 * spread + side
+  const [block, letter] = [wide.places[2 * 40], wide.places[2 * 40 + 1]]
+  const at = (n) => tight.places[2 * n - 2] * 100 + tight.places[2 * n - 1]
+  assert.ok(at(page) <= block * 100 + letter && at(page + 1) > block * 100 + letter)
+})
+
+test('a word that was kept from an earlier type wins, so that trying types does not wander off', () => {
+  assert.deepEqual(carry({ spread: 20, at: { 20: [30, 0] } }, wide, tight), carry({ spread: 20, side: undefined, at: { 20: [30, 0] } }, wide, tight))
+  assert.equal(carry({ spread: 20, at: { 20: [30, 0] } }, wide, tight).spread, samePage(wide, tight, 1, [30, 0]) >> 1)
+})
+
+test('bookmarks and their names go along, also from the first pages', () => {
+  const { bookmarks, flagNames } = carry({ spread: 3, bookmarks: [3, 40], flagNames: { 3: 'Begins', 40: 'The proof' } }, wide, tight)
+  assert.equal(bookmarks[0], 3)
+  assert.equal(bookmarks.length, 2)
+  assert.deepEqual(flagNames, { 3: 'Begins', [bookmarks[1]]: 'The proof' })
+})
+
+test('the reader puts the place right before the new pages are stored', () => {
+  const { meta, world, placeKept } = open({ meta: { spread: 3 } })
+  placeKept()
+  meta.spread = 0
+  world.relay(meta, wide, tight)
+  assert.equal(meta.spread, 3)
+  const other = { id: 'b', spread: 0 }
+  world.relay(other, wide, tight)
+  assert.equal(other.spread, 0)
 })

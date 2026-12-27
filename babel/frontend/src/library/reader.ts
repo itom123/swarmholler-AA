@@ -6,7 +6,9 @@ import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
 import { journey } from './journey'
-import { drawSky, lightRoom, paintWall, recallRoom, type Room, type Theme } from './room'
+import { clearRoom, lightRoom, paintWall, recallRoom, type Lamp, type Room, type Theme, type Wall } from './room'
+import { finishRemovals, forgetShelf, keepOnShelf, takeStock } from './shelf'
+import type { ShelfName, Stock } from './shelf-list'
 import { indexed, isArrival, isMine, itemNamed, readingName, type Book } from './user-library'
 
 type Guest = {
@@ -22,18 +24,23 @@ type Guest = {
   designed: boolean | null
   pages: boolean
   asText?: boolean
+  at?: number
   ahead?: Promise<Response>
 }
 type Trip = { step: (share: number) => void; waits: (on: boolean) => void; signal: AbortSignal }
 
-type Engine = {
+export type Engine = {
   read(guest: Guest, trip: Trip): Promise<void>
-  shelf(): void
   putAway(): void
   news?(): Promise<void>
   show(on: boolean): void
   theme(name: Theme): void
   leave(): Promise<boolean>
+  lamp(lamp: Lamp | null): void
+  wall(name: Wall): void
+  remove(names: readonly string[]): Promise<void>
+  shelve(names: readonly string[], shelf: string | null): Promise<void>
+  arrange(shelves: readonly Partial<ShelfName>[]): Promise<string[]>
 }
 
 type Host = {
@@ -49,9 +56,7 @@ type Host = {
   details(name: string): void
   wall(...walls: Parameters<typeof paintWall>): void
   light(room: Room): void
-  sky(picture: HTMLCanvasElement): void
-  count(books: number): void
-  drawn(): void
+  shelf(stock: Stock): void
   tooMuch(): void
   glass(page: Window): ReturnType<typeof lend>
 }
@@ -69,9 +74,7 @@ export type ReaderView = {
   way: { walk: number; of: string | null; share: number | null }
   making: boolean
   trouble: 'lost' | 'unreadable' | null
-  count: number | null
-  drawn: boolean
-  tone: Theme | null
+  room: Room | null
   settled: Theme | null
 }
 
@@ -83,7 +86,7 @@ const LAST_MS = 2500
 const WAKE_MS = 5000
 const REST_MS = 10 * 60_000
 const NO_WAY = { walk: 0, of: null, share: 0 }
-const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, count: null, drawn: false, tone: null, settled: null }
+const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, room: null, settled: null }
 const NOWHERE: Place = { shown: false, id: null, book: null }
 
 type Place = { shown: boolean; id: string | null; book: Book | null }
@@ -99,6 +102,7 @@ let account: number | null = null
 let resting = 0
 let starting = 0
 let ahead: { name: string; answer: Promise<Response> } | null = null
+let wanted: { name: string; page: number } | null = null
 const listeners = new Set<() => void>()
 const origins = new Map<string, DOMRect>()
 
@@ -139,21 +143,8 @@ function guestOf(item: Item): Guest {
   }
 }
 
-const LAST = (viewerId: number) => `library.last@${viewerId}`
-
-function keepLast(viewerId: number, name: string) {
-  try { localStorage.setItem(LAST(viewerId), name) } catch { }
-}
-
 function isOpen(name: string | null) {
   if (view.open !== name) set({ open: name })
-  if (name && account !== null) keepLast(account, name)
-}
-
-export function lastRead(): Item | null {
-  const { viewerId } = current()
-  const name = viewerId === null ? null : localStorage.getItem(LAST(viewerId))
-  return name === null ? null : itemNamed(name, current())
 }
 
 const kept = (name: string) => localStorage.getItem(`library.${name}@${current().viewerId}`)
@@ -179,6 +170,9 @@ function takeAhead(name: string): Promise<Response> | undefined {
 export const themeNow = (): Theme => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 
 const idOf = (name: string) => itemNamed(name, current())?.id ?? name
+
+const sceneOf = (room: Room | null) => JSON.stringify(room && [room.tone, room.lamps, room.paint, room.glow])
+const sameRoom = (one: Room, other: Room | null) => sceneOf(one) === sceneOf(other)
 
 function hostFor(account: number): Host {
   return {
@@ -210,11 +204,9 @@ function hostFor(account: number): Host {
     light: (room) => {
       lightRoom(room)
       const settled = room.turned < 1 ? view.settled : room.tone
-      if (room.tone !== view.tone || settled !== view.settled) set({ tone: room.tone, settled })
+      if (!sameRoom(room, view.room) || settled !== view.settled) set({ room, settled })
     },
-    sky: (picture) => { if (place.shown && !place.id) drawSky(picture) },
-    count: (count) => set({ count }),
-    drawn: () => set({ drawn: true }),
+    shelf: (stock) => takeStock(account, stock),
     tooMuch: () => { toast.error(READER.tooMuch) },
     glass: lend,
   }
@@ -238,11 +230,18 @@ function putReaderDown() {
   trip?.stop.abort()
   engine = trip = account = null
   delete window.libraryReader
-  set(SHUT)
+  set({ ...SHUT, room: view.room, settled: view.settled })
+}
+
+function leaveTheRoom() {
+  clearRoom()
+  set({ room: null, settled: null })
 }
 
 export function readerBelongsTo(viewerId: number | null) {
-  if (account !== null && account !== viewerId) putReaderDown()
+  if (account === null || account === viewerId) return
+  putReaderDown()
+  leaveTheRoom()
 }
 
 export function startReader() {
@@ -255,11 +254,25 @@ export function startReader() {
   account = viewerId
   window.libraryReader = hostFor(viewerId)
   starting = window.setTimeout(didNotStart, START_MS)
-  const tone = recallRoom(viewerId, themeNow())
-  set({ address, trouble: null, tone, settled: tone })
+  enterRoom()
+  set({ address, trouble: null })
 }
 
-new MutationObserver(() => engine?.theme(themeNow())).observe(document.documentElement, { attributeFilter: ['data-theme'] })
+export function enterRoom() {
+  const { viewerId } = current()
+  if (view.room || viewerId === null) return
+  const room = recallRoom(viewerId, themeNow())
+  set({ room, settled: room?.tone ?? null })
+}
+
+function followTheme() {
+  if (engine) return engine.theme(themeNow())
+  if (!view.room) return
+  leaveTheRoom()
+  enterRoom()
+}
+
+new MutationObserver(followTheme).observe(document.documentElement, { attributeFilter: ['data-theme'] })
 
 function setOut(far: boolean) {
   walk = journey(far)
@@ -298,7 +311,6 @@ export function go(next: Place) {
   if (shown && item) return fetchBook(item)
   isOpen(null)
   set({ arriving: null, making: false, trouble: null })
-  if (shown && !book) return engine.shelf()
   engine.putAway()
   if (shown) return
   engine.show(false)
@@ -309,6 +321,9 @@ export const tellReader = () => void engine?.news?.()
 
 function fetchBook(item: Item, asText = false) {
   const name = readingName(item)
+  const at = wanted?.name === name ? wanted.page : undefined
+  wanted = null
+  keepOnShelf(name)
   const mine = { name, stop: new AbortController() }
   trip?.stop.abort()
   trip = mine
@@ -317,7 +332,7 @@ function fetchBook(item: Item, asText = false) {
   isOpen(null)
   set({ arriving: name, making: false, trouble: null })
   step(0)
-  engine?.read({ ...guestOf(item), asText, ahead: takeAhead(name) }, { step, waits: (making) => tell({ making }), signal: mine.stop.signal }).then(
+  engine?.read({ ...guestOf(item), asText, at, ahead: takeAhead(name) }, { step, waits: (making) => tell({ making }), signal: mine.stop.signal }).then(
     () => {
       if (trip !== mine) return
       trip = null
@@ -361,6 +376,11 @@ export function openBook(book: Book) {
   navigate(readPath(book))
 }
 
+export function openAt(item: Item, page: number) {
+  wanted = { name: readingName(item), page }
+  openBook(item)
+}
+
 export function openArrival(arrival: Arrival) {
   startReader()
   openBook(arrival)
@@ -371,7 +391,7 @@ function hasEverything(account: number): boolean {
   return at('noted') === at('settled')
 }
 
-function awake(): Promise<Engine | null> {
+export function awake(): Promise<Engine | null> {
   startReader()
   return new Promise((done) => {
     const look = () => {
@@ -397,9 +417,12 @@ async function sentEverything(viewerId: number): Promise<boolean> {
 export async function endReading() {
   const { viewerId } = current()
   if (viewerId === null) return
+  await finishRemovals()
   const safe = await sentEverything(viewerId)
   place = NOWHERE
   putReaderDown()
+  leaveTheRoom()
+  forgetShelf()
   if (!safe) return
   for (const name of ['library', 'pages', 'text']) indexedDB.deleteDatabase(`folio-${name}@${viewerId}`)
   for (const key of Object.keys(localStorage)) if (/^(?:folio|library)\./.test(key) && key.endsWith(`@${viewerId}`)) localStorage.removeItem(key)
