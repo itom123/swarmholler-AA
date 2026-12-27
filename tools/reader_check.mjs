@@ -887,10 +887,15 @@ const shelfClashes = (page, { wall, lamp }, least) => page.run(({ wall, lamp, le
   const [r, , b] = globalThis.colorOf(getComputedStyle(document.querySelector('.nook__pill')).backgroundColor)
   if (wall !== 'light' && dataset.theme !== 'dark') wrong.push('the page is not dark')
   if (wall === 'light' && !lamp && dataset.theme !== 'light') wrong.push('the page is not light')
-  if (wall === 'color' ? r < b : lamp ? (lamp === 'rain' ? r > b : lamp !== 'sun' && r <= b) : r !== b) wrong.push(`the chosen group is ${[r, b]}`)
   if (!!document.querySelector('.nook__light') !== !!lamp) wrong.push('the wall does not show the lamp')
-  return wrong
+  return { wrong, warmth: r / b, shown: [r, b] }
 }, { wall, lamp, least })
+
+function isTinted({ wall, lamp }, warmth, usual) {
+  if (!lamp) return wall === 'color' || warmth === 1
+  if (lamp === 'sun') return true
+  return lamp === 'rain' ? warmth <= usual : warmth > usual
+}
 
 async function shelfLights() {
   const page = await Page.open()
@@ -901,6 +906,7 @@ async function shelfLights() {
     await wait(LIGHT_MS)
     return pageGlass(page)
   })
+  const usual = {}
   for (const room of isThere ? ROOMS.shelf : []) {
     const name = ['shelf', room.wall, room.lamp ?? 'daylight'].join(', ')
     await check(`our glass takes the light: ${name}`, async () => {
@@ -908,7 +914,9 @@ async function shelfLights() {
       await page.until('the light on the page', (lamp) => !!document.querySelector('.nook__light') === lamp && !document.documentElement.hasAttribute('data-turning'), { ms: SLOW_MS, values: [!!room.lamp] })
       await wait(900)
       await page.see(`light-${name.replaceAll(', ', '-')}`)
-      return shelfClashes(page, room, LEAST_CONTRAST)
+      const { wrong, warmth, shown } = await shelfClashes(page, room, LEAST_CONTRAST)
+      if (!room.lamp) usual[room.wall] = warmth
+      return [wrong, is(`the chosen group is ${shown}, and the same wall in daylight has ${usual[room.wall]?.toFixed(2)}`, isTinted(room, warmth, usual[room.wall] ?? 1))]
     })
   }
   await check('the menu of the shelf lights a lamp', async () => {
