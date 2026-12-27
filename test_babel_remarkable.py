@@ -173,9 +173,10 @@ class Intake(unittest.TestCase):
     def test_a_text_that_the_library_has_is_not_kept_twice(self):
         kept = self.held("Made Book, The: A Story", ["Ann Writer"], "Another scan", STORY)
         self.document("new", "whatever")
+        before = set(server.UPLOADS.iterdir())
         self.work(self.BOOK)
         self.assertEqual((self.status("new"), [item["id"] for item in self.items()]), ("double", [kept]))
-        self.assertEqual([path.name for path in server.UPLOADS.iterdir() if path.name != kept and not any(path.iterdir())], [])
+        self.assertEqual(set(server.UPLOADS.iterdir()), before)
 
     def test_a_chapter_of_a_book_in_the_library_is_not_added(self):
         kept = self.held("Collected Works", ["Ann Writer"], IMPRINT, STORY[::-1], STORY)
