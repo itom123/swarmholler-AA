@@ -153,7 +153,7 @@ def create(data: Path) -> None:
     Path(data).mkdir(parents=True, exist_ok=True)
     with contextlib.closing(connect(data)) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript(SCHEMA)
+        conn.executescript(f"BEGIN IMMEDIATE;{SCHEMA}COMMIT;")
 
 
 def is_made(data: Path) -> bool:
