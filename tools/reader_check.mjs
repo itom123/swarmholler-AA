@@ -402,6 +402,27 @@ async function desktop() {
     await page.inside((_window, folio) => folio.reader.setTool('pen'))
     return wrong
   })
+  await check('each tool stands in the tray in its ink, and is the pointer of a mouse', async () => {
+    const wrong = []
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    const tools = await page.inside((_window, folio) => folio.ui.tools.map((button) => button.dataset.tool))
+    if (tools.length < 5) wrong.push(`only ${tools.length} tools`)
+    for (const tool of tools) {
+      const seen = await page.inside((window, { reader }, tool) => {
+        if (reader.tool !== tool) reader.setTool(tool)
+        const { document } = window
+        const at = document.querySelector(`#tray [data-tool="${tool}"] .tool`)
+        const [place, small, stage, nib] = [at, ...['#tray-mini .tool', '#stage', '#nib'].map((part) => document.querySelector(part))].map((part) => window.getComputedStyle(part))
+        const box = at.getBoundingClientRect()
+        const bar = document.getElementById('tray').getBoundingClientRect()
+        return { place: place.backgroundImage.slice(0, 24), small: small.backgroundImage === place.backgroundImage, pointer: stage.cursor.slice(0, 24), hand: stage.cursor.includes('rotate(-45)'), mark: nib.backgroundImage.slice(0, 5), inside: box.top >= bar.top, old: document.querySelectorAll('.tray-tools canvas').length }
+      }, tool)
+      wrong.push(...same(tool, JSON.stringify(seen), JSON.stringify({ place: 'url("data:image/svg+xml,', small: true, pointer: 'url("data:image/svg+xml,', hand: true, mark: 'url("', inside: true, old: 0 })))
+    }
+    await page.picture('tools')
+    await page.inside((_window, { reader }) => { reader.setTool('pen'); reader.setTool('pen') })
+    return wrong
+  })
   await check('a stylus writes without a tool chosen before, and its button erases', async () => {
     const count = () => page.inside((_window, { reader }) => [...reader.ink.marks.values()].flat().length)
     const write = async (path, button, buttons) => {

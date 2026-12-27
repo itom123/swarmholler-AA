@@ -4,7 +4,15 @@ import { registerHooks } from 'node:module'
 
 const INK = `
   export const TOOL_KIND = { pen: 'pen', pencil: 'pencil', yellow: 'marker' }
-  export const inkSettings = { get: (tool) => ({ pressure: made.pressure, size: 1, tool }), onChange() {} }
+  export const RANGES = { pen: { size: [0.4, 3.5] }, pencil: { size: [0.5, 3] }, marker: { size: [0.5, 1.8], opacity: [0.4, 1.25] }, eraser: { size: [0.5, 3] } }
+  export const inkSettings = {
+    get: (tool) => ({ pressure: made.pressure, size: made.size ?? 1, opacity: 1, tip: made.tip ?? 'chisel', tool }),
+    penColor: () => ({ rgb: [30, 28, 52] }),
+    pencilColor: () => ({ rgb: null }),
+    pencilGrade: () => ({ id: 'HB', rgb: [48, 48, 52] }),
+    markerColor: () => ({ ui: '#f4e400' }),
+    onChange() {},
+  }
   export const makeStroke = (tool) => (tool === 'yellow' ? { w: 0.02, c: [255, 240, 130], tip: 'chisel' } : { w: 0.0024, c: [30, 28, 52], tip: 'round' })
   export const pointFactors = (tool, force, sens) => ({ wf: force === null ? 1 : 1 + (0.15 + 2 * force ** 0.8 - 1) * sens, gf: tool === 'pencil' ? 0.7 : null })
   export const drawStroke = (ctx, stroke) => { ctx.drawn = stroke }
@@ -55,6 +63,7 @@ const { apart, lengthOf, resampled, settled, sizeOf, thinned, TICK, Trail } = aw
 const { drawn, pulled, ruled, shapeIn } = await import('./babel/reader/shapes.js')
 const { lastPart, steadyThePen } = await import('./babel/reader/pen.js')
 const { pictureOf, samplesOf } = await import('./babel/reader/nib.js')
+const { inHand, lookOf, standing } = await import('./babel/reader/tools.js')
 const { InkLayer } = await import('../js/ink.js')
 steadyThePen()
 
@@ -390,9 +399,67 @@ test('a quick mouse is thinned out, the last place counts, and a browser without
   assert.deepEqual(samplesOf(event(7), 0).map(({ time }) => time), [7])
 })
 
-test('the cursor shows the nib in its size and colour, as far as a browser can show it', () => {
-  assert.match(pictureOf('pen', 600).draw, /circle r="1.6" fill="rgb\(30,28,52\)"/)
-  assert.match(pictureOf('yellow', 600).draw, /width="12.0".*rotate\(-72\)/)
-  assert.ok(pictureOf('eraser', 600).size > 20)
+test('under a hovering stylus there is only the mark, in its size and colour', () => {
+  assert.match(pictureOf('pen', 600, 'pen').draw, /circle r="1.6" fill="rgb\(30,28,52\)"/)
+  assert.match(pictureOf('yellow', 600, 'pen').draw, /rotate\(-72\).*width="12.0"/)
+  assert.ok(pictureOf('eraser', 600, 'pen').size > 20)
+  for (const tool of ['pen', 'pencil', 'yellow', 'eraser']) {
+    const { size, before, draw } = pictureOf(tool, 600, 'pen')
+    assert.equal(size, 2 * before)
+    assert.doesNotMatch(draw, /url\(#white\)/)
+  }
+})
+
+test('the pointer of a mouse is the tool itself, and no browser refuses its size', () => {
+  for (const tool of ['pen', 'pencil', 'yellow', 'eraser']) for (let wide = 200; wide < 9000; wide += 37) {
+    const picture = pictureOf(tool, wide)
+    if (!picture) continue
+    assert.ok(picture.size <= 128 && picture.before < picture.size / 2 + 1, `${tool} ${wide} ${picture.size}`)
+    assert.match(picture.draw, /url\(#white\)/)
+  }
   assert.deepEqual([pictureOf('eraser', 6000), pictureOf('yellow', 9000)], [null, null])
+})
+
+const edgeOf = (draw) => {
+  const [, turn, scale, down] = draw.match(/rotate\((-?[\d.]+)\) scale\(([\d.]+)\) translate\(0 (-?[\d.]+)\)/).map(Number)
+  const [, left, , low] = draw.match(/d="M(-[\d.]+) ([\d.]+)V([\d.]+)Q/).map(Number)
+  const place = (x, y) => { const at = (turn * Math.PI) / 180; const [a, b] = [scale * x, scale * (y + down)]; return [a * Math.cos(at) - b * Math.sin(at), a * Math.sin(at) + b * Math.cos(at)] }
+  return [place(left, low - 0.5), place(-left, 0)]
+}
+
+test('the edge of the highlighter at the pointer lies on the edge of its ink', () => {
+  for (const wide of [300, 540, 640]) {
+    const [low, high] = edgeOf(pictureOf('yellow', wide).draw)
+    const [across, up] = [high[0] - low[0], high[1] - low[1]]
+    assert.ok(Math.abs(Math.atan2(up, across) * (180 / Math.PI) + 72) < 0.1)
+    assert.ok(Math.abs(Math.hypot(across, up) - 0.02 * wide) < 0.1, `${wide}: ${Math.hypot(across, up)}`)
+    assert.ok(Math.hypot(high[0] + low[0], high[1] + low[1]) < 0.1)
+  }
+  assert.doesNotMatch(pictureOf('yellow', 540).draw, /<rect/)
+  assert.match(pictureOf('yellow', 2000).draw, /<rect/)
+})
+
+test('each tool shows its ink at the tip and on the band, and the band is as thick as the line', () => {
+  const plain = (tool) => decodeURIComponent(standing(lookOf(tool)))
+  const bandOf = (tool) => Number(plain(tool).match(/H[\d.]+v([\d.]+)H/)[1])
+  assert.match(plain('pen'), /fill="rgb\(30,28,52\)"/)
+  assert.match(plain('pencil'), /fill="rgb\(48,48,52\)".*>HB</)
+  assert.match(plain('yellow'), /fill="#f4e400".*>80</)
+  assert.doesNotMatch(plain('eraser'), /<text|v[\d.]+H-7Z/)
+  for (const tool of ['pen', 'pencil', 'yellow']) {
+    const thick = [0.5, 1, 1.8].map((size) => { made.size = size; return bandOf(tool) })
+    assert.ok(thick[0] < thick[1] && thick[1] < thick[2], `${tool} ${thick}`)
+  }
+  delete made.size
+})
+
+test('a round highlighter has a round tip, as wide as its line', () => {
+  made.tip = 'round'
+  const look = lookOf('yellow')
+  assert.equal(look.shape, 'round')
+  assert.match(decodeURIComponent(standing(look)), /A4 4 0 0 1 4 4/)
+  const { draw, covers } = inHand(look, 9)
+  assert.ok(covers >= 9 && covers < 10)
+  assert.match(draw, /rotate\(-45\)/)
+  delete made.tip
 })

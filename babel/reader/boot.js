@@ -17,6 +17,7 @@ import * as ours from './shelf.js'
 import { bindInSilk } from './silk.js'
 import { connect as stayOnThePage } from './stay.js'
 import * as store from './store.js'
+import { standInTheTray } from './tools.js'
 
 const WALL = 'folio.theme'
 const PULL_MS = 1500
@@ -110,6 +111,7 @@ async function start() {
   app.ui.openCatalogue = () => {}
   nameIt(document.getElementById('rb-close'), 'Back')
   frameThePrint(app)
+  standInTheTray(app)
   holdTheNib(app)
   books.connect(app)
   offerForms(app)

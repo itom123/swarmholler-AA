@@ -806,7 +806,7 @@ body[data-tool] #stage {
   z-index: 5;
   top: 0;
   left: 0;
-  background: center no-repeat;
+  background: var(--mark) center no-repeat;
   pointer-events: none;
 }
 
@@ -909,12 +909,48 @@ body[data-lit][data-tone='dark'] :is(.dot, .cloths button, .kinds .pic, .papers 
   --accent: #3291ff;
 }
 
-:is(.tray-tools, #tray-mini) canvas {
-  filter: var(--lamp) drop-shadow(0 0 1.5px rgb(40 36 28 / 0.42));
+.tray-tools {
+  clip-path: inset(0 0 1px);
 }
 
-body[data-tone='dark'] :is(.tray-tools, #tray-mini) canvas {
-  filter: var(--lamp) brightness(0.8);
+@media (min-width: 641px) {
+  .tray-tools button {
+    width: 44px;
+  }
+}
+
+.tool {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 12px);
+  width: 24px;
+  height: 72px;
+  background: var(--look) center / 100% 100% no-repeat;
+  transform: translateY(16px);
+  filter: var(--lamp) drop-shadow(0 0 1.5px rgb(40 36 28 / 0.34));
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .tray-tools button:hover .tool {
+    transform: translateY(12px);
+  }
+}
+
+.tray-tools button[aria-pressed='true'] .tool {
+  transform: translateY(4px);
+}
+
+.tray-tools .pulse .tool {
+  animation: tool-up 0.7s ease-in-out 3;
+}
+
+#tray-mini .tool {
+  transform: translateY(8px);
+}
+
+body[data-tone='dark'] .tool {
+  filter: var(--lamp) drop-shadow(0 0 0.6px rgb(255 255 255 / 0.5));
 }
 
 .faces button {
@@ -1041,7 +1077,7 @@ body[data-tone='dark'] :is(.tray-tools, #tray-mini) canvas {
     animation: none;
   }
 
-  .tray-tools canvas {
+  .tool {
     transition: transform 0.52s var(--spring);
   }
 
@@ -1102,6 +1138,12 @@ body[data-tone='dark'] :is(.tray-tools, #tray-mini) canvas {
   from {
     opacity: 0;
     scale: 1.16;
+  }
+}
+
+@keyframes tool-up {
+  50% {
+    translate: 0 -4px;
   }
 }
 

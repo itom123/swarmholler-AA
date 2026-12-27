@@ -47,6 +47,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
+| `tools.js` | [How the tools look](#how-the-tools-look), in the bar and at the pointer |
 | `stay.js` | [The last page](#the-last-page): what counts as the place of the member |
 | `relay.js` | Finds the same page after a change of type |
 | `bookmark.js` | [Bookmarks](#bookmarks): the answer of the flag |
@@ -341,7 +342,7 @@ Folio follows the pen with one simple filter, and treats a mouse as a pen of eve
 | Width of the line | Pressure and tilt | Speed: thinner when quick, with fine ends | As the mouse |
 | Begins | At once. No tool has to be chosen: the last one is taken | With a tool in hand | With a tool in hand |
 | Other end or button | The eraser end and the button on the side erase | The right button does nothing, the wheel button moves a page that is close | |
-| Before it touches | On an iPad, the nib shows under a hovering Pencil | The cursor is the nib, in its size and colour | |
+| Before it touches | The mark shows under the stylus, in its size and colour | The pointer is the tool, and its tip is the place of the ink | |
 
 A stylus that reports no real pressure gets the width of the mouse. The highlighter is even for a mouse and a finger. **Pressure** in the settings of a tool also sets how much the speed counts.
 
@@ -368,7 +369,27 @@ A shape is stored as a usual stroke with a few points. Thus all devices, the exp
 - Only the part of the stroke near the pen is drawn again (`lastPart`).
 - When the pen is lifted, only the area of the stroke goes to the graphics chip.
 
-`test_reader_pen.mjs` draws many rough shapes and checks which ones are found, how each device feels, and that the ink is at the pen. The Chrome check draws a circle and a box with a mouse, and writes and erases with a stylus.
+`test_reader_pen.mjs` draws many rough shapes and checks which ones are found, how each device feels, and that the ink is at the pen. The Chrome check draws a circle and a box with a mouse, looks at each tool in the bar and at the pointer, and writes and erases with a stylus.
+
+### How the tools look
+
+The model is the tool picker of Apple's PencilKit. Its pictures are in the Human Interface Guidelines ("Apple Pencil and Scribble") and in the WWDC24 session "Squeeze the most out of Apple Pencil". `tools.js` draws our own tools by the same rules. No picture of Apple is in this repository. `tools.js` replaces the pictures of Folio, which did not show the colour of the pen.
+
+| Part | It shows |
+| --- | --- |
+| White barrel | The same family for all tools. Only the tip is different: a cone, a cut pencil, a slanted or round felt tip, a rubber |
+| Tip and band | The colour of the ink |
+| Thickness of the band | The thickness of the line |
+| Sign on the barrel | The strength of the highlighter, the lead of the pencil |
+| Height | The tool in hand stands 12 px higher. It stays inside the bar |
+
+**At the pointer** a mouse has the same tool, turned by 45 degrees. Its tip is the place where the ink starts. The slant of the highlighter is 27 degrees, so after the turn its edge has the 72 degrees of the ink. The felt tip is as wide as the line. If the line is wider than the tool can be, or for the eraser, the true size shows around the tip.
+
+**A stylus** is a pen itself. Under it there is only the mark, as Apple recommends for a hovering Pencil.
+
+Browsers refuse a pointer larger than 128 px. Near the edge of the window, Chrome shows a cross in place of a pointer larger than 32 px.
+
+`skin.css` is served with `!important` on each line. Thus a style on an element has no effect, and the pictures come as variables: `--look` for a tool, `--mark` for the mark under a stylus.
 
 ## On a phone
 
