@@ -145,8 +145,8 @@ class Page {
     })
   }
 
-  async account(id, isSo) {
-    const end = Date.now() + STEP_MS
+  async account(id, isSo, ms = STEP_MS) {
+    const end = Date.now() + ms
     let saved = null
     while (Date.now() < end) {
       saved = (await this.records())[id]
@@ -206,6 +206,8 @@ class Page {
       window.colorOf = (color) => { drawing.clearRect(0, 0, 1, 1); drawing.fillStyle = color; drawing.fillRect(0, 0, 1, 1); const [r, g, b, alpha] = drawing.getImageData(0, 0, 1, 1).data; return [r, g, b, alpha / 255] }
     }, data)
   }
+
+  rest() { return this.send('Page.navigate', { url: 'about:blank' }) }
 
   close() { return send('Target.disposeBrowserContext', { browserContextId: this.context }) }
 }
@@ -686,15 +688,16 @@ async function samePage() {
     return same('the page', await open(), before)
   })
   await check('a tab that dies leaves its page to the other devices', async () => {
+    await page.rest()
     const dying = await Page.open(SMALL)
     await open(dying, txt)
     const left = await go('the slider', dying)
-    await wait(SENT_MS)
+    const sent = await dying.account(txt.id, ({ spread }) => spread === left.leaf, SLOW_MS)
     dying.send('Page.crash').catch(() => {})
     const other = await Page.open(SMALL)
     const found = await open(other, txt)
     await other.close()
-    return same('the page', found, left)
+    return [sent, same('the page', found, left)]
   })
   await check('a look at the book on a computer does not move the page of the phone', async () => {
     const phone = await Page.open({ width: 390, height: 780, phone: true })
@@ -703,14 +706,15 @@ async function samePage() {
     await atRest(phone)
     const right = await phone.until('a page on the right', (_window, { reader }) => !reader.riding && reader.pageHere() % 2 === 1 && reader.pageHere(), { ms: SLOW_MS, inside: true })
     await back(phone)
-    await phone.account(pdf.id, ({ spread }) => spread === 8)
+    const sent = await phone.account(pdf.id, ({ spread }) => spread === 8, SLOW_MS)
+    await phone.rest()
     await open()
     await back()
-    await page.inside(() => {}).catch(() => {})
     await wait(SENT_MS)
+    await page.rest()
     const found = await open(phone)
     await phone.close()
-    return same('the page of the phone', found.page, right)
+    return [sent, same('the page of the phone', found.page, right)]
   })
   tell('no errors on the way back to a page', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
