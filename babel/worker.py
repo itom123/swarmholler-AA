@@ -33,6 +33,7 @@ import page_range
 import pages_lane
 import plain_title
 import reading_room_scans
+import remarkable
 import repository_lane
 import scholarly_lookup
 from imprint import imprint
@@ -731,17 +732,20 @@ def main():
     lanes = {}
     if OCR:
         background = reading_room_scans.Pass(extract_isolated, call_model, llm_enabled, PDF_SCAN_PAGES)
-        lanes = {"scan reading": lambda: ocr_queue.make_lane(background), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
+        lanes = {"scan reading": lambda: ocr_queue.make_lane(remarkable.Scans(background)), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
     if original_pages.is_on():
         lanes["original pages"] = pages_lane.make_lane
     if cut_lane.is_on():
         lanes["page cutting"] = cut_lane.make_lane
+    if remarkable.is_on():
+        lanes["reMarkable"] = remarkable.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
     if lanes:
         Watchdog(lanes).start()
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
     print("page cutting is " + ("on" if "page cutting" in lanes else "off"), flush=True)
+    print("reMarkable is " + ("on" if "reMarkable" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
     for number in range(1, MOST_LANES):

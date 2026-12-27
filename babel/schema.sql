@@ -430,6 +430,23 @@ CREATE TABLE IF NOT EXISTS page_cuts (
 CREATE INDEX IF NOT EXISTS page_cuts_claim ON page_cuts(status, available_at);
 CREATE INDEX IF NOT EXISTS page_cuts_made ON page_cuts(made);
 
+CREATE TABLE IF NOT EXISTS remarkable_documents (
+  id           TEXT PRIMARY KEY,
+  status       TEXT NOT NULL
+               CHECK (status IN ('known', 'waiting', 'scan', 'added', 'taken', 'double', 'left_out', 'gone')),
+  is_chosen    INTEGER NOT NULL DEFAULT 0 CHECK (is_chosen IN (0, 1)),
+  item_id      TEXT,
+  text         TEXT NOT NULL DEFAULT '',
+  reason       TEXT,
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS remarkable_documents_next ON remarkable_documents(status, available_at);
+CREATE INDEX IF NOT EXISTS remarkable_documents_item ON remarkable_documents(item_id);
+
 CREATE TABLE IF NOT EXISTS original_pages (
   sha256        TEXT PRIMARY KEY CHECK (length(sha256) = 64),
   task          TEXT NOT NULL DEFAULT 'look' CHECK (task IN ('look', 'print')),

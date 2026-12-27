@@ -156,6 +156,22 @@ The table `page_cuts` has one row for each file: `cut`, `whole` with the reason,
 
 On 377 files that were sorted by eye, the decision had no wrong cut and found 9 of 10 two-page books. `BABEL_PAGE_CUT=0` sets it to off. It needs the OCR engine, so `BABEL_OCR=0` also stops it.
 
+### Books from a reMarkable
+
+`remarkable.py` takes new books and articles from the folder that the reMarkable desktop app keeps in step with the tablet. The setting `BABEL_REMARKABLE` in `.env` names that folder, for example `%APPDATA%\remarkable\desktop` written out in full. Without it the lane is off, so a second library never reads the real folder. The folder is only read.
+
+1. **Look.** Once a minute. The first look marks everything that is there as `known` and takes nothing. Notebooks, templates and the trash are not looked at.
+2. **Sort.** A tablet also holds private papers. `published.py` decides on this computer, without a model service, from printed signs: ISBN, imprint, DOI, journal line, publisher, or an author who is in the library already. A thesis, a form, a letter or a diary counts against it. The [scan reader](#scans) reads a scan first. A document without enough signs is `left_out`; its text does not leave the computer.
+3. **Add.** The document becomes a private book of the owner of the library and goes through the [same steps as an upload](#what-happens-to-an-upload).
+4. **Compare.** When the details are ready, `book_text.py` looks for 60 short passages of the new text in each book with the same ISBN, title or author. If the library has the text, the new entry is taken back (`double`). The same edition needs 30% of the passages, because scans are read with errors. Another edition needs 85%: the volumes of a revised edition share 67% to 78% with the old one and stay. A short text that is a part of a larger book needs 50%. Another translation stays. Books without words are compared by title, author, volume number and length.
+5. **Mark.** A part of a book gets the keyword `excerpt`: the name says so, or the file is much shorter than the edition in Open Library.
+
+**The owner decides with a folder.** A document in a reMarkable folder named `收录`, or in a folder inside it, is always taken. A Windows notice names each document that was left out.
+
+The table `remarkable_documents` has one row for each document, without its name. `GET /api/v2/admin/worker` shows the counts in `remarkable`. A book that the owner removes does not come back.
+
+On 1,673 documents that were sorted by hand, the rules took 95% of the readable books and articles and no private paper. They also took some guides and reading lists.
+
 ### Scans in the Reading Room
 
 The owner decided on 25 December 2026 that the worker also reads the scans that were in the Reading Room on that day. `reading_room_scans.py` does this one time, when no uploaded scan waits.
@@ -292,6 +308,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
 | `cut_lane.py`, `page_cut.py` | [Two-page sheets](#two-page-sheets) become single pages |
+| `remarkable.py`, `published.py`, `book_text.py` | [Books from a reMarkable](#books-from-a-remarkable) |
 | `plain_title.py` | Titles without the leftovers of file names |
 | `original_pages.py`, `pages_lane.py`, `epub_source.py`, `epub_print.py`, `closed_browser.py`, `press/` | The [original pages](#original-pages) of EPUB files |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
