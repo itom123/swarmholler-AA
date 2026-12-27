@@ -125,6 +125,15 @@ class LiquidGlassControlsTests(unittest.TestCase):
         css = (FRONTEND / "app" / "shell.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.route-page:focus \{\s*outline: none;\s*\}")
 
+    def test_a_filter_bar_never_scrolls(self):
+        finder = (FRONTEND / "finder.css").read_text(encoding="utf-8")
+        rules = re.findall(r"^\s*[^{}\n]*\.finder__tabs[^{}\n]*\{([^}]*)\}", finder, re.M)
+        self.assertGreaterEqual(len(rules), 2)
+        for rule in rules:
+            self.assertNotIn("overflow", rule)
+        admin = (FRONTEND / "views" / "admin" / "admin.css").read_text(encoding="utf-8")
+        self.assertRegex(admin, r"\.librarian-tabs \{[^}]*overflow: auto hidden;")
+
     def test_see_through_fills_behind_glass_are_layers_not_background_colours(self):
         for path, selectors in SEE_THROUGH_SURFACES.items():
             css = (FRONTEND / path).read_text(encoding="utf-8")

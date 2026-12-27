@@ -547,6 +547,11 @@ async function desktop() {
       return page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
     }
     const pressed = [await press('Bookmark added'), await press('Bookmark removed'), await press('Bookmark added')]
+    await page.until('the ribbon on the page', (_window, { reader }) => {
+      const [mark, ...others] = reader.flagMeshes.values()
+      const { position } = mark?.userData.ribbon?.ribbon.mesh.geometry.attributes ?? {}
+      return !others.length && mark?.visible && !mark.material.visible && position?.array.some(Boolean) && position.array.every(Number.isFinite)
+    }, { inside: true })
     await page.picture('bookmarked')
     const saved = await page.account(txt.id, ({ flags }) => flags === 1)
     await page.visit(`/read/${txt.id}`)
@@ -560,7 +565,8 @@ async function desktop() {
     await page.shelf(3)
     await wait(900)
     await page.picture('shelf')
-    return [same('the shelf', await shelved(), [pdf, epub, txt].map(({ title, author }) => `${title} / ${author}`).sort()), await pageGlass(page), await fitsThePage(page)]
+    const bar = await page.run(() => { const el = document.querySelector('.finder__tabs'); el.scrollTo(40, 40); return [el.scrollLeft, el.scrollTop] })
+    return [same('the filter bar after a scroll', bar, [0, 0]), same('the shelf', await shelved(), [pdf, epub, txt].map(({ title, author }) => `${title} / ${author}`).sort()), await pageGlass(page), await fitsThePage(page)]
   })
   await check('the group Bookmarked shows its books alone, and a bookmark opens its page', async () => {
     await page.tap('the group Bookmarked', () => [...document.querySelectorAll('.finder__tabs [role="radio"], .finder__tabs label, .finder__tabs button')].find((el) => /^Bookmarked/.test(el.innerText)))
