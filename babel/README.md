@@ -236,11 +236,12 @@ A cover must have a long side of 300 px or more. Its width must be between 0.5 a
 
 It learned from 3,362 first pages that were sorted by eye. On pages that it did not learn from, 98.4% of its covers were covers, and it found 97.3% of all covers. The rules before it (little text, little paper) found 59%. The pages and the labels are private, so they are not in this repository. `SURE` (0.7) and `VERY_SURE` (0.99) in `cover_sense.py` are the limits.
 
-**The frame.** A page can have more on it than the cover. `frame` in `cover_sense.py` takes away:
+**The frame.** A page can have more on it than the cover. `frame` in `cover_sense.py` takes away the first three of these, and `press/cover.js` the last:
 
 - the white or black edge of a scan, if a solid picture starts behind it;
 - the strip below the cover that sends the reader to the printed book;
-- the back and the spine, if a scan shows the full jacket. If it cannot tell the front from the back, there is no cover.
+- the back and the spine, if a scan shows the full jacket. If it cannot tell the front from the back, there is no cover;
+- a line of one colour at an edge, thinner than 0.8% of the cover. A real border is thicker and stays.
 
 **Sizes.** Chrome draws each cover as WebP with a width of 160, 320, 640 and 1,200 px, but never above the resolution of the source. A page takes the size that fits its screen. A cover on a shelf has 3 to 30 KB. Chrome also names the main colour (`tint`), which shows until the picture is there. Chrome is [closed to the outside](../docs/SECURITY.md#covers-in-the-library-of-babel).
 
