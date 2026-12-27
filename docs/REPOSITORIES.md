@@ -90,6 +90,26 @@ Two repositories at most are copied at the same time, and only one of them is a 
 
 **The addresses** are under `/api/v2/repositories`, in `repository_api.py`. A file always goes out as a download or as text in JSON, never as a page, because it comes from outside. `repository_reader.py` keeps one Git process for each copy open for 30 seconds, so that the next folder opens at once.
 
+## Search
+
+The search page of the owner has the section "GitHub", between "Local" and "ZLIB". **It is off at first.** The chip "GitHub" at the right of the title switches it on or off, and the browser remembers this. While it is off, the page asks nothing about the repositories. When it is on, it shows matches while the owner types, before a click on Search.
+
+- **What it finds:** names of repositories, paths of files, and the text of files up to 512 KB, in each copied branch. All words must be in the same path or the same file.
+- **Order:** repositories, then names of files with the best match first, then contents with the newest push first. At most 60 files; a `+` after the number says that there are more.
+- **Chinese, Japanese and Korean** words work from two characters. In other languages, a word with one or two letters finds names and the start of words.
+- A click on a line opens the file there.
+
+**The index** is `babel/data/repository-index.sqlite3`. It is made from the copies and can be deleted at any time; the next start of the worker makes it again. For 48,000 files it takes approximately 90 seconds and 310 MB. After a push, only changed files are read, a few seconds after the copy.
+
+| Table | Contents |
+|---|---|
+| `texts` | Each different text one time, compressed. Branches and forks share it |
+| `words` | Whole words, and all pairs of Chinese, Japanese and Korean characters. It answers first, because it is exact |
+| `code` | Groups of three characters. It finds parts of words and signs, and gives candidates only: each one is compared with the text |
+| `names` | The same for paths |
+
+On the real copies, 40 different searches took 14 ms in the middle and 43 ms at the 95th percentile (27 December 2026).
+
 ## The login
 
 The backup uses the GitHub login of this PC (`SWARMHOLLER_GH_TOKEN`). The owner decided this on 27 December 2026. That login can also write, so these rules apply:

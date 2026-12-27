@@ -423,7 +423,7 @@ test('the name of a shelf is tidy and not too long', () => {
   assert.equal(shelf.tidyName('x'.repeat(99)).length, shelf.MOST_NAME)
 })
 
-const { apiAddress, blocksOf, conditionOf, crumbsOf, githubAddress, isMoving, LINES_IN_BLOCK, matching, repositoryAddress, spotOf, totalsOf } = await from('repositories')
+const { apiAddress, blocksOf, conditionOf, crumbsOf, foundIn, githubAddress, isMoving, LINES_IN_BLOCK, matching, queryOf, repositoryAddress, searchAddress, splitPath, spotOf, totalsOf } = await from('repositories')
 
 const repository = (facts = {}) => ({ id: 7, name: 'atlas', description: 'Tide tables', onGithub: 'yes', wanted: true, state: 'ready', copiedAt: 5, changedAt: 5, late: false, removing: false, size: 10, github: 'https://github.com/maker/atlas', ...facts })
 
@@ -477,4 +477,45 @@ test('a long text becomes a few blocks with its own line numbers', () => {
   assert.equal(blocks[1].numbers, `${LINES_IN_BLOCK + 1}\n${LINES_IN_BLOCK + 2}\n${LINES_IN_BLOCK + 3}`)
   assert.equal(blocks[1].code.split('\n')[0], `line ${LINES_IN_BLOCK + 1}`)
   assert.deepEqual(blocksOf('one'), { blocks: [{ from: 1, count: 1, numbers: '1', code: 'one' }], lines: 1 })
+})
+
+test('the search of the repositories uses the words of the field and the title', () => {
+  assert.equal(queryOf({ q: ' tide*  table ', title: 'atlas', author: 'nobody' }), 'tide table atlas')
+  assert.equal(queryOf({ q: '*', title: '', author: 'nobody' }), '')
+  assert.equal(searchAddress('a&b 港口'), '/api/v2/repositories/search?q=a%26b+%E6%B8%AF%E5%8F%A3')
+})
+
+test('repositories come before files, and each match has its own key', () => {
+  const file = { repository: 7, path: 'src/a.py', branch: null, size: 1, tip: 'abc', lines: [] }
+  const { list, more } = foundIn({ named: [7], files: [file, { ...file, path: 'a.py' }], more: true, repositories: { 7: { name: 'atlas', private: true } } })
+  assert.deepEqual(list.map(({ key, repository, file }) => [key, repository, file?.path]), [['7 ', 'atlas', undefined], ['7 src/a.py', 'atlas', 'src/a.py'], ['7 a.py', 'atlas', 'a.py']])
+  assert.equal(more, true)
+  assert.deepEqual([splitPath('src/deep/a.py'), splitPath('a.py')], [{ folder: 'src/deep', name: 'a.py' }, { folder: '', name: 'a.py' }])
+})
+
+const { readChoice, saveChoice, shownSections, turn } = await from('section-filter')
+const SECTIONS = ['sec-library', 'sec-github', 'sec-zlib', 'sec-index']
+
+test('GitHub is off until the reader switches it on, and the choice is remembered', () => {
+  const store = new Map()
+  const shelf = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }
+  assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), ['sec-library', 'sec-zlib', 'sec-index'])
+  saveChoice(shelf, turn(readChoice(shelf), SECTIONS, 'sec-github'))
+  assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), SECTIONS)
+  saveChoice(shelf, turn(readChoice(shelf), SECTIONS, 'sec-zlib'))
+  assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), ['sec-library', 'sec-github', 'sec-index'])
+})
+
+test('one section always stays on, also for a person who does not see GitHub', () => {
+  const only = { 'sec-library': false, 'sec-github': true, 'sec-zlib': false, 'sec-index': false }
+  assert.equal(turn(only, SECTIONS, 'sec-github'), only)
+  const others = SECTIONS.filter((id) => id !== 'sec-github')
+  assert.deepEqual(shownSections(only, others), others)
+})
+
+test('a damaged or missing choice is no problem', () => {
+  for (const text of ['', 'nonsense', '[]', '3', 'null', '{"sec-zlib":"no","other":false}']) assert.deepEqual(readChoice({ getItem: () => text, setItem: () => {} }), {})
+  assert.deepEqual(readChoice(undefined), {})
+  assert.deepEqual(readChoice({ getItem: () => { throw new Error('closed') }, setItem: () => {} }), {})
+  assert.doesNotThrow(() => saveChoice({ getItem: () => null, setItem: () => { throw new Error('full') } }, {}))
 })

@@ -588,7 +588,7 @@ async function desktop() {
     await page.scheme('dark')
     await page.until('the dark room', (window) => window.document.body.dataset.theme === 'dark', { inside: true })
     const plain = await inGlass(page, '#bar, #tray')
-    await page.until('the dark glass', (window) => window.document.getElementById('tray').dataset.glassTone === 'dark', { inside: true })
+    await page.until('the dark glass', ({ document }) => document.getElementById('tray').dataset.glassTone === 'dark' && !('turning' in document.body.dataset), { inside: true })
     await page.picture('dark')
     return [plain, await looks(page, 'dark', '[data-tone="dark"] .cap', '[data-tone="dark"] #tray')]
   })

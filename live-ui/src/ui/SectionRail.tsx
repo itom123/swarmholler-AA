@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { currentSection, lensAt, pickSection, railStart, releasePick, seeSection, type SectionId } from '@/library/section-spy'
-import { BooksIcon, CheckIcon, GlobeIcon } from './icons'
 import { LensTabs } from './LensTabs'
+import { SECTION_LOOK } from './section-look'
 import { useMedia } from './use-wide'
 
 export type RailSection = { id: SectionId; count: string; ready: boolean }
-
-const LOOK: Record<SectionId, { label: string; name: string; icon: ReactNode; tone: string }> = {
-  'sec-library': { label: 'Local', name: 'Local library', icon: <CheckIcon />, tone: 'local' },
-  'sec-zlib': { label: 'ZLIB', name: 'Source Z live catalogue', icon: <GlobeIcon />, tone: 'zlib' },
-  'sec-index': { label: 'Index', name: 'Library index', icon: <BooksIcon />, tone: 'index' },
-}
 
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '])
 
@@ -108,7 +102,7 @@ export function SectionRail({ sections, children }: { sections: RailSection[]; c
             onSelect={select}
             className="lens-tabs--orbs"
             tabs={sections.map((section) => {
-              const look = LOOK[section.id]
+              const look = SECTION_LOOK[section.id]
               return { value: section.id, label: look.label, icon: look.icon, tone: look.tone, count: section.count, controls: section.id, name: `${look.name}: ${section.count}` }
             })}
           />

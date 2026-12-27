@@ -107,6 +107,49 @@
   background: linear-gradient(145deg, rgba(20, 50, 92, 0.5), rgba(14, 36, 70, 0.36));
 }
 
+.rec.rec--github {
+  border-color: rgba(125, 77, 240, 0.2);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.66), rgba(236, 228, 255, 0.46));
+}
+
+[data-theme='dark'] .rec.rec--github {
+  border-color: rgba(167, 139, 250, 0.26);
+  background: linear-gradient(145deg, rgba(46, 32, 92, 0.5), rgba(32, 22, 68, 0.38));
+}
+
+.rec__code {
+  display: grid;
+  gap: 2px;
+  margin-top: 8px;
+  font: 400 12.5px/1.5 var(--font-mono);
+}
+
+.rec__code a {
+  display: grid;
+  grid-template-columns: 4ch minmax(0, 1fr);
+  gap: 12px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.rec__code a:hover {
+  color: var(--ink);
+}
+
+.rec__line {
+  color: var(--ink-3);
+  text-align: right;
+  user-select: none;
+}
+
+.rec__code code {
+  overflow: hidden;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rec__n {
   grid-area: n;
   align-self: start;

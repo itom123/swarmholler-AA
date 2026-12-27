@@ -266,7 +266,8 @@ class Cutting(unittest.TestCase):
         self.conn.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps({"replaced_file": {"sha256": before}}), first))
         self.conn.execute("DROP TABLE page_cuts")
         self.conn.commit()
-        server.init_db()
+        with mock.patch.dict(os.environ, {"BABEL_DATA_DIR": str(server.DATA_DIR)}):
+            server.init_db()
         rows = {row["sha256"]: (row["status"], row["made"]) for row in self.conn.execute("SELECT * FROM page_cuts")}
         same = self.stored(first)["sha256"]
         self.assertEqual(rows, {before: ("cut", same), same: ("whole", None), self.stored(second)["sha256"]: ("whole", None)})

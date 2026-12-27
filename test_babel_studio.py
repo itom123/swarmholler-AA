@@ -26,7 +26,7 @@ class StudioIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix="babel-studio-test-")
-        os.environ["BABEL_DATA_DIR"] = cls.tmp
+        cls.enterClassContext(patch.dict(os.environ, {"BABEL_DATA_DIR": cls.tmp}))
         spec = importlib.util.spec_from_file_location("babel_server_studio_test", ROOT / "babel" / "server.py")
         cls.mod = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = cls.mod
@@ -52,7 +52,6 @@ class StudioIntegration(unittest.TestCase):
         cls.conn.close()
         cls.httpd.shutdown()
         cls.httpd.server_close()
-        os.environ.pop("BABEL_DATA_DIR", None)
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def req(self, method, path, uid=None, body=None, csrf=True):

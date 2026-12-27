@@ -138,6 +138,8 @@ The Library of Babel (`babel/frontend/`) and the direct page (`live-ui/`) use th
 | Area | Behaviour | Where |
 |---|---|---|
 | Matches while you type | The library shows its own matches at once. The index and ZLIB start only when the reader presses Search. Results of an older search are dimmed. | `ui/SearchScreen.tsx`, `library/user-library.ts` |
+| Filter | The chips at the right of the title switch each section of the results on or off. A section that is off is not in the rail and is not asked: no request goes to the index, to ZLIB or to GitHub. To switch it on after a search asks only that section. The browser remembers the choice (`swarmholler.sections`). GitHub is off at first. One section always stays on. On a phone, the filter button shows the chips. | `library/section-filter.ts`, `ui/SectionFilter.tsx` |
+| GitHub | The owner's own section for the [copies of the repositories](REPOSITORIES.md#search). The page passes it to the shared search screen, so the direct page does not have it. | `App.tsx`, `ui/RepositoryResults.tsx`, `library/useRepositorySearch.ts` |
 | Address | Each search has an address: `/?q=…&title=…&author=…&in=D2`. Back, Forward and a shared link run the search again. | `library/search-address.ts` |
 | Pages of the index | One answer brings 41 records. The first 16 records of the next page show at once, and the rest follow. Pages that were read before come from memory. | `library/useLibrary.ts`, `library/page-cache.ts` |
 | Section rail | A click moves the lens to that section, also when it has no results. The lens stays there until the reader scrolls. | `library/section-spy.ts`, `ui/SectionRail.tsx` |
