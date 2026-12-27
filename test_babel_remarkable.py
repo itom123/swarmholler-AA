@@ -200,7 +200,7 @@ class Intake(unittest.TestCase):
     def test_books_without_words_are_compared_by_name_and_length(self):
         ours = {"title": "Made Works, Volume II", "subtitle": None, "authors": '["Ann Writer"]', "year": 1950, "publisher": "Old Press"}
         seen = {"passages": [], "letters": 0, "pages": 100}
-        for row, pages, is_double in ((ours, 202, True), (ours, 140, False), ({**ours, "title": "Made Works, Volume III"}, 100, False), ({**ours, "authors": "[]"}, 100, False)):
+        for row, pages, is_double in ((ours, 202, True), (ours, 140, False), ({**ours, "title": "Made Works, Volume III"}, 100, False), ({**ours, "authors": "[]"}, 100, False), ({**ours, "year": 1999}, 100, True), ({**ours, "year": 1999, "publisher": "New House"}, 100, False)):
             self.assertEqual(remarkable.is_twin(ours, row, seen, {"share": 0, "letters": 0, "pages": pages}), is_double)
 
     def test_the_same_file_again_makes_no_second_entry(self):
@@ -291,6 +291,59 @@ class Intake(unittest.TestCase):
         self.document("new", "The Made Book")
         self.work(self.BOOK)
         self.assertEqual(self.status("new"), "taken")
+
+    def test_the_library_keeps_a_book_that_is_removed_from_the_tablet(self):
+        self.document("new", "The Made Book")
+        self.work(self.BOOK)
+        self.document("soon", "Another Book", IMPRINT, STORY[::-1])
+        remarkable.look(self.conn, self.root)
+        self.lane.step(self.conn, self.root)
+        self.assertEqual(self.status("soon"), "added")
+        before = [(item["id"], item["deleted_at"]) for item in self.items()]
+        self.describe("new", "The Made Book", "trash")
+        for path in [*self.root.glob("soon.*"), self.root / "new.epub"]:
+            path.unlink()
+        self.work({"title": "Another Book", "authors": ["Bo Other"]})
+        (self.root / "new.metadata").unlink()
+        self.work()
+        self.assertEqual([(item["id"], item["deleted_at"]) for item in self.items()], before)
+        self.assertEqual((self.status("new"), self.status("soon")), ("taken", "taken"))
+        for item_id, _ in before:
+            self.assertTrue(list((server.UPLOADS / item_id).iterdir()))
+
+    def test_two_copies_that_arrive_together_make_one_entry(self):
+        self.document("one", "The Made Book", IMPRINT, STORY)
+        self.document("two", "The Made Book (1)", f"Another cover. {IMPRINT}", STORY)
+        self.work(self.BOOK)
+        self.assertEqual((sorted((self.status("one"), self.status("two"))), len(self.items())), (["double", "taken"], 1))
+
+    def test_a_book_that_was_removed_from_the_tablet_and_loaded_again_is_a_double(self):
+        self.document("one", "The Made Book")
+        self.work(self.BOOK)
+        kept = self.items()[0]["id"]
+        for path in self.root.glob("one.*"):
+            path.unlink()
+        self.document("two", "xyz123", f"Another cover. {IMPRINT}", STORY)
+        self.document("three", "made book FINAL", "No imprint", STORY)
+        self.work(self.BOOK)
+        self.assertEqual((self.status("two"), self.status("three"), [item["id"] for item in self.items()]), ("double", "double", [kept]))
+        self.assertEqual(self.lane.left_out, [])
+
+    def test_an_entry_with_notes_is_never_taken_back(self):
+        self.held("The Made Book", ["Ann Writer"], "Another scan", STORY)
+        self.document("new", "The Made Book")
+        with mock.patch.object(remarkable, "has_notes", return_value=True):
+            self.work(self.BOOK)
+        self.assertEqual((self.status("new"), len(self.items())), ("taken", 2))
+
+    def test_an_error_in_the_last_check_leaves_the_entry(self):
+        self.document("new", "The Made Book")
+        with mock.patch.object(remarkable, "already_there", side_effect=OSError("away")), contextlib.redirect_stderr(io.StringIO()):
+            for _ in range(8):
+                self.work(self.BOOK)
+                self.conn.execute("UPDATE remarkable_documents SET available_at='2000'")
+                self.conn.commit()
+        self.assertEqual((self.status("new"), len(self.items()), self.lane.left_out), ("taken", 1, []))
 
     def test_a_removed_book_does_not_come_back(self):
         self.document("new", "The Made Book")

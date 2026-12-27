@@ -24,6 +24,7 @@ import ocr_engine
 import original_pages
 import plain_title
 import published
+import reading_shelf
 import vault
 from watchdog import Watched
 
@@ -147,7 +148,7 @@ def settle(conn: sqlite3.Connection, name: str, status: str, reason: str | None 
 
 def try_later(conn: sqlite3.Connection, row: sqlite3.Row, reason: str, seconds: float = RETRY_SECONDS, counted: bool = True) -> None:
     if counted and row["attempts"] + 1 >= MAX_ATTEMPTS:
-        settle(conn, row["id"], "left_out", reason)
+        settle(conn, row["id"], "taken" if row["status"] == "added" else "left_out", reason)
         return
     conn.execute("UPDATE remarkable_documents SET attempts=attempts+?, reason=?, available_at=? WHERE id=?", (counted, reason[:300], server.iso_after(seconds=seconds), row["id"]))
     conn.commit()
@@ -261,8 +262,18 @@ def is_twin(item: sqlite3.Row, row: sqlite3.Row, seen: dict, theirs: dict) -> bo
     ours, known = work_of(item), work_of(row)
     if len(seen["passages"]) >= FEW_PASSAGES and theirs["letters"] >= FEW_LETTERS:
         return theirs["share"] >= least_share(ours, known, seen["letters"])
-    is_named = bool(ours["authors"] and known["authors"]) and catalogue.same_work(ours, known) and catalogue.same_edition(ours, known)
-    return is_named and numbers(ours["title"]) == numbers(known["title"]) and near(seen["pages"], theirs["pages"])
+    is_named = bool(ours["authors"] and known["authors"]) and catalogue.same_work(ours, known)
+    is_other = bool(ours["year"] and known["year"] and ours["year"] != known["year"] and ours["publisher"] and known["publisher"]) and not catalogue.same_house(ours["publisher"], known["publisher"])
+    return is_named and not is_other and numbers(ours["title"]) == numbers(known["title"]) and near(seen["pages"], theirs["pages"])
+
+
+def with_words(seen: dict, text: str) -> dict:
+    read = book_text.letters(text)
+    return {**seen, "passages": book_text.passages(read), "letters": len(read)} if read else seen
+
+
+def by_its_name(shown: str, user: sqlite3.Row) -> dict:
+    return {"id": "", "owner_id": user["id"], "title": first_title(shown), "subtitle": None, "authors": "[]", "year": None, "publisher": None, "isbn": None, "journal_name": None}
 
 
 def already_there(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, seen: dict, beat) -> sqlite3.Row | None:
@@ -273,6 +284,11 @@ def already_there(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, s
             if is_twin(item, row, seen, reader.ask("share", path, seen["passages"])):
                 return row
     return None
+
+
+def has_notes(conn: sqlite3.Connection, item: sqlite3.Row) -> bool:
+    stored = conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (item["id"],)).fetchone()
+    return bool(reading_shelf.noted(conn, item, stored["sha256"]))
 
 
 def take_back(conn: sqlite3.Connection, item_id: str) -> None:
@@ -423,6 +439,9 @@ class Lane(Watched):
                 conn.commit()
                 return
             if verdict != published.PUBLISHED:
+                if twin := already_there(conn, self.reader, by_its_name(shown, user), with_words(seen, row["text"]), self.beat):
+                    settle(conn, row["id"], "double", "the library has this text", twin["id"])
+                    return
                 self.leave_out(conn, row, shown, "it can be a private paper" if verdict == published.PRIVATE_PAPER else "it does not show where it was published")
                 return
         kept = add(conn, user, row["id"], said, path)
@@ -438,10 +457,11 @@ class Lane(Watched):
             conn.commit()
             return
         seen = self.reader.ask("read", Path(server._long_path(server.resolve_storage_path(item["storage_key"]))))
-        if row["text"].strip():
-            read = book_text.letters(row["text"])
-            seen |= {"passages": book_text.passages(read), "letters": len(read)}
-        if twin := already_there(conn, self.reader, item, seen, self.beat):
+        seen = with_words(seen, row["text"])
+        twin = already_there(conn, self.reader, item, seen, self.beat)
+        if twin and not has_notes(conn, item):
+            if twin["owner_id"] != item["owner_id"]:
+                vault.refer(server, conn, item["owner_id"], twin["id"])
             take_back(conn, item["id"])
             conn.execute("UPDATE remarkable_documents SET item_id=? WHERE id=?", (twin["id"], row["id"]))
             settle(conn, row["id"], "double", "the library has this text")

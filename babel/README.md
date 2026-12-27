@@ -170,6 +170,8 @@ On 377 files that were sorted by eye, the decision had no wrong cut and found 9 
 
 The table `remarkable_documents` has one row for each document, without its name. `GET /api/v2/admin/worker` shows the counts in `remarkable`. A book that the owner removes does not come back.
 
+**The library has the lasting copy.** It stores its own copy of each file. A book that is removed from the tablet stays in the library; only a person can delete it there. The comparison can take back only the entry that it has just made, never an older one, and not an entry with notes.
+
 On 1,673 documents that were sorted by hand, the rules took 95% of the readable books and articles and no private paper. They also took some guides and reading lists.
 
 ### Scans in the Reading Room
