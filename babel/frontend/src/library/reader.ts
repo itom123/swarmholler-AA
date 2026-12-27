@@ -5,6 +5,7 @@ import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
+import { coverPath, LARGEST } from './covers'
 import { fillScreen } from './full-screen'
 import { journey } from './journey'
 import { clearRoom, lightRoom, paintWall, recallRoom, type Lamp, type Room, type Theme, type Wall } from './room'
@@ -21,6 +22,7 @@ type Guest = {
   size: number
   file: string
   cloth: string
+  cover: { url: string; cloth: string } | null
   rtl: boolean
   designed: boolean | null
   pages: boolean
@@ -139,7 +141,8 @@ function guestOf(item: Item): Guest {
   const { meta, name } = indexed(item)
   const { ext, size, sha256, designed = null } = item.file
   return {
-    id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth: CLOTHS[clothOf(item.coverHue)], rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
+    id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth: CLOTHS[clothOf(item.coverHue)],
+    cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : null, rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
     designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
   }
 }

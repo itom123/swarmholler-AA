@@ -76,6 +76,16 @@ export async function runEach(list: readonly Item[], work: (item: Item) => Promi
   return { done, failed }
 }
 
+async function didWork(work: () => Promise<unknown>) {
+  try {
+    await work()
+    return true
+  } catch {
+    toast.error(FILES.failed(1))
+    return false
+  }
+}
+
 async function apply(list: readonly Item[], work: (item: Item) => Promise<unknown>, message: (n: number) => string) {
   const { done, failed } = await runEach(list, work)
   if (done.length) toast.success(message(done.length))
@@ -101,6 +111,11 @@ export async function leaveItems(list: readonly Item[]) {
   const undo = () => apply(done, ({ id }) => actions.keepItem(id, own.get(id)), FILES.added)
   if (done.length) toast(FILES.left(done.length), { action: { label: FILES.undo, onAction: () => { void undo() } } })
   if (failed) toast.error(FILES.failed(failed))
+}
+
+export async function rejectCover({ id }: Item) {
+  const show = (shown: boolean) => didWork(() => actions.showCover(id, shown))
+  if (await show(false)) toast(FILES.coverGone, { action: { label: FILES.undo, onAction: () => { void show(true) } } })
 }
 
 export function useSelection(list: readonly Item[]) {

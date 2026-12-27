@@ -10,6 +10,7 @@ import { pad, T } from '@/library/copy'
 import { KIND_LABEL } from '@/proto/store'
 import { BookIcon, CheckIcon, DownloadIcon } from './icons'
 import { ListPager } from './ListPager'
+import { Cover } from './Cover'
 import { Hit } from './Hit'
 import { ReadLink } from './ReadLink'
 import { SectionHead } from './SectionHead'
@@ -26,6 +27,7 @@ export function UploadedResults({ matches, words }: { matches: UploadMatch[]; wo
         {shown.items.map(({ item, meta }, index) => (
           <li className="rec rec--mylib" key={item.id} data-source="UPLOAD">
             <span className="rec__n" aria-hidden>{pad(shown.from + index + 1, width)}</span>
+            <A className="rec__cover" to={`/item/${item.id}`} tabIndex={-1} aria-hidden><Cover book={item} sizes="56px" small /></A>
             <div className="rec__body">
               <h4 className="rec__title">
                 <A className="rec__open" data-row="" to={`/item/${item.id}`}><Hit text={meta.title || item.file.name || T.untitled} words={words} /></A>

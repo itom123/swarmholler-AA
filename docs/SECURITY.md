@@ -68,6 +68,14 @@ An EPUB is a set of web pages from a stranger. The server draws them to print th
 - **Members with the same file share one print.** A member who adds a file can thus learn that the library already had it. Nothing tells who has it.
 - **The risk that stays** is a flaw in Chrome itself. Its sandbox is on. It is the browser that is installed on the PC, so keep that one up to date.
 
+## Covers in the Library of Babel
+
+The picture of a [cover](../babel/README.md#covers) comes from the file of a stranger. The worker finds it in a child process with the same limits for memory and time as a print.
+
+- **The closed Chrome draws it.** Our page can load only this one picture. The server stores and sends only the new WebP pictures, never the picture from the file. SVG pictures are refused.
+- **A cover has the access rule of its file.** The server checks it on each request. A browser that got a cover can keep it, but no cache between the browser and the server can (`private`). The address has no secret: without a session it gives nothing.
+- **Nothing is asked outside.** No title, ISBN or picture leaves the PC for a cover.
+
 ## The vault in the Library of Babel
 
 [VAULT.md](VAULT.md) describes the parts.

@@ -322,6 +322,18 @@ class Epub:
             return None
         return self.real_name(self.beside(self.package_name, item.get("href")))
 
+    @cached_property
+    def cover_picture(self) -> str | None:
+        if self.cover:
+            return self.cover
+        address = next((entry.get("href") for entry in self.find("reference") if (entry.get("type") or "").lower() == "cover" and entry.get("href")), None)
+        name = self.real_name(self.beside(self.package_name, address)) if address else None
+        if not name or name.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp")):
+            return name
+        page = self.page(name)
+        shown = {self._address(name, element) for element in page.iter() if local(element) in PICTURES} if page is not None else set()
+        return next(iter(shown)) if len(shown) == 1 and shown <= self.names.keys() else None
+
     def shows(self, name: str, picture: str) -> bool:
         page = self.page(name)
         return page is not None and any(self._address(name, element) == picture for element in page.iter() if local(element) in PICTURES)

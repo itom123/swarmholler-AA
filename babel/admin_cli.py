@@ -11,6 +11,7 @@ import argparse
 import getpass
 import sys
 
+import covers
 import original_pages
 import server
 
@@ -76,6 +77,7 @@ def purge_expired(_args) -> int:
                 conn.execute("DELETE FROM items WHERE id=?", (r["id"],)); removed += 1
                 if f:
                     original_pages.forget(conn, server.DATA_DIR, f["sha256"])
+                    covers.forget(conn, server.DATA_DIR, f["sha256"])
         conn.commit(); print(f"Purged {removed} expired item(s).")
         return 0
     finally:

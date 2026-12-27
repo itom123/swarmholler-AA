@@ -9,6 +9,7 @@ from datetime import datetime
 from operator import itemgetter
 from typing import Callable, NamedTuple
 
+import covers
 import original_pages
 
 OF_ITEMS = (
@@ -17,6 +18,7 @@ OF_ITEMS = (
     "SELECT * FROM enrichment_jobs WHERE id IN (SELECT MAX(id) FROM enrichment_jobs GROUP BY item_id)",
     "SELECT * FROM enrichment_suggestions",
     original_pages.OF_ITEMS,
+    covers.OF_ITEMS,
 )
 NAMES = "SELECT user_id, sha256, book_id FROM reading_names"
 FOUND = "SELECT user_id, item_id, found FROM arrivals WHERE state='ready' AND item_id IS NOT NULL ORDER BY found"

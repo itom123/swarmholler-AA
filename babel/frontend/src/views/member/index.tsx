@@ -5,6 +5,7 @@ import { A, navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { ARRIVAL } from '@/copy/arrival'
 import { FILES } from '@/copy/files'
+import { READER } from '@/copy/reader'
 import { MB, memberFill } from '@/copy/member'
 import { addToVault, canManage, canPreview, downloadPath, dropArrival, offerVault, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
 import { useFileDrop } from '@/library/file-drop'
@@ -23,10 +24,12 @@ import { GlassField } from '@/ui/GlassField'
 import { GlassStrip } from '@/ui/GlassStrip'
 import { BookIcon, ClearIcon, CloseIcon, DownloadIcon, ExternalIcon, FileIcon, PlusIcon, TrayIcon } from '@/ui/icons'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
-import { Chip, Empty, Facts, Monogram, PageHead, Panel, Rows, Stamp, SuggestedMark, SwitchRow, TextArea, TextField, ValueRow, VisibilityChip } from '@/ui/kit'
+import { Cover, Thumb } from '@/ui/Cover'
+import { Chip, Empty, Facts, PageHead, Panel, Rows, Stamp, SuggestedMark, SwitchRow, TextArea, TextField, ValueRow, VisibilityChip } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
 import { ReadLink } from '@/ui/ReadLink'
+import { Shelf } from '@/ui/Shelf'
 import { INK } from '@/ui/tones'
 import { useRetry } from '@/ui/useRetry'
 import { NotFound } from '@/views/access'
@@ -308,7 +311,7 @@ function ArrivalRow({ arrival }: { arrival: Arrival }) {
   return (
     <li className="mb-item" data-state={arrival.state} {...box}>
       <span className="mb-item__box" />
-      <Monogram title={title} hue={arrival.coverHue} size={36} of={arrival.id} />
+      <Thumb book={arrival} />
       <div className="mb-item__main">
         <h3 className="mb-item__title">{canRead ? <ReadLink item={arrival} data-row="">{title}</ReadLink> : title}</h3>
         <p className="mb-item__by" role="status">{failed ? ARRIVAL[error ?? 'unavailable'] : joined([authors.join(', '), KIND_LABEL[kind] ?? kind])}</p>
@@ -334,7 +337,7 @@ function VaultRow({ item, selection }: { item: Item; selection: Selection }) {
   return (
     <li className="mb-item" data-selected={selection.has(item.id) || undefined} {...files.rowProps}>
       <SelectBox item={item} selection={selection} />
-      <Monogram title={item.meta.title} hue={item.coverHue} size={36} of={item.id} />
+      <Thumb book={item} />
       <div className="mb-item__main">
         <h3 className="mb-item__title">{trashed ? item.meta.title : <A data-row="" to={`/item/${item.id}`}>{item.meta.title}</A>}</h3>
         <p className="mb-item__by">
@@ -462,7 +465,7 @@ function Editor({ item, kind, draft, file, offer }: { item: Item; kind: Kind; dr
   return (
     <div className="mb-editor">
       <div className="mb-editor__cover">
-        <Monogram title={draft.meta.title} hue={item.coverHue} size={126} />
+        <Cover book={item} sizes="126px" />
         <span className="mb-editor__file">{file?.name ?? item.file.name}</span>
         <WorkerStatus item={item} />
       </div>
@@ -539,6 +542,8 @@ export function ItemPage({ id }: { id: string }) {
   return canSee(state, item) ? <ItemView item={item} /> : <NotFound />
 }
 
+const HERO = '(max-width: 639px) 200px, 232px'
+
 function useOwnCopy(item: Item): boolean {
   const viewerId = useStore((s) => s.viewerId)
   const free = useStore((s) => canAdd(item, s.items, s.viewerId))
@@ -583,7 +588,7 @@ function ItemView({ item }: { item: Item }) {
       <PageHead title={meta.title} byline={joined([meta.authors.join(', '), meta.year, languageName(meta.language)])} aside={item.visibility === 'private' && <VisibilityChip visibility="private" />} />
       <Panel>
         <div className="mb-hero" {...files.rowProps}>
-          <Monogram title={meta.title} hue={item.coverHue} size={150} of={item.id} />
+          <div className="mb-hero__cover">{readable ? <Cover as={ReadLink} item={item} book={item} sizes={HERO} eager aria-label={READER.read(meta.title)} /> : <Cover book={item} sizes={HERO} eager />}</div>
           <div className="mb-hero__facts">
             <Facts rows={known(facts)} />
             <div className="mb-hero__acts">
@@ -621,17 +626,7 @@ export function PublicShelf({ handle }: { handle: string }) {
       <Panel>
         {items.length ? (
           <div data-paged="">
-            <div className="mb-shelf">
-              {shelf.items.map((item) => (
-                <A className="mb-shelf__card" key={item.id} to={`/item/${item.id}`}>
-                  <Monogram title={item.meta.title} hue={item.coverHue} size={56} />
-                  <div className="mb-item__main">
-                    <h2 className="mb-item__title">{item.meta.title}</h2>
-                    <p className="mb-item__by">{joined([item.meta.authors.join(', '), KIND_LABEL[item.kind] ?? item.kind, item.meta.year])}</p>
-                  </div>
-                </A>
-              ))}
-            </div>
+            <Shelf items={shelf.items} whole />
             <ListPager page={shelf.page} pages={shelf.pages} step={shelf.step} label="Shelf pages" />
           </div>
         ) : <Empty icon={<TrayIcon className="size-6" />} title={MB.shelf.empty} />}

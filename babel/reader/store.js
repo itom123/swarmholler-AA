@@ -4,6 +4,7 @@ import { drop as dropWords } from '../js/textstore.js'
 import * as files from './files.js'
 import { isPages, itemOf } from './forms.js'
 import { isSetLike } from './merge.js'
+import { pictureOf } from './jacket.js'
 import { fileOf, noteFile } from './ledger.js'
 import { ticketOf } from './pdf.js'
 import { allOf, alone, begin, bookOf, dropFileWith, gone, inFront, isOffSince, know, note, noteMarks } from './place.js'
@@ -96,7 +97,7 @@ export async function getFile(id) {
   return { size: source.size, type: 'application/pdf', arrayBuffer: async () => ticketOf(id, source) }
 }
 
-export const getCover = async (id) => files.blobOf(await engine.getCover(id), 'image/jpeg')
+export const getCover = async (id) => await pictureOf(id) ?? files.blobOf(await engine.getCover(id), 'image/jpeg')
 
 export async function getMade(id) {
   const made = await engine.getMade(id)
