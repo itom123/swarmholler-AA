@@ -47,6 +47,7 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
+| `memorise.js` | [Memorised pages](#memorised-pages): the answer of the flag, and the groups in the list of books |
 | `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
@@ -115,6 +116,20 @@ For the member it is one book:
 - **The place goes along.** The other form opens at the same words. If they are not found in 12 seconds, it opens at the same share of the book. The way back leads to the exact place if nobody turned a page.
 - **Bookmarks and notes stay** with the form in which they were made. They are there again when this form opens.
 - **The binding, the paper and the shelf** are the same for both forms.
+
+## Memorised pages
+
+The flag in the bar, or the key B, memorises the pages that are open. In the record of the book, a memorised page is a bookmark of Folio. Thus all rules for bookmarks in this document apply to it, and bookmarks from before are memorised pages now.
+
+- **The flag belongs to the open leaf.** Its left and right page are memorised together, also on a phone that shows one of them. The message names both.
+- **The flag is red** on memorised pages. The same pages have a flag on the book, in the slider of the pages and in the notes.
+- **A message tells the result.** It comes after the browser stored the change. Then the change goes to the account at once. Without a connection, the reader sends it later.
+- **If the browser cannot store the change,** the flag goes back to its state before, a page that keeps its flag also keeps its name, and the message says so. The same is true if the book left the shelf on another device.
+- **Quick presses** give one message, for the last press. A page cannot be memorised twice.
+
+**The list "All books"** has four groups: All, Reading, Memorised and Finished. A group without books cannot be chosen. The search works inside the group. Each book shows how many times the flag was set, and a ring for the part that was read. In the group Memorised, each book shows its pages, and a click opens the book there. These pages do not show while another book is open, because Folio then opens the book at its last place. The groups do not show while books are selected for removal: a book that is hidden must not be removed.
+
+`test_reader_memorise.mjs` checks the flag. The Chrome check memorises a page, loads it again, finds it in the list, and looks at the list on a phone.
 
 ## What is kept where
 
