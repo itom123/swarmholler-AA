@@ -23,6 +23,8 @@ import jsonschema
 
 import catalogue
 import chicago_style
+import cover_lane
+import covers
 import cut_lane
 import details
 import metadata_quality
@@ -739,6 +741,8 @@ def main():
         lanes["page cutting"] = cut_lane.make_lane
     if remarkable.is_on():
         lanes["reMarkable"] = remarkable.make_lane
+    if covers.is_on():
+        lanes["covers"] = cover_lane.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
     if lanes:
@@ -746,6 +750,7 @@ def main():
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
     print("page cutting is " + ("on" if "page cutting" in lanes else "off"), flush=True)
     print("reMarkable is " + ("on" if "reMarkable" in lanes else "off"), flush=True)
+    print("covers are " + ("on" if "covers" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
     for number in range(1, MOST_LANES):

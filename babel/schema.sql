@@ -470,6 +470,25 @@ CREATE TABLE IF NOT EXISTS original_pages (
 
 CREATE INDEX IF NOT EXISTS original_pages_claim ON original_pages(status, available_at);
 
+CREATE TABLE IF NOT EXISTS covers (
+  sha256       TEXT PRIMARY KEY CHECK (length(sha256) = 64),
+  status       TEXT NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued', 'running', 'made', 'none', 'failed')),
+  reason       TEXT,
+  width        INTEGER CHECK (width IS NULL OR width > 0),
+  height       INTEGER CHECK (height IS NULL OR height > 0),
+  tint         TEXT CHECK (tint IS NULL OR length(tint) = 6),
+  recipe       INTEGER NOT NULL DEFAULT 0,
+  hidden       INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT,
+  CHECK (status <> 'made' OR width IS NOT NULL AND height IS NOT NULL AND tint IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS covers_claim ON covers(status, available_at);
+
 CREATE TABLE IF NOT EXISTS arrivals (
   id         TEXT PRIMARY KEY,
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

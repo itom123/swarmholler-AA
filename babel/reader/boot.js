@@ -10,6 +10,7 @@ import { keepKeys } from './keys.js'
 import { connect as lookAtEdges } from './glance.js'
 import { followLight } from './light.js'
 import { markInOurs } from './marks.js'
+import { putOnJackets } from './jacket.js'
 import { holdTheNib } from './nib.js'
 import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
@@ -117,6 +118,7 @@ async function start() {
   app.ui.openCatalogue = () => {}
   nameIt(document.getElementById('rb-close'), 'Back')
   frameThePrint(app)
+  putOnJackets(app)
   standInTheTray(app)
   holdTheNib(app)
   offerStrips(app)

@@ -321,7 +321,7 @@ button.item-cell__title {
     border-top: 1px solid var(--line);
   }
 
-  .librarian-table tr:has(.mono-cover, .avatar) {
+  .librarian-table tr:has(.thumb, .avatar) {
     --lead: 46px;
   }
 

@@ -171,7 +171,10 @@ function begin({ page, u, v }) {
   const isOnLine = ({ strokes: [{ tool }], y0, y1 }) => cut === SHORT && tool === SHORT && v >= y0 && v <= y1
   const lying = under(runs, u, v) ?? runs.find(isOnLine)
   reader.follow = { page, side, t: line && t, line, i: near?.i, u, v, lying, strokes: [], isDrawn: false }
-  if (!lying) reader.follow.strokes = line ? onLine(t, line, cut) : [cut === LONG ? loose(LONG, 0.08, 0.92, v) : loose(SHORT, side.isRight ? 0.92 : 0.02, side.isRight ? 0.98 : 0.08, v)]
+  if (!lying) {
+    app.clearPeek()
+    reader.follow.strokes = line ? onLine(t, line, cut) : [cut === LONG ? loose(LONG, 0.08, 0.92, v) : loose(SHORT, side.isRight ? 0.92 : 0.02, side.isRight ? 0.98 : 0.08, v)]
+  }
   place()
 }
 
@@ -202,11 +205,10 @@ function finish(isKept) {
   ink.setOver(null)
   version += 1
   if (!hand || !isKept) return
-  if (hand.lying && !hand.isDrawn) peel(ink, hand.page, hand.lying)
-  else {
-    ink.addStrokes(hand.page, hand.strokes)
-    hasNew = true
-  }
+  if (hand.lying && !hand.isDrawn) return reader.offerStrip(hand)
+  app.clearPeek()
+  ink.addStrokes(hand.page, hand.strokes)
+  hasNew = true
   touch()
 }
 
@@ -214,12 +216,17 @@ function takeOver(reader) {
   const [followFrom, followTo, followEnd] = ['followFrom', 'followTo', 'followEnd'].map((name) => reader[name].bind(reader))
   const isOurs = () => isStripTool(reader.tool)
   reader.followFrom = (hit) => {
-    if (!isOurs()) return followFrom(hit)
+    if (!isOurs()) {
+      const isTaken = followFrom(hit)
+      if (isTaken) app.clearPeek()
+      return isTaken
+    }
     begin(hit)
     return true
   }
   const setTool = reader.setTool.bind(reader)
   reader.setTool = (tool) => {
+    app.clearPeek()
     setTool(tool)
     if (!hasNew || isOurs()) return
     hasNew = false

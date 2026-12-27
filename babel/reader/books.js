@@ -197,6 +197,7 @@ async function keep(id) {
 }
 
 async function stand(id) {
+  void store.getCover(id)
   await place.goOnFromOther(id)
   if (app.metas.some((book) => book.id === id && book === place.bookOf(id))) app.arrange(id)
   else await place.withForm(id, () => app.loadLibrary(id))

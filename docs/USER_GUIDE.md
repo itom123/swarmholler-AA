@@ -102,11 +102,12 @@ Your **vault** is on your profile page. It holds the books that you added and th
 
 - **Private and public.** Each book starts as private: only you and the administrators can see it. The switch in its row makes it public for all members, or private again, at any time. The menu and the page of the book can also do this.
 - **Public books of other members.** You can read or download them at once. "Add to vault" keeps the book in your vault without using your space. Corrections in the library, such as a better title or a better file, reach your book by themselves. If you change the details, only you see your changes. If the other member removes the book, you keep your own private copy, with your place and your notes.
+- **Covers.** A book shows the cover from its own file. If the file has none, the library designs one. A new book gets its cover a short time after it arrives.
 - **Books on their way** are at the top of the vault. If a book does not arrive, it stays there with the reason and "Try again".
 - **Formats.** The reader opens PDF, EPUB and text. MOBI, AZW3, LIT and FB2 arrive as EPUB. You can add or download other formats, but not read them here.
 - **Devices.** Your place and your notes are the same on all your devices.
 - **Stylus or Apple Pencil.** Touch the page and write; you do not have to choose a tool first. The line follows your pressure. The eraser end or the button on the side erases. Swipe with a finger to turn the page.
-- **Mouse.** Choose a tool; the pointer is then that tool, and the line starts at its tip. Hold Shift for a straight line.
+- **Mouse.** Choose a tool; the pointer is then that tool, and the line starts at its tip. When the mouse rests, only a small mark stays, so that you can read. Hold Shift for a straight line.
 - **Sticky strips.** Take the strips in the bar and tap a line: a coloured tab then stands out of the book beside it. Drag over words or a paragraph for a long strip. Tap a strip again to take it off. Hold the tool to choose the colour, and Short or Long. The end of a strip leads back to its page.
 - **On a phone.** Swipe quickly to turn the page. Drag slowly to look at the edge of the book with your strips, or pull down for your bookmarks. Android phones read in full screen. On an iPhone, add the library to the Home Screen for this.
 - **Shapes.** A rough circle or oval and an almost straight line become even when you lift the pen. For a triangle or a box, hold the pen still at the end; you can then pull the shape larger. Undo brings back what you drew.
