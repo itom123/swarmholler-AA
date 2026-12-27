@@ -1,11 +1,12 @@
 import { forwardRef, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { T, fill } from '@/library/copy'
 import type { SpellSuggestion } from '@/library/types'
 import type { Library } from '@/library/useLibrary'
 import { PageHead } from './parts'
 import { InlineField, SearchField } from './GlassField'
+import { GlassStrip } from './GlassStrip'
 import { ConeIcon, GlobeIcon, OfflineIcon, SearchIcon, SlidersIcon } from './icons'
 import { SEARCHED } from './tones'
 
@@ -20,7 +21,7 @@ export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProp
 
       <div className="sources">
         <div className="sources__tabs">
-          <GlassTabs
+          <GlassStrip
             aria-label={T.sourceLabel}
             value={lib.source}
             onValueChange={onSource}

@@ -71,6 +71,25 @@ Two repositories at most are copied at the same time, and only one of them is a 
 
 `BABEL_REPOSITORIES=0` in `babel/.env` sets the backup to off. A made-up library, for example in a test, uses a folder in its own data and never the real one.
 
+## The pages
+
+**Admin → Repositories** shows only for the owner. `state.beta` in the answer of `client-state` tells the page which closed tests this person sees.
+
+| Page | What it does |
+|---|---|
+| The list | All repositories, the newest push first. One switch for each, a filter, and the common options below |
+| Files | Folders and texts of a branch, or of any version. `?at=` names a version, `?path=` a file, `?line=` a line |
+| History | The commits of a branch. Versions that GitHub replaced or deleted are above them |
+| Backup | The rule for the branches, a switch for each branch, the release files, and facts about the copy |
+
+- The pages ask every 5 seconds for news, and every 1.5 seconds while something is copied. No answer is sent if nothing changed.
+- A switch of a branch changes the rule to "Chosen". The other branches stay as they are.
+- "Download ZIP" gives one version with each file exactly as it is on GitHub. "Download everything" gives a Git bundle with the full history and the kept versions: `git clone <file>.bundle` opens it.
+- "Delete copy" switches the repository off and deletes its folder. It asks first.
+- "Keep replaced versions" asks first if the new time is shorter.
+
+**The addresses** are under `/api/v2/repositories`, in `repository_api.py`. A file always goes out as a download or as text in JSON, never as a page, because it comes from outside. `repository_reader.py` keeps one Git process for each copy open for 30 seconds, so that the next folder opens at once.
+
 ## The login
 
 The backup uses the GitHub login of this PC (`SWARMHOLLER_GH_TOKEN`). The owner decided this on 27 December 2026. That login can also write, so these rules apply:

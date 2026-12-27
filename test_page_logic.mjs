@@ -393,3 +393,59 @@ test('a second click at the same place does not press what took the place of the
   assert.equal(isEcho(first, click(download, 1200, 160)), false)
   assert.equal(isEcho(null, click(download, 1200)), false)
 })
+
+const { apiAddress, blocksOf, conditionOf, crumbsOf, githubAddress, isMoving, LINES_IN_BLOCK, matching, repositoryAddress, spotOf, totalsOf } = await from('repositories')
+
+const repository = (facts = {}) => ({ id: 7, name: 'atlas', description: 'Tide tables', onGithub: 'yes', wanted: true, state: 'ready', copiedAt: 5, changedAt: 5, late: false, removing: false, size: 10, github: 'https://github.com/maker/atlas', ...facts })
+
+test('the address of a repository keeps the place, and reads back the same', () => {
+  for (const spot of [{}, { view: 'history', at: 'a'.repeat(40) }, { path: 'src/深/a b&c?.txt', line: 12 }, { branch: 'feature/x', path: 'src' }, { view: 'backup' }]) {
+    const address = repositoryAddress(7, spot)
+    const url = new URL(address, 'http://library')
+    assert.equal(url.pathname, '/admin/repositories/7')
+    const back = spotOf(url.searchParams)
+    assert.deepEqual(Object.fromEntries(Object.entries(back).filter(([, value]) => value !== undefined)), { view: 'files', ...spot })
+  }
+  assert.equal(repositoryAddress(7, { path: 'src/a.py' }), '/admin/repositories/7?path=src/a.py')
+  assert.equal(repositoryAddress(7, { at: 'abc', branch: 'main' }), '/admin/repositories/7?at=abc')
+  assert.deepEqual(spotOf(new URLSearchParams('view=other&line=-3&path=')), { view: 'files', branch: undefined, at: undefined, path: undefined, line: undefined })
+})
+
+test('each part of a path has its own link', () => {
+  assert.deepEqual(crumbsOf('src/a/b.py'), [{ name: 'src', path: 'src' }, { name: 'a', path: 'src/a' }, { name: 'b.py', path: 'src/a/b.py' }])
+  assert.deepEqual(crumbsOf(undefined), [])
+  assert.equal(githubAddress(repository(), 'abc', 'src/a b#.py'), 'https://github.com/maker/atlas/blob/abc/src/a%20b%23.py')
+  assert.equal(githubAddress(repository(), 'abc', 'src', true), 'https://github.com/maker/atlas/tree/abc/src')
+  assert.equal(apiAddress(7, 'raw', { at: 'abc', path: 'a&b.txt', skip: undefined }), '/api/v2/repositories/7/raw?at=abc&path=a%26b.txt')
+})
+
+test('one condition says what a repository needs', () => {
+  const cases = [
+    [{}, 'ready'], [{ wanted: false }, 'off'], [{ copiedAt: null, state: 'waiting' }, 'waiting'], [{ state: 'copying' }, 'copying'], [{ state: 'failed' }, 'retrying'],
+    [{ state: 'failed', late: true }, 'late'], [{ onGithub: 'gone', state: 'failed' }, 'gone'], [{ onGithub: 'moved' }, 'moved'], [{ removing: true, onGithub: 'gone' }, 'removing'],
+  ]
+  for (const [facts, condition] of cases) assert.equal(conditionOf(repository(facts)), condition)
+  assert.equal(isMoving(repository()), false)
+  assert.equal(isMoving(repository({ state: 'copying' })), true)
+})
+
+test('the totals count what should be safe', () => {
+  const totals = totalsOf([repository(), repository({ copiedAt: null, size: 0, changedAt: null }), repository({ wanted: false }), repository({ onGithub: 'gone', changedAt: 9 }), repository({ late: true })])
+  assert.deepEqual(totals, { wanted: 3, safe: 2, size: 40, changedAt: 9, late: 1 })
+})
+
+test('the filter needs every word, in the name or the description', () => {
+  const list = [repository(), repository({ name: 'lamp', description: '' })]
+  assert.equal(matching(list, ' '), list)
+  assert.deepEqual(matching(list, 'TIDE atl').map(({ name }) => name), ['atlas'])
+  assert.deepEqual(matching(list, 'tide lamp'), [])
+})
+
+test('a long text becomes a few blocks with its own line numbers', () => {
+  const { blocks, lines } = blocksOf(Array.from({ length: LINES_IN_BLOCK + 3 }, (_, n) => `line ${n + 1}`).join('\r\n') + '\n')
+  assert.equal(lines, LINES_IN_BLOCK + 3)
+  assert.deepEqual(blocks.map(({ from, count }) => [from, count]), [[1, LINES_IN_BLOCK], [LINES_IN_BLOCK + 1, 3]])
+  assert.equal(blocks[1].numbers, `${LINES_IN_BLOCK + 1}\n${LINES_IN_BLOCK + 2}\n${LINES_IN_BLOCK + 3}`)
+  assert.equal(blocks[1].code.split('\n')[0], `line ${LINES_IN_BLOCK + 1}`)
+  assert.deepEqual(blocksOf('one'), { blocks: [{ from: 1, count: 1, numbers: '1', code: 'one' }], lines: 1 })
+})

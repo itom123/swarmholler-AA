@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { A, navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
@@ -20,6 +20,7 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions } from '@/ui/FileActions'
 import { useKeptFocus } from '@/ui/FoundActions'
 import { GlassField } from '@/ui/GlassField'
+import { GlassStrip } from '@/ui/GlassStrip'
 import { BookIcon, ClearIcon, CloseIcon, DownloadIcon, ExternalIcon, FileIcon, PlusIcon, TrayIcon } from '@/ui/icons'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
 import { Chip, Empty, Facts, Monogram, PageHead, Panel, Rows, Stamp, SuggestedMark, SwitchRow, TextArea, TextField, ValueRow, VisibilityChip } from '@/ui/kit'
@@ -137,13 +138,13 @@ function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer =
 const VISIBILITIES = (['private', 'public'] as const).map((value) => ({ value, label: <span title={MB.visibility[value]}>{MB.common[value]}</span> }))
 
 function VisibilityChoice({ visibility, onChange }: { visibility: Visibility; onChange: (value: Visibility) => void }) {
-  return <div className="mb-visibility"><GlassTabs aria-label={MB.visibility.label} value={visibility} onValueChange={onChange} size="lg" options={VISIBILITIES} /></div>
+  return <div className="mb-visibility"><GlassStrip aria-label={MB.visibility.label} value={visibility} onValueChange={onChange} size="lg" options={VISIBILITIES} /></div>
 }
 
 function KindChoice({ kind, ext, onChange }: { kind: Kind; ext?: string; onChange: (value: Kind) => void }) {
   const kinds = (['book', 'journal'] as const).filter((option) => !ext || FORMATS[option].includes(ext))
   if (kinds.length < 2 || (kind !== 'book' && kind !== 'journal')) return null
-  return <GlassTabs aria-label={MB.upload.kindLabel} value={kind} onValueChange={onChange} options={kinds.map((option) => ({ value: option, label: MB.upload[option] }))} size="md" />
+  return <GlassStrip aria-label={MB.upload.kindLabel} value={kind} onValueChange={onChange} options={kinds.map((option) => ({ value: option, label: MB.upload[option] }))} size="md" />
 }
 
 function StateChip({ item }: { item: Item }) {
@@ -260,7 +261,7 @@ export function ProfileHome() {
         id="vault"
         title={MB.profile.vault}
         actions={(
-          <GlassTabs
+          <GlassStrip
             aria-label={MB.profile.vaultFilter}
             value={filter}
             onValueChange={(next: Shown) => { setFilter(next); selection.clear() }}

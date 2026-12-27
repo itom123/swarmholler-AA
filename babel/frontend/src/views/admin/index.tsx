@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { GlassActionButton, GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import { navigate, useRoute } from '@/app/router'
@@ -15,6 +15,7 @@ import { actions, formatSize, send, useStore, type Item, type Mail, type MailTem
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions, type Moderation } from '@/ui/FileActions'
 import { SearchField } from '@/ui/GlassField'
+import { GlassStrip } from '@/ui/GlassStrip'
 import { ItemCell } from '@/ui/ItemCell'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
 import { Avatar, Chip, Empty, Facts, Monogram, Notice, NumberRow, PageHead, Panel, Rows, Stamp, Stat, SwitchRow, TextArea, TextField, VisibilityChip } from '@/ui/kit'
@@ -23,6 +24,7 @@ import { MoreMenu } from '@/ui/MoreMenu'
 import { INK } from '@/ui/tones'
 import { DatabaseStudio } from '@/views/studio'
 import { LiveAdminPage } from './LiveAdmin'
+import { Repositories } from './repositories'
 import './admin.css'
 
 const NAV = [
@@ -30,15 +32,16 @@ const NAV = [
   { value: 'waitlist', path: '/admin/waitlist' },
   { value: 'members', path: '/admin/users' },
   { value: 'items', path: '/admin/items' },
+  { value: 'repositories', path: '/admin/repositories', feature: 'repositories' },
   { value: 'database', path: '/admin/database' },
   { value: 'worker', path: '/admin/worker' },
   { value: 'sourcez', path: '/admin/sourcez' },
   { value: 'settings', path: '/admin/settings' },
-] as const
+] as const satisfies readonly { value: string; path: string; feature?: string }[]
 
 type Section = (typeof NAV)[number]['value']
 
-const PAGE: Record<Section, () => React.ReactNode> = {
+const PAGE: Record<Exclude<Section, 'repositories'>, () => React.ReactNode> = {
   overview: () => <Overview />,
   waitlist: () => <WaitlistPage />,
   members: () => <MembersPage />,
@@ -60,7 +63,9 @@ const nameOf = (users: User[], id: number) => users.find((user) => user.id === i
 
 export function AdminArea({ section }: { section: string }) {
   const pending = useStore((s) => s.waitlist.filter(isPending).length)
-  const active = NAV.find((item) => item.path === `/admin/${section}` || item.value === section)?.value ?? 'overview'
+  const beta = useStore((s) => s.beta)
+  const nav = useMemo(() => NAV.filter((item) => !('feature' in item) || beta?.includes(item.feature)), [beta])
+  const active = nav.find((item) => item.path === `/admin/${section}` || item.value === section)?.value ?? 'overview'
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const wrap = document.querySelector<HTMLElement>('.librarian-tabs')
@@ -72,18 +77,22 @@ export function AdminArea({ section }: { section: string }) {
     })
     return () => cancelAnimationFrame(frame)
   }, [active])
+  const tabs = (
+    <div className="librarian-tabs">
+      <GlassStrip
+        aria-label={AD.nav.aria}
+        value={active}
+        onValueChange={(value: Section) => navigate(NAV.find((item) => item.value === value)?.path ?? '/admin')}
+        options={nav.map(({ value }) => ({ value, label: value === 'waitlist' ? AD.nav.count(AD.nav.waitlist, pending) : AD.nav[value] }))}
+        size="md"
+      />
+    </div>
+  )
+  if (active === 'repositories') return <Repositories tabs={tabs} />
   return (
     <>
       <PageHead title={AD.nav[active]} aside={ASIDE[active]?.()} />
-      <div className="librarian-tabs">
-        <GlassTabs
-          aria-label={AD.nav.aria}
-          value={active}
-          onValueChange={(value: Section) => navigate(NAV.find((item) => item.value === value)?.path ?? '/admin')}
-          options={NAV.map(({ value }) => ({ value, label: value === 'waitlist' ? AD.nav.count(AD.nav.waitlist, pending) : AD.nav[value] }))}
-          size="md"
-        />
-      </div>
+      {tabs}
       {PAGE[active]()}
     </>
   )
@@ -233,7 +242,7 @@ function WaitlistPage() {
     <>
       {mailOff && <Notice tone="warn">{AD.waitlist.mailOff}</Notice>}
       <Panel toolbar={(
-        <GlassTabs
+        <GlassStrip
           aria-label={AD.waitlist.filter}
           value={filter}
           onValueChange={(value: RequestFilter) => setFilter(value)}
@@ -423,7 +432,7 @@ const useTrashView = () => useRoute().query.get('view') === 'trash'
 
 function ItemsView() {
   return (
-    <GlassTabs
+    <GlassStrip
       aria-label={AD.items.view}
       value={useTrashView() ? 'trash' : 'library'}
       onValueChange={(next: 'library' | 'trash') => navigate(next === 'trash' ? '/admin/items?view=trash' : '/admin/items', { keep: true })}

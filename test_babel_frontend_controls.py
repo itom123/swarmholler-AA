@@ -174,6 +174,17 @@ class DesignRuleTests(unittest.TestCase):
                 with self.subTest(path=path.relative_to(ROOT)):
                     self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)more actions")
 
+    def test_every_strip_of_tabs_lies_on_glass(self):
+        for root in self.ROOTS:
+            users = [path.name for path in own_sources(root, ".tsx") if "<GlassTabs" in path.read_text(encoding="utf-8")]
+            self.assertEqual(users, ["GlassStrip.tsx"])
+            strip = (root / "ui" / "GlassStrip.tsx").read_text(encoding="utf-8")
+            self.assertRegex(strip, r'data-glass-host="">\s*<GlassLayer swell=\{false\} />\s*<GlassTabs')
+
+    def test_the_repositories_pages_have_no_plain_button(self):
+        for path in (FRONTEND / "views" / "admin" / "repositories").glob("*.tsx"):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"<(?:button|select|input)\b", path.name)
+
     def test_controls_carry_no_descriptions(self):
         for root in self.ROOTS:
             for path in own_sources(root, ".tsx"):
@@ -283,6 +294,15 @@ class SharedPageTests(unittest.TestCase):
         member = (FRONTEND / "App.tsx").read_text(encoding="utf-8")
         self.assertIn("<SearchScreen adapter={adapter} liveApi={liveApi} />", direct)
         self.assertRegex(member, r"<SearchScreen [^\n]*vault=\{vault\}")
+
+    def test_only_the_library_page_knows_the_repositories(self):
+        admin = (FRONTEND / "views" / "admin" / "index.tsx").read_text(encoding="utf-8")
+        self.assertIn("path: '/admin/repositories', feature: 'repositories'", admin)
+        self.assertIn("!('feature' in item) || beta?.includes(item.feature)", admin)
+        direct = ROOT / "live-ui" / "src"
+        for path in own_sources(direct, ".ts", ".tsx"):
+            self.assertNotIn("api/v2/repositories", path.read_text(encoding="utf-8"), path.name)
+        self.assertFalse((direct / "library" / "repositories.ts").exists())
 
     def test_the_direct_page_keeps_its_button_and_its_question(self):
         live = (FRONTEND / "ui" / "LiveZ.tsx").read_text(encoding="utf-8")

@@ -45,6 +45,7 @@ SHARED = (
     "src/ui/FoundActions.tsx",
     "src/ui/GlassField.tsx",
     "src/ui/GlassStart.tsx",
+    "src/ui/GlassStrip.tsx",
     "src/ui/glass-line.ts",
     "src/ui/glass-start.ts",
     "src/ui/Hit.tsx",
