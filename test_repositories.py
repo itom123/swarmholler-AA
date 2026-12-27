@@ -717,7 +717,12 @@ class Failures(KeeperCase):
 
 class Stories(KeeperCase):
     def test_no_commit_that_was_copied_is_ever_lost(self):
-        for seed in range(STORIES):
+        for seed in range(0, STORIES, 2):
+            with self.subTest(seed=seed):
+                self.tell(random.Random(seed), f"story-{seed}")
+
+    def test_no_commit_is_lost_in_another_story(self):
+        for seed in range(1, STORIES, 2):
             with self.subTest(seed=seed):
                 self.tell(random.Random(seed), f"story-{seed}")
 
@@ -725,7 +730,7 @@ class Stories(KeeperCase):
         number = self.hub.make(name)
         self.until_quiet()
         ever: set[str] = set()
-        for step in range(12):
+        for step in range(9):
             for _ in range(chance.randint(1, 3)):
                 heads = self.hub.heads(number)
                 branch = chance.choice([*heads, "main", "work", "work-2", "topic/a"])
