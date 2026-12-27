@@ -106,7 +106,7 @@ Your **vault** is on your profile page. It holds the books that you added and th
 - **Formats.** The reader opens PDF, EPUB and text. MOBI, AZW3, LIT and FB2 arrive as EPUB. You can add or download other formats, but not read them here.
 - **Devices.** Your place and your notes are the same on all your devices.
 - **Stylus or Apple Pencil.** Touch the page and write; you do not have to choose a tool first. The line follows your pressure. The eraser end or the button on the side erases. Swipe with a finger to turn the page.
-- **Mouse.** Choose a tool; the cursor then shows its nib. Hold Shift for a straight line.
+- **Mouse.** Choose a tool; the pointer is then that tool, and the line starts at its tip. Hold Shift for a straight line.
 - **Shapes.** A rough circle or oval and an almost straight line become even when you lift the pen. For a triangle or a box, hold the pen still at the end; you can then pull the shape larger. Undo brings back what you drew.
 
 ## Prerequisites
