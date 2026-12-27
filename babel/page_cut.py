@@ -28,6 +28,8 @@ DIGITAL_GAP = 0.055
 SCANNED = 0.5
 OVERLAP = 0.004
 WHOLE_CROSSING = 0.06
+EMPTY_SIDE = 0.004
+BAR_EDGES = 4
 KEPT_INK = 0.96
 ROOM = 0.002
 KEPT_TEXT = 0.97
@@ -146,6 +148,23 @@ def fold_of_book(sizes: list[tuple[float, float]], looks: list[Look]) -> float:
     return statistics.median(seen.fold for seen in two)
 
 
+def _beside_an_empty_page(shown: Picture, ink: list[float], usual: float) -> float | None:
+    def side(start: float, end: float) -> float:
+        part = ink[int(start * shown.width):int(end * shown.width)]
+        return sum(part) / len(part)
+
+    if min(side(0.06, usual - 0.1), side(usual + 0.1, 0.94)) > EMPTY_SIDE:
+        return None
+
+    def edges(x: int) -> int:
+        line = shown.bits[x::shown.width]
+        return line.count(b"\x00\x01") + line.count(b"\x01\x00")
+
+    near = range(int((usual - 0.04) * shown.width), int((usual + 0.04) * shown.width))
+    best = min(near, key=lambda x: (edges(x), abs(x - usual * shown.width)))
+    return best / shown.width if edges(best) <= BAR_EDGES else None
+
+
 def place_to_cut(page, seen: Look, usual: float) -> float | None:
     low, high = seen.clear[0] + OVERLAP, seen.clear[1] - OVERLAP
     if seen.verdict == "two" or seen.verdict == "half" and low <= usual <= high:
@@ -158,7 +177,9 @@ def place_to_cut(page, seen: Look, usual: float) -> float | None:
     ink = columns(shown, shown.height // 20, shown.height - shown.height // 20)
     near = range(int((usual - 0.04) * shown.width), int((usual + 0.04) * shown.width))
     best = min(near, key=lambda x: (max(ink[x - 1:x + 2]), abs(x - usual * shown.width)))
-    return best / shown.width if max(ink[best - 1:best + 2]) <= WHOLE_CROSSING else None
+    if max(ink[best - 1:best + 2]) <= WHOLE_CROSSING:
+        return best / shown.width
+    return _beside_an_empty_page(shown, ink, usual)
 
 
 def halves(box: tuple[float, float, float, float], rotation: int, fold: float) -> tuple[tuple, tuple]:

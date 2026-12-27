@@ -117,7 +117,7 @@ No step needs a person unless the last one says so.
 
 A PDF that the first reader cannot open goes to the scan reader, which accepts more damaged files.
 
-What a person typed is never replaced. The entry stays private until its owner publishes it.
+What a person typed is never replaced. A found book first shows the details of the listing. If the model is sure, the title page and the imprint replace title, authors, year, publisher and ISBN, but only where the listing is still unchanged. The entry stays private until its owner publishes it.
 
 An entry waits as **Needs review** only if the model is not sure of the title or the kind, if it reports two possible works, or if the file or the model service cannot be read.
 
@@ -148,7 +148,7 @@ A scan takes 15 to 35 seconds. The engine loads in 4 to 10 seconds. If it is not
 `cut_lane.py` looks one time at each new PDF, from an upload or from the Reading Room folder, after its details are ready. `page_cut.py` does the work in its own process with the PDF renderer of the [OCR engine](#scans).
 
 1. **Decide.** Most pages must be wide, and most of 12 sample sheets must have text on both sides of a clear gap near the middle. A file is left whole if it is not sure: picture books, slides, a wide page with columns, a fold that moves, and languages that can run from right to left.
-2. **Cut.** Each sheet becomes two pages that show the two sides of the same image. No pixel is changed or compressed again. The sides overlap by 0.8% of the sheet. The searchable text goes to the page on which it is printed. A sheet with a picture across the fold stays whole.
+2. **Cut.** Each sheet becomes two pages that show the two sides of the same image. No pixel is changed or compressed again. The sides overlap by 0.8% of the sheet. The searchable text goes to the page on which it is printed. A sheet with a picture across the fold stays whole. A slanted shadow at the fold is cut through if the page on one side is empty.
 3. **Check.** The two pages must be as dark as the sheet, and the number of pages must be correct. If not, the file does not change.
 4. **Exchange.** The original goes to `data/uncut-originals/<sha256>.pdf`. `items.extra.replaced_file` and the audit log name it. Notes of readers follow the [rules for a new edition](../docs/READER.md#a-new-edition-of-a-file).
 

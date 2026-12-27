@@ -11,6 +11,8 @@ import server
 FIELDS = ("title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn", "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects")
 LISTS = ("authors", "keywords", "subjects")
 SURE_OF_KIND = 0.85
+SURE_OF_THE_BOOK = 0.85
+JUDGED_BY = {"title": "title", "authors": "authors", "year": "year", "publisher": "title", "isbn": "identifiers"}
 
 
 def is_placeholder(title: str | None, filename: str) -> bool:
@@ -31,12 +33,25 @@ def right_kind(item: sqlite3.Row, extension: str, payload: dict) -> str:
     return found if found != item["kind"] and sure >= SURE_OF_KIND and extension in allowed and item["kind"] in server.ALLOWED_EXT else item["kind"]
 
 
+def of_the_listing(conn: sqlite3.Connection, item: sqlite3.Row, payload: dict, sources: dict[str, str]) -> set[str]:
+    row = conn.execute("SELECT details FROM arrivals WHERE item_id=? AND user_id=? ORDER BY changed_at DESC", (item["id"], item["owner_id"])).fetchone()
+    listed, sure = json.loads(row["details"]) if row else {}, payload.get("confidence") or {}
+    if says_nothing(str(listed.get("title") or ""), str(payload.get("title") or "")):
+        return set()
+    return {
+        field for field, judged_by in JUDGED_BY.items()
+        if listed.get(field) and field not in sources and (sure.get(judged_by) or 0) >= SURE_OF_THE_BOOK
+        and listed[field] == (json.loads(item[field] or "[]") if field in LISTS else item[field])
+    }
+
+
 def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str, str]) -> None:
     item = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
     stored = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
     if not item or not stored or not stored["storage_key"].startswith(server.UPLOAD_KEY_PREFIX):
         return
-    fresh_title = is_placeholder(item["title"], stored["original_filename"])
+    listed = of_the_listing(conn, item, payload, sources)
+    fresh_title = is_placeholder(item["title"], stored["original_filename"]) or "title" in listed
     title, is_part = plain_title.plain(payload.get("title"), payload.get("authors"))
     words = [*(payload.get("keywords") or [])]
     payload = {**payload, "title": title or None, "keywords": [plain_title.EXCERPT, *words] if is_part and plain_title.EXCERPT not in words else words}
@@ -44,7 +59,7 @@ def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str
     for field in FIELDS:
         value = payload.get(field)
         blank = item[field] in (None, "", "[]") and (field != "subtitle" or fresh_title)
-        if value and (blank or field == "title" and fresh_title):
+        if value and (blank or field in listed or field == "title" and fresh_title):
             taken[field] = value
     extra = json.loads(item["extra"] or "{}")
     if sources:
@@ -54,7 +69,7 @@ def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str
     values = [json.dumps(value, ensure_ascii=False) if field in LISTS else value for field, value in taken.items()]
     conn.execute(f"UPDATE items SET {columns}extra=?, updated_at=? WHERE id=?", (*values, json.dumps(extra, ensure_ascii=False), now, item_id))
     conn.execute("UPDATE enrichment_suggestions SET accepted_at=?, accepted_fields=? WHERE item_id=?", (now, json.dumps(sorted(taken)), item_id))
-    if "title" in taken and says_nothing(stored["original_filename"], taken["title"]):
+    if "title" in taken and (listed or says_nothing(stored["original_filename"], taken["title"])):
         extra.setdefault("original_filename", stored["original_filename"])
         author = (payload.get("authors") or [""])[0]
         name = reading_room.safe_filename(f"{author} - {taken['title']}" if author else taken["title"])
