@@ -1,6 +1,6 @@
 import { inkSettings, makeStroke, TOOL_KIND } from '../js/ink.js'
 import { LONG as FILM } from './film.js'
-import { inHand, lookOf, square } from './tools.js'
+import { BEFORE, cellOf, hand, painted, REACH } from './hand.js'
 
 const ERASING = 2 | 32
 const MOVED = 3
@@ -8,9 +8,9 @@ const APART_MS = 3.5
 const LAST = 'library.nib'
 const DEGREE = Math.PI / 180
 const UPRIGHT = Math.PI / 2
-const SLANT = -72
 const LARGEST = 120
-const [DARK, FAINT, LIGHT] = ['rgba(20,22,28,.85)', 'rgba(20,22,28,.35)', 'rgba(255,255,255,.95)']
+const RESTS_MS = 1400
+const [LEAST, THIN] = [2.4, 2.4]
 const ERASER = 0.018
 const STRIP = { wide: 46, least: 9, most: 26 }
 
@@ -47,44 +47,33 @@ function keep(name) {
   try { localStorage.setItem(LAST, name) } catch { }
 }
 
-const rimmed = (shape, dark = DARK) => `<g fill="none" stroke="${LIGHT}" stroke-width="3">${shape}</g><g fill="none" stroke="${dark}" stroke-width="1">${shape}</g>`
+const lighter = (colour, share) => colour.map((value) => Math.round(value + (255 - value) * share))
+const isDark = ([r, g, b]) => 0.3 * r + 0.59 * g + 0.11 * b < 110
 
-function markOf(tool, wide, settings) {
-  if (tool === 'eraser') {
-    const across = 2 * ERASER * settings.get('eraser').size * wide
-    return { across, draw: rimmed(`<circle r="${(across / 2).toFixed(1)}"/>`) }
-  }
+function markOf(tool, wide, isNight, settings) {
+  if (tool === 'eraser') return { shape: 'ring', across: 2 * ERASER * settings.get('eraser').size * wide, fill: 'rgba(255,255,255,.26)', line: 0.5 }
   const { w, c, tip } = makeStroke(tool, settings)
-  const across = w * wide
-  if (tip === 'round') {
-    const dot = `<circle r="${Math.max(1.6, across / 2).toFixed(1)}"`
-    return { across, draw: `${rimmed(`${dot}/>`, FAINT)}${dot} fill="rgb(${c})"/>` }
+  if (tip === 'chisel') return { shape: 'edge', across: w * wide, thin: THIN, fill: settings.markerColor(tool).ui, line: 0.18 }
+  return { shape: 'dot', across: Math.max(LEAST, w * wide), fill: `rgb(${isNight && isDark(c) ? lighter(c, 0.62) : c})`, line: 0.18 }
+}
+
+export function pictureOf(tool, wide, { isAlone = false, isNight = false } = {}, settings = inkSettings) {
+  if (tool === FILM) {
+    const { w } = makeStroke(FILM, settings)
+    const before = STRIP.wide / 2 + 3
+    const mark = { shape: 'film', across: STRIP.wide, thin: Math.min(STRIP.most, Math.max(STRIP.least, w * wide)), fill: `${settings.markerColor(FILM).ui}9e`, line: 0.3 }
+    return { size: 2 * before, before, mark, cell: null }
   }
-  const thin = Math.max(3, across / 5)
-  const nib = `<rect x="${(-across / 2).toFixed(1)}" y="${(-thin / 2).toFixed(1)}" width="${across.toFixed(1)}" height="${thin.toFixed(1)}" rx="1"`
-  return { across, draw: `<g transform="rotate(${SLANT})">${rimmed(`${nib}/>`, FAINT)}${nib} fill="rgb(${c})"/></g>` }
-}
-
-function stripOf(wide, settings) {
-  const { w } = makeStroke(FILM, settings)
-  const high = Math.min(STRIP.most, Math.max(STRIP.least, w * wide))
-  const film = `<rect x="${-STRIP.wide / 2}" y="${(-high / 2).toFixed(1)}" width="${STRIP.wide}" height="${high.toFixed(1)}" rx="1"`
-  const before = STRIP.wide / 2 + 3
-  return { size: 2 * before, before, draw: `${rimmed(`${film}/>`, FAINT)}${film} fill="${settings.markerColor(FILM).ui}" fill-opacity=".62"/>` }
-}
-
-export function pictureOf(tool, wide, by = 'mouse', settings = inkSettings) {
-  if (tool === FILM) return stripOf(wide, settings)
-  const { across, draw } = markOf(tool, wide, settings)
-  if (across > LARGEST) return null
-  const before = Math.ceil(across / 2 + 3)
-  if (by === 'pen') return { size: 2 * before, before, draw }
-  const held = inHand(lookOf(tool, settings), across)
-  const isPlain = tool !== 'eraser' && across <= held.covers
-  return { size: before + Math.ceil(Math.max(across / 2 + 3, held.reach)), before, draw: `${isPlain ? '' : draw}${held.draw}` }
+  const mark = markOf(tool, wide, isNight, settings)
+  if (mark.across > LARGEST) return null
+  const half = Math.ceil(mark.across / 2 + 2)
+  if (isAlone) return { size: 2 * half, before: half, mark, cell: null }
+  const before = Math.max(BEFORE, half)
+  return { size: before + Math.max(REACH, half), before, mark, cell: cellOf(tool, settings) }
 }
 
 export function holdTheNib(app) {
+  const SET = CSS.supports('cursor', 'image-set(url("a") 1x) 0 0, auto') ? 'image-set' : '-webkit-image-set'
   const { reader, canvas } = app
   const down = reader.pointerDown.bind(reader)
   const move = reader.pointerMove.bind(reader)
@@ -99,21 +88,31 @@ export function holdTheNib(app) {
   let wanting = null
   let worn = ''
   let by = 'mouse'
+  let image = null
+  let isResting = false
+  let rest = 0
   let before = 0
 
   function wear(tool = reader.tool) {
     if (!tool || !reader.isOpen) return
     const wide = reader.d.Wp / reader.worldPerPx(reader.zoomTarget)
-    const picture = pictureOf(tool, wide, by)
-    const drawing = picture && square(picture.size, -picture.before, picture.draw)
-    const cursor = picture ? `${drawing} ${picture.before} ${picture.before}, crosshair` : 'crosshair'
-    if (cursor === worn) return
-    worn = cursor
-    style.setProperty('--nib', cursor)
-    if (!picture) return nib.style.setProperty('--mark', 'none')
+    const picture = pictureOf(tool, wide, { isAlone: by === 'pen' || isResting, isNight: app.lighting.dark })
+    const scale = Math.min(3, Math.max(1, window.devicePixelRatio))
+    const next = JSON.stringify([picture, scale, !!image])
+    if (next === worn) return
+    worn = next
+    const drawing = picture && `url("${painted(picture, scale, image)}")`
+    style.setProperty('--nib', picture ? `${SET}(${drawing} ${scale}x) ${picture.before} ${picture.before}, crosshair` : 'crosshair')
+    nib.style.setProperty('--mark', drawing ?? 'none')
+    if (!picture) return
     before = picture.before
     Object.assign(nib.style, { width: `${picture.size}px`, height: `${picture.size}px` })
-    nib.style.setProperty('--mark', drawing)
+  }
+
+  function stir() {
+    isResting = false
+    clearTimeout(rest)
+    if (by === 'mouse') rest = setTimeout(() => { isResting = !reader.drawing; wear() }, RESTS_MS)
   }
 
   function hover({ clientX, clientY, target }) {
@@ -159,6 +158,8 @@ export function holdTheNib(app) {
 
   reader.pointerDown = (event) => {
     const { pointerType, timeStamp, button, buttons } = event
+    by = pointerType
+    stir()
     nib.hidden = true
     wanting = null
     if (!reader.isOpen || reader.phase !== 'reading') return down(event)
@@ -173,6 +174,7 @@ export function holdTheNib(app) {
   reader.pointerMove = (event) => {
     const { pointerId, pointerType, clientX, clientY } = event
     by = pointerType
+    stir()
     if (wanting) write(event)
     if (pointerType === 'pen' && !event.buttons) hover(event)
     else if (reader.tool && !event.buttons) wear()
@@ -195,6 +197,7 @@ export function holdTheNib(app) {
     up(event)
   }
 
+  hand().then((loaded) => { image = loaded; wear() }, (failure) => console.warn('pointer', failure.message))
   canvas.addEventListener('pointerleave', () => { nib.hidden = true })
   inkSettings.onChange(() => wear())
 }

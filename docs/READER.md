@@ -47,7 +47,8 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
-| `tools.js` | [How the tools look](#how-the-tools-look), in the bar and at the pointer |
+| `tools.js` | [How the tools look](#how-the-tools-look) in the bar |
+| `hand.js`, `hand.webp` | [The tool at the pointer](#the-tool-at-the-pointer) |
 | `film.js`, `strips.js`, `tabs.js` | [Sticky strips](#sticky-strips): their place on the page, the tool, and the ends that stand out of the book |
 | `glance.js` | [A look at the edges](#a-look-at-the-edges) of the book on a phone |
 | `whole.js` | [Full screen](#full-screen), and a display that stays on while a member reads |
@@ -345,7 +346,7 @@ Folio follows the pen with one simple filter, and treats a mouse as a pen of eve
 | Width of the line | Pressure and tilt | Speed: thinner when quick, with fine ends | As the mouse |
 | Begins | At once. No tool has to be chosen: the last one is taken | With a tool in hand | With a tool in hand |
 | Other end or button | The eraser end and the button on the side erase | The right button does nothing, the wheel button moves a page that is close | |
-| Before it touches | The mark shows under the stylus, in its size and colour | The pointer is the tool, and its tip is the place of the ink | |
+| Before it touches | The mark shows under the stylus, in its size and colour | The pointer is the tool, and its tip is the place of the ink. At rest only the mark stays | |
 
 A stylus that reports no real pressure gets the width of the mouse. The highlighter is even for a mouse and a finger. **Pressure** in the settings of a tool also sets how much the speed counts.
 
@@ -376,19 +377,34 @@ A shape is stored as a usual stroke with a few points. Thus all devices, the exp
 
 ### How the tools look
 
-The model is the tool picker of Apple's PencilKit. Its pictures are in the Human Interface Guidelines ("Apple Pencil and Scribble") and in the WWDC24 session "Squeeze the most out of Apple Pencil". `tools.js` draws our own tools by the same rules. No picture of Apple is in this repository. `tools.js` replaces the pictures of Folio, which did not show the colour of the pen.
+The tools are real stationery that fits the glass of the bar and the paper of the book. `tools.js` draws them for the bar. The order, the height and the tip that points up come from the tool picker of Apple's PencilKit. The first version copied its white barrels too. The owner refused it: white bodies and white outlines look pasted on glass and on paper.
 
-| Part | It shows |
-| --- | --- |
-| White barrel | The same family for all tools. Only the tip is different: a cone, a cut pencil, a slanted or round felt tip, a rubber |
-| Tip and band | The colour of the ink |
-| Thickness of the band | The thickness of the line |
-| Sign on the barrel | The strength of the highlighter, the lead of the pencil |
-| Height | The tool in hand stands 12 px higher. It stays inside the bar |
+| Tool | Look | It shows |
+| --- | --- | --- |
+| Pen | A clear barrel, tinted by its ink, with the ink inside | The colour of the ink. A thicker line has a thicker core |
+| Pencil | Cedar wood and lacquer | Graphite is slate. A red or a blue pencil has its own lacquer |
+| Highlighter | A clear barrel in its own colour, with a slanted or a round felt tip | The colour. A wider line has a wider felt, a stronger ink a fuller core |
+| Sticky strips | Three films in a clear holder | The colour in use is the highest |
+| Eraser | A rubber in a lacquer sleeve | |
 
-**At the pointer** a mouse has the same tool, turned by 45 degrees. Its tip is the place where the ink starts. The slant of the highlighter is 27 degrees, so after the turn its edge has the 72 degrees of the ink. The felt tip is as wide as the line. If the line is wider than the tool can be, or for the eraser, the true size shows around the tip.
+Rules for a new tool or a change:
 
-**A stylus** is a pen itself. Under it there is only the mark, as Apple recommends for a hovering Pencil.
+- **No white body and no outline.** An edge is a soft, darker line of the same material, inside the shape (`rim`). White is only a gleam along the barrel (`gleam`). A test checks this.
+- **No signs on a tool.** Colour, core and felt show the settings.
+- The tool in hand stands 12 px higher and stays inside the bar. All tools fade a little at the foot, into the glass.
+- Look at a tool in the pixels that the screen gets, at 100% and 150%, on light and on dark pages. A large picture hides a hard edge.
+
+### The tool at the pointer
+
+A drawing in the style of the bar is too coarse at the pointer. There the tools are small photographs of real objects: `hand.webp`, made with a path tracer. `hand.js` puts them on the page, and `nib.js` decides what the pointer shows.
+
+- **Do not disturb the reading.** This rule is above all others. The tools are slim, 46 px at most, with a faint shadow, and the words below stay readable. When the mouse rests for 1.4 seconds, the tool goes away and only the mark stays. It comes back with the first movement.
+- **True measures.** All tools have the same scale: a pen of 140 x 10 mm, a pencil of 120 x 7 mm, a highlighter of 133 x 12 mm, an eraser of 43 x 18 mm. They stand at 38 degrees to the page.
+- **The mark is exact.** The tip is the place of the ink. Below it is the mark in its true size and colour: a dot, the edge of the highlighter at 72 degrees, or the ring of the eraser. On a dark page the mark of a dark ink is light.
+- **No outline.** The light, the material and the shadow give the form.
+- A stylus is a pen itself. Under it there is only the mark, as Apple recommends for a hovering Pencil.
+
+`tools/draw_pointer.py` makes `hand.webp`. It needs Python 3.13 with `bpy` (Blender as a module), `numpy` and `pillow`, which are no part of the project, and a graphics card from NVIDIA. It takes 30 seconds. The order of its pictures is the order in `hand.js`. A colour that has no picture gets the first one of its kind, so add a new colour of Folio to both files.
 
 Browsers refuse a pointer larger than 128 px. Near the edge of the window, Chrome shows a cross in place of a pointer larger than 32 px.
 
