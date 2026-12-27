@@ -480,8 +480,17 @@ async function desktop() {
     await page.inside((_window, { reader }) => reader.setTool(reader.tool))
     return [same('strokes', written, before + 1), same('the tool', tool, 'pen'), same('strokes after the eraser', left, before)]
   })
-  await check('strips lie on their lines and stand out at the edge, a second click takes one off, and undo brings it back', async () => {
+  await check('strips lie on their lines and stand out at the edge, Remove takes one off, its label closes, and undo brings it back', async () => {
     const wrong = []
+    const label = (what, isShown) => page.until(what, (window, _folio, isShown) => (window.getComputedStyle(window.document.getElementById('flag-tip')).display !== 'none') === isShown, { inside: true, values: [isShown] })
+    const offer = async () => {
+      await page.draw([await page.onLine(3, 0.4)])
+      await label('Remove beside the strip', true)
+    }
+    const remove = async () => {
+      await page.tap('Remove', (window) => window.document.getElementById('flag-tip'), { inside: true })
+      await label('the label closes after Remove', false)
+    }
     const see = async (what, films, tabs) => {
       const found = await page.until(what, (_window, { reader }, tabs) => reader.tabBoxes().length === tabs, { inside: true, values: [tabs] }).then(() => page.strips())
       wrong.push(...same(what, found.films, films), ...same(`${what}, at the edge`, found.tabs, tabs))
@@ -492,12 +501,22 @@ async function desktop() {
     await page.drag(await page.onLine(6, 0.02), await page.onLine(8, 0.98))
     await see('a paragraph', 'tab strip strip strip', 2)
     await page.picture('strips')
+    await offer()
+    await see('a tap on a strip leaves it', 'tab strip strip strip', 2)
     await page.draw([await page.onLine(3, 0.4)])
+    await label('a second tap closes the label', false)
+    await offer()
+    await page.inside((window) => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await label('Escape closes the label', false)
+    await offer()
+    await remove()
     await see('the short strip is off', 'strip strip strip', 1)
     await page.inside((_window, { reader }) => reader.undo())
     await see('undo', 'strip strip strip tab', 2)
-    await page.draw([await page.onLine(3, 0.4)])
+    await offer()
+    await remove()
     await page.draw([await page.onLine(7, 0.4)])
+    await remove()
     await see('all are off', '', 0)
     await page.inside((_window, { reader }) => reader.setTool('strip'))
     return wrong

@@ -4,7 +4,7 @@ import { makeSkin } from '../js/binding.js'
 import { NARC, STATIONS } from '../js/block.js'
 import { MARKER_COLORS } from '../js/ink.js'
 import { PAST } from './film.js'
-import { changes, isStripTool, nameOf, peel, runsIn, runsInHand, touch } from './strips.js'
+import { changes, nameOf, peel, runsIn, runsInHand, touch } from './strips.js'
 
 const ALONG = 5
 const PULL = 0.42
@@ -283,12 +283,27 @@ export function connect(app) {
   reader.tabBoxes = tabBoxes
   reader.pickFlag = (x, y) => pickFlag(x, y) ?? pickTab(x, y)
   reader.flagBox = (key) => {
+    const flag = app.peek?.flag
+    if (flag?.key === key && flag.isFilm) {
+      if (isStale(flag)) return null
+      if (flag.spot) return above(flag)
+    }
     const tab = shown.find((one) => one.key === key)
     return tab ? boxOf(tab) : flagBox(key)
   }
   reader.hitEdge = (x, y, slack) => (pickTab(x, y) ? 0 : hitEdge(x, y, slack))
 
   const isHere = ({ page }) => Object.values(reader.spreadPages()).includes(page)
+  const isStale = (flag) => isHere(flag) !== flag.wasHere || !flag.strokes.every((stroke) => reader.ink.marks.get(flag.page)?.includes(stroke))
+  const above = ({ page, spot: { u, y0, y1 } }) => {
+    const [head, foot] = [reader.pagePx(page, u, y0), reader.pagePx(page, u, y1)]
+    return head && foot && { l: head[0], r: head[0], t: head[1], b: foot[1], isAbove: true }
+  }
+  reader.offerStrip = ({ page, u, lying }) => {
+    gather()
+    const tab = tabs.find((one) => one.page === page && one.strokes[0] === lying.strokes[0])
+    if (tab) app.flagTap({ entry: reader.entry, flag: { ...tab, spot: { u, y0: lying.y0, y1: lying.y1 } } }, 'reader')
+  }
   const takeOff = ({ page, strokes }) => {
     app.clearPeek()
     peel(reader.ink, page, { strokes })
@@ -306,7 +321,11 @@ export function connect(app) {
     reader.goToPage(flag.page)
   }
   const flagTap = app.flagTap.bind(app)
-  app.flagTap = (hit, where) => (hit.flag.isFilm && isStripTool(reader.tool) && isHere(hit.flag) ? takeOff(hit.flag) : flagTap(hit, where))
+  app.flagTap = (hit, where) => {
+    if (hit.flag.isFilm && isHere(hit.flag) && app.peek?.flag.key === hit.flag.key) return app.clearPeek()
+    flagTap(hit, where)
+    app.placePeek()
+  }
 
   const showFlagTip = ui.showFlagTip.bind(ui)
   ui.showFlagTip = (flag, go) => {
@@ -314,7 +333,8 @@ export function connect(app) {
     const tip = document.getElementById('flag-tip')
     tip.toggleAttribute('data-words', !!flag.isFilm)
     if (!flag.isFilm) return
-    if (!isHere(flag)) {
+    flag.wasHere = isHere(flag)
+    if (!flag.wasHere) {
       const [words] = tip.childNodes
       if (flag.name) words.replaceWith(Object.assign(document.createElement('b'), { textContent: flag.name }))
       return
@@ -329,7 +349,8 @@ export function connect(app) {
     const tip = document.getElementById('flag-tip')
     const { offsetWidth: wide, offsetHeight: high } = tip
     const [before, after] = [box.l - GAP - wide, box.r + GAP]
-    if (tip.hidden || after + wide < innerWidth - EDGE || before > EDGE) return placeFlagTip(box)
+    const isBeside = !box.isAbove && (after + wide < innerWidth - EDGE || before > EDGE)
+    if (tip.hidden || isBeside) return placeFlagTip(box)
     const x = clamp((box.l + box.r - wide) / 2, EDGE, innerWidth - EDGE - wide)
     const y = box.t - GAP - high > EDGE ? box.t - GAP - high : box.b + GAP
     tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
