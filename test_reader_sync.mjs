@@ -222,10 +222,10 @@ class Tab {
       if (trouble === 'unheard') throw new TypeError('Failed to fetch')
       return { ok: status < 300, status, json: async () => JSON.parse(text) }
     }
-    Object.assign(tab, { browser, timers: [], opened: null, ink: new Map(), unsaved: new Set(), shown: [] })
+    Object.assign(tab, { browser, timers: [], waits: [], opened: null, ink: new Map(), unsaved: new Set(), shown: [] })
     worlds.set(name, Object.assign(tab, {
       db: Promise.resolve(), books: browser.books, marks: browser.marks, files: browser.files, told: 0, dropped: [], lines: new Map(),
-      globals: { ...browser.streams, localStorage: tab.storage(), fetch, setTimeout: (job) => tab.timers.push(job), clearTimeout: (n) => { tab.timers[n - 1] = null }, Date: { now: () => account.now }, console: { warn() {} } },
+      globals: { ...browser.streams, localStorage: tab.storage(), fetch, setTimeout: (job, ms) => { tab.waits.push(ms); return tab.timers.push(job) }, clearTimeout: (n) => { tab.timers[n - 1] = null }, Date: { now: () => account.now }, console: { warn() {} } },
     }))
     for (const [part, address] of [['place', `${HOME}place.js`], ['store', `${HOME}store.js`], ['engine', 'fake:engine']]) tab[part] = await import(`${address}?tab=${name}`)
     await tab.store.ready
@@ -951,6 +951,21 @@ test('once everything is sent and the book is closed, the browser knows it', asy
   await until(() => laptop.settled())
   laptop.turn(9)
   assert.equal(laptop.settled(), false)
+})
+
+test('a page turn is on its way to the account in three seconds, and quick turns do not put it off', async () => {
+  const { account, laptop } = await one()
+  await laptop.read()
+  laptop.turn(20)
+  await laptop.place.flush()
+  await laptop.close()
+  for (const job of laptop.timers.splice(0)) job?.()
+  await until(() => laptop.settled())
+  Object.assign(laptop, { timers: [], waits: [] })
+  for (const leaf of [30, 31, 32]) laptop.turn(leaf)
+  assert.deepEqual(laptop.waits, [3000])
+  for (const job of laptop.timers.splice(0)) job?.()
+  await until(() => account.rows.get('a').book.spread === 32)
 })
 
 test('an account that was set back gets everything again', async () => {

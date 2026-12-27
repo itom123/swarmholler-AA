@@ -19,6 +19,10 @@ let guest = null
 let arriving = Promise.resolve()
 let plain = false
 let read = Promise.resolve()
+let relay = () => {}
+let laid = {}
+
+export const relayWith = (job) => { relay = job }
 
 export const addressOf = (id) => `/api/v2/items/${itemOf(id)}/${isPages(id) ? 'pages.pdf' : 'download'}`
 export const isHere = (id) => here.has(id)
@@ -96,6 +100,7 @@ export const getCover = async (id) => files.blobOf(await engine.getCover(id), 'i
 
 export async function getMade(id) {
   const made = await engine.getMade(id)
+  laid = { id, map: made?.map }
   return made && { ...made, blob: files.blobOf(made.blob, 'application/pdf'), src: files.blobOf(made.src, 'application/octet-stream') }
 }
 
@@ -118,6 +123,7 @@ export const putMarks = (id, page, strokes) => unlessGone(id, () => {
 })
 
 export const resetBook = (book, file, made, marks, cover) => unlessGone(book.id, () => {
+  if (laid.id === book.id) relay(book, laid.map, made.map)
   note(book, true)
   return files.asFilesOrBytes([file, made.src, cover], (kept, src, picture) => engine.resetBook(book, kept, { ...made, src }, marks, picture))
 })

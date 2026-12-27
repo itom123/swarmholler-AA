@@ -1,4 +1,4 @@
-import { host, prepared, show, wait } from './realm.js'
+import { host, isShown, prepared, show, wait } from './realm.js'
 import { nameIt } from '../js/icons.js'
 import { WALLS } from '../js/palette.js'
 import { DAY, roomLight } from '../js/roomlight.js'
@@ -13,6 +13,7 @@ import { holdTheNib } from './nib.js'
 import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
 import * as place from './place.js'
+import * as ours from './shelf.js'
 import { connect as stayOnThePage } from './stay.js'
 import * as store from './store.js'
 
@@ -77,6 +78,7 @@ async function start() {
   for (const wall of WALLS) if (PAINT[wall.key]) wall.bg = PAINT[wall.key]
   await Promise.all([prepared, store.ready])
   const pulled = place.pull().then((changed) => { books.heard(); return changed }, () => false)
+  void ours.begin(pulled)
   let late = true
   let arrange = null
   const app = await new Promise((done, failed) => {
@@ -112,14 +114,15 @@ async function start() {
   offerForms(app)
   offerBookmarks(app)
   stayOnThePage(app)
+  ours.connect(app)
   markOnce(app.reader)
-  const light = followLight(app, { DAY, roomLight }, host)
+  const light = followLight(app, { DAY, roomLight, isResting: () => !isShown() }, host)
   if (lent) wear(lent, app, light)
 
   const { ui } = app
   const count = ui.setCount.bind(ui)
-  ui.setCount = (n) => { count(n); host.count(n) }
-  host.count(app.metas.length)
+  ui.setCount = (n) => { count(n); host.count?.(n) }
+  host.count?.(app.metas.length)
 
   document.addEventListener('visibilitychange', () => void (document.hidden ? place.flush() : books.catchUp()))
   window.addEventListener('pagehide', place.lastWords)
@@ -130,7 +133,15 @@ async function start() {
     shelf: books.shelf,
     putAway: books.putAway,
     news: books.news,
-    show,
+    show: (on) => {
+      show(on)
+      if (!on) void Promise.resolve().then(light.rest).catch((failure) => console.warn('light', failure.message))
+    },
+    lamp: light.choose,
+    wall: light.paint,
+    remove: ours.remove,
+    shelve: ours.shelve,
+    arrange: ours.arrange,
     theme: (name) => follow(app, name),
     flush: async () => { app.saveNow(); return place.flush() },
     leave: async () => { app.saveNow(); return place.leave() },

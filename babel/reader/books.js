@@ -261,7 +261,10 @@ async function openWith(item, trip, open) {
 export async function read(item, trip) {
   const { reader } = app
   const { signal } = trip
-  if (reader.isOpen && itemOf(reader.meta.id) === item.id && reader.phase !== 'closing') return raise()
+  if (reader.isOpen && itemOf(reader.meta.id) === item.id && reader.phase !== 'closing') {
+    if (item.at) reader.goToPage(item.at)
+    return raise()
+  }
   putAway()
   const here = (coming = {})
   try {
@@ -270,7 +273,7 @@ export async function read(item, trip) {
       signal?.throwIfAborted()
       const entry = await stand(id)
       signal?.throwIfAborted()
-      await unfold(entry, { alone: true })
+      await unfold(entry, { alone: true, at: item.at })
     })
   } finally {
     if (coming === here) coming = null
@@ -329,7 +332,7 @@ export async function shelf() {
   endRehearsal()
   if (coming) return
   raise()
-  requestAnimationFrame(() => requestAnimationFrame(host.drawn))
+  requestAnimationFrame(() => requestAnimationFrame(() => host.drawn?.()))
 }
 
 const labelOf = ({ title, author }) => `${title}\n${author}`

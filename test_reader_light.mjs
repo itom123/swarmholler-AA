@@ -79,7 +79,7 @@ function stand(t, { isOld = false } = {}) {
     theme: 'light',
     canvas: { width: 1000, insertAdjacentHTML() {} },
     reader: { phase: 'closed' },
-    lighting: { active: [], at: 0, dark: false, candleLit: null, update() {} },
+    lighting: { active: [], at: 0, dark: false, candleLit: null, isOn: () => false, sideOf: () => 1, update() {} },
     palette: { theme: 'light', bg: rgb(0.8, 0.8, 0.8), paint: rgb(0.8, 0.8, 0.8), toPaint: rgb(0.8, 0.8, 0.8), toInk: rgb(0.01, 0.01, 0.01), update: () => true },
     draw() {},
     invalidate() {},

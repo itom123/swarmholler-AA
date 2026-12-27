@@ -13,6 +13,7 @@ const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line
 const { bookAt, canAdd, indexed, isArrival, isEntry, isKept, isMine, itemNamed, labelOf, onTheWay, readingName, searchUploads } = await from('user-library')
 const { filterArrivals, NO_FILTER } = await from('item-filter')
 const { journey } = await from('journey')
+const shelf = await from('shelf-list')
 const { isEcho } = await from('echo')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
@@ -392,6 +393,34 @@ test('a second click at the same place does not press what took the place of the
   assert.equal(isEcho(first, click(download, 1600)), false)
   assert.equal(isEcho(first, click(download, 1200, 160)), false)
   assert.equal(isEcho(null, click(download, 1200)), false)
+})
+
+const card = (id, more = {}) => ({ id, page: '12', last: '340', share: 0.1, status: 'reading', openedAt: 1, addedAt: 1, aspect: 0.66, cloth: null, shelf: null, marks: [], ...more })
+const titled = (id, title, author) => book(id, { sha256: id, meta: { ...sparseBook().meta, title, authors: [author] } })
+const stockOf = (...books) => ({ books, shelves: [{ id: 's-1', name: 'Thesis' }] })
+const LIBRARY = { viewerId: ME, items: [titled('tide', 'The Measure of the Tide', 'Nadia Okafor'), titled('quarry', 'The Quiet Quarry', 'Tobias Achterberg'), titled('orchard', 'Reading the Orchard', 'Priya Raman')] }
+const STOCK = stockOf(card('tide', { openedAt: 3, status: 'finished', marks: [{ page: 4, label: '4', name: '', at: 0.1 }] }), card('quarry', { openedAt: 9, addedAt: 2, shelf: 's-1' }), card('orchard', { openedAt: 5, addedAt: 7, status: 'unread' }), card('gone'))
+
+test('the shelf has the books that the library still has, the last one first', () => {
+  assert.deepEqual(ids(shelf.shelvedIn(STOCK, LIBRARY, new Set())), ['quarry', 'orchard', 'tide'])
+  assert.deepEqual(ids(shelf.shelvedIn(STOCK, LIBRARY, new Set(['quarry']))), ['orchard', 'tide'])
+  assert.deepEqual(shelf.shelvedIn(null, LIBRARY, new Set()), [])
+})
+
+test('groups, shelves, words and order narrow the shelf together', () => {
+  const books = shelf.shelvedIn(STOCK, LIBRARY, new Set())
+  const found = (patch) => ids(shelf.filterBooks(books, { ...shelf.NO_FILTER, ...patch }).results)
+  assert.deepEqual(shelf.filterBooks(books, shelf.NO_FILTER).counts, { all: 3, reading: 1, finished: 1, bookmarked: 1 })
+  assert.deepEqual([found({ group: 'finished' }), found({ group: 'bookmarked' }), found({ group: 'reading' })], [['tide'], ['tide'], ['quarry']])
+  assert.deepEqual([found({ shelf: 's-1' }), found({ shelf: shelf.NO_SHELF })], [['quarry'], ['orchard', 'tide']])
+  assert.deepEqual([found({ q: 'quiet' }), found({ q: 'raman' }), found({ q: 'raman', group: 'finished' })], [['quarry'], ['orchard'], []])
+  assert.deepEqual([found({ order: 'title' }), found({ order: 'author' }), found({ order: 'added' })], [['orchard', 'tide', 'quarry'], ['quarry', 'tide', 'orchard'], ['orchard', 'quarry', 'tide']])
+  assert.deepEqual(shelf.filterBooks(books, { ...shelf.NO_FILTER, q: 'tide', group: 'reading' }).counts, { all: 1, reading: 0, finished: 1, bookmarked: 1 })
+})
+
+test('the name of a shelf is tidy and not too long', () => {
+  assert.equal(shelf.tidyName('  My   thesis '), 'My thesis')
+  assert.equal(shelf.tidyName('x'.repeat(99)).length, shelf.MOST_NAME)
 })
 
 const { apiAddress, blocksOf, conditionOf, crumbsOf, foundIn, githubAddress, isMoving, LINES_IN_BLOCK, matching, queryOf, repositoryAddress, searchAddress, splitPath, spotOf, totalsOf } = await from('repositories')

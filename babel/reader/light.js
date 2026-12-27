@@ -24,6 +24,12 @@ const ROWS = 4
 const COLUMNS = 24
 const SETTLED = 240
 const KEEP_MS = 600
+const ON_WALL = 0.6
+const CLOCK_MS = 33
+const GOES_ON_MS = 8000
+const COMES_TO_REST = 45
+const LONGEST_STEP = 0.05
+const LAMPS = ['candle', 'oil', 'desk', 'fire', 'sun', 'rain']
 const SLIDING = '[data-glass-moving]'
 const LAMP_FILTER = '<svg id="lamp" aria-hidden="true"><filter id="lamplight" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feColorMatrix type="matrix"/></filter></svg>'
 const COLOURS = ['white', 'blue', 'signal', 'accent', 'panel', 'raised', 'fill', 'fill2', 'rail', 'groove', 'pill', 'line-chosen', 'soft', 'strong', 'on-strong', 'crit', 'crit-ink', 'box-edge', 'glass', 'glass-deep', 'edge', 'shine', 'ink', 'ink2']
@@ -60,6 +66,11 @@ export function wallSoon(paint, lights) {
   const burning = lights.filter(({ isBurning }) => isBurning)
   if (!burning.length || burning.some(({ day }) => day)) return paint
   return burning.reduce((sum, light) => sum + ROOM * strength(light) ** 0.8 + shineOf(light), NIGHT)
+}
+
+export function wallBeside({ bg, paint }, lights) {
+  const far = lights.filter(({ far, day }) => far && !day)
+  return partsOf(bg).map((value, k) => far.reduce((sum, light) => sum + partsOf(paint)[k] * ON_WALL * light.color[RGB[k]] * strength(light) ** 0.8 * light.dim, value)).map((value) => asSeen(clamp(value)))
 }
 
 export function toneIn({ wallIsDark, isBook, isDusk, paper, wall, soon, was }) {
@@ -108,16 +119,27 @@ export function followLight(app, room, host) {
   let isSettled = false
   let told = ''
   let keeping = 0
+  let clock = 0
   easeTokens()
 
   const isBook = () => lighting.at > 0.5 && app.reader.phase !== 'closing'
   const wallIsDark = () => partsOf(palette.toInk).reduce((sum, value) => sum + value) >= 0.9
   const isLit = () => lighting.active.length > 0
+  const isResting = room.isResting ?? (() => false)
   const clothOnWall = () => (palette.theme === 'color' ? hueOf(partsOf(palette.paint).map(asSeen)) : [1, 1, 1])
 
   const settle = () => {
     isSettled = true
     for (let step = 0; step < SETTLED && isLit(); step += 1) lighting.update(1 / 30)
+  }
+
+  const lampsNow = () => {
+    const [glow] = lighting.active.filter(({ isBurning }) => isBurning).sort((a, b) => strength(b) - strength(a))
+    return {
+      lamps: LAMPS.filter((id) => lighting.isOn(id)),
+      paint: palette.theme,
+      glow: glow ? { side: lighting.sideOf(glow.id), kind: glow.day ? glow.id : glow.far ? 'far' : 'near', color: hueOf(partsOf(glow.color)).map((value) => Math.round(255 * asSeen(value))).join(' ') } : null,
+    }
   }
 
   const toneOf = (scene, paper) => {
@@ -157,8 +179,8 @@ export function followLight(app, room, host) {
     }
     const paper = paperIn(room, lighting.active)
     const tone = toneNow(paper)
-    const next = { ...glassIn({ paper, tone, cloth: clothOnWall() }), shines: isLit() }
-    const key = `${tone} ${next.shines} ${[...next.light, ...next.white, next.lit].map((value) => value.toFixed(3))}`
+    const next = { ...glassIn({ paper, tone, cloth: clothOnWall() }), shines: isLit(), ...lampsNow() }
+    const key = `${tone} ${next.shines} ${JSON.stringify(lampsNow())} ${[...next.light, ...next.white, next.lit].map((value) => value.toFixed(3))}`
     const turns = !!now && tone !== now.tone
     if (!turns && (key === shown || time - shownAt < STEP_MS)) return
     if (turns) [before, turnedAt, isTurning] = [now.tint, time, true]
@@ -171,14 +193,15 @@ export function followLight(app, room, host) {
   }
 
   const groundShown = () => [palette.theme === 'dark' ? written(partsOf(palette.toPaint).map(asSeen)) : style.getPropertyValue('--bg'), style.getPropertyValue('--fg')]
-  const wallShown = (tone) => (wall ? [wall, INKS[tone]] : groundShown())
+  const besideShelf = (tone) => (isLit() ? [written(wallBeside(palette, lighting.active)), INKS[tone]] : groundShown())
+  const wallShown = (tone) => (isResting() ? besideShelf(tone) : wall ? [wall, INKS[tone]] : groundShown())
 
   const keep = () => {
     if (lighting.candleLit) return
     const paper = paperIn(room, lighting.active)
     const shelf = glassIn({ paper, tone: toneOf({ isBook: false }, paper), cloth: clothOnWall() })
-    const walls = [...wallShown(shelf.tone), ...groundShown()]
-    localStorage.setItem(`library.room@${host.account}`, JSON.stringify({ ...shelf, shines: isLit(), tint: written(shelf.tint), turned: 1, walls, theme: localStorage.getItem('folio.theme') === null ? app.theme : null }))
+    const walls = [...besideShelf(shelf.tone), ...groundShown()]
+    localStorage.setItem(`library.room@${host.account}`, JSON.stringify({ ...shelf, shines: isLit(), ...lampsNow(), tint: written(shelf.tint), turned: 1, walls, theme: localStorage.getItem('folio.theme') === null ? app.theme : null }))
   }
 
   const keepSoon = () => {
@@ -217,7 +240,7 @@ export function followLight(app, room, host) {
     if (!isLit()) [wall, wallOf] = [null, '']
     show()
     const moved = paint(...how)
-    if (moved || !isLit()) tell()
+    if (moved || !isLit() || isResting()) tell()
     return moved
   }
   app.draw = () => {
@@ -225,5 +248,58 @@ export function followLight(app, room, host) {
     host.sky?.(app.canvas)
     if (now && isLit()) look()
   }
-  return { listen: (listener) => { listeners.add(listener); return () => listeners.delete(listener) } }
+
+  const step = (seconds) => {
+    lighting.update(seconds)
+    palette.update(seconds, lighting.evening)
+  }
+
+  const stop = () => {
+    clearInterval(clock)
+    clock = 0
+  }
+
+  const run = () => {
+    if (!isResting()) return
+    stop()
+    const began = performance.now()
+    let last = began
+    clock = setInterval(() => {
+      const time = performance.now()
+      if (!isResting() || time - began > GOES_ON_MS) return stop()
+      step(Math.min(LONGEST_STEP, (time - last) / 1000))
+      last = time
+    }, CLOCK_MS)
+  }
+
+  const rest = () => {
+    if (!isResting()) return
+    stop()
+    for (let k = 0; k < COMES_TO_REST; k += 1) lighting.update(1 / 30)
+    now = null
+    isTurning = false
+    shown = told = ''
+    shownAt = -Infinity
+    palette.update(1, lighting.evening)
+  }
+
+  const choose = (id) => {
+    for (const lamp of LAMPS) {
+      const isOn = lamp === id
+      if (lighting.isOn(lamp) === isOn) continue
+      if (lamp !== 'candle') lighting.toggle(lamp, isOn)
+      else if (isOn) lighting.lightCandle(app.ui.minutes)
+      else lighting.snuffCandle()
+    }
+    if (id) lighting.setChoice(id)
+    app.ui.syncLight(lighting)
+    run()
+  }
+
+  const paintWall = (name) => {
+    app.setWall(name)
+    run()
+  }
+
+  return { listen: (listener) => { listeners.add(listener); return () => listeners.delete(listener) }, rest, choose, paint: paintWall }
 }

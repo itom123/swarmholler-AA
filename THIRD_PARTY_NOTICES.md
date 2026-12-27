@@ -145,7 +145,7 @@ These files are not in this repository. The server downloads them when it starts
 
 | Component | Licence | Version |
 |---|---|---|
-| [proclus381/folio](https://github.com/proclus381/folio) | **None given** (25 December 2026). All rights stay with the author. See [docs/READER.md](docs/READER.md#licence-of-the-engine) | the commit in `babel/reader_engine.py` |
+| [proclus381/folio](https://github.com/proclus381/folio) | **None in the version in use.** Versions since 26 December 2026 have GPL-3.0. See [docs/READER.md](docs/READER.md#licence-of-the-engine) | the commit in `babel/reader_engine.py` |
 | In it: [three.js](https://github.com/mrdoob/three.js) | MIT | r170 |
 | In it: [PDF.js](https://github.com/mozilla/pdf.js) | Apache-2.0 | 4.10.38 |
 | In it: [pdf-lib](https://github.com/Hopding/pdf-lib) | MIT | as in the commit |

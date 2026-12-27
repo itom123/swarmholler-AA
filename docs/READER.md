@@ -6,14 +6,14 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 
 ## Licence of the engine
 
-**Folio has no licence.** On 25 December 2026 its author had not answered the request in [issue 5](https://github.com/proclus381/folio/issues/5). Thus:
+**Newer versions of Folio have the licence GPL-3.0.** Its author added it on 26 December 2026, in commit `ea1160e36cd8`. The version that we use (`COMMIT` in `babel/reader_engine.py`) is four commits older and has no licence text. The updater does not take a version with GPL-3.0 by itself: `OPEN_LICENCES` in `tools/reader_upstream.py` does not contain it, because the owner must decide what the licence means for our files. Until then:
 
 - Folio's files are not in this repository. Do not add them, and do not add extracts or patches of them.
 - `babel/reader/` contains only files that we wrote. `test_babel_reading.py` fails if another file is there.
 - The server downloads one fixed version and gives it to signed-in members only.
 - `BABEL_READER=0` in `babel/.env` switches the reader and the original pages off. **Read** then opens a PDF in a new tab, as before.
 
-If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+If the version in use changes, write its licence here and in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Parts
 
@@ -48,7 +48,9 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
 | `stay.js` | [The last page](#the-last-page): what counts as the place of the member |
-| `bookmark.js` | [Bookmarks](#bookmarks): the answer of the flag, and the groups in the list of books |
+| `relay.js` | Finds the same page after a change of type |
+| `bookmark.js` | [Bookmarks](#bookmarks): the answer of the flag |
+| `shelf.js` | Tells the library page about [the shelf](#the-shelf), and does what the member asks for there |
 | `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
@@ -126,6 +128,7 @@ For the member it is one book:
 - **The page to come counts.** While leaves are in the air, the place is the page where they land.
 - **A phone shows one page of the two.** If the book is opened on a wide screen and nobody turns a page there, the phone gets the same page again.
 - **A book that is closed while it still opens** keeps its place.
+- **Another type** keeps the words of the page (`relay.js`). The pages before the first chapter have no words, so they keep their number. Folio alone would go back to page 1 from there.
 - **When it is saved:** in the browser 0.6 seconds after the page came to rest, and in the account at most 3 seconds later. A tab that is hidden or closed saves at once. If a tab or a device dies, the other devices are thus at most 4 seconds behind.
 
 `test_reader_stay.mjs` checks the rule. The Chrome check goes to a page in four ways, leaves the book, opens it again and compares the page. It also does this with a reload, a tab that dies, and a phone. The first tab leaves its book before the last two, because each open book draws all the time and makes a computer without a graphics chip slow. A tap sends both its events at once: if the second one waits for a slow page, Chrome takes the tap for a long press.
@@ -140,9 +143,27 @@ The flag in the bar, or the key B, sets a bookmark at the pages that are open.
 - **If the browser cannot store the change,** the flag goes back to its state before, a bookmark that stays also keeps its name, and the message says so. The same is true if the book left the shelf on another device.
 - **Quick presses** give one message, for the last press.
 
-**The list "All books"** has four groups: All, Reading, Bookmarked and Finished. A group without books cannot be chosen. The search works inside the group. Each book shows how many times the flag was set, and a ring for the part that was read. In the group Bookmarked, each book shows its bookmarks, and a click opens the book there. They do not show while another book is open, because Folio then opens the book at its last place. The groups do not show while books are selected for removal: a book that is hidden must not be removed.
+`test_reader_bookmark.mjs` checks the flag. The Chrome check sets a bookmark, loads the book again, and opens the bookmark from the shelf.
 
-`test_reader_bookmark.mjs` checks the flag. The Chrome check sets a bookmark, loads the book again, finds it in the list, and looks at the list on a phone.
+## The shelf
+
+The tab **Reading** (`/read`) is a page of the library, not of Folio: `babel/frontend/src/views/reading/`. Folio draws a book only while the member reads it.
+
+- **First the last book,** with one main button. **Continue** opens the same page.
+- **One line for each book** shows the part that was read and where the bookmarks are. A bookmark in the line of the last book opens that page. For each other book, the bookmarks are in the menu of the three dots. A reload then opens the last page, not the bookmark again.
+- **Covers stand on ledges,** in the size of the real book. The page draws them, like on all other pages.
+- **Groups, search, shelves and order** work together. A group without books does not show.
+- **Shelves of the member** are in the menu of each book and in the menu of the page. They are the same shelves as before.
+- **Select** in the menu of a book starts a selection. Then a click selects, and Shift selects a range.
+- **Remove from Reading** takes the book away at once and offers Undo. The account loses the book and its notes when the notice goes away, or when the tab closes.
+
+**How the page knows the books.** The reader makes one small card for each book (`cardOf` in `shelf.js`): the name of the page as the reader shows it, the part that was read, the bookmarks, the shelf and the cloth. It sends the cards after it asked the account, and again after each change. The browser keeps them (`library.shelf@<account>`), so the page shows them at once at the next visit. The page never calculates a page number and never writes a record. `place.js` stays the only way to the account.
+
+**The light.** The page stands in [the light of the room](#the-light-of-the-room). While the reader rests, Folio draws nothing. Thus `light.js` has its own clock for the time in which a lamp comes on. The menu of the lamp has the lamps, the weather and the walls. The finer settings are in the reader, as before.
+
+A tab with the page from before the update still asks the reader for Folio's shelf. `shelf()` in `books.js` is there only for this.
+
+`test_reader_shelf.mjs` checks the cards, and `test_page_logic.mjs` checks the groups and the search. The Chrome check opens books from the shelf, removes one and takes it back, and measures the contrast in 15 lights.
 
 ## What is kept where
 
@@ -270,7 +291,7 @@ Folio has lamps, a window with sun or rain, a time of day, walls and dark pages.
 | `light.js` | Reads the lamps of Folio and calculates the light that falls on white paper. It decides between the light and the dark look (`data-tone`). No other file decides this. |
 | `skin.css` | Each colour is a token on `body`: our usual colour, multiplied by the light |
 | `colours.ts`, `lit.ts`, `track.ts` | Give these colours to the glass, the knobs and the tracks |
-| `library/room.ts`, `ui/reader.css` | The same light for the header of the library. The header shows the top edge of the picture of the reader, out of focus. |
+| `library/room.ts`, `ui/reader.css`, `views/reading/reading.css` | The same light for the header and the shelf of the library. The wall of the shelf has the colour that `wallBeside` calculates. |
 | `marks.js` | Folio paints the marks of a search and of a selection into its pages. This file changes their colours to ours. |
 
 **For each new part of the reader:**
@@ -292,7 +313,7 @@ Folio has lamps, a window with sun or rain, a time of day, walls and dark pages.
 
 **The first picture.** The browser keeps the light of the last visit (`library.room@<account>`). The page shows it before Folio draws, so no bright frame appears in a dark room. Folio does not keep a candle, so we do not keep it.
 
-**The checks.** `test_reader_light.mjs` checks the calculation, and `test_reader_glass.mjs` checks the glass. The part `lights` of `tools/reader_check.mjs` puts on each lamp, each weather and each wall, on the shelf and in a book. It looks at the picture on the screen: light or dark, the colour of white, the colours of a slider, the contrast of all signs and words, and the edge below the header. A new lamp goes into `LAMPS` there. `--pictures <folder>` keeps the pictures. Look at them after each change to the light.
+**The checks.** `test_reader_light.mjs` checks the calculation, and `test_reader_glass.mjs` checks the glass. The parts `lights` and `shelfLights` of `tools/reader_check.mjs` put on the lamps, the weather and the walls, in a book and on the shelf. It looks at the picture on the screen: light or dark, the colour of white, the colours of a slider, the contrast of all signs and words, and the edge below the header. A new lamp goes into `LAMPS` there. `--pictures <folder>` keeps the pictures. Look at them after each change to the light.
 
 ## The pen
 
@@ -348,7 +369,7 @@ An upright phone shows one page at a time. Folio fits the paper on the screen, a
 
 On Windows, a browser that has not seen Folio before needs some seconds to compile its graphics programs. The page cannot answer during that time if Folio draws too early. Thus `graphics.js` runs the first pass as "compile, do not draw" and waits in the background. `realm.js` holds Folio's frames until then.
 
-The floor and the wall behind the shelf use one program that Windows compiles again at its first use (1.4 seconds). A book that opens from the library does not show them, so it does not wait for them.
+The floor and the wall of Folio's own shelf use one program that Windows compiles again at its first use (1.4 seconds). A book does not show them, so it does not wait for them.
 
 ## Security
 

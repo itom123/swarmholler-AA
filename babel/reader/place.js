@@ -28,6 +28,7 @@ const off = new Map()
 const offThere = new Map()
 let hand = { isOpen: () => false, isBusy: () => false, save: () => {}, show: () => {}, notes: () => null, rewrite: () => {}, adopt: null }
 let dropFile = files.remove
+let tellShelf = () => {}
 let chosen = null
 let crossing = {}
 let turn = 0
@@ -35,6 +36,7 @@ let timer = 0
 let due = Infinity
 
 export const bookOf = (id) => books.get(id)
+export const listen = (job) => { tellShelf = job }
 export const dropFileWith = (job) => { dropFile = job }
 
 export function inHand(made) {
@@ -50,6 +52,7 @@ function keep(book) {
   turnOf.set(book.id, turn += 1)
   books.set(book.id, book)
   places.set(book.id, { place: placeIn(book), laid: laidIn(book) })
+  tellShelf()
   return book
 }
 
@@ -94,6 +97,8 @@ export function inFront(list) {
   }
   return list.filter((book) => front.get(nameOf(book.id)) === book)
 }
+
+export const onTheShelf = () => inFront([...books.values()])
 
 export const allOf = (id) => [...new Set([id, otherOf(id), ...books.keys()])].filter((other) => nameOf(other) === nameOf(id))
 
@@ -216,6 +221,7 @@ export function noteMarks(id) {
 export function gone(id) {
   const { revision, as, of } = entryOf(id) ?? NOTHING
   books.delete(id)
+  tellShelf()
   off.set(id, turn += 1)
   unsettle()
   write(id, revision ? { revision, as, of, gone: Date.now() } : null)
@@ -225,6 +231,7 @@ export function gone(id) {
 async function forget(id) {
   if (hand.isOpen(id)) return
   books.delete(id)
+  tellShelf()
   write(id, null)
   await dropFile(id)
   await engine.deleteBook(id)

@@ -31,7 +31,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "samePage", "twoForms", "phone", "lights")
+PARTS = ("desktop", "samePage", "twoForms", "phone", "shelfLights", "lights")
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 

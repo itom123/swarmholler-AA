@@ -282,7 +282,7 @@ test('the room of the last visit is there before the reader, unless the look has
   const { style } = page()
   for (const [account, theme] of [[7, 'dark'], [8, 'light'], [9, 'light']]) assert.equal(recallRoom(account, theme), null)
   assert.equal(style.size, 0)
-  assert.equal(recallRoom(7, 'light'), 'light')
+  assert.equal(recallRoom(7, 'light').tone, 'light')
   assert.deepEqual(['wall', 'wall-ink', 'ground', 'ground-ink', 'room-lit'].map((name) => style.get(`--${name}`)), ['#a08060', '#111111', '#eeeeee', '#222222', '0.80'])
   paintWall('#000000', '#ffffff')
   assert.deepEqual([style.get('--ground'), style.get('--ground-ink')], ['#000000', '#ffffff'])

@@ -1,28 +1,21 @@
 export type Theme = 'light' | 'dark'
-export type Room = { tone: Theme; light: number[]; lit: number; shines: boolean; tint: string; turned: number }
+export type Lamp = 'candle' | 'oil' | 'desk' | 'fire' | 'sun' | 'rain'
+export type Wall = 'light' | 'dark' | 'color'
+export type Glow = { side: number; kind: 'near' | 'far' | 'sun' | 'rain'; color: string }
+export type Room = { tone: Theme; light: number[]; lit: number; shines: boolean; tint: string; turned: number; lamps?: Lamp[]; paint?: Wall; glow?: Glow | null }
 type Walls = [wall: string, ink: string, ground?: string, groundInk?: string]
 type Kept = Room & { walls: Walls; theme: Theme | null }
 
-const COLUMNS = 96
-const ROWS = 4
 const SVG = 'http://www.w3.org/2000/svg'
 const FACE = 0.72
 const EMBER = 0.05
 const COVER = 0.6
 
-type Glow = { gain: number[]; lift: number[] }
+type Shade = { gain: number[]; lift: number[] }
 
-let sky: HTMLCanvasElement | null = null
 let lamp: SVGSVGElement | null = null
-let glow: Glow = { gain: [1, 1, 1], lift: [0, 0, 0] }
-let before = glow
-
-function skyCanvas() {
-  if (sky) return sky
-  sky = Object.assign(document.createElement('canvas'), { width: COLUMNS, height: 1 })
-  Object.assign(sky.getContext('2d') ?? {}, { imageSmoothingQuality: 'high' })
-  return sky
-}
+let shade: Shade = { gain: [1, 1, 1], lift: [0, 0, 0] }
+let before = shade
 
 function lampFilter() {
   if (lamp) return lamp
@@ -43,12 +36,12 @@ export function paintWall(...[wall, ink, ground = wall, groundInk = ink]: Walls)
 
 const mixed = (from: number[], to: number[], share: number) => from.map((value, k) => value + (to[k]! - value) * share)
 
-const glowIn = ({ tone, light, lit }: Room): Glow =>
+const shadeIn = ({ tone, light, lit }: Room): Shade =>
   tone === 'light'
     ? { gain: light.map((value) => 1 - FACE * (1 - value)), lift: [0, 0, 0] }
     : { gain: [1, 1, 1], lift: light.map((value) => value * lit * EMBER) }
 
-function shine({ gain, lift }: Glow) {
+function shine({ gain, lift }: Shade) {
   const rows = gain.map((value, k) => [...[0, 1, 2].map((j) => (j === k ? value.toFixed(3) : 0)), 0, lift[k]!.toFixed(4)].join(' '))
   lampFilter().querySelector('feColorMatrix')!.setAttribute('values', `${rows.join(' ')} 0 0 0 1 0`)
 }
@@ -63,27 +56,28 @@ export function lightRoom(room: Room) {
   root.toggleAttribute('data-turning', turned < 1)
   if (turned === 0) {
     const cover = tone === 'dark' ? COVER : -COVER
-    before = { gain: glow.gain, lift: glow.lift.map((value, k) => value + cover * glow.gain[k]!) }
+    before = { gain: shade.gain, lift: shade.lift.map((value, k) => value + cover * shade.gain[k]!) }
   } else {
-    const next = glowIn(room)
-    glow = turned < 1 ? { gain: mixed(before.gain, next.gain, turned), lift: mixed(before.lift, next.lift, turned) } : next
-    shine(glow)
+    const next = shadeIn(room)
+    shade = turned < 1 ? { gain: mixed(before.gain, next.gain, turned), lift: mixed(before.lift, next.lift, turned) } : next
+    shine(shade)
   }
   tellGlass()
 }
 
-export function recallRoom(account: number, theme: Theme): Theme | null {
+export function clearRoom() {
+  const root = document.documentElement
+  for (const name of ['wall', 'wall-ink', 'ground', 'ground-ink', 'room-r', 'room-g', 'room-b', 'room-lit', 'room-tint']) root.style.removeProperty(`--${name}`)
+  root.removeAttribute('data-lit')
+}
+
+export function recallRoom(account: number, theme: Theme): Room | null {
   let kept: Kept | null = null
   try { kept = JSON.parse(localStorage.getItem(`library.room@${account}`) ?? 'null') } catch { }
   if (!kept?.walls || (kept.theme ?? theme) !== theme) return null
   paintWall(...kept.walls)
   lightRoom(kept)
-  return kept.tone
+  return kept
 }
 
-export function drawSky(picture: HTMLCanvasElement) {
-  skyCanvas().getContext('2d')?.drawImage(picture, 0, 0, picture.width, ROWS, 0, 0, COLUMNS, 1)
-  tellGlass()
-}
-
-export const hangSky = (above: HTMLElement | null) => { above?.append(skyCanvas(), lampFilter()) }
+export const hangLamp = (above: HTMLElement | null) => { above?.append(lampFilter()) }
