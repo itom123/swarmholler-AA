@@ -4,6 +4,7 @@ import { navigate } from '@/app/router'
 import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
 import { clothOf } from '@/library/cloth'
+import { leaveFullScreen } from '@/library/full-screen'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
 import { byline, go, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
@@ -45,7 +46,10 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
     const root = document.documentElement
     if (!root.dataset.reading) root.style.setProperty('--gutter-width', `${window.innerWidth - root.clientWidth}px`)
     root.dataset.reading = 'book'
-    return () => { delete root.dataset.reading }
+    return () => {
+      delete root.dataset.reading
+      leaveFullScreen()
+    }
   }, [shown])
   useEffect(() => { if (shown && view.ready && open) frame.current?.contentWindow?.focus() }, [shown, view.ready, open])
 

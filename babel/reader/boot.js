@@ -7,6 +7,7 @@ import * as books from './books.js'
 import { connect as offerForms } from './change.js'
 import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
+import { connect as lookAtEdges } from './glance.js'
 import { followLight } from './light.js'
 import { markInOurs } from './marks.js'
 import { holdTheNib } from './nib.js'
@@ -17,6 +18,9 @@ import * as ours from './shelf.js'
 import { bindInSilk } from './silk.js'
 import { connect as stayOnThePage } from './stay.js'
 import * as store from './store.js'
+import { connect as offerStrips, takeStrips } from './strips.js'
+import { connect as showTabs } from './tabs.js'
+import { fillTheScreen, stayAwake } from './whole.js'
 import { standInTheTray } from './tools.js'
 
 const WALL = 'folio.theme'
@@ -73,6 +77,8 @@ async function start() {
   keepToOurs()
   markInOurs()
   steadyThePen()
+  takeStrips()
+  fillTheScreen()
   borrowType()
   keepClear()
   keepKeys()
@@ -113,13 +119,17 @@ async function start() {
   frameThePrint(app)
   standInTheTray(app)
   holdTheNib(app)
+  offerStrips(app)
   books.connect(app)
   offerForms(app)
   offerBookmarks(app)
   bindInSilk(app)
+  showTabs(app)
   stayOnThePage(app)
   ours.connect(app)
   markOnce(app.reader)
+  lookAtEdges(app)
+  const awake = stayAwake(app)
   const light = followLight(app, { DAY, roomLight, isResting: () => !isShown() }, host)
   if (lent) wear(lent, app, light)
 
@@ -135,7 +145,7 @@ async function start() {
   return {
     read: books.read,
     shelf: books.shelf,
-    putAway: books.putAway,
+    putAway: () => { awake.rest(); return books.putAway() },
     news: books.news,
     show: (on) => {
       show(on)

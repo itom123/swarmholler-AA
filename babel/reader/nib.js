@@ -1,4 +1,5 @@
 import { inkSettings, makeStroke, TOOL_KIND } from '../js/ink.js'
+import { LONG as FILM } from './film.js'
 import { inHand, lookOf, square } from './tools.js'
 
 const ERASING = 2 | 32
@@ -11,6 +12,7 @@ const SLANT = -72
 const LARGEST = 120
 const [DARK, FAINT, LIGHT] = ['rgba(20,22,28,.85)', 'rgba(20,22,28,.35)', 'rgba(255,255,255,.95)']
 const ERASER = 0.018
+const STRIP = { wide: 46, least: 9, most: 26 }
 
 const hasNoCursor = /iPad|Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1
 const forceOf = ({ pointerType, pressure }) => (pointerType === 'pen' ? Math.max(0.02, pressure || 0) : null)
@@ -37,7 +39,7 @@ export function samplesOf(event, since) {
 function lastNib() {
   try {
     const name = localStorage.getItem(LAST)
-    return TOOL_KIND[name] ? name : 'pen'
+    return TOOL_KIND[name] && name !== FILM ? name : 'pen'
   } catch { return 'pen' }
 }
 
@@ -63,7 +65,16 @@ function markOf(tool, wide, settings) {
   return { across, draw: `<g transform="rotate(${SLANT})">${rimmed(`${nib}/>`, FAINT)}${nib} fill="rgb(${c})"/></g>` }
 }
 
+function stripOf(wide, settings) {
+  const { w } = makeStroke(FILM, settings)
+  const high = Math.min(STRIP.most, Math.max(STRIP.least, w * wide))
+  const film = `<rect x="${-STRIP.wide / 2}" y="${(-high / 2).toFixed(1)}" width="${STRIP.wide}" height="${high.toFixed(1)}" rx="1"`
+  const before = STRIP.wide / 2 + 3
+  return { size: 2 * before, before, draw: `${rimmed(`${film}/>`, FAINT)}${film} fill="${settings.markerColor(FILM).ui}" fill-opacity=".62"/>` }
+}
+
 export function pictureOf(tool, wide, by = 'mouse', settings = inkSettings) {
+  if (tool === FILM) return stripOf(wide, settings)
   const { across, draw } = markOf(tool, wide, settings)
   if (across > LARGEST) return null
   const before = Math.ceil(across / 2 + 3)
@@ -142,7 +153,7 @@ export function holdTheNib(app) {
 
   reader.setTool = (tool) => {
     setTool(tool)
-    if (TOOL_KIND[reader.tool]) keep((nibOf = reader.tool))
+    if (TOOL_KIND[reader.tool] && reader.tool !== FILM) keep((nibOf = reader.tool))
     wear()
   }
 

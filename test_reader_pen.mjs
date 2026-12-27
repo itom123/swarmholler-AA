@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
 const INK = `
-  export const TOOL_KIND = { pen: 'pen', pencil: 'pencil', yellow: 'marker' }
+  export const TOOL_KIND = { pen: 'pen', pencil: 'pencil', yellow: 'marker', strip: 'marker' }
+  export const MARKER_COLORS = [{ ui: '#f4e400' }, { ui: '#ff5fa8' }, { ui: '#5fd35a' }]
   export const RANGES = { pen: { size: [0.4, 3.5] }, pencil: { size: [0.5, 3] }, marker: { size: [0.5, 1.8], opacity: [0.4, 1.25] }, eraser: { size: [0.5, 3] } }
   export const inkSettings = {
     get: (tool) => ({ pressure: made.pressure, size: made.size ?? 1, opacity: 1, tip: made.tip ?? 'chisel', tool }),
@@ -13,7 +14,7 @@ const INK = `
     markerColor: () => ({ ui: '#f4e400' }),
     onChange() {},
   }
-  export const makeStroke = (tool) => (tool === 'yellow' ? { w: 0.02, c: [255, 240, 130], tip: 'chisel' } : { w: 0.0024, c: [30, 28, 52], tip: 'round' })
+  export const makeStroke = (tool) => (tool === 'yellow' || tool === 'strip' ? { w: 0.02, c: [255, 240, 130], tip: 'chisel' } : { w: 0.0024, c: [30, 28, 52], tip: 'round' })
   export const pointFactors = (tool, force, sens) => ({ wf: force === null ? 1 : 1 + (0.15 + 2 * force ** 0.8 - 1) * sens, gf: tool === 'pencil' ? 0.7 : null })
   export const drawStroke = (ctx, stroke) => { ctx.drawn = stroke }
   export class InkLayer {
@@ -451,6 +452,16 @@ test('each tool shows its ink at the tip and on the band, and the band is as thi
     assert.ok(thick[0] < thick[1] && thick[1] < thick[2], `${tool} ${thick}`)
   }
   delete made.size
+})
+
+test('the strips stand in the tray in their colour, and the pointer is a strip', () => {
+  const look = lookOf('strip')
+  assert.deepEqual([look.shape, look.ink, look.others], ['film', '#f4e400', ['#ff5fa8', '#5fd35a']])
+  const pad = decodeURIComponent(standing(look))
+  for (const colour of ['#f4e400', '#ff5fa8', '#5fd35a']) assert.match(pad, new RegExp(`fill="${colour}"`))
+  for (const [wide, high] of [[200, 9], [900, 18], [4000, 26]]) assert.match(pictureOf('strip', wide).draw, new RegExp(`width="46" height="${high}.0"`))
+  const { size, before } = pictureOf('strip', 900)
+  assert.deepEqual([size, before], [52, 26])
 })
 
 test('a round highlighter has a round tip, as wide as its line', () => {

@@ -1,4 +1,5 @@
-import { inkSettings, RANGES, TOOL_KIND } from '../js/ink.js'
+import { inkSettings, MARKER_COLORS, RANGES, TOOL_KIND } from '../js/ink.js'
+import { LONG as FILM } from './film.js'
 
 const LONG = 54
 const PAST = 90
@@ -53,6 +54,7 @@ function bandOf(kind, size) {
 }
 
 export function lookOf(tool, settings = inkSettings) {
+  if (tool === FILM) return { shape: 'film', ink: settings.markerColor(tool).ui, others: MARKER_COLORS.map(({ ui }) => ui).filter((ui) => ui !== settings.markerColor(tool).ui).slice(0, 2) }
   const kind = TOOL_KIND[tool]
   if (!kind) return { shape: 'eraser', ink: RUBBER }
   const { size, tip, opacity } = settings.get(tool)
@@ -78,7 +80,14 @@ function drawn({ ink, band, sign, shape }, { half, tip, side: [up, down], band: 
   return `<defs>${defs}${SHADOW}</defs><g filter="url(#shadow)"><g fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round">${rim}</g></g><g fill="none" stroke="#24242c" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round">${rim}</g>${all}`
 }
 
-export const standing = (look) => picture(BOX.width, BOX.height, Object.values(BOX), drawn(look, formOf(look.shape), false))
+function pad({ ink, others: [one, other] }) {
+  const film = (x, y, colour, wide = 4.6) => `<path fill="${colour}" d="M${x} ${y}h${wide}V${PAST}h${-wide}Z"/><path fill="url(#sheen)" d="M${x} ${y}h${wide}V${PAST}h${-wide}Z"/>`
+  const card = `M-8.6 17.5a2.6 2.6 0 0 1 2.6-2.6H6a2.6 2.6 0 0 1 2.6 2.6V${PAST}H-8.6Z`
+  const sheen = '<linearGradient id="sheen" x2="1"><stop stop-color="#fff" stop-opacity=".34"/><stop offset=".45" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity=".14"/></linearGradient>'
+  return `<defs>${across('white', 8.6, WHITE)}${sheen}</defs><path fill="url(#white)" d="${card}"/>${film(-7.4, 9, one)}${film(2.8, 9, other)}${film(-2.3, 1, ink)}`
+}
+
+export const standing = (look) => picture(BOX.width, BOX.height, Object.values(BOX), look.shape === 'film' ? pad(look) : drawn(look, formOf(look.shape), false))
 
 export function inHand(look, edge) {
   const slope = look.shape === 'chisel' ? Math.hypot(1, RISE) : 1

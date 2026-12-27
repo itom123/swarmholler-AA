@@ -58,9 +58,9 @@ OBJECTS = "app|made|reader|ui|shelf|stage|titles|renderer|palette|lighting|light
 MEMBER = re.compile(rf"(?<![\w.$])(?:{OBJECTS})((?:\??\.[A-Za-z_]\w*)+)")
 APART = re.compile(rf"\{{([\w\s,:=]*)\}}\s*=\s*(?:{OBJECTS})\b")
 OUR_OWN = {
-    "data-alone", "data-drawn", "data-form", "data-forms", "data-glass-highlight", "data-glass-host", "data-glass-moving", "data-glass-ready", "data-growing", "data-held",
-    "data-leaving", "data-lens", "data-lit", "data-new", "data-ours", "data-tone", "data-turning", "absolute", "behind", "chosen", "halo", "lamp", "lamplight",
-    "library", "marks", "pointer-events-none", "print", "seat",
+    "data-alone", "data-cut", "data-drawn", "data-form", "data-forms", "data-glass-highlight", "data-glass-host", "data-glass-moving", "data-glass-ready", "data-growing", "data-held",
+    "data-leaving", "data-lens", "data-lit", "data-new", "data-ours", "data-tone", "data-turning", "data-words", "absolute", "behind", "chosen", "halo", "lamp", "lamplight",
+    "film", "isLooking", "library", "marks", "pointer-events-none", "print", "rb-strip", "seat", "showEdge", "tabBoxes",
 }
 
 
@@ -165,7 +165,7 @@ def needed(ours: Path) -> set[str]:
     members = {name for match in MEMBER.finditer(source) for name in re.findall(r"\w+", match[1])}
     members |= {name for match in APART.finditer(source) for name in listed(match[1])}
     asked = [f"#{match[1]}" if match[1] else match[3] for match in ASKED.finditer(source)]
-    return {*(set(places) - OUR_OWN), *names_in("\n".join([*controls, *asked])), *names_in(look), *members}
+    return {*(set(places) - OUR_OWN), *names_in("\n".join([*controls, *asked])), *names_in(look), *(members - OUR_OWN)}
 
 
 def taken(source: str) -> Iterator[tuple[str, list[str]]]:

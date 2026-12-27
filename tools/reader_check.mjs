@@ -121,6 +121,34 @@ class Page {
     await move('mouseReleased', path.at(-1), { clickCount: 1 })
   }
 
+  async swipe(from, to, ms) {
+    const steps = 12
+    const began = Date.now() / 1000
+    const say = (type, k) => this.send('Input.dispatchTouchEvent', { type, timestamp: began + (ms * k) / steps / 1000, touchPoints: type === 'touchEnd' ? [] : [{ x: from[0] + ((to[0] - from[0]) * k) / steps, y: from[1] + ((to[1] - from[1]) * k) / steps }] })
+    await say('touchStart', 0)
+    for (let k = 1; k <= steps; k += 1) {
+      await wait(Math.max(0, 1000 * began + (ms * k) / steps - Date.now()))
+      await say('touchMove', k)
+    }
+    await say('touchEnd', steps)
+  }
+
+  onLine(line, share) {
+    return this.until('the words of the page', (_window, { reader }, line, share) => {
+      const n = reader.solo ? reader.pageHere() : reader.spreadPages().right ?? reader.spreadPages().left
+      const found = reader.text.words(n)?.lines[line]
+      return found && reader.pagePx(n, found.x0 + (found.x1 - found.x0) * share, (found.y0 + found.y1) / 2)
+    }, { inside: true, values: [line, share] })
+  }
+
+  strips() {
+    return this.inside((window, { reader }) => ({
+      films: [...reader.ink.marks.values()].flat().filter(({ tool }) => tool === 'strip' || tool === 'tab').map(({ tool }) => tool).join(' '),
+      tabs: reader.tabBoxes().filter(({ box }) => box.l > 0 && box.r < window.innerWidth).length,
+      isLooking: reader.isLooking,
+    }))
+  }
+
   async key(key, code, number) {
     for (const type of ['keyDown', 'keyUp']) await this.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: number })
   }
@@ -406,7 +434,7 @@ async function desktop() {
     const wrong = []
     await page.inside((_window, folio) => folio.ui.pokeChrome())
     const tools = await page.inside((_window, folio) => folio.ui.tools.map((button) => button.dataset.tool))
-    if (tools.length < 5) wrong.push(`only ${tools.length} tools`)
+    if (tools.length < 6) wrong.push(`only ${tools.length} tools`)
     for (const tool of tools) {
       const seen = await page.inside((window, { reader }, tool) => {
         if (reader.tool !== tool) reader.setTool(tool)
@@ -417,7 +445,7 @@ async function desktop() {
         const bar = document.getElementById('tray').getBoundingClientRect()
         return { place: place.backgroundImage.slice(0, 24), small: small.backgroundImage === place.backgroundImage, pointer: stage.cursor.slice(0, 24), hand: stage.cursor.includes('rotate(-45)'), mark: nib.backgroundImage.slice(0, 5), inside: box.top >= bar.top, old: document.querySelectorAll('.tray-tools canvas').length }
       }, tool)
-      wrong.push(...same(tool, JSON.stringify(seen), JSON.stringify({ place: 'url("data:image/svg+xml,', small: true, pointer: 'url("data:image/svg+xml,', hand: true, mark: 'url("', inside: true, old: 0 })))
+      wrong.push(...same(tool, JSON.stringify(seen), JSON.stringify({ place: 'url("data:image/svg+xml,', small: true, pointer: 'url("data:image/svg+xml,', hand: true, mark: 'url("', inside: true, old: 0 }).replace('"hand":true', `"hand":${tool !== 'strip'}`)))
     }
     await page.picture('tools')
     await page.inside((_window, { reader }) => { reader.setTool('pen'); reader.setTool('pen') })
@@ -439,6 +467,28 @@ async function desktop() {
     const left = await count()
     await page.inside((_window, { reader }) => reader.setTool(reader.tool))
     return [same('strokes', written, before + 1), same('the tool', tool, 'pen'), same('strokes after the eraser', left, before)]
+  })
+  await check('strips lie on their lines and stand out at the edge, a second click takes one off, and undo brings it back', async () => {
+    const wrong = []
+    const see = async (what, films, tabs) => {
+      const found = await page.until(what, (_window, { reader }, tabs) => reader.tabBoxes().length === tabs, { inside: true, values: [tabs] }).then(() => page.strips())
+      wrong.push(...same(what, found.films, films), ...same(`${what}, at the edge`, found.tabs, tabs))
+    }
+    await page.inside((_window, { reader }) => reader.setTool('strip'))
+    await page.draw([await page.onLine(3, 0.4)])
+    await see('a short strip', 'tab', 1)
+    await page.drag(await page.onLine(6, 0.02), await page.onLine(8, 0.98))
+    await see('a paragraph', 'tab strip strip strip', 2)
+    await page.picture('strips')
+    await page.draw([await page.onLine(3, 0.4)])
+    await see('the short strip is off', 'strip strip strip', 1)
+    await page.inside((_window, { reader }) => reader.undo())
+    await see('undo', 'strip strip strip tab', 2)
+    await page.draw([await page.onLine(3, 0.4)])
+    await page.draw([await page.onLine(7, 0.4)])
+    await see('all are off', '', 0)
+    await page.inside((_window, { reader }) => reader.setTool('strip'))
+    return wrong
   })
   await check('Back leads to the page before', async () => {
     await page.inside((_window, folio) => folio.ui.pokeChrome())
@@ -1053,6 +1103,30 @@ async function phone() {
     const wrong = await fillsThePhone(page)
     await page.picture('phone-epub')
     return wrong
+  })
+  await check('on a phone, a new strip shows the edge once, a slow drag shows it again, and a quick one turns the page', async () => {
+    const looks = (what, on) => page.until(what, (_window, { reader }, on) => reader.isLooking === on && Math.abs(reader.pan.x - reader.panTarget.x) < 0.02, { inside: true, values: [on] })
+    await page.inside((_window, { reader }) => reader.goToPage(19))
+    await page.until('page 19', (_window, { reader }) => reader.pageHere() === 19, { ms: SLOW_MS, inside: true })
+    await atRest(page)
+    await page.inside((_window, { reader, ui }) => { reader.setTool('strip'); ui.restChrome() })
+    const at = await page.onLine(3, 0.4)
+    await page.swipe(at, at, 30)
+    await page.until('the strip', (_window, { reader }) => reader.tabBoxes().length === 1, { inside: true })
+    await page.inside((_window, { reader }) => reader.setTool('strip'))
+    await looks('the edge by itself', true)
+    const once = await page.strips()
+    await page.picture('phone-edge')
+    await looks('the page by itself', false)
+    await page.swipe([300, 420], [170, 424], 900)
+    await looks('the edge after a slow drag', true)
+    const again = await page.strips()
+    await page.swipe([120, 420], [260, 424], 140)
+    await looks('the page after a quick swipe', false)
+    const before = await page.inside((_window, { reader }) => reader.pageHere())
+    await page.swipe([320, 420], [90, 420], 110)
+    await page.until('the next page', (_window, { reader }, before) => reader.pageHere() === before + 1 && !reader.flights.length, { ms: SLOW_MS, inside: true, values: [before] })
+    return [same('the strip', once.films, 'tab'), same('at the edge', [once.tabs, again.tabs], [1, 1]), same('after the turn', (await page.strips()).isLooking, false)]
   })
   await check('original pages open on the other device with their mark, and fill the phone', async () => {
     await page.visit(`/read/${items.designed.id}`)

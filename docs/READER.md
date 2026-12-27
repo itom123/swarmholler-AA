@@ -48,6 +48,9 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
 | `tools.js` | [How the tools look](#how-the-tools-look), in the bar and at the pointer |
+| `film.js`, `strips.js`, `tabs.js` | [Sticky strips](#sticky-strips): their place on the page, the tool, and the ends that stand out of the book |
+| `glance.js` | [A look at the edges](#a-look-at-the-edges) of the book on a phone |
+| `whole.js` | [Full screen](#full-screen), and a display that stays on while a member reads |
 | `stay.js` | [The last page](#the-last-page): what counts as the place of the member |
 | `relay.js` | Finds the same page after a change of type |
 | `bookmark.js` | [Bookmarks](#bookmarks): the answer of the flag |
@@ -391,6 +394,27 @@ Browsers refuse a pointer larger than 128 px. Near the edge of the window, Chrom
 
 `skin.css` is served with `!important` on each line. Thus a style on an element has no effect, and the pictures come as variables: `--look` for a tool, `--mark` for the mark under a stylus.
 
+## Sticky strips
+
+A strip of see-through film marks a line or a paragraph, and its end stands out of the book. Thus a member sees the marked places also when other pages are open. It is a sixth tool in the bar, next to the highlighters.
+
+| The member | The strip |
+| --- | --- |
+| Taps a line, **Short** is chosen | A tab in the margin beside the line. No word is covered. |
+| Taps a line, **Long** is chosen | Film over the full line and out of the page |
+| Drags over words or lines | Film over these words. The first line gets the tab. If the words end before the line does, the tab stands alone in the margin. |
+| Taps a strip with the tool | It comes off. Undo brings it back. The eraser also takes it off. |
+| Taps the end of a strip without the tool | On another page: its words and its page, and a second tap goes there. On the open page: **Remove**. |
+
+- **A strip is a mark like all others.** It is a stroke in the marks of its page (`tool: 'strip'` or `'tab'`) with the words below it. Thus the account, two devices, undo, the list of notes, new editions and a change of type treat it like a highlighter. The server and the tables did not change. A tab of the browser with older code shows it as highlighter.
+- **Lines of one paragraph are one strip.** Neighbouring lines with the same colour have one tab (`runsOf` in `film.js`).
+- **A short strip holds on to the first word of its line,** so it stays one piece if the type changes. Its name in the list is the full line.
+- **A page without words** (a scan) takes strips too, at the height of the pointer.
+- **On the page** the film is painted into the picture of the marks, so the paper, the dark pages and the lamps treat it like ink. **Outside the page** it is a 3D sheet of the same plastic for all strips of the book (`tabs.js`), at the place of its leaf in the block. 300 strips take 0.013 ms for each picture at rest and 2.6 ms when one of them moves.
+- **The six colours** are the colours of the highlighter.
+
+`test_reader_strips.mjs` checks the places. The Chrome check puts strips on a line and on a paragraph, takes them off and brings them back.
+
 ## On a phone
 
 An upright phone shows one page at a time. Folio fits the paper on the screen, and the margins leave letters of about 9 pixels. `frame.js` fits the print instead: about 12 to 13 pixels, and the full page is still on the screen. Nothing is typeset again, so page numbers and notes stay the same on all devices.
@@ -399,6 +423,32 @@ An upright phone shows one page at a time. Folio fits the paper on the screen, a
 - **Print is never cut.** A page with a wider table or picture shows all of it. The next page has the usual view again. Page numbers, running heads and footnotes are print.
 - **The paper is one step away.** Pinch out a little to see the whole paper with the notes in its margins, and further for both pages. Two taps go back to the print.
 - **A scan without words shows the paper.** So do wide screens, and tablets, whose letters are large enough.
+
+### A look at the edges
+
+With one page on the screen, the strips and the ribbons are beside it. `glance.js` tells from the movement of the finger what the member wants:
+
+| Movement | Result |
+| --- | --- |
+| Quick swipe to the side | The page turns, as before |
+| Slow drag to the side, or a drag after a rest | The view goes with the finger to the edge of the book. There the ends of all strips stand out of the block, and the wall of the room shows. |
+| Drag down or up | The head of the book with the ribbons, or its foot |
+| Slow drag that goes on past the edge, over almost half of the screen | The page lifts and turns with the finger |
+| Finger on the outer rim of the page (8% of its width) | The page lifts at once |
+
+- **The limit is 0.35 px/ms** at the moment when the finger has moved 8 px. A finger that rested for 0.26 s first always looks. A swipe of a page is three times as quick.
+- **Folio lifts the page in the outer 22%** of its width. A thumb starts there, so on one page `glance.js` leaves only the rim for this.
+- **The view stays at the edge** if the finger goes 40% of the way. A tap on a strip or a ribbon works there as on a computer. A tap beside it, or a quick swipe back, leads to the page.
+- **After the first strips on a phone, the view shows the edge once** for 1.2 seconds, when the member puts the tool away. Thus they learn where the ends are.
+- With a tool in hand, close to the text, or with both pages on the screen, the finger does what it did before.
+
+`test_reader_glance.mjs` checks the movements. The Chrome check does them with real touches on a phone.
+
+### Full screen
+
+- **A phone opens a book in full screen,** if its browser can do this (Android). Back leaves both. The button at the right end of the bar leaves full screen and goes back to it, also on a computer. The browser remembers the choice (`library.full`).
+- **An iPhone has no full screen for web pages.** There the button does not show. A member who puts the library on the Home Screen gets it without the bars of Safari (`mobile-web-app-capable` in `babel/frontend/index.html`).
+- **The display stays on** for 4 minutes after each touch while a book is open.
 
 ## The first drawing
 
