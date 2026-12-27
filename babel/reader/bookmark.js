@@ -1,5 +1,5 @@
 import { status } from '../js/arrange.js'
-import { ICON, nameIt } from '../js/icons.js'
+import { ICON } from '../js/icons.js'
 import { flagsOf } from '../js/markers.js'
 import * as place from './place.js'
 import * as store from './store.js'
@@ -9,7 +9,7 @@ const STEPS = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
 const GROUPS = [
   { key: 'all', name: 'All', fits: () => true },
   { key: 'reading', name: 'Reading', fits: (book) => status(book) === 'reading' },
-  { key: 'memorised', name: 'Memorised', fits: (book) => flagsOf(book).length > 0 },
+  { key: 'bookmarked', name: 'Bookmarked', fits: (book) => flagsOf(book).length > 0 },
   { key: 'finished', name: 'Finished', fits: (book) => status(book) === 'finished' },
 ]
 
@@ -18,13 +18,6 @@ let group = 'all'
 const waiting = new Map()
 
 const flagsIn = ({ bookmarks = [], flagNames }) => ({ bookmarks, flagNames: flagNames && { ...flagNames } })
-
-function pagesHere() {
-  const { reader } = app
-  const numbers = Object.values(reader.spreadPages()).filter(Boolean)
-  const names = (numbers.length ? numbers : [reader.pageHere()]).map((n) => reader.pageName(n))
-  return `${names.length > 1 ? 'Pages' : 'Page'} ${names.join('–')}`
-}
 
 function putBack(meta, { bookmarks, flagNames }) {
   const { reader } = app
@@ -42,7 +35,7 @@ async function save(meta) {
   await store.putBook(meta)
 }
 
-async function memorise(toggle) {
+async function mark(toggle) {
   const { reader, ui } = app
   const { meta } = reader
   if (!reader.isOpen || !meta) return
@@ -51,7 +44,6 @@ async function memorise(toggle) {
   waiting.set(id, line)
   const mine = (line.count += 1)
   line.left += 1
-  const pages = pagesHere()
   const before = flagsIn(meta).bookmarks.length
   toggle()
   const now = flagsIn(meta)
@@ -61,13 +53,13 @@ async function memorise(toggle) {
     await save(meta)
     line.safe = now
     if (!isLast()) return
-    ui.toast(`${pages} ${isAdded ? 'memorised' : 'no longer memorised'}`)
+    ui.toast(isAdded ? 'Bookmark added' : 'Bookmark removed')
     void place.flush()
   } catch (failure) {
     console.warn('book', failure.message)
     if (!isLast()) return
     putBack(meta, line.safe)
-    ui.toast(`${pages} could not be ${isAdded ? 'memorised' : 'changed'}. Try again.`, LOST_MS)
+    ui.toast(`The bookmark could not be ${isAdded ? 'saved' : 'removed'}. Try again.`, LOST_MS)
   } finally {
     line.left -= 1
     if (!line.left) waiting.delete(id)
@@ -85,23 +77,6 @@ function after(name, job) {
   }
 }
 
-function nameNotes(box) {
-  box.querySelector('.none')?.setAttribute('aria-label', 'Nothing memorised or marked yet')
-  for (const field of box.querySelectorAll('[data-flag]')) {
-    field.setAttribute('aria-label', 'Name of the memorised page')
-    if (field.placeholder === 'Bookmark') field.placeholder = 'Memorised'
-  }
-}
-
-function nameStrips() {
-  for (const strip of document.querySelectorAll('#panel-body .strip')) strip.setAttribute('aria-label', strip.getAttribute('aria-label').replace(/^Bookmark/, 'Memorised'))
-}
-
-function nameKey() {
-  const key = [...document.querySelectorAll('#panel-body kbd')].find(({ textContent }) => textContent === 'B')
-  if (key) key.nextElementSibling.textContent = 'Memorise'
-}
-
 function make(tag, className, more = {}) {
   const el = Object.assign(document.createElement(tag), { className })
   for (const [name, value] of Object.entries(more)) el.setAttribute(name, value)
@@ -111,12 +86,12 @@ function make(tag, className, more = {}) {
 function showPages({ button, row, book }) {
   const flags = flagsOf(book)
   if (!flags.length) return
-  const count = make('span', 'n memorised', { role: 'img', 'aria-label': `${flags.length} memorised` })
+  const count = make('span', 'n bookmarked', { role: 'img', 'aria-label': `${flags.length} ${flags.length === 1 ? 'bookmark' : 'bookmarks'}` })
   count.innerHTML = `${ICON.flag}${flags.length}`
   button.insertBefore(count, button.querySelector('.ring'))
   const pages = make('div', 'chips')
   for (const { page, label, name } of flags) {
-    const strip = make('button', 'strip', { type: 'button', 'data-page': page, 'aria-label': `Memorised, page ${label}${name && `, ${name}`}` })
+    const strip = make('button', 'strip', { type: 'button', 'data-page': page, 'aria-label': `Bookmark, page ${label}${name && `, ${name}`}` })
     strip.textContent = name || label
     pages.append(strip)
   }
@@ -190,10 +165,6 @@ export function connect(folio) {
   app = folio
   const { reader } = app
   const toggle = reader.toggleBookmark.bind(reader)
-  reader.toggleBookmark = () => memorise(toggle)
-  nameIt(document.getElementById('rb-bookmark'), 'Memorise')
-  after('fillNotes', nameNotes)
-  after('openDetails', nameStrips)
-  after('openSettings', nameKey)
+  reader.toggleBookmark = () => mark(toggle)
   after('openIndex', offerGroups)
 }

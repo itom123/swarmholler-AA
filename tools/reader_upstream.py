@@ -60,7 +60,7 @@ APART = re.compile(rf"\{{([\w\s,:=]*)\}}\s*=\s*(?:{OBJECTS})\b")
 OUR_OWN = {
     "data-alone", "data-drawn", "data-form", "data-forms", "data-glass-highlight", "data-glass-host", "data-glass-moving", "data-glass-ready", "data-growing", "data-held",
     "data-leaving", "data-lens", "data-lit", "data-new", "data-ours", "data-sift", "data-tone", "data-turning", "absolute", "behind", "chosen", "halo", "lamp", "lamplight",
-    "library", "marks", "memorised", "pointer-events-none", "print", "seat", "sift",
+    "library", "marks", "bookmarked", "pointer-events-none", "print", "seat", "sift",
 }
 
 

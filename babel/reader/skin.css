@@ -562,19 +562,19 @@ body[data-mode='shelf'] #bar-name {
   }
 }
 
-.memorised {
+.bookmarked {
   display: flex;
   align-items: center;
   gap: 3px;
 }
 
-.memorised svg {
+.bookmarked svg {
   width: 16px;
   height: 16px;
   color: var(--flag);
 }
 
-.memorised path {
+.bookmarked path {
   fill: currentColor;
 }
 
@@ -602,7 +602,7 @@ body[data-mode='shelf'] #bar-name {
   }
 }
 
-.books:not([data-sift='memorised']) .chips,
+.books:not([data-sift='bookmarked']) .chips,
 .books.selecting .chips,
 body[data-mode='reading'] .books .chips {
   display: none;

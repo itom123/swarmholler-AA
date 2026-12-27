@@ -47,7 +47,8 @@ If the author gives a licence, write it here and in [THIRD_PARTY_NOTICES.md](../
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
-| `memorise.js` | [Memorised pages](#memorised-pages): the answer of the flag, and the groups in the list of books |
+| `stay.js` | [The last page](#the-last-page): what counts as the place of the member |
+| `bookmark.js` | [Bookmarks](#bookmarks): the answer of the flag, and the groups in the list of books |
 | `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
@@ -117,19 +118,31 @@ For the member it is one book:
 - **Bookmarks and notes stay** with the form in which they were made. They are there again when this form opens.
 - **The binding, the paper and the shelf** are the same for both forms.
 
-## Memorised pages
+## The last page
 
-The flag in the bar, or the key B, memorises the pages that are open. In the record of the book, a memorised page is a bookmark of Folio. Thus all rules for bookmarks in this document apply to it, and bookmarks from before are memorised pages now.
+**A book opens at the page that was on the screen last.** The member does nothing for it. It does not matter how they came to the page: an arrow key, the slider, a page number, the contents, a search or a bookmark.
 
-- **The flag belongs to the open leaf.** Its left and right page are memorised together, also on a phone that shows one of them. The message names both.
-- **The flag is red** on memorised pages. The same pages have a flag on the book, in the slider of the pages and in the notes.
+- **A jump counts at once.** Folio takes a jump for a short look, and keeps the page before it as the place until some more leaves are turned. `stay.js` puts our own rule in its place. The button **Back to page …** stays until the member reads on.
+- **The page to come counts.** While leaves are in the air, the place is the page where they land.
+- **A phone shows one page of the two.** If the book is opened on a wide screen and nobody turns a page there, the phone gets the same page again.
+- **A book that is closed while it still opens** keeps its place.
+- **When it is saved:** in the browser 0.6 seconds after the page came to rest, and in the account at most 3 seconds later. A tab that is hidden or closed saves at once. If a tab or a device dies, the other devices are thus at most 4 seconds behind.
+
+`test_reader_stay.mjs` checks the rule. The Chrome check goes to a page in four ways, leaves the book, opens it again and compares the page. It also does this with a reload, a tab that dies, and a phone.
+
+## Bookmarks
+
+The flag in the bar, or the key B, sets a bookmark at the pages that are open.
+
+- **The flag belongs to the open leaf.** Its left and right page have one bookmark, also on a phone that shows one of them.
+- **The flag is red** where a bookmark is. The same pages have a flag on the book, in the slider of the pages and in the notes.
 - **A message tells the result.** It comes after the browser stored the change. Then the change goes to the account at once. Without a connection, the reader sends it later.
-- **If the browser cannot store the change,** the flag goes back to its state before, a page that keeps its flag also keeps its name, and the message says so. The same is true if the book left the shelf on another device.
-- **Quick presses** give one message, for the last press. A page cannot be memorised twice.
+- **If the browser cannot store the change,** the flag goes back to its state before, a bookmark that stays also keeps its name, and the message says so. The same is true if the book left the shelf on another device.
+- **Quick presses** give one message, for the last press.
 
-**The list "All books"** has four groups: All, Reading, Memorised and Finished. A group without books cannot be chosen. The search works inside the group. Each book shows how many times the flag was set, and a ring for the part that was read. In the group Memorised, each book shows its pages, and a click opens the book there. These pages do not show while another book is open, because Folio then opens the book at its last place. The groups do not show while books are selected for removal: a book that is hidden must not be removed.
+**The list "All books"** has four groups: All, Reading, Bookmarked and Finished. A group without books cannot be chosen. The search works inside the group. Each book shows how many times the flag was set, and a ring for the part that was read. In the group Bookmarked, each book shows its bookmarks, and a click opens the book there. They do not show while another book is open, because Folio then opens the book at its last place. The groups do not show while books are selected for removal: a book that is hidden must not be removed.
 
-`test_reader_memorise.mjs` checks the flag. The Chrome check memorises a page, loads it again, finds it in the list, and looks at the list on a phone.
+`test_reader_bookmark.mjs` checks the flag. The Chrome check sets a bookmark, loads the book again, finds it in the list, and looks at the list on a phone.
 
 ## What is kept where
 
@@ -143,7 +156,7 @@ The flag in the bar, or the key B, memorises the pages that are open. In the rec
 - Each of the [two forms of a book](#two-forms-of-a-book) has its own file, place, bookmarks and notes.
 - The databases have the account number in their name, for example `folio-library@7`. A second account in the same browser has its own shelf.
 - **Signing out removes the books from the browser.** This occurs only if the account has everything. The reader compares each book and its notes with the account first. If something is missing there, the books stay until the next sign-in.
-- The record goes to the account 20 seconds after a page turn, 4 seconds after a note, and when the member leaves the book.
+- The record goes to the account 3 seconds after a page turn, 4 seconds after a note, and when the member leaves the book.
 - The record shows which books a member reads. The pages do not show it to an administrator, but the database contains it.
 
 ## One file, one place

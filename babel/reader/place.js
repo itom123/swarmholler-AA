@@ -6,6 +6,7 @@ import { browser, change, entryOf, fileOf, isSettledNow, noted, NOTHING, settleW
 import { alike, baseFor, isWhole, mergeBook, mergeMarks, plain, readAt, same, sameShare, setLike } from './merge.js'
 import { host } from './realm.js'
 
+const TURN_MS = 3000
 const SOON_MS = 4000
 const LATER_MS = 20_000
 const LAST_WORDS = 60_000
@@ -199,7 +200,7 @@ export function note(book, marked = false) {
   const { gone, revision, marked: count = 0 } = entryOf(book.id) ?? NOTHING
   if (gone) instead(book.id, revision)
   else if (marked) change(book.id, { marked: count + 1, markedAt: Date.now() })
-  plan(marked ? SOON_MS : LATER_MS)
+  plan(marked ? SOON_MS : TURN_MS)
 }
 
 export function begin(book) {
