@@ -1014,6 +1014,27 @@ class Starting(unittest.TestCase):
             done = subprocess.run([sys.executable, "-B", "-c", f"import {name}"], cwd=ROOT / "babel", env={**os.environ, "PYTHONPATH": ""}, capture_output=True, text=True, timeout=60)
             self.assertEqual(done.returncode, 0, done.stderr[-500:])
 
+    def test_nobody_sees_a_database_that_is_half_made(self):
+        home = Path(tempfile.mkdtemp(prefix="babel-repository-create-test-"))
+        self.addCleanup(remove, home)
+        connect, seen = store.connect, []
+
+        def look(_statement):
+            with contextlib.closing(sqlite3.connect(home / store.DATABASE)) as other:
+                made = other.execute("SELECT count(*) FROM sqlite_master WHERE name='keeper'").fetchone()[0]
+                seen.append(other.execute("SELECT count(*) FROM keeper").fetchone()[0] if made else None)
+
+        def watched(data):
+            conn = connect(data)
+            conn.set_trace_callback(look)
+            return conn
+
+        with mock.patch.object(store, "connect", watched):
+            store.create(home)
+        self.assertEqual(set(seen), {None})
+        with contextlib.closing(connect(home)) as conn:
+            self.assertEqual(conn.execute("SELECT seen_at FROM keeper").fetchone()["seen_at"], 0)
+
     @unittest.skipUnless(os.name == "nt", "the lane runs on Windows")
     def test_the_lane_starts_its_process_again_and_ends_it(self):
         home = Path(tempfile.mkdtemp(prefix="babel-repository-lane-test-"))
