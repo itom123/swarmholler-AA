@@ -129,6 +129,33 @@ class Folds(unittest.TestCase):
             self.assertAlmostEqual(page_cut.place_to_cut(None, seen(fold=0.48)._replace(clear=clear), 0.5), wanted)
 
 
+    def test_a_slanted_shadow_beside_an_empty_page_is_a_fold(self):
+        def drawn(*parts):
+            rows = [bytearray(400) for _ in range(300)]
+            for part in parts:
+                for y, row in enumerate(rows):
+                    part(y, row)
+            return page_cut.Picture(400, 300, 255, b"".join(map(bytes, rows)))
+
+        def shadow(y, row):
+            start = 185 + y // 12
+            row[start:start + 25] = b"\x01" * 25
+
+        def words(first, last):
+            def write(y, row):
+                if y % 8 < 4:
+                    row[first:last] = b"\x01\x00" * ((last - first) // 2)
+            return write
+
+        joined = seen("joined")
+        for parts, is_cut in (((shadow, words(240, 380)), True), ((words(20, 160), shadow), True), ((words(20, 380), shadow), False), ((words(150, 380),), False)):
+            with self.subTest(len(parts)), mock.patch.object(page_cut, "picture", return_value=drawn(*parts)):
+                place = page_cut.place_to_cut(None, joined, 0.5)
+                self.assertEqual(place is not None, is_cut)
+                if is_cut:
+                    self.assertAlmostEqual(place, 0.5, delta=0.041)
+
+
 class Sheets(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp(dir=_TMP))
@@ -278,6 +305,29 @@ class Cutting(unittest.TestCase):
         details.use(self.conn, item_id, {"title": "The Made Book (excerpt)", "authors": ["Ann Writer"], "keywords": ["time"]}, {})
         row = self.conn.execute("SELECT title, keywords FROM items WHERE id=?", (item_id,)).fetchone()
         self.assertEqual((row["title"], json.loads(row["keywords"])), ("The Made Book", ["excerpt", "time"]))
+
+    def found(self, item_id: str, sure: float = 0.95, **changed) -> dict:
+        listed = {"title": "Made Talks: 1972-1990", "authors": ["Ann Writer, Bo Translator"], "year": 1995, "kind": "book"}
+        now = server.now_iso()
+        self.conn.execute(
+            "INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at,changed_at) VALUES(?,1,?,'{}',?,'ready',?,?,?)",
+            (item_id, f"zlive:{item_id}", json.dumps(listed), item_id, now, now))
+        kept = {"title": listed["title"], "authors": json.dumps(listed["authors"]), "year": 1995, **changed}
+        self.conn.execute("UPDATE items SET title=?, authors=?, year=? WHERE id=?", (*kept.values(), item_id))
+        printed = {"title": "Made Talks, 1972-1990", "authors": ["Ann Writer"], "year": 1996, "confidence": dict.fromkeys(("title", "authors", "year"), sure)}
+        details.use(self.conn, item_id, printed, {})
+        return dict(self.conn.execute("SELECT i.title, i.authors, i.year, f.original_filename FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.id=?", (item_id,)).fetchone())
+
+    def test_the_title_page_corrects_the_listing_of_a_found_book(self):
+        self.assertEqual(self.found(self.add()), {
+            "title": "Made Talks, 1972-1990", "authors": '["Ann Writer"]', "year": 1996, "original_filename": "Ann Writer - Made Talks, 1972-1990.pdf"})
+
+    def test_a_listing_stays_if_the_reading_is_not_sure(self):
+        self.assertEqual(self.found(self.add(), sure=0.6)["authors"], '["Ann Writer, Bo Translator"]')
+
+    def test_what_a_person_typed_stays(self):
+        row = self.found(self.add(), title="My Own Title", authors='["Me"]')
+        self.assertEqual((row["title"], row["authors"]), ("My Own Title", '["Me"]'))
 
 
 if __name__ == "__main__":
