@@ -14,6 +14,7 @@ import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
 import * as place from './place.js'
 import * as ours from './shelf.js'
+import { bindInSilk } from './silk.js'
 import { connect as stayOnThePage } from './stay.js'
 import * as store from './store.js'
 
@@ -113,6 +114,7 @@ async function start() {
   books.connect(app)
   offerForms(app)
   offerBookmarks(app)
+  bindInSilk(app)
   stayOnThePage(app)
   ours.connect(app)
   markOnce(app.reader)

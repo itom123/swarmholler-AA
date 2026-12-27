@@ -50,6 +50,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `stay.js` | [The last page](#the-last-page): what counts as the place of the member |
 | `relay.js` | Finds the same page after a change of type |
 | `bookmark.js` | [Bookmarks](#bookmarks): the answer of the flag |
+| `ribbon.js`, `silk.js` | [The ribbon](#the-ribbon) in the book: its shape on the page, and its cloth and shadow |
 | `shelf.js` | Tells the library page about [the shelf](#the-shelf), and does what the member asks for there |
 | `keys.js` | The space bar and Enter press the control that has the focus. They do not turn the page at the same time. |
 | `parts.js` | The list of controls that a member may see |
@@ -145,13 +146,26 @@ The flag in the bar, or the key B, sets a bookmark at the pages that are open.
 
 `test_reader_bookmark.mjs` checks the flag. The Chrome check sets a bookmark, loads the book again, and opens the bookmark from the shelf.
 
+### The ribbon
+
+Each bookmark is a silk ribbon that is folded over the head of its leaf. Folio has a flat strip of paper there. The strip was one plane, but a page is round near the spine: the page cut the strip, and only a part of it showed.
+
+- **The ribbon lies on the page.** Each of its points takes its place from the points of the leaf (`surface` in `ribbon.js`), 0.16 mm above the paper. Thus the page cannot cut it, not at the spine and not while the leaf turns.
+- **Between closed pages** the ribbon has no lower part, so nothing can come through the leaf above it.
+- **Its size is small:** 7 mm wide, 12 mm above the page, 6 mm on the page. The part on the page stays above the first line of print.
+- **The cloth takes the light of the room.** It uses Folio's own material (`makeSkin`), so each lamp and each weather shines on it. The weave, the seams and the soft sheen are ours. The silk has little gloss, because a desk lamp makes a glossy ribbon pale.
+- **It has a shadow** on the page and behind the part that stands out. The shadow behind goes away while the leaf stands upright.
+- **What Folio does with a flag stays.** Its mesh is still there, but nobody sees it. It carries the ribbon, says where a tap hits, and rises after the first tap. `bindInSilk` gives the ribbon's size to `FLAG`, so that the book leaves the correct room above it.
+
+At rest, 26 ribbons take 0.01 ms for each picture: a ribbon is laid again only if its leaf moves. `test_reader_ribbon.mjs` lays ribbons on flat, round and hollow pages on both sides, and checks that no point goes into the paper.
+
 ## The shelf
 
 The tab **Reading** (`/read`) is a page of the library, not of Folio: `babel/frontend/src/views/reading/`. Folio draws a book only while the member reads it.
 
 - **First the last book,** with one main button. **Continue** opens the same page.
 - **One line for each book** shows the part that was read and where the bookmarks are. A bookmark in the line of the last book opens that page. For each other book, the bookmarks are in the menu of the three dots. A reload then opens the last page, not the bookmark again.
-- **Covers stand on ledges,** in the size of the real book. The page draws them, like on all other pages.
+- **Covers stand in rows,** in the size of the real book. The page draws them, like on all other pages. There are no ledges below them.
 - **Groups, search, shelves and order** work together. A group without books does not show.
 - **Shelves of the member** are in the menu of each book and in the menu of the page. They are the same shelves as before.
 - **Select** in the menu of a book starts a selection. Then a click selects, and Shift selects a range.

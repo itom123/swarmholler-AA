@@ -6,14 +6,6 @@
 
 .finder__tabs {
   display: none;
-  margin: -16px calc(var(--pad) * -1);
-  padding: 16px var(--pad);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.finder__tabs::-webkit-scrollbar {
-  display: none;
 }
 
 .finder__n {
@@ -80,6 +72,16 @@
   .finder__row .finder__select.finder__type,
   .finder__toggle.finder__toggle {
     display: none;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 899px) {
+  .finder:has(.finder__row--full) .finder__tabs {
+    display: none;
+  }
+
+  .finder__row--full .finder__select.finder__type {
+    display: flex;
   }
 }
 

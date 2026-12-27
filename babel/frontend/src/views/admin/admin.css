@@ -1,7 +1,7 @@
 .librarian-tabs {
   margin: calc(var(--gap) - 16px) calc(var(--gutter) * -1) -16px;
   padding: 16px var(--gutter);
-  overflow-x: auto;
+  overflow: auto hidden;
   scrollbar-width: none;
 }
 

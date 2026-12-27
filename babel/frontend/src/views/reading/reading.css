@@ -7,18 +7,12 @@
 }
 
 .nook {
-  --ledge: color-mix(in srgb, var(--wall) 40%, #fff);
-  --ledge-edge: color-mix(in srgb, var(--wall) 95%, #000);
-  --ledge-foot: color-mix(in srgb, var(--wall) 86%, #000);
   --fall: rgb(29 29 31 / 0.3);
   position: relative;
   min-height: calc(100dvh - var(--reader-top) - 64px);
 }
 
 .nook[data-theme='dark'] {
-  --ledge: color-mix(in srgb, var(--wall) 70%, #fff);
-  --ledge-edge: color-mix(in srgb, var(--wall) 86%, #fff);
-  --ledge-foot: color-mix(in srgb, var(--wall) 94%, #fff);
   --fall: rgb(0 0 0 / 0.66);
 }
 
@@ -171,13 +165,13 @@
 .now {
   display: grid;
   grid-template-columns: minmax(0, 232px) minmax(0, 1fr);
+  align-items: center;
   gap: 0 40px;
   margin-top: 28px;
 }
 
 .now__stand {
   container-type: inline-size;
-  align-self: end;
 }
 
 .now__cover {
@@ -185,9 +179,7 @@
 }
 
 .now__text {
-  align-self: center;
   min-width: 0;
-  padding-block: 20px;
 }
 
 .now__title {
@@ -231,19 +223,6 @@
   align-items: center;
   gap: 10px;
   margin-top: 26px;
-}
-
-.now::after,
-.stand__book::after {
-  grid-column: 1 / -1;
-  height: 12px;
-  background: linear-gradient(var(--ledge) 1.5px, var(--ledge-edge) 1.5px, var(--ledge-foot));
-  box-shadow: 0 18px 22px -16px var(--fall), 0 5px 9px -6px var(--fall);
-  content: '';
-}
-
-.stand:last-child .stand__book::after {
-  width: 100vw;
 }
 
 .line {
@@ -303,7 +282,7 @@ button.line__mark {
 }
 
 .rows-of-books {
-  margin-top: 56px;
+  margin-top: 64px;
 }
 
 .rows-of-books .file-bar {
@@ -312,11 +291,10 @@ button.line__mark {
 
 .stands {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 34px 0;
-  margin: 30px 0 0;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 44px 36px;
+  margin: 32px 0 0;
   padding: 0;
-  overflow-x: clip;
   list-style: none;
 }
 
@@ -336,8 +314,7 @@ button.line__mark {
 .stand__book > .cover,
 .stand__waits {
   container-type: inline-size;
-  width: calc(100% - 40px);
-  margin-inline: 20px;
+  width: 100%;
   padding: 13% 11% 11% 16%;
 }
 
@@ -356,13 +333,12 @@ button.line__mark {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px 8px;
-  padding: 12px 16px 0 20px;
+  padding-top: 14px;
 }
 
 .stand__foot > .line {
   grid-column: 1 / -1;
   height: 16px;
-  margin-right: 4px;
 }
 
 .stand__foot .line__track {
@@ -491,11 +467,6 @@ button.line__mark {
     margin-top: 20px;
   }
 
-  .now__text {
-    align-self: end;
-    padding-block: 0 14px;
-  }
-
   .now__title {
     font-size: clamp(21px, 6.2vw, 34px);
   }
@@ -521,18 +492,12 @@ button.line__mark {
 
   .stands {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 28px 0;
+    gap: 32px 24px;
     margin-top: 24px;
   }
 
-  .stand__book > .cover,
-  .stand__waits {
-    width: calc(100% - 28px);
-    margin-inline: 14px;
-  }
-
   .stand__foot {
-    padding: 10px 8px 0 14px;
+    padding-top: 10px;
   }
 }
 
@@ -541,10 +506,6 @@ button.line__mark {
     grid-template-columns: minmax(0, 148px) minmax(0, 1fr);
     gap: 0 28px;
     margin-top: 14px;
-  }
-
-  .now__text {
-    padding-block: 0 8px;
   }
 
   .now__title {
