@@ -430,23 +430,35 @@ async function desktop() {
     await page.inside((_window, folio) => folio.reader.setTool('pen'))
     return wrong
   })
-  await check('each tool stands in the tray in its ink, and is the pointer of a mouse', async () => {
+  await check('each tool stands in the tray in its ink, is the pointer of a mouse, and leaves only its mark when the mouse rests', async () => {
     const wrong = []
     await page.inside((_window, folio) => folio.ui.pokeChrome())
     const tools = await page.inside((_window, folio) => folio.ui.tools.map((button) => button.dataset.tool))
     if (tools.length < 6) wrong.push(`only ${tools.length} tools`)
+    const pointer = () => page.inside((window) => window.getComputedStyle(window.document.getElementById('stage')).cursor.length)
+    let far = 0
+    const stir = () => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640 + (far += 4), y: 300 })
     for (const tool of tools) {
-      const seen = await page.inside((window, { reader }, tool) => {
-        if (reader.tool !== tool) reader.setTool(tool)
+      await page.inside((_window, { reader }, tool) => { if (reader.tool !== tool) reader.setTool(tool) }, tool)
+      await stir()
+      const seen = await page.inside((window, _folio, tool) => {
         const { document } = window
         const at = document.querySelector(`#tray [data-tool="${tool}"] .tool`)
         const [place, small, stage, nib] = [at, ...['#tray-mini .tool', '#stage', '#nib'].map((part) => document.querySelector(part))].map((part) => window.getComputedStyle(part))
         const box = at.getBoundingClientRect()
         const bar = document.getElementById('tray').getBoundingClientRect()
-        return { place: place.backgroundImage.slice(0, 24), small: small.backgroundImage === place.backgroundImage, pointer: stage.cursor.slice(0, 24), hand: stage.cursor.includes('rotate(-45)'), mark: nib.backgroundImage.slice(0, 5), inside: box.top >= bar.top, old: document.querySelectorAll('.tray-tools canvas').length }
+        return { place: place.backgroundImage.slice(0, 24), small: small.backgroundImage === place.backgroundImage, pointer: /^(-webkit-)?image-set\(url\("data:image\/png/.test(stage.cursor), mark: nib.backgroundImage.slice(0, 5), inside: box.top >= bar.top, old: document.querySelectorAll('.tray-tools canvas').length }
       }, tool)
-      wrong.push(...same(tool, JSON.stringify(seen), JSON.stringify({ place: 'url("data:image/svg+xml,', small: true, pointer: 'url("data:image/svg+xml,', hand: true, mark: 'url("', inside: true, old: 0 }).replace('"hand":true', `"hand":${tool !== 'strip'}`)))
+      wrong.push(...same(tool, JSON.stringify(seen), JSON.stringify({ place: 'url("data:image/svg+xml,', small: true, pointer: true, mark: 'url("', inside: true, old: 0 })))
     }
+    await page.inside((_window, { reader }) => { if (reader.tool !== 'pen') reader.setTool('pen') })
+    const end = Date.now() + SLOW_MS
+    let held = 0
+    while (held < 1500 && Date.now() < end) { await stir(); held = await pointer() }
+    if (held < 1500) wrong.push('the pen is not at the pointer')
+    const rests = await page.until('the mark of a mouse that rests', (window, _folio, held) => { const { length } = window.getComputedStyle(window.document.getElementById('stage')).cursor; return length < held / 3 && length }, { ms: SLOW_MS, inside: true, values: [held] })
+    await stir()
+    if (await pointer() <= rests) wrong.push('the pen does not come back')
     await page.picture('tools')
     await page.inside((_window, { reader }) => { reader.setTool('pen'); reader.setTool('pen') })
     return wrong
