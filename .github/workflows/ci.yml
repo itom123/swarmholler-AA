@@ -74,6 +74,10 @@ jobs:
   reader:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        parts: ["desktop,twoForms,phone", "samePage", lights]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -112,8 +116,10 @@ jobs:
           npm ci --no-audit --no-fund
           npx vite build --mode live --outDir "$RUNNER_TEMP/page" --emptyOutDir
       - if: steps.scope.outputs.run == 'true'
+        env:
+          PARTS: ${{ matrix.parts }}
         run: |
-          check() { python tools/reader_check.py --page "$RUNNER_TEMP/page/index.html" --engines "$RUNNER_TEMP/engines"; }
+          check() { python tools/reader_check.py --page "$RUNNER_TEMP/page/index.html" --engines "$RUNNER_TEMP/engines" --parts "$PARTS"; }
           check || check
 
   ci:

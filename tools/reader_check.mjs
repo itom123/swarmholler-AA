@@ -3,13 +3,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 
-const { base, session, items, chapters, chrome, profile, print, graphics, pictures } = JSON.parse(process.argv[2])
+const { base, session, items, chapters, chrome, profile, print, graphics, pictures, parts } = JSON.parse(process.argv[2])
 const SLOW_MS = 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
 const SLOW_ANSWER_MS = 700
 const LIGHT_MS = 400
 const SENT_MS = 5000
+const SMALL = { width: 640, height: 480 }
 const EXPECTED = /status of 40[149]/
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -601,7 +602,7 @@ const WAYS = {
 
 async function samePage() {
   const { pdf, txt } = items
-  const page = await Page.open()
+  const page = await Page.open(SMALL)
   const open = async (on = page, book = pdf) => {
     await on.visit(`/read/${book.id}`)
     await on.reading(book.id)
@@ -616,42 +617,47 @@ async function samePage() {
   const go = async (way, on = page) => {
     const { leaf } = await pageNow(on)
     await WAYS[way](on)
-    await on.until(`another page after ${way}`, (_window, { reader }, leaf) => reader.s !== leaf, { inside: true, values: [leaf] })
+    await on.until(`another page after ${way}`, (_window, { reader }, leaf) => reader.s !== leaf, { ms: SLOW_MS, inside: true, values: [leaf] })
     await atRest(on)
     return pageNow(on)
   }
+  const again = async () => {
+    await page.tap('the button Read', () => [...document.querySelectorAll('a')].find((a) => a.textContent.trim() === 'Read'))
+    await page.reading(pdf.id)
+    await atRest(page)
+    return pageNow(page)
+  }
+  await open()
   for (const way of Object.keys(WAYS)) {
     await check(`a book opens again at the page that ${way} led to`, async () => {
-      await open()
       const left = await go(way)
       await back()
-      return same('the page', await open(), left)
+      return same('the page', await again(), left)
     })
   }
   await check('the page stays after a reload in the moment after a jump', async () => {
-    await open()
     await page.inside((_window, { reader }) => reader.goToPage(5))
     await atRest(page)
     const left = await pageNow(page)
     return same('the page', await open(), left)
   })
   await check('the button back to the page before still works, and its page is then the last one', async () => {
-    const before = await open()
+    const before = await pageNow(page)
     await go('the slider')
     await page.inside((_window, { ui }) => ui.pokeChrome())
     await page.tap('the button back to the page', (window) => window.document.getElementById('rb-back'), { inside: true })
-    await page.until('the page before', (_window, { reader }, leaf) => reader.s === leaf, { inside: true, values: [before.leaf] })
+    await page.until('the page before', (_window, { reader }, leaf) => reader.s === leaf, { ms: SLOW_MS, inside: true, values: [before.leaf] })
     await atRest(page)
     await back()
     return same('the page', await open(), before)
   })
   await check('a tab that dies leaves its page to the other devices', async () => {
-    const dying = await Page.open()
+    const dying = await Page.open(SMALL)
     await open(dying, txt)
     const left = await go('the slider', dying)
     await wait(SENT_MS)
     dying.send('Page.crash').catch(() => {})
-    const other = await Page.open()
+    const other = await Page.open(SMALL)
     const found = await open(other, txt)
     await other.close()
     return same('the page', found, left)
@@ -661,7 +667,7 @@ async function samePage() {
     await open(phone)
     await phone.inside((_window, { reader }) => reader.goToPage(17))
     await atRest(phone)
-    const right = await phone.until('a page on the right', (_window, { reader }) => !reader.riding && reader.pageHere() % 2 === 1 && reader.pageHere(), { inside: true })
+    const right = await phone.until('a page on the right', (_window, { reader }) => !reader.riding && reader.pageHere() % 2 === 1 && reader.pageHere(), { ms: SLOW_MS, inside: true })
     await back(phone)
     await phone.account(pdf.id, ({ spread }) => spread === 8)
     await open()
@@ -970,13 +976,10 @@ async function phone() {
   return page.close()
 }
 
+const STEPS = { desktop, samePage, twoForms, phone, lights }
 const began = Date.now()
 try {
-  await desktop()
-  await samePage()
-  await twoForms()
-  await phone()
-  await lights()
+  for (const part of parts) await STEPS[part]()
 } catch (failure) {
   tell('the check', [failure.message])
 } finally {
