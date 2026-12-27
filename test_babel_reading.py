@@ -145,6 +145,27 @@ class EngineTests(unittest.TestCase):
             self.engine.ReaderEngine()._run(self.home)
         self.assertEqual({path.name for path in self.home.iterdir()}, {folder.name, recent.name})
 
+    def test_files_that_no_member_needs_do_not_come(self):
+        for name in ("desktop/main.cjs", ".github/workflows/desktop.yml", "sw.js"):
+            self.assertFalse(self.engine.wanted(name), name)
+        self.assertTrue(self.engine.wanted("LICENSE") and self.engine.wanted("COPYRIGHT"))
+
+    def test_members_can_read_the_licences_and_find_the_source(self):
+        reader = self.served()
+        page = reader.answer(f"{reader.version}/", {}).body.decode()
+        head = page[:page.index("<html")]
+        self.assertIn(self.engine.SOURCE + self.engine.COMMIT, head)
+        self.assertNotIn("see LICENSE", head)
+        ours = reader.answer(f"{reader.version}/library/LICENSE", {})
+        self.assertEqual((ours.status, ours.headers["Content-Type"]), (200, "text/plain; charset=utf-8"))
+        self.assertIn(b"GNU GENERAL PUBLIC LICENSE", ours.body)
+        folder = self.engine.install(self.home, archive(ENGINE))
+        for name in self.engine.LICENCES:
+            (folder / name).write_text("Made-up terms", encoding="utf-8")
+        reader.load(folder)
+        self.assertIn("see LICENSE and COPYRIGHT", reader.answer(f"{reader.version}/", {}).body.decode())
+        self.assertEqual(reader.answer(f"{reader.version}/LICENSE", {}).body, b"Made-up terms")
+
     def test_an_engine_without_a_part_that_we_replace_is_refused(self):
         folder = self.engine.install(self.home, archive(ENGINE))
         (folder / "js" / "store.js").unlink()

@@ -672,7 +672,7 @@ def take_engine(memory: dict[str, Any], commit: str, accepted: bool) -> tuple[st
     publish(branch, title)
     pull = open_pull(branch, title, upstream.describe(old, new, between["titles"], findings))
     set_to_merge(pull, branch, git("rev-parse", "HEAD"))
-    if findings.licence:
+    if findings.licence and findings.licence not in (CLONE / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"):
         new_issue(
             "Folio now has a licence: %s" % findings.licence,
             "The reading engine now has the licence %s. Write it in docs/READER.md and THIRD_PARTY_NOTICES.md, and take out what they say about a missing licence. "

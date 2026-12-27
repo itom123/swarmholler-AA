@@ -26,15 +26,18 @@ OURS = (
     "reader/realm.js", "reader/source.js", "reader/pdf.js", "reader/files.js", "reader/graphics.js", "reader/account.js", "reader/ledger.js",
     "reader/merge.js", "reader/forms.js", "reader/place.js", "reader/store.js", "reader/print.js", "reader/books.js", "reader/passage.js",
     "reader/change.js", "reader/frame.js", "reader/keys.js", "reader/parts.js", "reader/light.js", "reader/marks.js", "reader/bookmark.js", "reader/stay.js", "reader/relay.js", "reader/shelf.js",
-    "reader/curves.js", "reader/shapes.js", "reader/pen.js", "reader/nib.js", "reader/boot.js", "reader/skin.css",
+    "reader/curves.js", "reader/shapes.js", "reader/pen.js", "reader/nib.js", "reader/boot.js", "reader/skin.css", "reader/LICENSE",
 )
+SOURCE = "https://github.com/proclus381/folio/tree/"
+OUR_SOURCE = "https://github.com/itom123/swarmholler-AA/tree/main/babel/reader"
+LICENCES = ("LICENSE", "COPYRIGHT")
 MAIN = "js/main.js"
 REPLACED = {"js/store.js": "library/store.js", "vendor/pdfjs/pdf.min.mjs": "library/pdf.js"}
-UNUSED = ("assets/catalogue/", "icons/", ".nojekyll", "manifest.webmanifest", "sw.js")
+UNUSED = ("assets/catalogue/", "desktop/", ".github/", "icons/", ".nojekyll", "manifest.webmanifest", "sw.js")
 TYPES = {
     ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
     ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".webp": "image/webp", ".woff2": "font/woff2",
-    ".ttf": "font/ttf",
+    ".ttf": "font/ttf", "": "text/plain; charset=utf-8",
 }
 PACKED = (".js", ".mjs", ".css", ".txt")
 MOST_BYTES = 120_000_000
@@ -152,6 +155,12 @@ def insist(styles: str) -> bytes:
     return "".join(part if index % 2 else DECLARATION.sub(r"\1 !important;", part) for index, part in enumerate(parts)).encode()
 
 
+def notice(folder: Path) -> str:
+    terms = [name for name in LICENCES if (folder / name).is_file()]
+    engine = f"Folio by proclus381, {SOURCE}{COMMIT}" + (f", see {' and '.join(terms)}" if terms else "")
+    return f"<!-- This reader is made of {engine}, and of our own files in library/, {OUR_SOURCE}, GPL-3.0, see library/LICENSE. No warranty. -->"
+
+
 def build_page(folder: Path) -> tuple[bytes, str]:
     source = (folder / "index.html").read_text(encoding="utf-8")
     body = re.search(r"(<body\b[^>]*>)(.*)</body>", source, re.S)
@@ -178,7 +187,7 @@ def build_page(folder: Path) -> tuple[bytes, str]:
         *(f'<link rel="modulepreload" href="{name}">' for name in scripts),
         *(f'<link rel="preload" href="fonts/{path.name}" as="font" type="font/woff2" crossorigin>' for path in sorted((folder / "fonts").glob("*.woff2"))),
     ]
-    page = "\n".join(['<!doctype html>', '<html lang="en">', "<head>", *head, "</head>", body.group(1), parts,
+    page = "\n".join(['<!doctype html>', notice(folder), '<html lang="en">', "<head>", *head, "</head>", body.group(1), parts,
                       '<script type="module" src="library/boot.js"></script>', "</body>", "</html>", ""])
     mark = base64.b64encode(hashlib.sha256(import_map.encode()).digest()).decode()
     policy = "; ".join((
