@@ -10,17 +10,17 @@ import { GlassStrip } from './GlassStrip'
 import { ConeIcon, GlobeIcon, OfflineIcon, SearchIcon, SlidersIcon } from './icons'
 import { SEARCHED } from './tones'
 
-type TopProps = { lib: Library; fieldsOpen: boolean; onToggleFields: () => void; onSource: (code: string) => void }
+type TopProps = { lib: Library; fieldsOpen: boolean; filter: ReactNode; hasIndex: boolean; onToggleFields: () => void; onSource: (code: string) => void }
 
-export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProps) {
+export function SearchTop({ lib, fieldsOpen, filter, hasIndex, onToggleFields, onSource }: TopProps) {
   const ready = lib.sources.filter((s) => !s.unavailable)
   const soon = lib.sources.filter((s) => s.unavailable)
   return (
     <div className="col">
-      <PageHead id="lib-h1" title={T.heading} />
+      <PageHead id="lib-h1" title={T.heading} aside={filter} />
 
       <div className="sources">
-        <div className="sources__tabs">
+        {hasIndex && <div className="sources__tabs">
           <GlassStrip
             aria-label={T.sourceLabel}
             value={lib.source}
@@ -34,20 +34,20 @@ export function SearchTop({ lib, fieldsOpen, onToggleFields, onSource }: TopProp
               <ConeIcon />
             </span>
           ))}
-        </div>
-        <GlassSelect
+        </div>}
+        {hasIndex && <GlassSelect
           label={T.sourceLabel}
           value={lib.source}
           onValueChange={(v) => v && onSource(v)}
           options={lib.sources.map((s) => ({ value: s.code, label: s.unavailable ? fill(T.sourceSoonMenu, { label: s.label }) : s.label, disabled: !!s.unavailable }))}
           className="sources__select"
-        />
+        />}
         <GlassButton size="lg" className="sources__fields w-12 !px-0" aria-label={T.fieldsToggle} aria-expanded={fieldsOpen} aria-controls="lib-fields" onClick={onToggleFields}>
           <SlidersIcon />
         </GlassButton>
       </div>
 
-      {lib.remote && (
+      {hasIndex && lib.remote && (
         <div className="remote">
           <p className="callout callout--warn callout__head"><GlobeIcon className="size-4" />{T.remoteHead}</p>
           <GlassSelect

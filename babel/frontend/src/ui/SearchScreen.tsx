@@ -11,12 +11,15 @@ import { useLiveZ } from '@/library/useLiveZ'
 import type { LiveApi } from '@/library/live-types'
 import { isActive } from '@/library/jobs'
 import { saveFile, useHandoff } from '@/library/useHandoff'
+import type { SectionId } from '@/library/section-spy'
 import { useLibrary, type Library } from '@/library/useLibrary'
+import { useSections } from '@/library/useSections'
 import { Downloads } from './Downloads'
 import { CheckIcon, DownloadIcon } from './icons'
 import { LiveZ } from './LiveZ'
 import { useTitle } from './parts'
 import { Results } from './Results'
+import { SectionFilter } from './SectionFilter'
 import { SectionRail, type RailSection } from './SectionRail'
 import { SearchBar, SearchTop } from './SearchArea'
 
@@ -25,6 +28,7 @@ const NOWHERE = '/'
 const OFFER_MS = 8000
 
 export type LocalMatches = { count: number; list: ReactNode; files?: ReadonlySet<string> }
+export type RepositoryLane = { count: number; more: boolean; list: ReactNode; onTerms: (terms: SearchTerms | null) => void }
 
 type Props = {
   adapter: Adapter
@@ -32,9 +36,18 @@ type Props = {
   find?: (terms: SearchTerms, among?: ReadonlySet<string>) => LocalMatches
   shelf?: ReactNode
   vault?: Vault
+  repositories?: RepositoryLane
 }
 
-export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
+export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, repositories: lane }: Props) {
+  const hasLocal = !!findLocal
+  const hasLane = !!lane
+  const present = useMemo<SectionId[]>(() => [...(hasLocal ? ['sec-library' as const] : []), ...(hasLane ? ['sec-github' as const] : []), 'sec-zlib', 'sec-index'], [hasLocal, hasLane])
+  const { on, toggle } = useSections(present)
+  const find = on.has('sec-library') ? findLocal : undefined
+  const repositories = on.has('sec-github') ? lane : undefined
+  const hasZ = on.has('sec-zlib')
+  const hasIndex = on.has('sec-index')
   const lib = useLibrary(adapter)
   const { params, view, fill: fillForm } = lib
   const live = useLiveZ(liveApi, params.q || [params.title, params.author].filter(Boolean).join(' '))
@@ -50,6 +63,9 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   useEffect(() => (guarded ? guardEchoes() : undefined), [guarded])
 
   const typed = useDeferredValue(params)
+  const onTerms = lane?.onTerms
+  const showsLane = !!repositories
+  useEffect(() => onTerms?.(showsLane ? typed : null), [onTerms, showsLane, typed])
   const [look, setLook] = useState(0)
   const lookAnew = useCallback(() => {
     setLook((n) => n + 1)
@@ -133,8 +149,8 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   const onSearch = () => {
     goTo(addressOf(params))
     lookAnew()
-    const run = lib.submit()
-    live.begin()
+    const run = hasIndex ? lib.submit() : Promise.resolve(lib.settleEmpty())
+    if (hasZ) live.begin()
     run.then(
       () => {
         const top = results.current?.getBoundingClientRect().top ?? 0
@@ -149,8 +165,21 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
   const onPage = (dir: number) => { lib.goPage(dir).catch(onPageFailed) }
   const onRefresh = () => {
     lookAnew()
-    lib.reload().catch(onPageFailed)
-    if (live.started) live.refresh()
+    if (hasIndex) lib.reload().catch(onPageFailed)
+    if (hasZ && live.started) live.refresh()
+  }
+  const onToggle = (id: SectionId) => {
+    const adds = !on.has(id)
+    if (!adds && on.size === 1) return
+    toggle(id)
+    if (id === 'sec-zlib') {
+      if (!adds) live.reset()
+      else if (lib.lit) live.begin()
+    }
+    if (id === 'sec-index' && (lib.lit || view.phase === 'searching')) {
+      if (adds) lib.submit().catch(onPageFailed)
+      else lib.settleEmpty()
+    }
   }
 
   const onSuggest = (s: SpellSuggestion) => search({ ...s, source: params.source })
@@ -267,16 +296,18 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
     : live.loading ? '…'
     : '0'
   const matches = local?.count ?? 0
+  const repositoryMatches = repositories?.count ?? 0
   const sections: RailSection[] = [
     ...(find ? [{ id: 'sec-library' as const, count: lib.empty ? '–' : String(matches), ready: matches > 0 }] : []),
-    { id: 'sec-zlib', count: zlibCount, ready: live.started },
-    { id: 'sec-index', count: indexCount, ready: view.phase !== 'initial' },
+    ...(repositories ? [{ id: 'sec-github' as const, count: lib.empty ? '–' : `${repositoryMatches}${repositories.more ? '+' : ''}`, ready: repositoryMatches > 0 }] : []),
+    ...(hasZ ? [{ id: 'sec-zlib' as const, count: zlibCount, ready: live.started }] : []),
+    ...(hasIndex ? [{ id: 'sec-index' as const, count: indexCount, ready: view.phase !== 'initial' }] : []),
   ]
 
   return (
     <main className="page">
       <div className="page-band">
-        <SearchTop lib={lib} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} onSource={onSource} />
+        <SearchTop lib={lib} hasIndex={hasIndex} filter={<SectionFilter present={present} on={on} onToggle={onToggle} open={fieldsOpen} />} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} onSource={onSource} />
       </div>
       <div ref={sentinel} className="sentinel" aria-hidden />
       <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />
@@ -301,8 +332,10 @@ export function SearchScreen({ adapter, liveApi, find, shelf, vault }: Props) {
             onClear={() => search({ source: params.source, q: '', title: '', author: '' })}
             shelf={shelf}
             uploadedSlot={matches > 0 && local?.list}
-            othersShown={matches > 0 || (live.started && (live.rows.length > 0 || live.loading))}
-            liveSlot={<LiveZ lookup={live} alone={view.phase === 'none' && !matches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
+            hasIndex={hasIndex}
+            githubSlot={repositories && (repositoryMatches > 0 && repositories.list)}
+            othersShown={matches > 0 || repositoryMatches > 0 || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
+            liveSlot={hasZ && <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !repositoryMatches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
             onPage={onPage}
             onRefresh={onRefresh}
             refreshing={view.paging || live.refreshing || live.paging}

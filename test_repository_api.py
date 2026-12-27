@@ -79,11 +79,11 @@ class Api(unittest.TestCase):
 
     @classmethod
     def settle(cls, turns: int = 4):
-        with ThreadPoolExecutor(2) as pool, ThreadPoolExecutor(1) as side:
+        with ThreadPoolExecutor(2) as pool, ThreadPoolExecutor(1) as side, ThreadPoolExecutor(1) as reading:
             for _ in range(turns):
                 cls.keeper.look_at = cls.keeper.compare_at = 0.0
-                cls.keeper.turn(pool, side)
-                for work in cls.keeper.copying.values():
+                cls.keeper.turn(pool, side, reading)
+                for work in [*cls.keeper.copying.values(), *([cls.keeper.indexing] if cls.keeper.indexing else [])]:
                     work.result(60)
 
     def ask(self, method: str, path: str, body=None, who: str | None = "owner", csrf: bool = True) -> tuple[int, dict[str, str], bytes]:
@@ -102,7 +102,7 @@ class Api(unittest.TestCase):
         return json.loads(data)
 
     def test_all_others_get_nothing(self):
-        paths = [("GET", ""), ("PATCH", ""), ("GET", f"/{self.one}"), ("PATCH", f"/{self.one}"), ("POST", f"/{self.one}/sync"), ("DELETE", f"/{self.one}/copy"), ("GET", "/999"), ("GET", "/nonsense")]
+        paths = [("GET", ""), ("PATCH", ""), ("GET", f"/{self.one}"), ("PATCH", f"/{self.one}"), ("POST", f"/{self.one}/sync"), ("DELETE", f"/{self.one}/copy"), ("GET", "/999"), ("GET", "/nonsense"), ("GET", "/search?q=secret")]
         paths += [("GET", f"/{self.one}/{what}?at={self.first}&path=page.html") for what in ("look", "raw", "archive", "bundle", "history")]
         plain = self.ask("GET", "/nothing-like-this", who="member")
         for who in (None, "second", "member"):
@@ -213,6 +213,17 @@ class Api(unittest.TestCase):
         with mock.patch.object(repository_api.Commands, "git_line", lambda self, place, verb, args: [sys.executable, "-c", "import sys; sys.stdout.write('half'); sys.exit(3)"] if verb == "archive" else engine.Commands.git_line_real(self, place, verb, args)):
             with self.assertRaises((http.client.IncompleteRead, ConnectionError)):
                 self.ask("GET", f"/repositories/{self.one}/archive?at={self.first}")
+
+    def test_search(self):
+        said = self.get("/repositories/search", q="made up")
+        self.assertEqual(said["named"], [self.one])
+        said = self.get("/repositories/search", q="alert(1)")
+        self.assertEqual({entry["path"]: entry["lines"][0]["text"] for entry in said["files"]}, {"page.html": "<script>alert(1)</script>", "icon.svg": "<svg onload='alert(1)'/>"})
+        self.assertEqual(said["repositories"], {str(self.one): {"name": "one", "private": True}})
+        self.assertEqual(self.get("/repositories/search", q="中文内容")["files"][0]["repository"], self.one)
+        for query in ("", " ", "x" * 5000, "\0", '"', "nothing-like-this"):
+            with self.subTest(query[:9]):
+                self.assertEqual(self.get("/repositories/search", q=query)["files"], [])
 
     def test_history(self):
         said = self.get(f"/repositories/{self.one}/history", at=self.second)

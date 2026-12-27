@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import repositories as store
+import repository_search as finder
 from repository_commands import Commands, Trouble, end_tree
 from repository_copy import COMMIT, Copy
 from repository_reader import Reader, Readers
+from repository_text import text_of
 
 SILENT_MS = 120_000
 LATE_MS = 30 * 60 * 1000
@@ -20,19 +22,7 @@ MOST_TEXT = 2 * 1024 * 1024
 PAGE = 40
 BLOCK = 256 * 1024
 READERS = Readers()
-ENCODINGS = ("utf-8-sig", "gb18030", "latin-1")
-
-
-def text_of(data: bytes) -> str | None:
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        with contextlib.suppress(UnicodeDecodeError):
-            return data.decode("utf-16")
-    if b"\0" in data[:8000]:
-        return None
-    for encoding in ENCODINGS:
-        with contextlib.suppress(UnicodeDecodeError):
-            return data.decode(encoding)
-    return None
+MOST_QUERY = 200
 
 
 def is_path(path: str) -> bool:
@@ -251,6 +241,18 @@ class Desk:
         else:
             raise self.nothing()
 
+    def search(self, asked: str) -> dict[str, Any]:
+        words = finder.words_of(asked[:MOST_QUERY])
+        rows = self.conn.execute("SELECT * FROM repositories WHERE remove=0 ORDER BY pushed_at DESC").fetchall()
+        known = {row["id"]: {"name": row["name"], "private": bool(row["private"]), "main": row["default_branch"], "pushed": row["pushed_at"]} for row in rows if row["copied_at"]}
+        named = [row["id"] for row in rows if words and row["id"] in known and all(word in f"{row['name']} {row['description']}".lower() for word in words)]
+        files, more = [], False
+        if words and finder.is_made(self.data):
+            with contextlib.closing(finder.connect(self.data)) as index:
+                files, more = finder.search(index, known, " ".join(words))
+        used = {*named, *(entry["repository"] for entry in files)}
+        return {"named": named, "files": files, "more": more, "repositories": {str(number): {"name": known[number]["name"], "private": known[number]["private"]} for number in used}}
+
     def route(self, method: str, path: str, query: dict[str, str]) -> None:
         if path == "" and method == "GET":
             self.answer(overview(self.conn), query)
@@ -258,6 +260,9 @@ class Desk:
         if path == "" and method == "PATCH":
             self.choose(self.handler.read_json())
             self.handler.send_json(200, {"ok": True})
+            return
+        if path == "/search" and method == "GET":
+            self.handler.send_json(200, self.search(query.get("q", "")))
             return
         found = re.fullmatch(r"/(\d{1,15})(?:/(sync|copy|look|raw|archive|bundle|history))?", path)
         if not found:
