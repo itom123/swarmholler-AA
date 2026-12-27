@@ -4,6 +4,7 @@ import { touch } from './strips.js'
 
 const SLOW = 0.35
 const RESTED_MS = 260
+const HELD_MS = 420
 const UPRIGHT = 1.15
 const STRETCH = 0.22
 const LIFTS_PX = 64
@@ -44,6 +45,7 @@ export function connect(app) {
   const { reader, ui } = app
   const [down, move, up, tap, home, turning, setTool] = ['pointerDown', 'pointerMove', 'pointerUp', 'tap', 'home', 'turning', 'setTool'].map((name) => reader[name].bind(reader))
   let visit = 0
+  let waiting = null
   reader.isLooking = false
 
   function bounds() {
@@ -143,15 +145,29 @@ export function connect(app) {
     setTool(tool)
   }
 
-  reader.pointerDown = (event) => {
-    clearTimeout(visit)
-    if (reader.pointers.size) reader.isLooking = false
+  function putDown(event) {
     if (!reader.isLooking && !isInside(event)) return down(event)
     reader.startDrag = () => false
     try { down(event) } finally { delete reader.startDrag }
   }
 
+  function undoLateHold({ pointerId, clientX, clientY, timeStamp }) {
+    const p = reader.pointers.get(pointerId)
+    if (!waiting || !p || reader.gesture?.mode !== 'pick' || reader.pointers.size > 1) return
+    if (timeStamp - p.t0 >= HELD_MS || Math.hypot(clientX - p.x0, clientY - p.y0) <= waiting.far) return
+    reader.dropPicked()
+    reader.gesture = waiting
+  }
+
+  reader.pointerDown = (event) => {
+    clearTimeout(visit)
+    if (reader.pointers.size) reader.isLooking = false
+    putDown(event)
+    waiting = reader.gesture?.mode === 'pending' ? reader.gesture : null
+  }
+
   reader.pointerMove = (event) => {
+    undoLateHold(event)
     const g = reader.gesture
     const p = reader.pointers.get(event.pointerId)
     if (!p || reader.pointers.size > 1 || g?.mode !== 'look' && !canLook(g)) return move(event)
@@ -166,6 +182,7 @@ export function connect(app) {
       const intent = intentOf({ x, y, ms: event.timeStamp - (g.movedAt ?? p.t0), still: (g.movedAt ?? event.timeStamp) - p.t0 })
       const isBack = reader.isLooking && isLevel && x * way > 0
       if (isBack && intent === 'flip') {
+        clearTimeout(reader.holdT)
         g.mode = 'none'
         return reader.home()
       }

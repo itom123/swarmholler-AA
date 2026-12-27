@@ -137,6 +137,33 @@ test('at the edge, a tap beside the strips and a quick swipe back lead to the pa
   assert.equal(reader.isLooking, false)
 })
 
+function holdBeforeTheMoves(reader) {
+  const down = reader.pointerDown
+  reader.dropped = 0
+  reader.dropPicked = () => { reader.dropped += 1 }
+  reader.pointerDown = (event) => {
+    down(event)
+    reader.gesture = { mode: 'pick' }
+  }
+}
+
+test('on a busy phone, a hold that comes before the moves of the finger does not stop them', () => {
+  const { reader, swipe } = open()
+  holdBeforeTheMoves(reader)
+  swipe([200, 400], [-130, 0], 900)
+  assert.deepEqual([reader.isLooking, reader.dropped], [true, 1])
+  swipe([120, 400], [140, 0], 140)
+  assert.deepEqual([reader.isLooking, reader.dropped, reader.panTarget.x], [false, 2, 7])
+})
+
+test('a finger that was held on a word goes on picking words up', () => {
+  const { reader, said } = open()
+  holdBeforeTheMoves(reader)
+  reader.pointerDown({ pointerId: 1, clientX: 200, clientY: 400, timeStamp: 1000 })
+  reader.pointerMove({ pointerId: 1, clientX: 160, clientY: 400, timeStamp: 1500 })
+  assert.deepEqual([reader.gesture.mode, reader.dropped, reader.isLooking, said.at(-1)], ['pick', 0, false, 'as before'])
+})
+
 test('at the edge, a tool leads to the page first', () => {
   const { reader, swipe } = open()
   swipe([200, 400], [-130, 0], 900)

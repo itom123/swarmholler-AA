@@ -437,6 +437,7 @@ With one page on the screen, the strips and the ribbons are beside it. `glance.j
 | Finger on the outer rim of the page (8% of its width) | The page lifts at once |
 
 - **The limit is 0.35 px/ms** at the moment when the finger has moved 8 px. A finger that rested for 0.26 s first always looks. A swipe of a page is three times as quick.
+- **The times of the touches decide, not the clock of the page.** Folio picks up a word when a finger rests on it for 0.42 s. On a busy phone, this timer can end before the page gets the movements of the finger. If a movement started before the 0.42 s, `glance.js` lets go of the word, and the movement counts.
 - **Folio lifts the page in the outer 22%** of its width. A thumb starts there, so on one page `glance.js` leaves only the rim for this.
 - **The view stays at the edge** if the finger goes 40% of the way. A tap on a strip or a ribbon works there as on a computer. A tap beside it, or a quick swipe back, leads to the page.
 - **After the first strips on a phone, the view shows the edge once** for 1.2 seconds, when the member puts the tool away. Thus they learn where the ends are.
