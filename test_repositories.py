@@ -591,6 +591,29 @@ class Failures(KeeperCase):
         self.assertIsNone(self.trouble())
         self.assertEqual(self.heads(one), {"main": self.hub.tip(one, "main")})
 
+    def test_a_problem_stays_until_github_answers_again(self):
+        one = self.hub.make("one")
+        self.until_quiet()
+        tip = self.hub.push(one, "main", {"n.txt": "n"})
+        self.hub.fail(status=401)
+        self.turn()
+        waits = []
+        with mock.patch.object(self.keeper, "hand_out") as handed:
+            for _ in range(8):
+                self.keeper.turn(*self.pools)
+                self.assertEqual(self.trouble(), "signed_out")
+                waits.append(round(self.keeper.look_at - time.monotonic()))
+                self.keeper.look_at -= 1000
+            handed.assert_not_called()
+        self.assertEqual(waits, [10, 30, 60, 120, 300, 300, 300, 300])
+        self.assertEqual(self.keeper.failures, 8)
+        self.keeper.conn.execute("UPDATE keeper SET trouble_since=trouble_since-?", (sync.ALERT_MS,))
+        self.keeper.tell_owner()
+        self.assertIn("refuses the saved login", next((self.home / "notices").iterdir()).read_text(encoding="utf-8"))
+        self.hub.fail()
+        self.until_quiet()
+        self.assertEqual((self.trouble(), self.keeper.failures, self.heads(one)), (None, 0, {"main": tip}))
+
     def test_the_disk_is_away_or_full(self):
         one = self.hub.make("one")
         self.until_quiet()
