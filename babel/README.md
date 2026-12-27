@@ -82,7 +82,7 @@ The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and 
 
 `worker.py` polls the job queue, claims jobs transactionally, updates its heartbeat, extracts local metadata with open-source libraries (`pypdf`, `lxml`), and stores an editable suggestion.
 
-**No cover images** (operator decision #11): the UI keeps the original simple monogram/initials design. The same decision excluded OCR. The owner changed that part on 25 December 2026; see [Scans](#scans).
+**Real covers** (owner decision of 27 December 2026): the library shows the cover of the book's own file if it has a reliable one; see [Covers](#covers). This replaces operator decision #11, "No cover images". The same old decision excluded OCR. The owner changed that part on 25 December 2026; see [Scans](#scans).
 
 Worker `0.7.0` uses prompt `metadata-v4`. It cleans extracted text, keeps the input limit on a paragraph boundary, and reads up to 60,000 characters. A confident model result becomes ready unless its kind conflicts with the item or the model reports `kind_conflict`, `conflicting_metadata` or `multiple_candidates`. Advisory notes such as `missing_journal_masthead`, `no_publication_year_printed`, `truncated_text` and `filename_hint_year_unverified` stay on the suggestion but do not hold the item in review. When the member later changes an item between book and journal, the server re-evaluates the finished job against the new kind. Startup performs the same reconciliation once for existing rows.
 
@@ -209,6 +209,45 @@ A member never waits for a pause of more than 2.5 minutes: the book then opens a
 - `GET /api/v2/items/<item>/pages.pdf` gives the PDF.
 - `file.designed` of an item tells which form opens: `true` for the original pages, `false` for the text. It is `null` if the server did not look at the file yet.
 
+### Covers
+
+The worker makes one cover for each file, for new books and for the books that are in the library already. The newest books come first. A cover comes only from the file of the book, never from another source.
+
+| File | Role |
+|---|---|
+| `covers.py` | The state of each file, in the table `covers`, and the place of its cover |
+| `cover_lane.py` | The lane of the worker: the order, the attempts and the clean-up |
+| `cover_make.py`, `press/cover.js` | Finds the cover and draws it as a JPEG of 960 px at most, in a child process |
+
+**Accuracy is more important than quantity.** If a file has no reliable cover, the state is `none` with the reason, and the pages keep the drawn cover.
+
+| Type | The cover is |
+|---|---|
+| EPUB | The picture that the package names as its cover, or the only picture on the page that its guide names |
+| FB2, MOBI, AZW3 | The picture that the file names as its cover |
+| PDF | The first page, if it passes all checks below |
+| TXT, DjVu | None |
+
+A picture must have a long side of 300 px or more. Its width must be between 0.45 and 1.3 of its height. It is never stretched, cropped or enlarged.
+
+The first page of a PDF is a cover only if:
+
+- the file has 8 pages or more, and the page has the shape of a cover;
+- the page is not one half of a cut sheet, because that half can be the back cover;
+- it has 800 letters or less in its text layer;
+- not more than half of it is plain paper, also grey or yellow paper, and it is not empty;
+- its main colour is not the main colour of the pages inside.
+
+Thus a white cover with only a title stays a drawn cover: it looks the same as a title page.
+
+A PDF needs the PDF renderer of the [OCR engine](#scans). Without it, PDF files wait and other books continue. Chrome draws each picture, [closed to the outside](../docs/SECURITY.md#covers-in-the-library-of-babel).
+
+**The cover is a derived file,** `data/covers/<SHA-256>.jpg`. It does not count for the quota. It is deleted with the last item that has the file. If it gets lost, it is made again. A failure gets 3 attempts. A missing file, a missing browser or a full disk costs no attempt.
+
+`BABEL_COVERS=0` in `.env` sets the feature to off. Covers that are made stay in use.
+
+**API:** `file.cover` of an item has the `width` and `height` of its cover, or `null`. `GET /api/v2/items/<item>/cover` gives the image to each member who can download the file. The browser can keep it, but asks the server each time before it shows it.
+
 ### Queues
 
 All queues are tables in SQLite, so a restart loses nothing. [Original pages](#original-pages) have a queue and rules of their own.
@@ -294,6 +333,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `cut_lane.py`, `page_cut.py` | [Two-page sheets](#two-page-sheets) become single pages |
 | `plain_title.py` | Titles without the leftovers of file names |
 | `original_pages.py`, `pages_lane.py`, `epub_source.py`, `epub_print.py`, `closed_browser.py`, `press/` | The [original pages](#original-pages) of EPUB files |
+| `covers.py`, `cover_lane.py`, `cover_make.py`, `press/cover.js` | The [covers](#covers) from the files of the books |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
 | `watchdog.py` | [Restarts](#watchdog) what stops or hangs |
 | `repository_lane.py`, `repository_sync.py`, `repository_copy.py`, `repository_extras.py`, `repository_commands.py`, `repositories.py`, `repository_api.py`, `repository_reader.py`, `repository_search.py`, `repository_text.py` | [The backup of the GitHub repositories](../docs/REPOSITORIES.md) |
@@ -310,7 +350,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `.env` | Non-secret runtime config (public origin, ports, transport) |
 | `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
 | `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
-| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `uncut-originals/` (originals of cut files), `ADMIN-CREDENTIALS.txt` |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `covers/` (covers of the books), `uncut-originals/` (originals of cut files), `ADMIN-CREDENTIALS.txt` |
 | `logs/` | Rotating service logs |
 
 ## Rebuild frontend
