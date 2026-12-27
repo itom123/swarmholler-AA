@@ -263,6 +263,35 @@ class Intake(unittest.TestCase):
         self.work(self.BOOK)
         self.assertEqual(self.status("new"), "taken")
 
+    def test_a_file_that_was_cut_off_waits_for_the_next_sync(self):
+        self.document("new", "The Made Book")
+        place = self.root / "new.epub"
+        whole = place.read_bytes()
+        place.write_bytes(whole[:len(whole) // 2])
+        self.work(self.BOOK)
+        self.assertEqual((self.status("new"), self.items()), ("waiting", []))
+        self.conn.execute("UPDATE remarkable_documents SET available_at='2000'")
+        with mock.patch.object(remarkable, "UNFINISHED_SECONDS", 0):
+            self.lane.step(self.conn, self.root)
+        self.assertEqual((self.status("new"), self.lane.left_out), ("left_out", ["The Made Book"]))
+        self.conn.execute("UPDATE remarkable_documents SET finished_at='2000-01-01T00:00:00.000Z' WHERE id='new'")
+        place.write_bytes(whole)
+        self.conn.execute("UPDATE remarkable_documents SET available_at='2000'")
+        self.work(self.BOOK)
+        self.assertEqual(self.status("new"), "taken")
+        for text, is_whole in ((b"%PDF-1.7 words\n%%EOF\n", True), (b"%PDF-1.7 words", False)):
+            (self.root / "a.pdf").write_bytes(text)
+            self.assertEqual(remarkable.is_whole(self.root / "a.pdf"), is_whole)
+
+    def test_a_new_file_of_a_document_that_was_left_out_is_read(self):
+        self.document("new", "An Unclear Essay", "Only words")
+        self.work()
+        self.assertEqual((self.status("new"), remarkable.look(self.conn, self.root)), ("left_out", 0))
+        self.conn.execute("UPDATE remarkable_documents SET finished_at='2000-01-01T00:00:00.000Z' WHERE id='new'")
+        self.document("new", "The Made Book")
+        self.work(self.BOOK)
+        self.assertEqual(self.status("new"), "taken")
+
     def test_a_removed_book_does_not_come_back(self):
         self.document("new", "The Made Book")
         self.work(self.BOOK)

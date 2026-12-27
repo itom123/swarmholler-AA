@@ -12,6 +12,8 @@ import threading
 import time
 import traceback
 import uuid
+import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import server  # isort: skip
@@ -29,6 +31,8 @@ READER = server.ROOT / "book_text.py"
 CHOSEN = "收录"
 LOOK_SECONDS = 60
 STILL_SECONDS = 90
+END_BYTES = 4096
+UNFINISHED_SECONDS = 3 * 24 * 3600
 READ_SECONDS = 300
 RETRY_SECONDS = 600
 MAX_ATTEMPTS = 3
@@ -76,6 +80,23 @@ def file_of(root: Path, name: str) -> Path | None:
     return next((path for path in (root / f"{name}.epub", root / f"{name}.pdf") if path.is_file()), None)
 
 
+def is_whole(path: Path) -> bool:
+    with path.open("rb") as stream:
+        if path.suffix.lower() == ".epub":
+            return zipfile.is_zipfile(stream)
+        stream.seek(max(0, path.stat().st_size - END_BYTES))
+        return b"%%EOF" in stream.read()
+
+
+def changed_at(path: Path) -> float:
+    found = path.stat()
+    return max(found.st_mtime, found.st_ctime)
+
+
+def is_newer(path: Path, stamp: str | None) -> bool:
+    return bool(stamp) and changed_at(path) > datetime.fromisoformat(stamp).timestamp()
+
+
 def is_live(said: dict) -> bool:
     return said.get("type") == "DocumentType" and not said.get("deleted") and said.get("parent") != "trash"
 
@@ -93,17 +114,18 @@ def look(conn: sqlite3.Connection, root: Path) -> int:
     if not root.is_dir():
         return 0
     known = described(root)
-    rows = {row["id"]: row for row in conn.execute("SELECT id, status, is_chosen FROM remarkable_documents")}
+    rows = {row["id"]: row for row in conn.execute("SELECT id, status, is_chosen, finished_at FROM remarkable_documents")}
     now, is_first, new = server.now_iso(), not rows, 0
     for name, said in known.items():
-        if not is_live(said) or file_of(root, name) is None:
+        path = file_of(root, name) if is_live(said) else None
+        if path is None:
             continue
         chosen = is_chosen(name, known)
         if name not in rows:
             status = "known" if is_first and not chosen else "waiting"
             conn.execute("INSERT INTO remarkable_documents(id,status,is_chosen,available_at,created_at) VALUES(?,?,?,?,?)", (name, status, chosen, now, now))
             new += status == "waiting"
-        elif rows[name]["status"] == "gone":
+        elif rows[name]["status"] == "gone" or rows[name]["status"] == "left_out" and is_newer(path, rows[name]["finished_at"]):
             conn.execute("UPDATE remarkable_documents SET status='waiting', attempts=0, available_at=? WHERE id=?", (now, name))
             new += 1
         elif chosen and not rows[name]["is_chosen"]:
@@ -379,7 +401,11 @@ class Lane(Watched):
 
     def take(self, conn: sqlite3.Connection, root: Path, row: sqlite3.Row) -> None:
         path, said = self.source(root, row["id"])
-        if time.time() - max(path.stat().st_mtime, path.stat().st_ctime) < STILL_SECONDS:
+        age = time.time() - changed_at(path)
+        if age >= UNFINISHED_SECONDS and not is_whole(path):
+            self.leave_out(conn, row, title_of(root, row["id"]), "the file is not complete")
+            return
+        if age < STILL_SECONDS or not is_whole(path):
             try_later(conn, row, "the file is still arriving", STILL_SECONDS, counted=False)
             return
         user = conn.execute("SELECT * FROM users WHERE id=?", (beta.owner_id(conn),)).fetchone()
