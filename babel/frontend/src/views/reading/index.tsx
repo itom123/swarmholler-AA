@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
-import { GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import Checkbox from '@/components/liquid-glass/controls/Checkbox'
 import { navigate } from '@/app/router'
@@ -14,6 +14,7 @@ import { ANY_SHELF, filterBooks, NO_FILTER, NO_SHELF, shelvedIn, type Group, typ
 import { indexed } from '@/library/user-library'
 import { useStore } from '@/proto/store'
 import { SearchField } from '@/ui/GlassField'
+import { GlassStrip } from '@/ui/GlassStrip'
 import { BooksIcon, CloseIcon, SlidersIcon } from '@/ui/icons'
 import { Empty, PageHead } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
@@ -158,7 +159,7 @@ function Finder({ filter, counts, shelves, change }: { filter: ShelfFilter; coun
   return (
     <div className="finder" role="search" aria-label={SHELF.search}>
       <div className="finder__tabs">
-        <GlassTabs aria-label={SHELF.groups} value={filter.group} onValueChange={(group) => change({ group })} size="md" highlightClassName="nook__pill" options={groups.map((value) => ({ value, label: <>{SHELF.group[value]}<span className="finder__n">{counts[value]}</span></> }))} />
+        <GlassStrip aria-label={SHELF.groups} value={filter.group} onValueChange={(group) => change({ group })} size="md" highlightClassName="nook__pill" options={groups.map((value) => ({ value, label: <>{SHELF.group[value]}<span className="finder__n">{counts[value]}</span></> }))} />
       </div>
       <div className="finder__row" data-open={open ? 'true' : 'false'}>
         <div className="finder__field"><SearchField label={SHELF.search} name="shelf-search" value={filter.q} onChange={(q) => change({ q })} placeholder={SHELF.searchHint} /></div>

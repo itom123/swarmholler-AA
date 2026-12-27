@@ -131,7 +131,7 @@ For the member it is one book:
 - **Another type** keeps the words of the page (`relay.js`). The pages before the first chapter have no words, so they keep their number. Folio alone would go back to page 1 from there.
 - **When it is saved:** in the browser 0.6 seconds after the page came to rest, and in the account at most 3 seconds later. A tab that is hidden or closed saves at once. If a tab or a device dies, the other devices are thus at most 4 seconds behind.
 
-`test_reader_stay.mjs` checks the rule. The Chrome check goes to a page in four ways, leaves the book, opens it again and compares the page. It also does this with a reload, a tab that dies, and a phone.
+`test_reader_stay.mjs` checks the rule. The Chrome check goes to a page in four ways, leaves the book, opens it again and compares the page. It also does this with a reload, a tab that dies, and a phone. The first tab leaves its book before the last two, because each open book draws all the time and makes a computer without a graphics chip slow. A tap sends both its events at once: if the second one waits for a slow page, Chrome takes the tap for a long press.
 
 ## Bookmarks
 

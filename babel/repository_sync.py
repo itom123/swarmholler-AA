@@ -36,6 +36,7 @@ CHECK_MS = 7 * 24 * 3600 * 1000
 ALERT_MS = 30 * 60 * 1000
 DAY_MS = 24 * 3600 * 1000
 COPIES_AT_ONCE = 2
+PLACE_TROUBLE = ("no_disk", "disk_full", "in_use")
 NOTICES = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "SwarmhollerAutoSync" / "notices"
 LISTING = "user/repos?affiliation=owner&sort=pushed&direction=desc&per_page=100"
 COMPARISON = """query($first: Int!, $after: String) {
@@ -428,35 +429,58 @@ class Keeper:
                 alert(key, f"{row['name']} is not backed up at the moment\nThe last good copy is safe. The library tries again by itself.")
         self.told = late
 
-    def turn(self, pool: ThreadPoolExecutor, side: ThreadPoolExecutor) -> None:
-        now = time.monotonic()
-        if now >= self.sign_at:
-            self.sign_at = now + SIGN_SECONDS
-            self.conn.execute("UPDATE keeper SET seen_at=?", (store.now_ms(),))
+    def trouble(self) -> str | None:
+        return self.conn.execute("SELECT trouble FROM keeper").fetchone()["trouble"]
+
+    def trouble_of(self, failure: Exception, otherwise: str) -> Trouble:
+        if isinstance(failure, sqlite3.Error):
+            raise failure
+        if isinstance(failure, Trouble):
+            return failure
+        if otherwise == "failed":
+            sys.stderr.write(traceback.format_exc())
+        return Trouble(otherwise, type(failure).__name__)
+
+    def has_place(self, now: float) -> bool:
         try:
             self.ready_place()
+        except Exception as failure:
+            self.set_trouble(self.trouble_of(failure, "no_disk"))
+            return False
+        if self.trouble() in PLACE_TROUBLE:
+            self.set_trouble(None)
+            self.look_at = now
+        return True
+
+    def ask_github(self, now: float) -> None:
+        if now < min(self.look_at, self.compare_at):
+            return
+        try:
             if now >= self.look_at:
                 self.look()
                 self.look_at = now + LOOK_SECONDS
             if now >= self.compare_at:
                 self.compare()
                 self.compare_at = now + COMPARE_SECONDS
-            self.failures = 0
-            self.set_trouble(None)
-        except sqlite3.Error:
-            raise
         except Exception as failure:
-            trouble = failure if isinstance(failure, Trouble) else Trouble("no_disk" if isinstance(failure, OSError) else "failed", type(failure).__name__)
-            if trouble.code == "failed":
-                sys.stderr.write(traceback.format_exc())
-            self.set_trouble(trouble)
+            self.set_trouble(self.trouble_of(failure, "failed"))
             self.look_at = now + PAUSES[min(self.failures, len(PAUSES) - 1)]
             self.compare_at = max(self.compare_at, self.look_at)
             self.failures += 1
+        else:
+            self.failures = 0
+            self.set_trouble(None)
+
+    def turn(self, pool: ThreadPoolExecutor, side: ThreadPoolExecutor) -> None:
+        now = time.monotonic()
+        if now >= self.sign_at:
+            self.sign_at = now + SIGN_SECONDS
+            self.conn.execute("UPDATE keeper SET seen_at=?", (store.now_ms(),))
+        if self.has_place(now):
+            self.ask_github(now)
         for number, share in list(self.shares.items()):
             self.conn.execute("UPDATE repositories SET share=?, state='copying' WHERE id=? AND busy=1 AND share<>?", (round(share, 2), number, round(share, 2)))
-        waits = self.conn.execute("SELECT trouble FROM keeper").fetchone()["trouble"]
-        if not waits:
+        if not self.trouble():
             self.hand_out(pool)
             self.hand_out_extras(side)
         self.tell_owner()

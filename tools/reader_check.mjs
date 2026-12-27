@@ -99,8 +99,10 @@ class Page {
     const place = `(...all) => { const el = (${job})(...all); if (!el || !el.checkVisibility()) return null; const box = el.getBoundingClientRect(); const frame = el.ownerDocument.defaultView.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }; return [frame.left + box.left + box.width / 2, frame.top + box.top + box.height / 2] }`
     const [x, y] = await this.until(what, place, { inside, values })
     if (this.phone) {
-      await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
-      return this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      return Promise.all([
+        this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+        this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+      ])
     }
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
     for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
@@ -646,7 +648,7 @@ async function samePage() {
     return pageNow(on)
   }
   const back = async (on = page) => {
-    await on.inside((_window, folio) => folio.ui.pokeChrome())
+    await on.inside((_window, folio, ms) => folio.ui.pokeChrome(ms), STEP_MS)
     await on.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
     await on.until('the library', () => !document.querySelector('.reader[data-view="book"][data-shown]'))
   }

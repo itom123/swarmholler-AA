@@ -37,6 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
 import arrivals  # noqa: E402
+import beta  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
 from library_feed import LibraryFeed, as_kept  # noqa: E402
@@ -45,6 +46,7 @@ import original_pages  # noqa: E402
 import reading_shelf  # noqa: E402
 import site_icons  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
+import repository_api  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
 from served_page import ServedPage, pack  # noqa: E402
 import vault  # noqa: E402
@@ -1075,6 +1077,8 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
         "arrivals": arrivals.section(HERE, conn, uid, FOLLOWER.share_of) if user else [],
         "turnstileSiteKey": turnstile_site_key(),
     }
+    if features := beta.features_of(conn, user):
+        state["beta"] = features
     if user:
         live_limits = {}
         live_usage = {"usage": {}, "default": 10}
@@ -2069,6 +2073,13 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (stamp, item_id))
             audit(conn, u["id"], "worker.retry", "item", item_id); conn.commit()
             self.send_json(202, {"ok": True}); return
+
+        if path == "/repositories" or path.startswith("/repositories/"):
+            u = self.current_user(conn)
+            if not beta.sees(conn, u, "repositories"):
+                raise ApiError(404, "not_found", "Nothing here.")
+            repository_api.handle(self, conn, u, method, path.removeprefix("/repositories"), query, HERE)
+            return
 
         if path.startswith("/admin/"):
             u = self.require_admin(conn)

@@ -1,11 +1,12 @@
 import { useDeferredValue, useMemo, useState } from 'react'
-import { GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { filterItems, formatsOf, kindCounts, NO_FILTER, type ItemFilter, type ItemSort } from '@/library/item-filter'
 import { usePaged } from '@/library/paging'
 import { WORKER_LOOK } from '@/library/worker-state'
 import { KIND_LABEL, type Item, type Kind } from '@/proto/store'
 import { SearchField } from './GlassField'
+import { GlassStrip } from './GlassStrip'
 import { BookIcon, BooksIcon, DocumentIcon, ImageIcon, JournalIcon, MediaIcon, SlidersIcon } from './icons'
 import { Empty } from './kit'
 
@@ -54,7 +55,7 @@ export function ItemFinder({ finder, label, visibility = false, state = false }:
   return (
     <div className="finder" role="search" aria-label={label}>
       <div className="finder__tabs">
-        <GlassTabs
+        <GlassStrip
           aria-label="Type"
           value={filter.kind}
           onValueChange={(value) => choose('kind', value as ItemFilter['kind'])}
