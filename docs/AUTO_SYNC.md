@@ -95,7 +95,7 @@ The scheduled task `Swarmholler AA - fixing agent` runs `tools\issues.py work` w
 
 **File one:** tell the `issue-reporter` agent, run `tools\issues.py new`, or open an "Agent task" on GitHub. The tool refuses text that contains credentials, email addresses or IP addresses, because the repository is public. The go-live tool also files one when a tested version [fails to go live](GOING_LIVE.md#what-a-run-does).
 
-**What happens:** the same rule also runs at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored.
+**What happens:** the same rule also runs at once after a new issue. It takes the oldest issue that has the label `agent-fix` **and** was opened by the owner. Issues, comments and pull requests from anyone else are ignored. The coding agent reads the owner's comments on the issue.
 
 | Label | Meaning |
 |---|---|
@@ -110,6 +110,11 @@ Limits:
 - Up to 3 rounds per issue, counting repairs. Up to 5 USD per round.
 - A change that needs an approval merges like any other. The agent approves it after CI passes.
 
-**Retry a stopped issue:** remove `needs-owner`.
+**Answer a paused issue:** write a comment on it. At its next run, the fixing agent removes `needs-owner`, reads your comments and starts again, with 3 new rounds.
+
+- Only comments from the owner's account count. Agents use this account too, so a comment from an agent also starts the issue again.
+- A paused pull request does not read comments. Remove its label `needs-owner`.
+
+**Retry a stopped issue without an answer:** remove `needs-owner`.
 
 **Pause:** `Disable-ScheduledTask 'Swarmholler AA - fixing agent'`. Resume with `Enable-ScheduledTask`.
