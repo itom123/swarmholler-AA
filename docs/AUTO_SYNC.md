@@ -42,7 +42,7 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 
 ## CI
 
-`.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, the live adapter tests, and [the reader in Chrome](READER.md#newer-versions-of-folio) if a change can touch it. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
+`.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, the live adapter tests, and [the reader in Chrome](READER.md#newer-versions-of-folio) in three parts at the same time, if a change can touch it. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
 
 ## Owner approval
 

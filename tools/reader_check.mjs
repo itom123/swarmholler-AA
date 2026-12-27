@@ -3,12 +3,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 
-const { base, session, items, chapters, chrome, profile, print, graphics, pictures } = JSON.parse(process.argv[2])
+const { base, session, items, chapters, chrome, profile, print, graphics, pictures, parts } = JSON.parse(process.argv[2])
 const SLOW_MS = 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
 const SLOW_ANSWER_MS = 700
 const LIGHT_MS = 400
+const SENT_MS = 5000
+const SMALL = { width: 640, height: 480 }
 const EXPECTED = /status of 40[149]/
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -493,15 +495,15 @@ async function desktop() {
     await page.reading(txt.id)
     return [same('the title', await page.inside((window) => window.document.getElementById('bar-name').textContent), txt.title)]
   })
-  await check('the flag memorises the pages and says so, and a reload keeps them', async () => {
+  await check('the flag sets a bookmark and says so, and a reload keeps it', async () => {
     const press = async (words) => {
       await page.inside((_window, { ui }) => ui.pokeChrome())
       await page.tap('the flag', (window) => window.document.getElementById('rb-bookmark'), { inside: true })
       await page.until(`the message “${words}”`, (window, _folio, words) => new RegExp(words).test(window.document.getElementById('toast').textContent), { inside: true, values: [words] })
       return page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
     }
-    const pressed = [await press('^Pages? \\S+ memorised'), await press('no longer memorised'), await press('^Pages? \\S+ memorised')]
-    await page.picture('memorised')
+    const pressed = [await press('Bookmark added'), await press('Bookmark removed'), await press('Bookmark added')]
+    await page.picture('bookmarked')
     const saved = await page.account(txt.id, ({ flags }) => flags === 1)
     await page.visit(`/read/${txt.id}`)
     await page.reading(txt.id)
@@ -521,16 +523,16 @@ async function desktop() {
     })
     return [same('the shelf', found.books, [pdf, epub, txt].map(({ title, author }) => `${title} / ${author}`).sort()), is('our header is not there', found.header), is('the shelf bar is under our header', found.below), await strangers(page)]
   })
-  await check('the list of books shows the memorised ones alone, and a memorised page opens from it', async () => {
+  await check('the list of books shows the bookmarked ones alone, and a bookmark opens from it', async () => {
     const shown = () => page.inside((window) => [...window.document.querySelectorAll('#panel .books [data-id]')].filter((el) => el.checkVisibility()).map((el) => el.dataset.id).sort())
     const isChosen = (key) => page.until(`the group ${key}`, (window, _folio, key) => window.document.querySelector(`.sift [data-sift="${key}"]`).getAttribute('aria-checked') === 'true', { inside: true, values: [key] })
     await page.inside((_window, { ui }) => ui.openIndex())
     await isOpen(page, '#panel')
     const whole = await shown()
-    await page.tap('the group Memorised', (window) => window.document.querySelector('.sift [data-sift="memorised"]'), { inside: true })
-    await isChosen('memorised')
+    await page.tap('the group Bookmarked', (window) => window.document.querySelector('.sift [data-sift="bookmarked"]'), { inside: true })
+    await isChosen('bookmarked')
     const narrow = await shown()
-    await page.picture('shelf-memorised')
+    await page.picture('shelf-bookmarked')
     const look = [await letters(page, '#panel'), await strangers(page), await tooBig(page, '#panel'), await cutWords(page)]
     const nothing = await page.inside((window) => {
       const find = window.document.getElementById('f-books')
@@ -543,14 +545,14 @@ async function desktop() {
     await page.inside((window) => window.document.querySelector('.sift [aria-checked="true"]').focus())
     await page.key('ArrowRight', 'ArrowRight', 39)
     const byKey = await page.inside((window) => ['all', 'finished'].includes(window.document.activeElement.dataset.sift) && window.document.activeElement.getAttribute('aria-checked') === 'true')
-    await page.tap('the group Memorised', (window) => window.document.querySelector('.sift [data-sift="memorised"]'), { inside: true })
-    await isChosen('memorised')
-    await page.tap('the memorised page', (window) => window.document.querySelector('#panel .books .strip'), { inside: true })
+    await page.tap('the group Bookmarked', (window) => window.document.querySelector('.sift [data-sift="bookmarked"]'), { inside: true })
+    await isChosen('bookmarked')
+    await page.tap('the bookmark', (window) => window.document.querySelector('#panel .books .strip'), { inside: true })
     await page.reading(txt.id)
     const flag = await page.inside((window) => window.document.getElementById('rb-bookmark').getAttribute('aria-pressed'))
     await page.run(() => history.back())
     await page.shelf()
-    return [same('the whole list', whole, [pdf, epub, txt].map(({ id }) => id).sort()), same('the memorised books', narrow, [txt.id]), ...look, same('the message', nothing, 'No books found'), is('the arrow key does not move to the next group', byKey), same('the flag on the page', flag, 'true')]
+    return [same('the whole list', whole, [pdf, epub, txt].map(({ id }) => id).sort()), same('the bookmarked books', narrow, [txt.id]), ...look, same('the message', nothing, 'No books found'), is('the arrow key does not move to the next group', byKey), same('the flag on the page', flag, 'true')]
   })
   await check('a book from the shelf opens at its place', async () => {
     await page.inside((_window, folio, id) => folio.openBookById(id), pdf.id)
@@ -570,6 +572,113 @@ async function desktop() {
     return page.account(txt.id, ({ removed }) => removed)
   })
   tell('no errors on the desktop', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
+const pageNow = (page) => page.inside((_window, { reader }) => ({ leaf: reader.s, page: reader.pageHere() }))
+const WAYS = {
+  'the slider': async (page) => {
+    await page.inside((_window, { ui }) => { ui.pokeChrome(); ui.toggleGoto(true) })
+    await isOpen(page, '#goto')
+    await page.inside((window, { ui }) => {
+      const slider = window.document.getElementById('goto-range')
+      slider.value = 21
+      for (const type of ['input', 'change']) slider.dispatchEvent(new window.Event(type, { bubbles: true }))
+      ui.closePopovers()
+    })
+  },
+  'the contents': async (page) => {
+    await page.inside((_window, { ui }) => ui.openBook('contents'))
+    await isOpen(page, '#panel')
+    await page.tap('the last chapter', (window) => [...window.document.querySelectorAll('#panel [data-pane="contents"] li button')].at(-1), { inside: true })
+    await page.inside((_window, { ui }) => ui.closePanel())
+  },
+  'a page number': (page) => page.inside((_window, { reader }) => reader.goToPage(12)),
+  'the arrow key': async (page) => {
+    await page.inside((window) => window.document.activeElement.blur())
+    await page.key('ArrowRight', 'ArrowRight', 39)
+  },
+}
+
+async function samePage() {
+  const { pdf, txt } = items
+  const page = await Page.open(SMALL)
+  const open = async (on = page, book = pdf) => {
+    await on.visit(`/read/${book.id}`)
+    await on.reading(book.id)
+    await atRest(on)
+    return pageNow(on)
+  }
+  const back = async (on = page) => {
+    await on.inside((_window, folio) => folio.ui.pokeChrome())
+    await on.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
+    await on.until('the library', () => !document.querySelector('.reader[data-view="book"][data-shown]'))
+  }
+  const go = async (way, on = page) => {
+    const { leaf } = await pageNow(on)
+    await WAYS[way](on)
+    await on.until(`another page after ${way}`, (_window, { reader }, leaf) => reader.s !== leaf, { ms: SLOW_MS, inside: true, values: [leaf] })
+    await atRest(on)
+    return pageNow(on)
+  }
+  const again = async () => {
+    await page.tap('the button Read', () => [...document.querySelectorAll('a')].find((a) => a.textContent.trim() === 'Read'))
+    await page.reading(pdf.id)
+    await atRest(page)
+    return pageNow(page)
+  }
+  await open()
+  for (const way of Object.keys(WAYS)) {
+    await check(`a book opens again at the page that ${way} led to`, async () => {
+      const left = await go(way)
+      await back()
+      return same('the page', await again(), left)
+    })
+  }
+  await check('the page stays after a reload in the moment after a jump', async () => {
+    await page.inside((_window, { reader }) => reader.goToPage(5))
+    await atRest(page)
+    const left = await pageNow(page)
+    return same('the page', await open(), left)
+  })
+  await check('the button back to the page before still works, and its page is then the last one', async () => {
+    const before = await pageNow(page)
+    await go('the slider')
+    await page.inside((_window, { ui }) => ui.pokeChrome())
+    await page.tap('the button back to the page', (window) => window.document.getElementById('rb-back'), { inside: true })
+    await page.until('the page before', (_window, { reader }, leaf) => reader.s === leaf, { ms: SLOW_MS, inside: true, values: [before.leaf] })
+    await atRest(page)
+    await back()
+    return same('the page', await open(), before)
+  })
+  await check('a tab that dies leaves its page to the other devices', async () => {
+    const dying = await Page.open(SMALL)
+    await open(dying, txt)
+    const left = await go('the slider', dying)
+    await wait(SENT_MS)
+    dying.send('Page.crash').catch(() => {})
+    const other = await Page.open(SMALL)
+    const found = await open(other, txt)
+    await other.close()
+    return same('the page', found, left)
+  })
+  await check('a look at the book on a computer does not move the page of the phone', async () => {
+    const phone = await Page.open({ width: 390, height: 780, phone: true })
+    await open(phone)
+    await phone.inside((_window, { reader }) => reader.goToPage(17))
+    await atRest(phone)
+    const right = await phone.until('a page on the right', (_window, { reader }) => !reader.riding && reader.pageHere() % 2 === 1 && reader.pageHere(), { ms: SLOW_MS, inside: true })
+    await back(phone)
+    await phone.account(pdf.id, ({ spread }) => spread === 8)
+    await open()
+    await back()
+    await page.inside(() => {}).catch(() => {})
+    await wait(SENT_MS)
+    const found = await open(phone)
+    await phone.close()
+    return same('the page of the phone', found.page, right)
+  })
+  tell('no errors on the way back to a page', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
 }
 
@@ -867,12 +976,10 @@ async function phone() {
   return page.close()
 }
 
+const STEPS = { desktop, samePage, twoForms, phone, lights }
 const began = Date.now()
 try {
-  await desktop()
-  await twoForms()
-  await phone()
-  await lights()
+  for (const part of parts) await STEPS[part]()
 } catch (failure) {
   tell('the check', [failure.message])
 } finally {

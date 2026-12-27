@@ -31,6 +31,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
+PARTS = ("desktop", "samePage", "twoForms", "phone", "lights")
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -185,7 +186,10 @@ def main() -> int:
     parser.add_argument("--engines", type=Path, help="a folder that keeps downloaded engines")
     parser.add_argument("--graphics", choices=("software", "device"), default="software")
     parser.add_argument("--pictures", type=Path, help="a folder for screenshots")
+    parser.add_argument("--parts", type=lambda text: text.split(","), default=list(PARTS), help="only these: " + ", ".join(PARTS) + ". The phone needs desktop and twoForms before it")
     args = parser.parse_args()
+    if unknown := set(args.parts) - set(PARTS):
+        parser.error("unknown parts: " + ", ".join(sorted(unknown)))
     chrome = os.environ.get("CHROME_PATH") or next((found for name in CHROMES if (found := shutil.which(name))), None)
     if not chrome:
         raise SystemExit("Chrome was not found")
@@ -206,7 +210,7 @@ def main() -> int:
         site = serve(server)
         setup = {
             "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "chapters": CHAPTERS, "chrome": chrome,
-            "profile": str(home / "profile"), "print": str(sign), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None,
+            "profile": str(home / "profile"), "print": str(sign), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None, "parts": args.parts,
         }
         code = subprocess.run(["node", "--no-warnings", str(ROOT / "tools" / "reader_check.mjs"), json.dumps(setup)]).returncode
         lane.halt.set()

@@ -2,17 +2,18 @@ import { host, prepared, show, wait } from './realm.js'
 import { nameIt } from '../js/icons.js'
 import { WALLS } from '../js/palette.js'
 import { DAY, roomLight } from '../js/roomlight.js'
+import { connect as offerBookmarks } from './bookmark.js'
 import * as books from './books.js'
 import { connect as offerForms } from './change.js'
 import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
 import { followLight } from './light.js'
 import { markInOurs } from './marks.js'
-import { connect as offerToMemorise } from './memorise.js'
 import { holdTheNib } from './nib.js'
 import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
 import * as place from './place.js'
+import { connect as stayOnThePage } from './stay.js'
 import * as store from './store.js'
 
 const WALL = 'folio.theme'
@@ -109,7 +110,8 @@ async function start() {
   holdTheNib(app)
   books.connect(app)
   offerForms(app)
-  offerToMemorise(app)
+  offerBookmarks(app)
+  stayOnThePage(app)
   markOnce(app.reader)
   const light = followLight(app, { DAY, roomLight }, host)
   if (lent) wear(lent, app, light)
