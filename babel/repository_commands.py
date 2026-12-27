@@ -137,7 +137,7 @@ class Commands:
     def git_line(self, place: Path, verb: str, args: Iterable[str]) -> list[str]:
         if verb not in LOCAL and verb not in REMOTE:
             raise PermissionError(f"git {verb} is not a command of the backup")
-        settings = ["core.hooksPath=" + os.devnull, "core.longpaths=true", "core.quotePath=false", "gc.auto=0", "maintenance.auto=false", "pack.threads=2", "index.threads=2", "grep.threads=4", "advice.graftFileDeprecated=false"]
+        settings = ["core.hooksPath=" + os.devnull, "core.longpaths=true", "core.quotePath=false", "core.autocrlf=false", "gc.auto=0", "maintenance.auto=false", "pack.threads=2", "index.threads=2", "grep.threads=4", "advice.graftFileDeprecated=false"]
         if verb in REMOTE:
             helper = " ".join('"%s"' % Path(part).as_posix() for part in self.gh_program)
             settings += [
