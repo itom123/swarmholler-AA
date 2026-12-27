@@ -392,3 +392,14 @@ html {
   justify-content: flex-end;
   padding-top: 8px;
 }
+
+.glass-strip {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  border-radius: 999px;
+}
+
+.glass-strip:not([data-glass-ready]) {
+  background: linear-gradient(var(--track), var(--track));
+}

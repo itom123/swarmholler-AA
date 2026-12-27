@@ -165,6 +165,7 @@ class Commands:
     def open_git(self, place: Path, verb: str, *args: str) -> subprocess.Popen:
         if verb not in LOCAL:
             raise PermissionError(f"git {verb} is not a local command")
+        self.work.mkdir(parents=True, exist_ok=True)
         return subprocess.Popen(
             self.git_line(place, verb, args), env=self.environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=hidden(), cwd=self.work)
 

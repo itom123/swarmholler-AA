@@ -209,6 +209,7 @@ export type State = {
   worker: WorkerHealth
   backups: Backup[]
   turnstileSiteKey?: string | null
+  beta?: string[]
 }
 
 export const MiB = 1024 * 1024

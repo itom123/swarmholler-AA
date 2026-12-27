@@ -5,6 +5,7 @@ export const AD = {
     waitlist: 'Waiting list',
     members: 'Members',
     items: 'Items',
+    repositories: 'Repositories',
     database: 'Database',
     worker: 'Worker',
     sourcez: 'Source Z',

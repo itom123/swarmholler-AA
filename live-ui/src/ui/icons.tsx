@@ -145,6 +145,19 @@ export const DocumentIcon = (p: P) => (
     <path d="M13.5 3.5V8H18M10 12.5h5M10 16h5" />
   </svg>
 )
+export const FolderIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+  </svg>
+)
+export const RepositoryIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="7" cy="6" r="2.2" />
+    <circle cx="7" cy="18" r="2.2" />
+    <circle cx="17" cy="8" r="2.2" />
+    <path d="M7 8.2v7.6M17 10.2c0 3.4-3 4.2-6 4.6-2.3.3-4 .7-4 1" />
+  </svg>
+)
 export const MediaIcon = (p: P) => (
   <svg {...base(p)}>
     <rect x="3.5" y="5.5" width="17" height="13" rx="2.5" />

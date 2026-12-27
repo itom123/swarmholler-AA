@@ -6,6 +6,8 @@
 
 .finder__tabs {
   display: none;
+  margin: -16px calc(var(--pad) * -1);
+  padding: 16px var(--pad);
   overflow-x: auto;
   scrollbar-width: none;
 }

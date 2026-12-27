@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton, GlassSlideToConfirm, GlassTabs } from '@/components/liquid-glass'
+import { GlassActionButton, GlassButton, GlassSlideToConfirm } from '@/components/liquid-glass'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
@@ -9,6 +9,7 @@ import { copyWithToast } from '@/library/clipboard'
 import { createStudioApi, StudioApiError, type Backup, type QueryResponse, type RowFilterOperator, type RowsResponse, type SchemaObject, type SchemaResponse } from '@/library/studio-api'
 import { formatSize } from '@/proto/store'
 import { InlineField } from '@/ui/GlassField'
+import { GlassStrip } from '@/ui/GlassStrip'
 import { Chip, Empty, Facts, Notice, Panel, Stamp } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
@@ -45,7 +46,7 @@ export function DatabaseStudio() {
   return (
     <>
       <div className="db-tabs">
-        <GlassTabs aria-label={DB.sections} value={tab} onValueChange={(next: Tab) => setTab(next)} size="md" options={[{ value: 'structure', label: DB.structure }, { value: 'browse', label: DB.browse }, { value: 'sql', label: DB.sql }, { value: 'backups', label: DB.backups }]} />
+        <GlassStrip aria-label={DB.sections} value={tab} onValueChange={(next: Tab) => setTab(next)} size="md" options={[{ value: 'structure', label: DB.structure }, { value: 'browse', label: DB.browse }, { value: 'sql', label: DB.sql }, { value: 'backups', label: DB.backups }]} />
       </div>
       {tab === 'structure' && <Structure objects={schema.objects} onBrowse={browse} />}
       {tab === 'browse' && <Browse key={table} objects={schema.objects.filter(isTable)} table={table} onTable={setTable} reveal={reveal} onReveal={setReveal} />}
