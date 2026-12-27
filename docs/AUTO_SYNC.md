@@ -58,7 +58,7 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 
 These tasks run without a signed-in user: the sync, going live, the fixing agent and the Reading Room sync. `ops\windows\start-with-windows.ps1` sets this up. `install-go-live.ps1` runs it at the end, so one installer is sufficient.
 
-- **GitHub login.** Windows opens its credential store only for a signed-in user. The script therefore copies the login of `gh` to the user environment variable `SWARMHOLLER_GH_TOKEN`. Only `git` and `gh` get it from these tools. The coding agent, the page builds and the services do not.
+- **GitHub login.** Windows opens its credential store only for a signed-in user. The script therefore copies the login of `gh` to the user environment variable `SWARMHOLLER_GH_TOKEN`. Only `git` and `gh` get it from these tools. The coding agent, the page builds and the services do not. One part of a service is different since 27 December 2026: the [backup of the repositories](REPOSITORIES.md#the-login) gives it to its own `git` and `gh` commands, which only read.
 - **The variable is not encrypted.** A program that runs as the owner, or a person who reads the disk, can read it. The owner's Windows password is not stored.
 - **Check first.** The script tests the login in a task without a signed-in user. If the test fails, the tasks stay as they were.
 - **After `gh auth login`** with a new login, run the installer again, because the variable keeps the old one.

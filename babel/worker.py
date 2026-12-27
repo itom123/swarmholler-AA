@@ -33,6 +33,7 @@ import page_range
 import pages_lane
 import plain_title
 import reading_room_scans
+import repository_lane
 import scholarly_lookup
 from imprint import imprint
 from watchdog import Watchdog
@@ -40,7 +41,7 @@ import server
 from epub_source import Epub, Unreadable
 
 server.load_env_file()
-VERSION = "babel-worker 0.11.0"
+VERSION = "babel-worker 0.12.0"
 WORKER_ID = f"worker-{uuid.uuid4().hex[:10]}"
 MODEL_LABEL = os.environ.get("BABEL_LLM_MODEL", "deepseek-flash")
 SCHEMA = json.loads((server.ROOT / "enrichment.schema.json").read_text(encoding="utf-8"))
@@ -735,11 +736,14 @@ def main():
         lanes["original pages"] = pages_lane.make_lane
     if cut_lane.is_on():
         lanes["page cutting"] = cut_lane.make_lane
+    if repository_lane.is_on():
+        lanes["repositories"] = repository_lane.Lane
     if lanes:
         Watchdog(lanes).start()
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
     print("page cutting is " + ("on" if "page cutting" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
+    print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()
     last_reclaim = 0.0

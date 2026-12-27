@@ -296,6 +296,8 @@ If an item appears or goes, these fields change on other items with the same fil
 | `original_pages.py`, `pages_lane.py`, `epub_source.py`, `epub_print.py`, `closed_browser.py`, `press/` | The [original pages](#original-pages) of EPUB files |
 | `imprint.py`, `catalogue.py`, `details.py` | [Imprint, online catalogues and automatic use](#what-happens-to-an-upload) |
 | `watchdog.py` | [Restarts](#watchdog) what stops or hangs |
+| `repository_lane.py`, `repository_sync.py`, `repository_copy.py`, `repository_extras.py`, `repository_commands.py`, `repositories.py` | [The backup of the GitHub repositories](../docs/REPOSITORIES.md) |
+| `beta.py` | Who sees a feature that is in a closed test |
 | `reading_room_scans.py` | The one-time pass over the [scans in the Reading Room](#scans-in-the-reading-room) |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
 | `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |
