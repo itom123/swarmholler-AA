@@ -1,6 +1,9 @@
 const FIRST = 0x100000
 const MOST = 0x4000
-const GONE = '\u{10fffd}'
+export const GONE = '\u{10fffd}'
+export const DROP = '\u{10fffc}'
+export const SPLIT = '\u{10fffb}'
+const LAST = 0x10fff0
 const FEWEST = 8
 const LETTERS = 12
 const NEAR = 60
@@ -31,7 +34,7 @@ export const ALOUD = /^(?=.*\p{Lu})[^\p{Ll}]{2,40}$/u
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', ndash: '–', mdash: '—' }
 
 const VALUES = { i: 1, v: 5, x: 10, l: 50, c: 100 }
-const bare = (text) => text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, name) => {
+export const bare = (text) => text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, name) => {
   if (name[0] !== '#') return ENTITIES[name] ?? whole
   const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1))
   return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : ''
@@ -119,7 +122,7 @@ function read(source) {
   return { source, elements, texts }
 }
 
-const contentOf = (file, element) => file.texts.slice(element.first, element.last).map(({ text }) => text).join('')
+export const contentOf = (file, element) => file.texts.slice(element.first, element.last).map(({ text }) => text).join('')
 
 function listIn(name, source) {
   const found = []
@@ -269,7 +272,7 @@ function choose(files, listed) {
   ]
   for (const [way, how, marksOf] of ways) {
     const marks = marksOf()
-    if (isNumbering(marks, { ...how, links: linksTo(marks, files) })) return { way, marks: inPlace(marks).map((mark) => ({ ...mark, label: neat(mark.label) })) }
+    if (isNumbering(marks, { ...how, links: linksTo(marks, files) })) return { way, all: marks, marks: inPlace(marks).map((mark) => ({ ...mark, label: neat(mark.label) })) }
   }
   return null
 }
@@ -288,7 +291,7 @@ function linksTo(marks, files) {
   return found
 }
 
-function strays(file, marks) {
+export function strays(file, marks) {
   const gone = []
   const linked = new Map()
   for (const { element, label } of marks) for (const id of (element['aria-labelledby'] ?? '').split(/\s+/).filter(Boolean)) linked.set(id, label)
@@ -316,7 +319,7 @@ function startIn({ source, texts }, t, gone) {
   return next.at + (after ?? lead)
 }
 
-function spots(files, marks, first, gone) {
+export function spots(files, marks, first, gone) {
   const names = [...files.keys()]
   const signs = new Map(names.map((name) => [name, new Map()]))
   marks.forEach((mark, k) => {
@@ -334,9 +337,9 @@ function spots(files, marks, first, gone) {
   return signs
 }
 
-function rewrite({ source }, signs, gone) {
+export function rewrite({ source }, signs, gone, swaps = []) {
   const cuts = gone.toSorted((a, b) => a[0] - b[0]).filter(([from, to], k, all) => to > from && !all.slice(0, k).some(([low, high]) => from < high && to > low))
-  const changes = [...cuts.map(([from, to]) => [from, to, GONE]), ...[...signs].map(([at, sign]) => [at, at, sign])].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const changes = [...cuts.map(([from, to]) => [from, to, GONE]), ...swaps, ...[...signs].map(([at, sign]) => [at, at, sign])].sort((a, b) => a[0] - b[0] || a[1] - b[1])
   let [at, text] = [0, '']
   for (const [from, to, by] of changes) {
     text += source.slice(at, Math.max(at, from)) + by
@@ -345,11 +348,11 @@ function rewrite({ source }, signs, gone) {
   return text + source.slice(at)
 }
 
-export const signsIn = (text) => [...text].flatMap((letter) => (letter.codePointAt(0) >= FIRST && letter !== GONE ? [letter.codePointAt(0) - FIRST] : []))
+export const signsIn = (text) => [...text].flatMap((letter) => (letter.codePointAt(0) >= FIRST && letter.codePointAt(0) < LAST ? [letter.codePointAt(0) - FIRST] : []))
 export const SIGNS = /[\u{100000}-\u{10fffd}]+/gu
 export const ROOM = 0xfff0 - MOST
 
-export async function printsOf(archive, first = 0) {
+export async function filesOf(archive) {
   const outline = await outlineOf(archive)
   if (!outline) return null
   const files = new Map()
@@ -357,22 +360,15 @@ export async function printsOf(archive, first = 0) {
     const source = files.has(name) ? null : await archive.text(name)
     if (source) files.set(name, read(source.replace(SIGNS, '')))
   }
-  let found = null
-  for (const name of [...outline.lists, null]) {
+  return { files, lists: outline.lists }
+}
+
+export async function printsIn(archive, { files, lists }) {
+  for (const name of [...lists, null]) {
     const listed = name ? listIn(name, await archive.text(name) ?? '').map(({ to, label }) => { const [file, id] = resolve(name, to); return { name: file, id, label } }) : []
     if (name && !listed.length) continue
-    found = choose(files, listed)
-    if (found) break
+    const found = choose(files, listed)
+    if (found) return found
   }
-  if (!found) return null
-  const { way, marks } = found
-  const gone = new Map([...files].map(([name, file]) => [name, strays(file, marks.filter((mark) => mark.name === name))]))
-  const signs = spots(files, marks, first, gone)
-  const changed = new Map()
-  let taken = 0
-  for (const [name, file] of files) {
-    taken += gone.get(name).length
-    if (gone.get(name).length || signs.get(name).size) changed.set(name, rewrite(file, signs.get(name), gone.get(name)))
-  }
-  return { way, labels: marks.map(({ label }) => label), changed, taken }
+  return null
 }

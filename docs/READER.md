@@ -43,8 +43,9 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `forms.js` | The names of the [two forms of a book](#two-forms-of-a-book) |
 | `print.js` | Asks the server for the original pages and follows the print |
 | `change.js` | The control **Text / Original pages**, and the change of form |
-| `prints.js`, `repack.js` | Find the [page numbers of the print](#the-page-numbers-of-the-print) in an EPUB, and put marks in a copy of it for the engine |
-| `setter.js` | Sets a book with these numbers, in the worker of the engine |
+| `manuscript.js`, `repack.js` | [Prepare a copy of an EPUB](#how-an-epub-is-set) for the engine |
+| `prints.js` | Finds the [page numbers of the print](#the-page-numbers-of-the-print) in it |
+| `setter.js` | Our rules for the page, in the worker of the engine |
 | `numbers.js`, `printed.js`, `quote.js` | Name the pages, find a printed page, and copy a quotation with its page |
 | `passage.js` | Finds the words of a page in the other form |
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
@@ -138,17 +139,40 @@ For the member it is one book:
 - **Bookmarks and notes stay** with the form in which they were made. They are there again when this form opens.
 - **The binding, the paper and the shelf** are the same for both forms.
 
+## How an EPUB is set
+
+The engine makes a good page from clean text, but an EPUB file is not clean. `manuscript.js` prepares a copy of each EPUB before the engine reads it, and `setter.js` adds our rules to the engine's typesetter. The measure is a well printed scholarly book.
+
+| Fault in the file or in the engine | What the reader does |
+| --- | --- |
+| Text that a browser hides (`hidden`), such as "page vi is blank" | Leaves it out |
+| Covers, half titles and title pages become chapters | They are no chapters. Our own title page takes the subtitle, the editor and the translator from them. A front page that tells about the author stays |
+| The copyright page is a chapter, or is lost | Stands behind the title page, in small type. Long picture credits go to the end of the book |
+| A licence note at the end of each chapter | Said once, on the copyright page |
+| "Dedication" or "Epigraph" as a heading that no printed book has | A page without a heading |
+| "Introduction The Great Quay", "1 The Quay" | The label stands over the title, and the list of contents has a point between them |
+| Each section begins a new page | Chapters begin a page, sections run on. The [page numbers of the print](#the-page-numbers-of-the-print) tell which is which: chapters begin a printed page nearly always, sections about one time in five. Without such numbers, all listed headings begin a page |
+| Notes begin at 1 on each page | They have the numbers of the book |
+| No line between text and notes in some styles | A fine line, in each style that we offer |
+| Stanzas without a gap | The gap of the file stays |
+| A list of contents with a few lines on its second page | It comes closer together and stays on one page |
+| A picture that moved to the next page made the engine lose its place, and the book did not open | The page goes on after the picture |
+
+Text is only moved or left out by these rules. `test_reader_prints.mjs` checks them with made-up files.
+
+**Editions.** `text.edition` in the record says by which rules a text was set: 0 is the engine alone, 1 the first version with printed numbers, 2 the present rules (`EDITION` in `manuscript.js`). A book of an older edition is set again at its next opening. The engine moves the place, the bookmarks and the notes with their words. For this, each paragraph must keep its number: the rules mark a paragraph that has to go, and the setter leaves it out after the engine has counted. Another device first sets the book in its old edition, so that the notes find their pages, and then moves them. Thus the setter must stay able to make each older edition exactly.
+
 ## The page numbers of the print
 
 Many EPUB files name the pages of the printed edition, so that a reader can cite them. The reader finds these numbers in the books of all publishers, and sets such a book with them (`prints.js`, `setter.js`).
 
 **On the page:**
 
-- **The outer margin** has the number of each printed page, beside the line in which the page begins. In a line, a fine stroke shows the exact place. If the page begins with the line, there is no stroke.
-- **The number of a page** is the number of its print, for example `105`, or `104–105` if two printed pages meet on it. The list of contents, the bar, the slider, the bookmarks and the notes use the same names. A page that is not in the print, such as our title page, has no number.
+- **Only the outer margin has numbers.** The number of each printed page stands beside the line in which the page begins. There is no sign in the text, and no number over or under it: the owner found both disturbing.
+- **All other places name the printed page:** the bar, the slider, the list of contents, the bookmarks and the notes, for example `105`, or `104–105` if two printed pages meet on a page. A page that is not in the print, such as our title page, has its own number in brackets.
 - **Go to page** takes a printed number, also a Roman one, and opens the page on which it begins.
 - **Words that are picked up** show their printed page beside the quotation marks. One tap copies them with a note in Chicago form: “words” Author, *Title* (Publisher, Year), page. The notes of a book are copied in the same form.
-- **No number stands in the text.** Some files have the number a second time in a part that a browser hides. The engine shows such parts, so `prints.js` takes these numbers out.
+- **No number stands in the text.** Some files have the number a second time in a part that a browser hides. All such numbers go, also those of pages that are out of order.
 - **On a phone** the view leaves room for the numbers. They would be outside otherwise.
 - The numbers are drawn without letters behind them. Search, copied words and the change of form do not meet them.
 
@@ -169,8 +193,6 @@ Many EPUB files name the pages of the printed edition, so that a reader can cite
 On 28 December 2026, 294 of the 389 EPUB files in the library had such numbers. In 171 of them the index has links, and all agree. All of these books were set, and the numbers go back only where the engine moved a picture to a later page: this page has the number of the picture.
 
 **How it is set.** The engine sets a book in a worker. `numbers.js` starts `setter.js` in its place, which loads the engine's worker and adds to its class `Book`. The marks go through the engine as letters that no typeface has, so each stays at its word. The EPUB file does not change.
-
-**Books from before** have no numbers in their record (`text.prints`). At its next opening, such a book is set again once. The engine moves the place, the bookmarks and the notes with their words, as it does after a change of type. Another device first sets the book in the old way, so that the notes find their pages, and then moves them.
 
 `test_reader_prints.mjs` checks the signs, true and false. The Chrome check `printedPages` reads a made-up book.
 

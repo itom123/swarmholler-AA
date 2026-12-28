@@ -1,6 +1,7 @@
 import { fromFor, fromOf, leavesOf, pagesFor, relay } from '../js/leaves.js'
 import { turnAround } from '../js/turned.js'
 import { pageTags, tagOf } from './account.js'
+import { editionOf } from './printed.js'
 
 const PLACE = ['spread', 'side', 'near', 'placeAt']
 const APART = new Set([...PLACE, 'bookmarks', 'flagNames', 'look', 'cut', 'from', 'pages', 'openedAt'])
@@ -18,10 +19,9 @@ export const plain = (book) => JSON.parse(JSON.stringify({ ...book, id: undefine
 
 export const isWhole = (book) => book?.pages > 0 && !!book.look
 
-const settingOf = ({ text }) => (text ? [text.style, text.choice ?? {}, ...(text.prints ? ['prints'] : [])] : null)
-const isNumbered = (text) => text?.prints !== undefined
+const settingOf = ({ text }) => (text ? [text.style, text.choice ?? {}, ...(text.prints ? ['prints'] : []), ...(text.edition ? [text.edition] : [])] : null)
 
-export const isSetLike = ({ text }, book) => !text || same(text.choice ?? {}, book.text?.choice ?? {}) && isNumbered(text) === isNumbered(book.text)
+export const isSetLike = ({ text }, book) => !text || same(text.choice ?? {}, book.text?.choice ?? {}) && editionOf(text) === editionOf(book.text)
 export const sameFile = (a, b) => (a.turned || a.pages) === (b.turned || b.pages) && same(settingOf(a), settingOf(b))
 export const alike = (a, b) => sameFile(a, b) && !a.turned === !b.turned
 

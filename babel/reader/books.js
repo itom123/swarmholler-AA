@@ -8,11 +8,11 @@ import { turnAround } from '../js/turned.js'
 import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
 import { drawable, rehearse } from './graphics.js'
 import { ticketOf } from './pdf.js'
-import { asBefore } from './numbers.js'
+import { inEdition } from './numbers.js'
 import * as place from './place.js'
 import { plain, sameFile, setLike } from './merge.js'
 import { asPages, follow, isLooked, isOver, want } from './print.js'
-import { isNumbered } from './printed.js'
+import { editionOf, isLatest } from './printed.js'
 import { hold, host, isShown, wait, whenShown } from './realm.js'
 import { download, Source } from './source.js'
 import * as store from './store.js'
@@ -126,7 +126,7 @@ async function bring(item, since, step, signal) {
   const arrival = { id: item.id, since, source: null, blob, file: item.file, dress: (book) => dress(book, item) }
   const importIt = () => {
     const { text } = place.bookOf(item.id) ?? {}
-    const inTurn = (job) => (text && item.ext === 'epub' && !isNumbered({ text }) ? asBefore(blob, job) : job())
+    const inTurn = (job) => (text && item.ext === 'epub' && !isLatest({ text }) ? inEdition(editionOf(text), blob, job) : job())
     return inTurn(() => inStyle(text && (text.choice ?? {}), () => importFiles([new File([blob], nameOf(item))], [], (share) => step(Math.min(1, load + (1 - load) * Math.max(0, share))), { about })))
   }
   do {
@@ -200,16 +200,16 @@ async function keep(id) {
   }
 }
 
-async function lookForNumbers(id) {
+async function bringUpToDate(id) {
   const book = place.bookOf(id)
-  if (itemExt(id) !== 'epub' || !book?.text || isNumbered(book) || !app.metas.includes(book)) return false
+  if (itemExt(id) !== 'epub' || !book?.text || isLatest(book) || !app.metas.includes(book)) return false
   await anew.resetText(id, book.text.choice ?? {}).catch((failure) => console.warn('book', failure.message))
   return true
 }
 
 async function stand(id) {
   const entry = await putUp(id)
-  return await lookForNumbers(id) ? putUp(id) : entry
+  return await bringUpToDate(id) ? putUp(id) : entry
 }
 
 async function putUp(id) {
