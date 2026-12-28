@@ -11,6 +11,9 @@ const RISE = Math.tan((27 * Math.PI) / 180)
 const FELTS = [6, 10]
 const CORES = [1.7, 3.8]
 const BOX = { left: -12, top: -2, width: 24, height: 72 }
+const HINT = 'folio.hint.ink'
+const BOB_MS = 2300
+const TRAY_MS = 4200
 
 const rgb = (colour) => `rgb(${colour.map(Math.round)})`
 const mixed = (colour, other, share) => colour.map((value, k) => value + (other[k] - value) * share)
@@ -142,6 +145,38 @@ function pad({ ink, others: [one, other] }) {
 }
 
 export const standing = (look) => picture(BOX.width, BOX.height, Object.values(BOX), `<defs>${SOFT}</defs>${look.shape === 'film' ? pad(look) : MADE[look.shape](look)}`)
+
+function bobOnce(button) {
+  try {
+    if (!button || localStorage.getItem(HINT)) return
+    localStorage.setItem(HINT, '1')
+  } catch { return }
+  button.classList.add('pulse')
+  setTimeout(() => button.classList.remove('pulse'), BOB_MS)
+}
+
+export function keepOurTray({ ui, reader }) {
+  const flag = document.getElementById('rb-bookmark')
+  const redo = document.getElementById('rb-redo')
+  document.getElementById('type-btn').before(flag)
+  flag.classList.add('r')
+  document.getElementById('rb-prev').before(document.getElementById('rb-back'))
+  redo.hidden = true
+
+  const update = ui.updateReaderBar.bind(ui)
+  ui.updateReaderBar = (state) => {
+    update(state)
+    redo.hidden = !state.undo && !state.redo
+  }
+
+  const toolTap = ui.toolTap.bind(ui)
+  ui.toolTap = (tool) => {
+    if (ui.chromeHidden) return ui.pokeChrome(TRAY_MS)
+    const hasSettingsOpen = ui.popped?.id === 'ink-pop'
+    toolTap(tool)
+    if (!hasSettingsOpen && reader.tool === tool) bobOnce(ui.tools.find((button) => button.dataset.tool === tool))
+  }
+}
 
 export function standInTheTray({ ui }) {
   const mini = document.getElementById('tray-mini')

@@ -232,7 +232,10 @@ function takeOver(reader) {
     hasNew = false
     if (!reader.tool) reader.showEdge?.()
   }
-  reader.followTo = (u, v) => (reader.follow?.side ? drag(u, v) : followTo(u, v))
+  reader.followTo = (u, v, page = reader.follow?.page) => {
+    if (!reader.follow?.side) return followTo(u, v, page)
+    if (page === reader.follow.page) drag(u, v)
+  }
   reader.followEnd = (isKept = true) => (reader.follow?.side ? finish(isKept) : followEnd(isKept))
 }
 

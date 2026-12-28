@@ -22,7 +22,7 @@ import * as store from './store.js'
 import { connect as offerStrips, takeStrips } from './strips.js'
 import { connect as showTabs } from './tabs.js'
 import { fillTheScreen, stayAwake } from './whole.js'
-import { standInTheTray } from './tools.js'
+import { keepOurTray, standInTheTray } from './tools.js'
 
 const WALL = 'folio.theme'
 const PULL_MS = 1500
@@ -116,10 +116,13 @@ async function start() {
   app.loadLibrary = (...how) => books.reload(arrange, how)
   for (const name of NOT_HERE) app[name] = () => {}
   app.ui.openCatalogue = () => {}
+  app.reader.tapLit = () => false
+  app.reader.noteSpot = () => null
   nameIt(document.getElementById('rb-close'), 'Back')
   frameThePrint(app)
   putOnJackets(app)
   standInTheTray(app)
+  keepOurTray(app)
   holdTheNib(app)
   offerStrips(app)
   books.connect(app)

@@ -28,6 +28,7 @@ const INK = `
     touchLive() {}
     liveForDrawing() { return this.live.stroke }
     redrawRect() {}
+    setOver(over, as) { this[as] = over }
     drawOver() {}
     texture() {}
     end() {
@@ -64,7 +65,7 @@ const { apart, lengthOf, resampled, settled, sizeOf, thinned, TICK, Trail } = aw
 const { drawn, pulled, ruled, shapeIn } = await import('./babel/reader/shapes.js')
 const { lastPart, steadyThePen } = await import('./babel/reader/pen.js')
 const { pictureOf, samplesOf } = await import('./babel/reader/nib.js')
-const { lookOf, standing } = await import('./babel/reader/tools.js')
+const { keepOurTray, lookOf, standing } = await import('./babel/reader/tools.js')
 const { BEFORE, cellOf, REACH } = await import('./babel/reader/hand.js')
 const { InkLayer } = await import('../js/ink.js')
 steadyThePen()
@@ -469,6 +470,68 @@ test('the strips stand in the tray in their colour, and the pointer is a strip',
   for (const [wide, high] of [[200, 9], [900, 18], [4000, 26]]) assert.deepEqual([pictureOf('strip', wide).mark.across, pictureOf('strip', wide).mark.thin], [46, high])
   const { size, before } = pictureOf('strip', 900)
   assert.deepEqual([size, before], [52, 26])
+})
+
+test('a highlight on the facing page does not take away the one that it began with', () => {
+  const layer = new InkLayer()
+  const [here, beside] = [{ page: 4, strokes: [{ pts: [0.1, 0.2] }] }, { page: 5, strokes: [{ pts: [0.1, 0.2] }] }]
+  layer.setOver(here)
+  layer.setOver(beside, 'beside')
+  assert.deepEqual([layer.over, layer.beside], [here, beside])
+  layer.setOver(null, 'beside')
+  assert.deepEqual([layer.over, layer.beside], [here, null])
+})
+
+function trayOf(t) {
+  const before = ['document', 'localStorage'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
+  t.after(() => before.forEach(([name, was]) => (was ? Object.defineProperty(globalThis, name, was) : delete globalThis[name])))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const places = []
+  const button = (id, tool) => {
+    const classes = new Set()
+    return { id, dataset: { tool }, classes, classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name) }, before: (other) => places.push(`${other.id} ${id}`) }
+  }
+  const parts = new Map(['rb-bookmark', 'rb-redo', 'rb-back', 'rb-prev', 'type-btn'].map((id) => [id, button(id)]))
+  const kept = new Map()
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { getElementById: (id) => parts.get(id) } })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) } })
+  const reader = { tool: null }
+  const ui = {
+    chromeHidden: false, popped: null, poked: 0, tools: [button('rb-pen', 'pen'), button('rb-pencil', 'pencil')],
+    updateReaderBar() {}, pokeChrome() { ui.poked += 1 }, toolTap(tool) { reader.tool = reader.tool === tool ? null : tool },
+  }
+  keepOurTray({ ui, reader })
+  return { ui, reader, parts, places }
+}
+
+test('the flag, the way back and redo stand where our bars have them', (t) => {
+  const { ui, parts, places } = trayOf(t)
+  assert.deepEqual(places, ['rb-bookmark type-btn', 'rb-back rb-prev'])
+  const redo = parts.get('rb-redo')
+  assert.equal(redo.hidden, true)
+  for (const [state, isHidden] of [[{ undo: true, redo: false }, false], [{ undo: false, redo: true }, false], [{ undo: false, redo: false }, true]]) {
+    ui.updateReaderBar(state)
+    assert.equal(redo.hidden, isHidden)
+  }
+})
+
+test('the first tool that is taken up bobs once, to show that it has settings', (t) => {
+  const { ui, reader } = trayOf(t)
+  const [pen, pencil] = ui.tools
+  ui.toolTap('pen')
+  assert.ok(pen.classes.has('pulse'))
+  t.mock.timers.tick(2300)
+  assert.ok(!pen.classes.has('pulse'))
+  ui.toolTap('pencil')
+  assert.deepEqual([reader.tool, pencil.classes.has('pulse')], ['pencil', false])
+})
+
+test('a tap on the small tool brings the tray back and keeps the tool', (t) => {
+  const { ui, reader } = trayOf(t)
+  Object.assign(reader, { tool: 'pen' })
+  ui.chromeHidden = true
+  ui.toolTap('pen')
+  assert.deepEqual([reader.tool, ui.poked], ['pen', 1])
 })
 
 test('a round highlighter has a round tip, as wide as its line', () => {

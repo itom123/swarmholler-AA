@@ -274,6 +274,8 @@ Folio's interface is not our interface. These rules hold for each version:
 - **Styles.** `skin.css` stands in the first layer of the page, and the server adds `!important` to each of its lines. A rule of Folio cannot win, not even with `!important`. The skin states each value that belongs to our look, also if Folio has the same value today.
 - **Controls.** `parts.js` lists the controls that we show. A control or a window that is not on the list stays hidden. Its line or section goes with it.
 - **Behaviour.** One click opens a book, and Back leads to the page before. Titles, authors and cloth colours come from the library. Import, backup and the catalogue of other libraries are switched off.
+- **Places.** `keepOurTray` in `tools.js` keeps the flag in the upper bar and the way back beside the page number. Redo shows only when there is something to undo or redo. A tap on the small tool brings the tray back and keeps the tool. The first tool that a member takes up bobs once, because a long press opens its settings.
+- **No function without its controls.** Folio can type notes on a page, change a highlight that is tapped, and keep removed books in a bin. Their controls are hidden, so `boot.js` and `shelf.js` switch the functions off: a tap with the pen makes a dot, a tap on a highlight is a usual tap, and a removed book leaves the account at once.
 
 **To show a new control of Folio:** add its selector to `parts.js`, give it our look in `skin.css`, and look at it on a computer and a phone, light and dark. If it is a switch, a slider, a choice or a button, make sure that `look.ts` finds it. [UI.md](UI.md) has the design rules.
 
@@ -520,6 +522,8 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 | How it measures the view or reads the words of a page (`measureView`, `setRest`, `pagePx`, `text.words`, `readPage`) | Small letters or cut print on a phone, or a change of form that loses the place | "the print of a PDF fills an upright phone" and the same for the EPUB and the original pages. "the control for the type changes to the original pages, at the same words" |
 | How it lays a book down and opens it again (`hold`, `reopen`, `finishClose`), or its window for the type | No change of form | The same check of the control. "a mark stays with the form in which it was made" |
 | How it lists the books of the shelf (`listBooks`, `metas`) | A book with two forms is there twice | "the shelf shows such a book once" |
+| How a page arrives (`showPage`): a canvas, or plain pixels from a worker | A page stays empty on a phone | "a page that a worker painted comes as plain pixels" in `test_reader_frame.mjs` |
+| How it removes books (`putAside`) | A removed book comes back | `test_reader_shelf.mjs` |
 | Its styles | Another look | The checks of our look. One of them adds styles that insist |
 | How it keeps its lamps, walls and dark pages (`lighting`, `roomLight`, `palette`, `DAY`), or how it draws (`draw`, `canvas`) | Our glass has the wrong light, or is light in a dark room | "our glass takes the light", for each lamp, weather and wall |
 | The colours of its marks on the pages (`js/ink.js`) | The marks of a search are not ours. Change the first column in `marks.js` | "the marks of a search have our colours" |

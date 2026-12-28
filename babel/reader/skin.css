@@ -340,13 +340,18 @@ body[data-mode='shelf'] #bar-name {
 }
 
 #rb-pages {
+  min-width: 88px;
   border-radius: 23px;
   font-size: 15px;
   font-weight: 500;
 }
 
 #rb-back {
+  inset: auto;
+  height: 46px;
+  padding: 0 14px 0 9px;
   background: var(--soft);
+  box-shadow: none;
 }
 
 .pop {
@@ -829,6 +834,10 @@ body[data-mode='shelf'] #bar-name {
     min-width: 52px;
   }
 
+  #rb-back {
+    padding: 0 10px 0 6px;
+  }
+
   #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) #rb-pages {
     min-width: 40px;
   }
@@ -1006,6 +1015,10 @@ body[data-lit][data-tone='dark'] :is(.dot, .cloths button, .kinds .pic, .papers 
 
 .tray-tools button[aria-pressed='true'] .tool {
   transform: translateY(4px);
+}
+
+.tray-tools button::after {
+  content: none;
 }
 
 .tray-tools .pulse .tool {

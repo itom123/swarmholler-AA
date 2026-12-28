@@ -430,6 +430,21 @@ async function desktop() {
     await page.inside((_window, folio) => folio.reader.setTool('pen'))
     return wrong
   })
+  await check('the controls stand in our places, the tool in hand has no sign, and a tap with the pen makes a dot', async () => {
+    const count = () => page.inside((_window, { reader }) => [...reader.ink.marks.values()].flat().length)
+    await page.inside((_window, { reader }) => { if (reader.tool !== 'pen') reader.setTool('pen') })
+    const wrong = await page.inside((window) => {
+      const { document } = window
+      const places = { 'rb-bookmark': '#bar .cap', 'rb-back': '.tray-pages' }
+      const away = Object.entries(places).filter(([id, place]) => !document.getElementById(id).closest(place)).map(([id, place]) => `${id} is not in ${place}`)
+      return window.getComputedStyle(document.getElementById('rb-pen'), '::after').content === 'none' ? away : [...away, 'the pen has a sign']
+    })
+    const before = await count()
+    await page.draw([[700, 420]])
+    const after = await count()
+    await page.inside((_window, { reader }) => { if (reader.ink.undoStack.length) reader.undo(); if (reader.tool === 'pen') reader.setTool('pen') })
+    return [wrong, same('marks after a tap', after, before + 1)]
+  })
   await check('each tool stands in the tray in its ink, is the pointer of a mouse, and leaves only its mark when the mouse rests', async () => {
     const wrong = []
     await page.inside((_window, folio) => folio.ui.pokeChrome())
