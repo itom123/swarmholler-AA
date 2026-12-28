@@ -48,7 +48,7 @@ SHORT_LETTERS = 150_000
 FEW_PASSAGES = 8
 FEW_LETTERS = 2000
 SAME_LENGTH = 0.03
-FRONT_TEXT = 0.5
+FRONT_TEXT = 0.75
 OTHER_TEXT = 0.1
 FRONT_LETTERS = 400
 UNREAD_SECONDS = 60
@@ -287,7 +287,8 @@ def front_text(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
 
 
 def is_worth_reading(item: sqlite3.Row, row: sqlite3.Row, seen: dict, theirs: dict) -> bool:
-    if row["extension"] != "pdf" or numbers(item["title"]) != numbers(row["title"]):
+    ours, known = numbers(item["title"]), numbers(row["title"])
+    if row["extension"] != "pdf" or ours and known and ours != known:
         return False
     return near(seen["pages"], theirs["pages"]) or catalogue.same_work(work_of(item), work_of(row))
 

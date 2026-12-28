@@ -238,6 +238,14 @@ class Intake(unittest.TestCase):
         self.assertEqual(self.scans((f"{IMPRINT}\f{STORY}", 200), ("The Made Book", STORY[::-1], 200)), "taken")
         self.assertEqual((len(self.items()), self.lane.left_out), (2, []))
 
+    def test_volumes_with_the_same_front_pages_are_not_one_book(self):
+        rows = [{"title": title, "subtitle": None, "authors": '["Ann Writer"]', "year": 1970, "publisher": "Old Press", "extension": "pdf"} for title in ("Songs, Volume 1", "Songs, Volume 2", "Songs")]
+        seen = {"pages": 100, "letters": 0, "passages": []}
+        self.assertFalse(remarkable.is_worth_reading(rows[0], rows[1], seen, seen))
+        self.assertTrue(remarkable.is_worth_reading(rows[0], rows[2], seen, seen))
+        self.assertEqual(remarkable.is_twin_scan(rows[0], rows[2], seen, seen, 0.57), (False, False))
+        self.assertEqual(remarkable.is_twin_scan(rows[0], rows[2], seen, seen, 0.92), (True, True))
+
     def test_a_whole_scan_is_kept_when_the_library_has_only_a_part(self):
         self.assertEqual(self.scans((f"{IMPRINT}\f{STORY}", 200), ("The Made Book", f"{IMPRINT} {STORY}", 30)), "taken")
 
