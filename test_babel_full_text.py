@@ -28,6 +28,7 @@ import editions  # noqa: E402
 import full_text  # noqa: E402
 import ocr_engine  # noqa: E402
 import ocr_queue  # noqa: E402
+import ocr_render  # noqa: E402
 import server  # noqa: E402
 import text_layer  # noqa: E402
 import vault  # noqa: E402
@@ -96,6 +97,31 @@ class Places(unittest.TestCase):
 
     def test_an_answer_that_repeats_itself_is_not_used(self):
         self.assertEqual(text_layer.page_words("<|det|>text [250, 80, 750, 120]<|/det|>" + "again and " * 200, text_layer.ink_of(bars(*PAGE))), [])
+
+    def test_a_part_that_comes_again_is_used_once(self):
+        again = "<|det|>text [100, 100, 200, 120]<|/det|>1960\n"
+        self.assertEqual(len(text_layer.parts(again * 5 + again.replace("1960", "1961"))), 2)
+
+    def test_a_page_that_never_ends_is_read_in_halves(self):
+        rows = [b"\x00" * 60 if at in (10, 11, 80, 81) or at < 55 and at % 4 == 0 else b"\xff" * 60 for at in range(100)]
+        image = ocr_render.png(20, 100, rows)
+        self.assertEqual(ocr_render.unpacked(image), (20, 100, rows))
+        upper, lower, share = ocr_render.halves(image)
+        self.assertGreaterEqual(share, 0.55)
+        self.assertEqual(ocr_render.unpacked(upper)[2] + ocr_render.unpacked(lower)[2], rows)
+        engine, asked = ocr_engine.Engine(Path(_TMP)), []
+
+        def answer(part, tokens):
+            asked.append(tokens)
+            return f"{ocr_engine.BLOCK}text [0, 500, 1000, 1000]<|/det|>part {len(asked)}", part != image
+
+        with mock.patch.object(engine, "answer", side_effect=answer):
+            parts = text_layer.parts(engine.whole_answer(image))
+        self.assertEqual([text.strip() for _, _, text in parts], ["part 2", "part 3"])
+        self.assertEqual([box[1::2] for _, box, _ in parts], [(round(500 * share), round(1000 * share)), (round(1000 * share + 500 * (1 - share)), 1000)])
+        with mock.patch.object(engine, "answer", return_value=("again", False)) as never:
+            engine.whole_answer(ocr_render.png(20, 100, rows))
+        self.assertEqual(never.call_count, 2 ** (ocr_engine.MOST_HALVINGS + 1) - 1)
 
     def test_a_turned_page_is_written_upright(self):
         for rotation in (0, 90, 180, 270):

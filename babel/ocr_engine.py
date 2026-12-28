@@ -19,6 +19,7 @@ from typing import NamedTuple
 
 import httpx
 
+import ocr_render
 from imprint import imprint
 
 ROOT = Path(__file__).resolve().parent
@@ -32,10 +33,12 @@ START_SECONDS = 60
 STARTS = 3
 PAGE_SECONDS = 90
 PAGE_TOKENS = 3000
+MOST_HALVINGS = 2
 CONTEXT_TOKENS = 8192
 FREE_GPU_MIB = 5300
 FREE_DISK_BYTES = 8 * 1024 ** 3
 BLOCK = "<|det|>"
+_PLACE = re.compile(r"\[(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\](?=\s*<\|/det\|>)")
 _HEADER = re.compile(r"<\|det\|>\s*(\w+)?[^<\n]*<\|/det\|>")
 _TOKEN = re.compile(r"<[|｜][^<>]*[|｜]>")
 _MARKUP = re.compile(r"</?(?:table|tr|td|th|thead|tbody|br|b|i|u|sup|sub|center)\b[^>]*>", re.I)
@@ -214,6 +217,14 @@ def plain_text(answer: str) -> str:
     return "\n".join(lines)
 
 
+def moved(answer: str, top: float, bottom: float) -> str:
+    def place(found: re.Match) -> str:
+        left, high, right, low = map(int, found.groups())
+        return f"[{left}, {round(1000 * top + high * (bottom - top))}, {right}, {round(1000 * top + low * (bottom - top))}]"
+
+    return _PLACE.sub(place, answer)
+
+
 class Engine:
     def __init__(self, home: Path):
         self.home = home
@@ -303,19 +314,27 @@ class Engine:
             self.process = None
 
     def read_page(self, image: bytes) -> str:
-        return plain_text(self.answer(image))
+        return plain_text(self.answer(image)[0])
 
-    def answer(self, image: bytes) -> str:
+    def answer(self, image: bytes, tokens: int = PAGE_TOKENS) -> tuple[str, bool]:
         body = {
             "prompt": {"prompt_string": f"{self.marker}document parsing.{BLOCK}", "multimodal_data": [base64.b64encode(image).decode("ascii")]},
-            "temperature": 0, "n_predict": PAGE_TOKENS, "cache_prompt": False,
+            "temperature": 0, "n_predict": tokens, "cache_prompt": False,
             "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 35, "dry_penalty_last_n": 128,
         }
         self.beat()
         answer = self.client.post("/completion", json=body)
         self.beat()
         answer.raise_for_status()
-        return BLOCK + answer.json()["content"]
+        said = answer.json()
+        return BLOCK + said["content"], said.get("stop_type") != "limit"
+
+    def whole_answer(self, image: bytes, halvings: int = 0) -> str:
+        said, is_whole = self.answer(image, PAGE_TOKENS // (halvings + 1))
+        if is_whole or halvings == MOST_HALVINGS:
+            return said
+        upper, lower, share = ocr_render.halves(image)
+        return moved(self.whole_answer(upper, halvings + 1), 0, share) + "\n" + moved(self.whole_answer(lower, halvings + 1), share, 1)
 
     def render(self, path: Path, folder: str, chosen: list[int] | None = None) -> None:
         exe = Path(sys.executable)
@@ -330,7 +349,7 @@ class Engine:
             self.render(path, folder, chosen)
             for number in chosen:
                 image = Path(folder) / f"page-{number + 1:06d}.png"
-                yield number, self.answer(image.read_bytes()) if image.is_file() else ""
+                yield number, self.whole_answer(image.read_bytes()) if image.is_file() else ""
                 self.last_used = time.monotonic()
 
     def read(self, path: Path) -> str:

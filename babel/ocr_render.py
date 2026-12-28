@@ -20,6 +20,22 @@ def png(width: int, height: int, rows: list[bytes]) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", body) + chunk(b"IEND", b"")
 
 
+def unpacked(image: bytes) -> tuple[int, int, list[bytes]]:
+    width, height = struct.unpack(">II", image[16:24])
+    start = image.index(b"IDAT")
+    data, line = zlib.decompress(image[start + 4:start + 4 + struct.unpack(">I", image[start - 4:start])[0]]), 3 * width + 1
+    return width, height, [data[at + 1:at + line] for at in range(0, height * line, line)]
+
+
+def halves(image: bytes) -> tuple[bytes, bytes, float]:
+    width, height, rows = unpacked(image)
+    dark = bytes(value < 140 for value in range(256))
+    ink = [row.translate(dark).count(1, len(row) // 20, len(row) - len(row) // 20) for row in rows]
+    middle, room = height // 2, height // 6
+    cut = min(range(middle - room, middle + room), key=lambda at: (sum(ink[max(0, at - 3):at + 4]), abs(at - middle)))
+    return png(width, cut, rows[:cut]), png(width, height - cut, rows[cut:]), cut / height
+
+
 def has_ink(rows: list[bytes]) -> bool:
     top, side = len(rows) // 10, len(rows[0]) // 10
     pixels = b"".join(row[side:len(row) - side] for row in rows[top:len(rows) - top])

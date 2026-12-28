@@ -49,13 +49,14 @@ class Placed(NamedTuple):
 
 def parts(answer: str) -> list[tuple[str, tuple[int, int, int, int], str]]:
     heads = list(_PART.finditer(answer))
-    found = []
+    found, seen = [], set()
     for number, head in enumerate(heads):
         end = heads[number + 1].start() if number + 1 < len(heads) else len(answer)
         text = _RAISED.sub(r"\1", answer[head.end():end])
         text = _MARKUP.sub(" ", _TOKEN.sub(" ", _UNREADABLE.sub(" ", _FORMULA.sub(" ", text))))
         box = tuple(int(value) for value in head.groups()[1:])
-        if text.strip() and box[2] > box[0] and box[3] > box[1]:
+        if text.strip() and box[2] > box[0] and box[3] > box[1] and (box, text) not in seen:
+            seen.add((box, text))
             found.append((head.group(1) or "text", box, text))
     return found
 
