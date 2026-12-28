@@ -19,8 +19,8 @@ from typing import Callable, Mapping, NamedTuple
 from served_page import accepts_gzip
 
 ROOT = Path(__file__).resolve().parent
-COMMIT = "ae8382f4341954528b775c9c6b29b1dff82cd0b4"
-CONTENT = "6d1bd7c0f42141e419985456718eb5c685af6ba27ea409c0544b5a3bd8807eb8"
+COMMIT = "d973579d2fd72b6234d0f2ff2da7f64c4da2af53"
+CONTENT = "fe21a39926e7e3241614c7c005aa0160e268ec6e6537115c6d31777c0a97dbed"
 ARCHIVES = "https://codeload.github.com/proclus381/folio/zip/"
 OURS = (
     "reader/realm.js", "reader/source.js", "reader/pdf.js", "reader/files.js", "reader/graphics.js", "reader/account.js", "reader/ledger.js",
