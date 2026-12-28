@@ -91,7 +91,7 @@ class Editions(unittest.TestCase):
     def test_titles(self):
         for one, two, is_same in (
             ("Time After Time", "What Comes After Farce? Art at a Time of Debacle", False), ("Of Grammatology", "Of grammatology", True), ("Reason: Hegel and the Rise", "Reason", True),
-            ("Selected Writings, Volume 1", "Selected Writings", False), ("词与物", "词与物 : 人文科学考古学", True),
+            ("Selected Writings, Volume 1", "Selected Writings", False), ("词与物", "词与物 : 人文科学考古学", True), ("From the Soil", "From the soil, the foundations of a society", True), ("The Made Book", "The made book, volume 2", False),
         ):
             with self.subTest(one):
                 self.assertIs(cover_find.is_same_title(one, two), is_same)
@@ -111,6 +111,28 @@ class Editions(unittest.TestCase):
     def test_a_number_of_another_book_is_not_used(self):
         with mock.patch.object(catalogue, "ask", side_effect=lambda url, **params: {"ISBN:9780306406157": {"details": {"title": "Something else"}}} if "bibkeys" in params else {"docs": []}):
             self.assertEqual(cover_find.editions(self.ITEM, [IMPRINT]), [])
+
+    def test_the_number_of_the_entry_counts_without_a_record(self):
+        for found, is_named in (({}, False), ({"ISBN:9780306406157": {"details": {"title": "Something else"}}}, False), ({"ISBN:9780306406157": {"details": {"title": "The Made Book"}}}, True)):
+            with mock.patch.object(catalogue, "ask", return_value=found):
+                edition, = cover_find.editions({**self.ITEM, "isbn": "9780306406157"}, [])
+                self.assertEqual((edition.isbn, edition.is_named), ("9780306406157", is_named))
+
+    def test_year_and_publisher_of_the_entry_name_the_edition(self):
+        entries = [{"title": "The Made Book", "publish_date": year, "publishers": ["Made University Press"], "covers": [int(year)]} for year in ("1950", "1970")]
+        with mock.patch.object(catalogue, "ask", side_effect=lambda url, **params: {"entries": entries} if "editions" in url else {"docs": [{"key": "/works/OL1W", "title": "The Made Book", "author_name": ["Ann Writer"]}]}):
+            edition, = cover_find.editions({**self.ITEM, "year": 1950, "publisher": "Made University Press"}, [])
+        self.assertEqual(edition.covers, (1950,))
+
+    def test_a_service_that_refuses_is_not_a_book_without_a_cover(self):
+        for status, is_away in ((404, False), (403, True), (429, True), (500, True)):
+            answer = mock.MagicMock(status_code=status)
+            answer.__enter__.return_value = answer
+            with self.subTest(status), mock.patch.object(cover_find.httpx, "stream", return_value=answer), mock.patch.object(cover_find.time, "sleep"):
+                if is_away:
+                    self.assertRaises(catalogue.Unreachable, cover_find.fetch, "https://example.org/x")
+                else:
+                    self.assertIsNone(cover_find.fetch("https://example.org/x"))
 
     def test_without_a_number_year_and_publisher_must_be_printed(self):
         entries = [
@@ -237,6 +259,22 @@ class Search(unittest.TestCase):
         maker = mock.Mock(folder=server.DATA_DIR, data=server.DATA_DIR, cover=lambda *_: {"none": "the first pages have no cover"})
         self.assertFalse(cover_lane.make(self.conn, maker, "a" * 64, Path("x"), "pdf"))
         self.assertEqual(self.shown()[:2], ("made", 320))
+
+    def test_a_better_search_looks_again_and_can_take_a_cover_down(self):
+        self.add()
+        lane = cover_search.Lane(Maker({"sure": "0.picture"}, {"sure": "0.picture"}, {"none": "the sources do not agree"}), Reader())
+        self.work(lane)
+        self.assertIsNone(cover_search.next_item(self.conn))
+        for found, shown in (("found", "made"), ("none", "none")):
+            self.conn.execute("UPDATE cover_searches SET asked='1|old'")
+            self.assertEqual((self.work(lane), self.shown()[0]), (found, shown))
+        self.assertFalse(covers.file_of(server.DATA_DIR, "a" * 64, 160).exists())
+
+    def test_an_edition_without_a_record_must_show_the_title(self):
+        self.add()
+        edition = cover_find.Edition("9780306406157", "", None, "", (), "", False)
+        with mock.patch.object(cover_find, "editions", return_value=[edition]):
+            self.assertEqual(self.work(cover_search.Lane(Maker({"sure": "0.picture"}), Reader()), "ANOTHER BOOK"), "none")
 
     def test_articles_and_books_that_are_still_read_wait(self):
         self.add(kind="journal")

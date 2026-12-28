@@ -33,6 +33,7 @@ class Edition(NamedTuple):
     publisher: str
     covers: tuple[int, ...]
     copy: str
+    is_named: bool = True
 
 
 class Picture(NamedTuple):
@@ -77,7 +78,8 @@ def is_same_title(ours: str, theirs: str) -> bool:
         shared = len(mine & other)
         if shared and shared >= 0.8 * max(len(mine), len(other)):
             return True
-    return False
+    short, long = sorted((catalogue.folded(ours.split(":")[0]), catalogue.folded(theirs)), key=len)
+    return len(title_words(short)) >= 2 and long.startswith(f"{short} ") and not re.match(r"(?:vol|volume|part|book|band|tome|[ivx]+|\d+)\b", long[len(short) + 1:])
 
 
 def edition_of(isbn: str, entry: dict) -> Edition:
@@ -95,6 +97,10 @@ def by_isbns(isbns: list[str]) -> list[Edition]:
     return [edition_of(isbn, found.get(f"ISBN:{isbn}", {}).get("details") or {}) for isbn in isbns]
 
 
+def is_of_entry(edition: Edition, item: dict) -> bool:
+    return bool(item.get("year") and item.get("publisher") and edition.year == item["year"] and edition.publisher) and catalogue.same_house(item["publisher"], edition.publisher)
+
+
 def is_printed(edition: Edition, text: str) -> bool:
     if not edition.year or not catalogue.year_is_printed(edition.year, text):
         return False
@@ -104,7 +110,7 @@ def is_printed(edition: Edition, text: str) -> bool:
 
 def by_imprint(item: dict, pages: list[str]) -> list[Edition]:
     text, title, authors = imprint(pages), str(item.get("title") or ""), item.get("authors") or []
-    if not text.strip() or not authors:
+    if not authors or not text.strip() and not (item.get("year") and item.get("publisher")):
         return []
     query = {"title": title.split(":")[0], "author": authors[0], "limit": 4, "fields": "key,title,subtitle,author_name"}
     found = []
@@ -114,7 +120,7 @@ def by_imprint(item: dict, pages: list[str]) -> list[Edition]:
         listed = catalogue.ask(f"{catalogue.open_library()}{quote(work['key'])}/editions.json", limit=200) or {}
         for entry in listed.get("entries", []):
             edition = edition_of(catalogue.best_isbn([*(entry.get("isbn_13") or []), *(entry.get("isbn_10") or [])]) or "", entry)
-            if (edition.covers or edition.isbn) and is_same_title(title, edition.title or title) and is_printed(edition, text):
+            if (edition.covers or edition.isbn) and is_same_title(title, edition.title or title) and (is_of_entry(edition, item) if item.get("year") and item.get("publisher") else is_printed(edition, text)):
                 found.append(edition)
     latest = max((edition.year for edition in found), default=None)
     return [edition for edition in found if edition.year == latest][:MOST_EDITIONS]
@@ -125,10 +131,10 @@ def fetch(url: str) -> bytes | None:
         time.sleep(pause)
         try:
             with httpx.stream("GET", url, headers={"User-Agent": catalogue.AGENT}, follow_redirects=True, timeout=WAIT_SECONDS) as answer:
-                if answer.status_code in (429, 500, 502, 503):
-                    continue
-                if answer.status_code != 200:
+                if answer.status_code in (400, 404, 410):
                     return None
+                if answer.status_code != 200:
+                    continue
                 data = b""
                 for block in answer.iter_bytes():
                     data += block
@@ -154,7 +160,12 @@ def pictures_of(edition: Edition, get: Callable[[str], bytes | None] = fetch) ->
 def editions(item: dict, pages: list[str]) -> list[Edition]:
     title = f"{item.get('title') or ''} {item.get('subtitle') or ''}".strip()
     if isbns := isbns_of(item, pages):
-        known = [edition for edition in by_isbns(isbns) if edition.title and is_same_title(title, edition.title)]
+        listed = by_isbns(isbns)
+        known = [edition for edition in listed if edition.title and is_same_title(title, edition.title)]
         if known:
             return known
+        if item.get("isbn"):
+            return [edition._replace(is_named=False) for edition in listed]
+        if unknown := [edition._replace(is_named=False) for edition in listed if not edition.title]:
+            return unknown
     return by_imprint(item, pages)

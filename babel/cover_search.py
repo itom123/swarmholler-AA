@@ -24,15 +24,18 @@ from remarkable import Reader
 from watchdog import Watched
 
 FOLDER = "cover-search"
+RECIPE = 2
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 600
 AWAY_SECONDS = 900
 WORDS_ON_COVER = 0.6
 STAND_IN = re.compile(r"(?i)cover\s+coming\s+soon|not\s+the\s+actual\s+(?:book\s+)?cover|(?:image|cover|picture)\s+(?:is\s+)?(?:not|un)\s*available|no\s+(?:image|cover|picture)\b")
 WAITS_FOR_TEXT = "EXISTS (SELECT 1 FROM full_texts t WHERE t.sha256=f.sha256 AND t.status IN ('queued','scan','read'))"
+ASKED = "i.title||'|'||COALESCE(i.authors,'')||'|'||COALESCE(i.isbn,'')||'|'||COALESCE(i.year,'')||'|'||COALESCE(i.publisher,'')"
+OUTDATED = f"s.asked<>'{RECIPE}|'||{ASKED}"
 BARE = (
     "SELECT i.*, f.sha256, f.extension, f.storage_key, s.status AS search, s.asked, s.attempts AS tries, s.source, s.is_agreed, s.said FROM items i JOIN item_files f ON f.item_id=i.id JOIN covers c ON c.sha256=f.sha256 "
-    "LEFT JOIN cover_searches s ON s.item_id=i.id WHERE i.deleted_at IS NULL AND i.kind='book' AND i.metadata_state NOT IN ('queued','enriching') AND c.status='none'"
+    f"LEFT JOIN cover_searches s ON s.item_id=i.id WHERE i.deleted_at IS NULL AND i.kind='book' AND i.metadata_state NOT IN ('queued','enriching') AND (c.status='none' OR substr(COALESCE(c.reason,''),1,7)='found: ' AND c.status='made' AND ({OUTDATED} OR s.status IN ('queued','read')))"
 )
 
 
@@ -41,7 +44,7 @@ def is_on() -> bool:
 
 
 def asked_for(item: sqlite3.Row) -> str:
-    return "|".join(str(item[name] or "") for name in ("title", "authors", "isbn"))
+    return "|".join([str(RECIPE), *(str(item[name] or "") for name in ("title", "authors", "isbn", "year", "publisher"))])
 
 
 def picture_of(data: Path, item_id: str) -> Path:
@@ -49,10 +52,16 @@ def picture_of(data: Path, item_id: str) -> Path:
 
 
 def next_item(conn: sqlite3.Connection) -> sqlite3.Row | None:
-    asked = "i.title||'|'||COALESCE(i.authors,'')||'|'||COALESCE(i.isbn,'')"
     return conn.execute(
-        f"{BARE} AND (s.status IN ('found','read') OR (s.item_id IS NULL OR s.asked<>{asked} OR s.status='queued' AND s.available_at<=?) AND (i.isbn IS NOT NULL OR NOT {WAITS_FOR_TEXT})) "
+        f"{BARE} AND (s.status IN ('found','read') AND NOT {OUTDATED} OR (s.item_id IS NULL OR {OUTDATED} OR s.status='queued' AND s.available_at<=?) AND (i.isbn IS NOT NULL OR NOT {WAITS_FOR_TEXT})) "
         "ORDER BY s.status IS NOT 'found', s.status IS NOT 'read', i.created_at DESC, i.id LIMIT 1", (server.now_iso(),)).fetchone()
+
+
+def take_down(conn: sqlite3.Connection, data: Path, item: sqlite3.Row) -> None:
+    taken = conn.execute("UPDATE covers SET status='none', width=NULL, height=NULL, tint=NULL, reason='the cover from outside is not sure' WHERE sha256=? AND substr(COALESCE(reason,''),1,?)=?", (item["sha256"], len(covers.FOUND), covers.FOUND)).rowcount
+    conn.commit()
+    if taken:
+        covers.remove(data, item["sha256"])
 
 
 def note(conn: sqlite3.Connection, item: sqlite3.Row, status: str, reason: str | None = None, source: str | None = None, wait: float = 0.0, attempts: int = 0, is_agreed: bool | None = None) -> None:
@@ -118,6 +127,8 @@ class Lane(Watched):
                 self.judge(conn, item)
             else:
                 self.look(conn, item)
+            if self.is_refused(conn, item):
+                take_down(conn, self.data, item)
         except (Later, catalogue.Unreachable) as reason:
             note(conn, item, "queued", str(reason), wait=AWAY_SECONDS, attempts=item["tries"] or 0)
         except Exception as problem:
@@ -126,6 +137,9 @@ class Lane(Watched):
             tries = (item["tries"] or 0) + 1
             note(conn, item, "queued" if tries < MAX_ATTEMPTS else "none", f"{type(problem).__name__}: {problem}", wait=RETRY_SECONDS, attempts=tries)
         return True
+
+    def is_refused(self, conn: sqlite3.Connection, item: sqlite3.Row) -> bool:
+        return conn.execute("SELECT status FROM cover_searches WHERE item_id=?", (item["id"],)).fetchone()["status"] == "none"
 
     def pages(self, item: sqlite3.Row) -> list[str]:
         if item["extension"] not in ("pdf", "epub"):
@@ -136,7 +150,7 @@ class Lane(Watched):
             return []
 
     def look(self, conn: sqlite3.Connection, item: sqlite3.Row) -> None:
-        known = {"title": item["title"], "subtitle": item["subtitle"], "authors": json.loads(item["authors"] or "[]"), "isbn": item["isbn"]}
+        known = {"title": item["title"], "subtitle": item["subtitle"], "authors": json.loads(item["authors"] or "[]"), "isbn": item["isbn"], "year": item["year"], "publisher": item["publisher"]}
         editions = cover_find.editions(known, [] if item["isbn"] else self.pages(item))
         if not editions:
             note(conn, item, "none", "the edition is not known")
@@ -150,7 +164,7 @@ class Lane(Watched):
             for picture in cover_find.pictures_of(edition):
                 name = f"{len(listed)}.picture"
                 (folder / name).write_bytes(picture.data)
-                listed.append({"name": name, "source": picture.source, "isbn": picture.isbn})
+                listed.append({"name": name, "source": picture.source, "isbn": picture.isbn, "is_named": edition.is_named})
         if not listed:
             note(conn, item, "none", "no source has a picture")
             return
@@ -162,13 +176,14 @@ class Lane(Watched):
             return
         one = next(one for one in listed if one["name"] == chosen)
         os.replace(folder / chosen, picture_of(self.data, item["id"]))
-        note(conn, item, "unread", source=f"{one['source']} {one['isbn']}".strip(), is_agreed="sure" in said)
+        note(conn, item, "unread", source=f"{one['source']} {one['isbn']}".strip(), is_agreed="sure" in said and one["is_named"])
 
     def judge(self, conn: sqlite3.Connection, item: sqlite3.Row) -> None:
         said = item["said"] or ""
         is_real = not STAND_IN.search(" ".join(said.split()))
         if is_real and (item["is_agreed"] or shows_title(item["title"], said)):
             note(conn, item, "found")
+            self.hang(conn, item)
         else:
             picture_of(self.data, item["id"]).unlink(missing_ok=True)
             note(conn, item, "none", "the picture does not show the title" if is_real else "the picture is a stand-in")
