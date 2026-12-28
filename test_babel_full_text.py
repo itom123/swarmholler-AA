@@ -115,8 +115,9 @@ class Places(unittest.TestCase):
         self.assertEqual(text_layer.look(Damaged(path)), {"pages": 3, "wanted": [0, 2]})
         with mock.patch.object(text_layer, "picture", return_value=[]):
             self.assertEqual(text_layer.check(Damaged(path), Damaged(path), {0: 5}), [0])
+            self.assertEqual(text_layer.check(Damaged(path), Looks(path), {}), [])
             with self.assertRaisesRegex(ValueError, "page 2 looks different"):
-                text_layer.check(Damaged(path), Looks(path), {})
+                text_layer.check(Looks(path), Damaged(path), {})
 
     def test_a_pencil_mark_is_not_a_line(self):
         ink = text_layer.ink_of(bars(*PAGE[1:], (60, 143, 200, 145)))
@@ -339,7 +340,7 @@ class Reading(unittest.TestCase):
             self.work(engine)
         full_text.try_again(self.conn)
         self.assertEqual(self.row()["status"], "failed")
-        with mock.patch.object(full_text, "RECIPE", "recipe 3: "):
+        with mock.patch.object(full_text, "RECIPE", "recipe 9: "):
             full_text.try_again(self.conn)
         self.work(engine)
         self.assertEqual((self.row()["status"], engine.asked), ("done", [0, 1, 2]))
@@ -374,6 +375,16 @@ class RealFile(unittest.TestCase):
             text = pypdfium2.PdfDocument(target)[1].get_textpage().get_text_range()
         self.assertIn("amber birch", text)
         self.assertIn("古典时代的词与物", text)
+
+    def test_a_file_with_a_damaged_page_is_repaired_first(self):
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        source, target, said = scan(folder / "a.pdf"), folder / "b.pdf", folder / "said.jsonl"
+        said.write_text(json.dumps([2, SAID]), encoding="utf-8")
+        real = text_layer.loaded
+        with mock.patch.object(sys, "path", list(sys.path)), mock.patch.object(text_layer, "can_be_written", return_value=False), mock.patch.object(text_layer, "loaded", side_effect=lambda document, number: None if number == 1 else real(document, number)):
+            answer = text_layer.main(LIBRARY, "write", str(source), str(target), str(said))
+        self.assertEqual((answer["pages"], answer["written"], len(PdfReader(target).pages)), (3, 1, 3))
+        self.assertIn("amber birch", " ".join(PdfReader(target).pages[2].extract_text().split()))
 
     def test_a_page_that_loses_letters_is_left_out(self):
         folder = Path(tempfile.mkdtemp(dir=_TMP))

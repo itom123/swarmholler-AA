@@ -29,6 +29,7 @@ from watchdog import Watched
 
 FOLDER = "text-marks"
 REASON = "excerpt of a book in the library"
+RECIPE = "recipe 2: "
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 300
 FILL_SECONDS = 30
@@ -63,6 +64,11 @@ def fill(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO text_marks(sha256,available_at,created_at) SELECT f.sha256, ?, ? FROM item_files f JOIN items i ON i.id=f.item_id "
         f"WHERE f.extension IN ('pdf','epub') AND {IS_READY} AND (f.extension='epub' OR 1=1 {has_text}) GROUP BY f.sha256", (now, now))
+    conn.commit()
+
+
+def try_again(conn: sqlite3.Connection) -> None:
+    conn.execute("UPDATE text_marks SET status='queued', attempts=0, available_at=? WHERE status='failed' AND substr(COALESCE(reason,''),1,?)<>?", (server.now_iso(), len(RECIPE), RECIPE))
     conn.commit()
 
 
@@ -173,7 +179,7 @@ class Lane(Watched):
             conn.rollback()
             sys.stderr.write(traceback.format_exc())
             if row["attempts"] + 1 >= MAX_ATTEMPTS:
-                settle(conn, sha256, "failed", reason=f"{type(problem).__name__}: {problem}")
+                settle(conn, sha256, "failed", reason=f"{RECIPE}{type(problem).__name__}: {problem}")
             else:
                 conn.execute("UPDATE text_marks SET status='queued', attempts=attempts+1, available_at=? WHERE sha256=?", (server.iso_after(seconds=RETRY_SECONDS), sha256))
                 conn.commit()
@@ -241,4 +247,9 @@ class Lane(Watched):
 
 
 def make_lane() -> Lane:
+    conn = server.db()
+    try:
+        try_again(conn)
+    finally:
+        conn.close()
     return Lane(Reader(server.DATA_DIR))

@@ -354,6 +354,28 @@ def loaded(document, number: int):
         return None
 
 
+def repaired(library, document, target: Path) -> Path:
+    whole = library.PdfDocument.new()
+    for number in range(len(document)):
+        if loaded(document, number) is None:
+            size = document.get_page_size(max(0, number - 1))
+            whole.new_page(*size)
+        else:
+            whole.import_pages(document, [number])
+    whole.save(target)
+    whole.close()
+    return target
+
+
+def can_be_written(source: Path, count: int) -> bool:
+    from pypdf import PdfReader
+
+    try:
+        return len(PdfReader(source).pages) == count
+    except Exception:
+        return False
+
+
 def letters(text: str) -> int:
     return sum(mark.isalnum() for mark in text)
 
@@ -396,9 +418,9 @@ def check(before, after, expected: dict[int, int]) -> list[int]:
     short = []
     for number in range(len(before)):
         known, made = loaded(before, number), loaded(after, number)
-        if known is None and made is None:
+        if known is None:
             continue
-        if known is None or made is None or picture(known, CHECK_EDGE) != picture(made, CHECK_EDGE):
+        if made is None or picture(known, CHECK_EDGE) != picture(made, CHECK_EDGE):
             raise ValueError(f"page {number + 1} looks different")
         if number in expected and letters(made.get_textpage().get_text_range()) < KEPT_WORDS * expected[number]:
             short.append(number)
@@ -421,8 +443,10 @@ def main(library: str, task: str, source: str, target: str = "", said: str = "")
     document = pypdfium2.PdfDocument(source)
     if task == "look":
         return look(document)
-    answers, left = said_in(Path(said)), []
-    while expected := write(document, Path(source), Path(target), answers):
+    answers, left, whole = said_in(Path(said)), [], Path(source)
+    if not can_be_written(whole, len(document)):
+        whole = repaired(pypdfium2, document, Path(target).with_name("repaired.pdf"))
+    while expected := write(document, whole, Path(target), answers):
         after = pypdfium2.PdfDocument(target)
         short = check(document, after, expected)
         after.close()
