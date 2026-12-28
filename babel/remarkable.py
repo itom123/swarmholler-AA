@@ -48,6 +48,10 @@ SHORT_LETTERS = 150_000
 FEW_PASSAGES = 8
 FEW_LETTERS = 2000
 SAME_LENGTH = 0.03
+FRONT_TEXT = 0.5
+OTHER_TEXT = 0.1
+FRONT_LETTERS = 400
+UNREAD_SECONDS = 60
 PART_OF_BOOK = 0.3
 SETTLED = ("ready", "review", "failed", "draft")
 PART = re.compile(r"(?i)\b(?:excerpts?|extracts?|chapters?|ch\s?\d+|pages from|pp?[.\s]*\d+)\b")
@@ -55,6 +59,10 @@ NUMBER = re.compile(r"(?i)\b(?:vol(?:ume)?|band|bd|tome|part|book|issue|no|[ivxl
 
 
 class Gone(Exception):
+    pass
+
+
+class Unread(Exception):
     pass
 
 
@@ -202,7 +210,7 @@ def candidates(conn: sqlite3.Connection, item: sqlite3.Row, pages: int) -> list[
     names, words = catalogue.surnames(json.loads(item["authors"] or "[]")), title_words(item["title"])
     of_journal, found = title_words(item["journal_name"]), []
     rows = conn.execute(
-        "SELECT i.*, f.storage_key, f.extension, f.page_count FROM items i JOIN item_files f ON f.item_id=i.id "
+        "SELECT i.*, f.storage_key, f.extension, f.page_count, f.sha256 FROM items i JOIN item_files f ON f.item_id=i.id "
         "WHERE i.deleted_at IS NULL AND i.id<>? AND (i.owner_id=? OR i.visibility='public') AND f.extension IN ('pdf','epub')", (item["id"], item["owner_id"]))
     for row in rows:
         theirs = title_words(f"{row['title']} {row['subtitle'] or ''}")
@@ -267,23 +275,76 @@ def is_twin(item: sqlite3.Row, row: sqlite3.Row, seen: dict, theirs: dict) -> bo
     return is_named and not is_other and numbers(ours["title"]) == numbers(known["title"]) and near(seen["pages"], theirs["pages"])
 
 
-def with_words(seen: dict, text: str) -> dict:
+def front_text(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
+    kept = conn.execute("SELECT status, text FROM front_texts WHERE item_id=? AND sha256=?", (row["id"], row["sha256"])).fetchone()
+    if not kept:
+        now = server.now_iso()
+        conn.execute("INSERT INTO front_texts(item_id,sha256,available_at,created_at) VALUES(?,?,?,?)", (row["id"], row["sha256"], now, now))
+        conn.commit()
+    if not kept or kept["status"] == "queued":
+        raise Unread
+    return book_text.letters(kept["text"])
+
+
+def is_worth_reading(item: sqlite3.Row, row: sqlite3.Row, seen: dict, theirs: dict) -> bool:
+    if row["extension"] != "pdf" or numbers(item["title"]) != numbers(row["title"]):
+        return False
+    return near(seen["pages"], theirs["pages"]) or catalogue.same_work(work_of(item), work_of(row))
+
+
+def share_of_front(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, row: sqlite3.Row, seen: dict, theirs: dict, path: Path) -> float | None:
+    is_scan, is_theirs_scan = seen["file_letters"] < FEW_LETTERS, theirs["letters"] < FEW_LETTERS
+    ours = book_text.letters(seen["read"]) or (front_text(conn, item) if is_scan and item["id"] else "")
+    known = front_text(conn, row) if is_theirs_scan else ""
+    if is_scan and is_theirs_scan:
+        if min(len(ours), len(known)) < FRONT_LETTERS:
+            return None
+        short, long = sorted((ours, known), key=len)
+        wanted = book_text.passages(short)
+        return sum(passage in long for passage in wanted) / len(wanted)
+    front, whole = (ours, path) if is_scan else (known, seen["path"])
+    return reader.ask("share", whole, book_text.passages(front))["share"] if len(front) >= FRONT_LETTERS else None
+
+
+def is_twin_scan(item: sqlite3.Row, row: sqlite3.Row, seen: dict, theirs: dict, share: float | None) -> tuple[bool, bool]:
+    if share is None or share >= OTHER_TEXT and share < FRONT_TEXT:
+        return is_twin(item, row, {**seen, "passages": []}, theirs), False
+    is_complete = near(seen["pages"], theirs["pages"]) or seen["pages"] <= theirs["pages"]
+    ours, known = work_of(item), work_of(row)
+    is_revised = catalogue.same_work(ours, known) and not catalogue.same_edition(ours, known)
+    return share >= (WHOLE_TEXT if is_revised else FRONT_TEXT) and is_complete, True
+
+
+def with_words(seen: dict, text: str, path: Path) -> dict:
     read = book_text.letters(text)
+    seen = {**seen, "file_letters": seen["letters"], "read": text, "path": path}
     return {**seen, "passages": book_text.passages(read), "letters": len(read)} if read else seen
 
 
 def by_its_name(shown: str, user: sqlite3.Row) -> dict:
-    return {"id": "", "owner_id": user["id"], "title": first_title(shown), "subtitle": None, "authors": "[]", "year": None, "publisher": None, "isbn": None, "journal_name": None}
+    return {"id": "", "sha256": "", "extension": "", "owner_id": user["id"], "title": first_title(shown), "subtitle": None, "authors": "[]", "year": None, "publisher": None, "isbn": None, "journal_name": None}
 
 
 def already_there(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, seen: dict, beat) -> tuple[sqlite3.Row, bool] | None:
+    waits = False
     for row in candidates(conn, item, seen["pages"]):
         beat()
         path = Path(server._long_path(server.resolve_storage_path(row["storage_key"])))
         with contextlib.suppress(ValueError, OSError, subprocess.TimeoutExpired):
             theirs = reader.ask("share", path, seen["passages"])
-            if is_twin(item, row, seen, theirs):
-                return row, theirs["share"] > 0
+            is_scan = min(seen["file_letters"], theirs["letters"]) < FEW_LETTERS
+            try:
+                if not is_scan or not is_worth_reading(item, row, seen, theirs):
+                    is_double, by_text = is_twin(item, row, seen, theirs), theirs["share"] > 0
+                else:
+                    is_double, by_text = is_twin_scan(item, row, seen, theirs, share_of_front(conn, reader, item, row, seen, theirs, path))
+            except Unread:
+                waits = True
+                continue
+            if is_double:
+                return row, by_text
+    if waits:
+        raise Unread
     return None
 
 
@@ -343,7 +404,7 @@ class Scans:
         root = folder()
         row = next_row(conn, "scan") if root else None
         if not row:
-            return bool(self.other and self.other.step(conn, engine))
+            return root and self.read_front(conn, engine) or bool(self.other and self.other.step(conn, engine))
         path = file_of(root, row["id"])
         if path is None:
             settle(conn, row["id"], "gone")
@@ -359,6 +420,29 @@ class Scans:
             try_later(conn, row, type(exc).__name__)
             return True
         conn.execute("UPDATE remarkable_documents SET status='waiting', text=?, attempts=0 WHERE id=?", (text or " ", row["id"]))
+        conn.commit()
+        return True
+
+
+    def read_front(self, conn: sqlite3.Connection, engine) -> bool:
+        row = conn.execute(
+            "SELECT t.*, f.storage_key FROM front_texts t LEFT JOIN item_files f ON f.item_id=t.item_id AND f.sha256=t.sha256 "
+            "WHERE t.status='queued' AND t.available_at<=? ORDER BY t.created_at LIMIT 1", (server.now_iso(),)).fetchone()
+        if not row:
+            return False
+        status, text, attempts, wait = "failed", "", row["attempts"] + 1, 0.0
+        if row["storage_key"]:
+            try:
+                status, text = "done", engine.read(Path(server._long_path(server.resolve_storage_path(row["storage_key"]))))
+            except ocr_engine.Unavailable:
+                status, attempts, wait = "queued", row["attempts"], RETRY_SECONDS
+            except Exception:
+                sys.stderr.write(traceback.format_exc())
+                engine.stop()
+                status, wait = ("queued", RETRY_SECONDS) if attempts < MAX_ATTEMPTS else ("failed", 0.0)
+        conn.execute(
+            "UPDATE front_texts SET status=?, text=?, attempts=?, available_at=? WHERE item_id=? AND sha256=?",
+            (status, text, attempts, server.iso_after(seconds=wait), row["item_id"], row["sha256"]))
         conn.commit()
         return True
 
@@ -395,6 +479,8 @@ class Lane(Watched):
                     work(conn, root, row)
                 except Gone:
                     settle(conn, row["id"], "gone")
+                except Unread:
+                    try_later(conn, row, "a scan in the library is read first", UNREAD_SECONDS, counted=False)
                 except vault.Refused as exc:
                     try_later(conn, row, exc.reason, counted=exc.reason != "no_space")
                 except Exception as exc:
@@ -440,7 +526,7 @@ class Lane(Watched):
                 conn.commit()
                 return
             if verdict != published.PUBLISHED:
-                if found := already_there(conn, self.reader, by_its_name(shown, user), with_words(seen, row["text"]), self.beat):
+                if found := already_there(conn, self.reader, by_its_name(shown, user), with_words(seen, row["text"], path), self.beat):
                     settle(conn, row["id"], "double", "the library has this text", found[0]["id"])
                     return
                 self.leave_out(conn, row, shown, "it can be a private paper" if verdict == published.PRIVATE_PAPER else "it does not show where it was published")
@@ -449,7 +535,7 @@ class Lane(Watched):
         settle(conn, row["id"], "added" if kept.fresh else "double", None if kept.fresh else "the same file", kept.item_id)
 
     def finish(self, conn: sqlite3.Connection, root: Path, row: sqlite3.Row) -> None:
-        item = conn.execute("SELECT i.*, f.storage_key, f.extension FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.id=?", (row["item_id"],)).fetchone()
+        item = conn.execute("SELECT i.*, f.storage_key, f.extension, f.sha256 FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.id=?", (row["item_id"],)).fetchone()
         if not item or item["deleted_at"]:
             settle(conn, row["id"], "taken", "the owner removed it")
             return
@@ -457,8 +543,8 @@ class Lane(Watched):
             conn.execute("UPDATE remarkable_documents SET available_at=? WHERE id=?", (server.iso_after(seconds=5), row["id"]))
             conn.commit()
             return
-        seen = self.reader.ask("read", Path(server._long_path(server.resolve_storage_path(item["storage_key"]))))
-        seen = with_words(seen, row["text"])
+        path = Path(server._long_path(server.resolve_storage_path(item["storage_key"])))
+        seen = with_words(self.reader.ask("read", path), row["text"], path)
         twin, by_text = already_there(conn, self.reader, item, seen, self.beat) or (None, False)
         if twin and (by_text or not row["is_chosen"]) and not has_notes(conn, item):
             if twin["owner_id"] != item["owner_id"]:

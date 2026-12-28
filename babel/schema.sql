@@ -447,6 +447,19 @@ CREATE TABLE IF NOT EXISTS remarkable_documents (
 CREATE INDEX IF NOT EXISTS remarkable_documents_next ON remarkable_documents(status, available_at);
 CREATE INDEX IF NOT EXISTS remarkable_documents_item ON remarkable_documents(item_id);
 
+CREATE TABLE IF NOT EXISTS front_texts (
+  item_id      TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  sha256       TEXT NOT NULL CHECK (length(sha256) = 64),
+  status       TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'done', 'failed')),
+  text         TEXT NOT NULL DEFAULT '',
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (item_id, sha256)
+);
+
+CREATE INDEX IF NOT EXISTS front_texts_next ON front_texts(status, available_at);
+
 CREATE TABLE IF NOT EXISTS original_pages (
   sha256        TEXT PRIMARY KEY CHECK (length(sha256) = 64),
   task          TEXT NOT NULL DEFAULT 'look' CHECK (task IN ('look', 'print')),

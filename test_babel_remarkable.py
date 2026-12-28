@@ -203,6 +203,60 @@ class Intake(unittest.TestCase):
         for row, pages, is_double in ((ours, 202, True), (ours, 108, False), ({**ours, "title": "Made Works, Volume III"}, 100, False), ({**ours, "authors": "[]"}, 100, False), ({**ours, "year": 1999}, 100, True), ({**ours, "year": 1999, "publisher": "New House"}, 100, False)):
             self.assertEqual(remarkable.is_twin(ours, row, seen, {"share": 0, "letters": 0, "pages": pages}), is_double)
 
+    def scans(self, new: tuple[str, int], *held: tuple[str, str, int]) -> str:
+        texts, sizes, ids = {}, {}, []
+        for title, text, pages in held:
+            item_id = self.held(title, ["Ann Writer"], text)
+            self.conn.execute("UPDATE item_files SET extension='pdf' WHERE item_id=?", (item_id,))
+            texts[item_id], sizes[item_id] = text, pages
+            ids.append(item_id)
+        self.conn.commit()
+        self.document("new", "The Made Book", *new[0].split("\f"))
+        self.conn.execute("DELETE FROM remarkable_documents WHERE id='new'")
+
+        def size_of(path) -> int:
+            return next((pages for item_id, pages in sizes.items() if item_id in str(path)), new[1])
+
+        def ask(task, path, wanted=None):
+            blank = {"pages": size_of(path), "letters": 0, "share": 0.0}
+            return {**blank, "front": [""], "about": "", "is_pdf": True, "passages": []} if task == "read" else blank
+
+        engine = mock.Mock(read=lambda path: next((text for item_id, text in texts.items() if item_id in str(path)), new[0]))
+        with mock.patch.object(self.lane.reader, "ask", side_effect=ask), mock.patch.object(remarkable, "UNREAD_SECONDS", 0), mock.patch.dict(os.environ, {"BABEL_REMARKABLE": str(self.root)}):
+            for _ in range(4):
+                self.work(self.BOOK)
+                while remarkable.Scans().step(self.conn, engine):
+                    pass
+        self.assertEqual({item["id"] for item in self.items()} >= set(ids), True)
+        return self.status("new")
+
+    def test_two_scans_of_a_book_are_compared_by_their_words(self):
+        self.assertEqual(self.scans((f"{IMPRINT}\f{STORY}", 200), ("Made Book, The", f"Another cover. {IMPRINT} {STORY}", 203)), "double")
+        self.assertEqual((len(self.items()), self.lane.left_out), (1, []))
+
+    def test_scans_with_the_same_name_and_other_words_are_kept(self):
+        self.assertEqual(self.scans((f"{IMPRINT}\f{STORY}", 200), ("The Made Book", STORY[::-1], 200)), "taken")
+        self.assertEqual((len(self.items()), self.lane.left_out), (2, []))
+
+    def test_a_whole_scan_is_kept_when_the_library_has_only_a_part(self):
+        self.assertEqual(self.scans((f"{IMPRINT}\f{STORY}", 200), ("The Made Book", f"{IMPRINT} {STORY}", 30)), "taken")
+
+    def test_scans_that_nobody_can_read_are_compared_by_name(self):
+        self.assertEqual(self.scans((f"{IMPRINT}\f{STORY}", 200), ("The Made Book", "", 200)), "left_out")
+        self.assertEqual(self.lane.left_out, ["The Made Book"])
+
+    def test_a_scan_waits_for_the_graphics_card(self):
+        item_id = self.held("The Made Book", ["Ann Writer"], STORY)
+        row = self.conn.execute("SELECT i.id, f.sha256 FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.id=?", (item_id,)).fetchone()
+        with self.assertRaises(remarkable.Unread):
+            remarkable.front_text(self.conn, row)
+        busy = mock.Mock(read=mock.Mock(side_effect=remarkable.ocr_engine.Unavailable("in use")))
+        self.assertTrue(remarkable.Scans().read_front(self.conn, busy))
+        self.assertEqual(tuple(self.conn.execute("SELECT status, attempts FROM front_texts").fetchone()), ("queued", 0))
+        self.conn.execute("UPDATE front_texts SET available_at='2000'")
+        self.assertTrue(remarkable.Scans().read_front(self.conn, mock.Mock(read=lambda path: "Some words")))
+        self.assertEqual(remarkable.front_text(self.conn, row), "somewords")
+
     def test_the_same_file_again_makes_no_second_entry(self):
         self.document("one", "The Made Book")
         self.work(self.BOOK)
