@@ -693,6 +693,16 @@ class Scripts(unittest.TestCase):
                     self.assertEqual(done.returncode, 0, done.stderr[-600:])
 
 
+class YearsInFileNames(unittest.TestCase):
+    def test_a_year_of_the_title_is_not_the_year_of_publication(self):
+        for name, year in (
+            ("Writer - Letters, 1759-1799.pdf", None), ("Writer - Works 6 (1926 – 1932).pdf", None), ("Writer - Art Since 1945.pdf", None), ("Writer - Philosophy After 1781.pdf", None),
+            ("Writer - A Book (1968).pdf", 1968), ("Writer_A_Book_1985.pdf", 1985),
+        ):
+            with self.subTest(name):
+                self.assertEqual(reading_room.publication_year_from_name(name), year)
+
+
 class ComparedEditions(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))

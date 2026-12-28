@@ -195,7 +195,7 @@ def style_authors(names: Any) -> list[str]:
     return out
 
 
-_CORPORATE = re.compile(r"(?:,?\s+(?:&|and)\s+Co\.?|,?\s+Publishing\s+(?:Co\.?|Company)|,?\s+(?:Inc|Ltd|Limited|LLC|L\.L\.C|Corp|Corporation|Co|Company|GmbH|S\.A|S\.A\.S|PLC|Pty)\.?)$", re.I)
+_CORPORATE = re.compile(r"(?:,?\s+(?:&|and)\s+(?:Co\.?|Company)|,?\s+Publishing\s+(?:Co\.?|Company)|,?\s+(?:Inc|Ltd|Limited|LLC|L\.L\.C|Corp|Corporation|Co|Company|GmbH|S\.A|S\.A\.S|PLC|Pty)\.?)$", re.I)
 
 
 def style_publisher(name: Any) -> str | None:

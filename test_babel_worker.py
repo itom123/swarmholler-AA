@@ -92,6 +92,8 @@ class ChicagoStyleTests(unittest.TestCase):
             "Vintage Books": "Vintage Books",
             "Farrar, Straus and Giroux": "Farrar, Straus and Giroux",
             "Free Press": "Free Press",
+            "W. W. Norton & Company": "W. W. Norton",
+            "Dodd, Mead and Company, Inc.": "Dodd, Mead",
         }
         for raw, expected in cases.items():
             with self.subTest(raw=raw):
