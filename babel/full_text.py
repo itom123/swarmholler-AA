@@ -20,6 +20,7 @@ WRITER = server.ROOT / "text_layer.py"
 WORK = ".full-text"
 ANSWERS = "full-text-answers"
 REASON = "text added to a scan"
+RECIPE = "recipe 2: "
 PAGES_AT_ONCE = 12
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 60
@@ -176,7 +177,7 @@ class Lane(Watched):
             sys.stderr.write(traceback.format_exc())
             reason = f"{type(exc).__name__}: {exc}"
             if not try_later(conn, row, reason):
-                settle(conn, row["sha256"], "failed", reason)
+                settle(conn, row["sha256"], "failed", RECIPE + reason)
         finally:
             shutil.rmtree(self.writer.folder, ignore_errors=True)
         return True
@@ -215,7 +216,7 @@ class Lane(Watched):
         now = server.now_iso()
         conn.execute("INSERT OR IGNORE INTO page_cuts(sha256,status,reason,available_at,created_at,finished_at) VALUES(?1,'whole',?2,?3,?3,?3)", (sha256, REASON, now))
         conn.execute("UPDATE page_cuts SET made=?1 WHERE made=?2 OR sha256=?2", (made_sha256, sha256))
-        settle(conn, sha256, "done", None, made_sha256)
+        settle(conn, sha256, "done", f"pages without text: {said['left']}" if said["left"] else None, made_sha256)
         clear(self.data, sha256)
         print(f"added text to {said['written']} pages of a scan in {time.monotonic() - started:.0f}s", flush=True)
 
@@ -245,5 +246,15 @@ class Lane(Watched):
             self.halt.wait(1)
 
 
+def try_again(conn: sqlite3.Connection) -> None:
+    conn.execute("UPDATE full_texts SET status='queued', attempts=0, available_at=? WHERE status='failed' AND substr(COALESCE(reason,''),1,?)<>?", (server.now_iso(), len(RECIPE), RECIPE))
+    conn.commit()
+
+
 def make_lane() -> Lane:
+    conn = server.db()
+    try:
+        try_again(conn)
+    finally:
+        conn.close()
     return Lane(cut_lane.Cutter(server.DATA_DIR, WORK))

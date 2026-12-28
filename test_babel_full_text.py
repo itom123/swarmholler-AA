@@ -100,6 +100,24 @@ class Places(unittest.TestCase):
         self.assertGreater(len({word.line for word in words}), 2)
         self.assertTrue(all(110 < word.line.top < word.line.bottom < 250 for word in words))
 
+    def test_a_shadow_at_the_edge_does_not_join_the_lines(self):
+        ink = text_layer.ink_of(bars(*PAGE[1:], (340, 100, 366, 220)))
+        self.assertEqual(len(text_layer.lines_in(ink, (30, 110, 370, 210))), 3)
+
+    def test_a_damaged_page_is_passed_over(self):
+        class Damaged(Looks):
+            def __getitem__(self, number):
+                if number == 1:
+                    raise RuntimeError("Failed to load page.")
+                return self.pages[number]
+
+        path = scan(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf")
+        self.assertEqual(text_layer.look(Damaged(path)), {"pages": 3, "wanted": [0, 2]})
+        with mock.patch.object(text_layer, "picture", return_value=[]):
+            self.assertEqual(text_layer.check(Damaged(path), Damaged(path), {0: 5}), [0])
+            with self.assertRaisesRegex(ValueError, "page 2 looks different"):
+                text_layer.check(Damaged(path), Looks(path), {})
+
     def test_a_pencil_mark_is_not_a_line(self):
         ink = text_layer.ink_of(bars(*PAGE[1:], (60, 143, 200, 145)))
         self.assertEqual(len(text_layer.lines_in(ink, (30, 110, 370, 210))), 3)
@@ -178,7 +196,7 @@ class Writer:
             expected = text_layer.write(document, Path(source), Path(target), text_layer.said_in(Path(said)))
             if expected:
                 text_layer.check(document, Looks(target), expected)
-        return {"pages": len(document), "written": len(expected), "letters": sum(expected.values())}
+        return {"pages": len(document), "written": len(expected), "letters": sum(expected.values()), "left": []}
 
     def interrupt(self):
         pass
@@ -313,6 +331,18 @@ class Reading(unittest.TestCase):
         self.assertEqual((self.row()["status"], self.stored(item_id)["sha256"]), ("failed", old))
         self.assertIn("page 2 looks different", self.row()["reason"])
 
+    def test_a_better_recipe_tries_the_failed_books_again(self):
+        self.add()
+        engine = Engine()
+        with mock.patch.object(text_layer, "check", side_effect=ValueError("no")), contextlib.redirect_stderr(io.StringIO()):
+            self.work(engine)
+        full_text.try_again(self.conn)
+        self.assertEqual(self.row()["status"], "failed")
+        with mock.patch.object(full_text, "RECIPE", "recipe 3: "):
+            full_text.try_again(self.conn)
+        self.work(engine)
+        self.assertEqual((self.row()["status"], engine.asked), ("done", [0, 1, 2]))
+
     def test_uploads_and_the_cut_go_first(self):
         self.add(state="queued")
         full_text.fill(self.conn)
@@ -343,6 +373,16 @@ class RealFile(unittest.TestCase):
             text = pypdfium2.PdfDocument(target)[1].get_textpage().get_text_range()
         self.assertIn("amber birch", text)
         self.assertIn("古典时代的词与物", text)
+
+    def test_a_page_that_loses_letters_is_left_out(self):
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        source, target, said = scan(folder / "a.pdf", 6), folder / "b.pdf", folder / "said.jsonl"
+        said.write_text("\n".join(json.dumps([number, SAID]) for number in range(6)), encoding="utf-8")
+        with mock.patch.object(sys, "path", list(sys.path)), mock.patch.object(text_layer, "check", side_effect=[[2], []]):
+            answer = text_layer.main(LIBRARY, "write", str(source), str(target), str(said))
+        self.assertEqual((answer["written"], answer["left"]), (5, [3]))
+        with mock.patch.object(sys, "path", list(sys.path)), mock.patch.object(text_layer, "check", side_effect=[[0, 1], []]), self.assertRaisesRegex(ValueError, "2 pages lost words"):
+            text_layer.main(LIBRARY, "write", str(source), str(target), str(said))
 
 
 if __name__ == "__main__":
