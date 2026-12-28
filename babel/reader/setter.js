@@ -1,16 +1,33 @@
 import { Book } from '../js/type/compose.js'
 import { LNUM, SUP } from '../js/type/faces.js'
 import { unzip } from '../js/type/markup.js'
+import { STYLES } from '../js/type/styles.js'
 import '../js/type/worker.js'
-import { ALOUD, OPENING, printsOf, ROOM, SIGNS, signsIn } from './prints.js'
+import { EDITION, LABEL, manuscript } from './manuscript.js'
+import { ALOUD, DROP, OPENING, ROOM, SIGNS, signsIn, SPLIT } from './prints.js'
 import { repack } from './repack.js'
 
 const QUIET = [0.34, 0.34, 0.34]
 const NUMBER = 0.78
 const AWAY = 1
-const TICK = { up: 0.72, down: 0.2, room: 0.14, back: 0.06, wide: 0.045 }
+const TICK = 0.14
 const HEAD_ROOM = 2.6
-const HEAD_GAP = 1.3
+const BLANK_HEAD = 0.2
+const RIGHTS = { size: 0.94, left: 3, most: 7000 }
+const SHORT_PAGE = 600
+const SURE = 0.5
+const CHANCE = 0.6
+const FEW_HEADS = 3
+const LOWEST = 2
+const FOR_VERSE = 'classic'
+const RIGHTS_HEAD = /^(?:copyright(?: page| notice)?|imprint|impressum|colophon)$/i
+const SAYS_RIGHTS = /©|\bISBN\b|all rights reserved|first published/i
+const CLOSER = [1, 0.93, 0.86, 0.8]
+const FEW = 0.34
+const NOTE = { space: 0.03, most: 0.9 }
+const UNNAMED = /^(?:dedication|epigraph|half[- ]?title(?: page)?|title(?: ?page)?|frontispiece|(?:front |back )?cover(?: ?page)?|widmung|motto|dédicace|épigraphe|dedica|epigrafe)$/i
+const NOTES = /^(?:(?:end|foot)?notes|anmerkungen|note|notas)\b/i
+const BACK_MATTER = /^(?:(?:end)?notes|index|references|bibliography|works cited|further reading|glossary|abbreviations|anmerkungen|register|literatur(?:verzeichnis)?|bibliographie|bibliografia|note|indice)\b/i
 const VALUES = [[100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]
 
 const names = new Map()
@@ -18,7 +35,14 @@ const split = new WeakSet()
 const tick = { isTick: true }
 let free = 0
 let done = null
-let asked = false
+let asked = 0
+let extra = null
+
+const extras = new Map()
+for (const style of Object.values(STYLES)) {
+  if (style.noteRule === 'none') style.noteRule = 'full'
+  if (style.title?.left) style.title.subI = 1
+}
 
 const about = new WeakMap()
 
@@ -71,6 +95,10 @@ function without(runs, held) {
   })
 }
 
+const LETTERS = /[\p{L}\p{N}]/gu
+const said = (runs) => (runs ?? []).map(({ t = '' }) => t).join('')
+const flat = (text) => text.toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]+/gu, '')
+
 function sort(story) {
   if (split.has(story)) return
   split.add(story)
@@ -82,14 +110,19 @@ function sort(story) {
       else cell.runs = without(runs, held)
     }
     if (block.cap) block.cap = without(block.cap, held)
+    if (block.k === 'img') block.isDropped = !!block.alt?.includes(DROP)
     if (!block.runs) continue
     if (block.k !== 'p') {
       const own = []
+      block.isDropped = said(block.runs).includes(DROP)
+      block.splits = said(block.runs).replace(SIGNS, (sign) => (sign.includes(SPLIT) ? '\u0000' : '')).split('\u0000')[0].match(LETTERS)?.length ?? 0
+      if (!said(block.runs).includes(SPLIT)) block.splits = 0
       block.runs = without(block.runs, own)
       block.begins = signsOf(own)
       held.push(...own)
       continue
     }
+    block.isDropped = said(block.runs).includes(DROP)
     const runs = apart(block.runs)
     if (runs.some(isWords)) [block.runs, held] = [joined([...held, ...toFront(runs)]), []]
     else {
@@ -101,18 +134,209 @@ function sort(story) {
   for (const note of story.notes.values()) for (const block of note) if (block.runs) block.runs = without(block.runs, [])
 }
 
-const { arrange, contentsPages, footFolio, front, items, make, margin, one, page, putLine, putWords, runningHead } = Book.prototype
+const { arrange, contentsPages, fillPage, footFolio, front, items, make, margin, numeral, one, opening, page, printOpening, printRows, putLine, putWords, runningHead } = Book.prototype
 const isOurs = (item) => item.margin && signsIn(item.margin).length > 0
+
+const isNew = (book) => ours(book).edition === EDITION
+const widthOf = (book, text) => book.type.width(text, SUP | LNUM) + NOTE.space
 
 Book.prototype.items = function (runs, how) {
   const made = items.call(this, runs, how)
-  for (const [k, item] of made.entries()) if (k && isOurs(item) && made[k - 1].s) item.w = TICK.room
+  if (!isNew(this)) for (const [k, item] of made.entries()) if (k && isOurs(item) && made[k - 1].s) item.w = TICK
+  const { calls } = ours(this)
+  if (calls) for (const item of made) if (item.note && !item.mute && calls.has(item.note)) item.w = widthOf(this, calls.get(item.note))
   return made
+}
+
+function cutAfter(runs, count) {
+  const parts = [[], []]
+  let left = count
+  for (const run of runs) {
+    if (!left || run.t === undefined) {
+      parts[left ? 0 : 1].push(run)
+      continue
+    }
+    let k = 0
+    while (k < run.t.length && left) {
+      if (/[\p{L}\p{N}]/u.test(run.t[k])) left -= 1
+      k += 1
+    }
+    if (k) parts[0].push({ ...run, t: run.t.slice(0, k) })
+    if (k < run.t.length) parts[1].push({ ...run, t: run.t.slice(k) })
+  }
+  const title = parts[1]
+  while (title.length && title[0].t !== undefined) {
+    title[0] = { ...title[0], t: title[0].t.replace(/^[\s.:–—-]+/, '') }
+    if (title[0].t) break
+    title.shift()
+  }
+  return parts
+}
+
+function labelLength(block, numbers) {
+  if (block.splits) return block.splits
+  const text = said(block.runs).trim()
+  const [, label, rest] = /^(.{1,34}?)\s*[:.–—]\s+(.{2,})$/.exec(block.title ?? '') ?? []
+  if (label && LABEL.test(label) && flat(label + rest) === flat(text)) return label.match(LETTERS).length
+  const number = /^(\d{1,2})[.:]?\s+\p{L}/u.exec(text)?.[1]
+  return number && numbers.has(Number(number)) ? number.length : 0
+}
+
+function chapterNumbers(blocks) {
+  const all = blocks.filter(({ k, open }) => k === 'h' && open).map(({ runs }) => Number(/^(\d{1,2})[.:]?\s+\p{L}/u.exec(said(runs).trim())?.[1])).filter(Boolean)
+  const isRow = all.length > 2 && all.every((number, k) => !k || number === all[k - 1] + 1)
+  return new Set(isRow ? all : [])
+}
+
+function chapters(blocks) {
+  const groups = []
+  for (const block of blocks) {
+    if (block.k === 'h' && block.open || !groups.length) groups.push([])
+    groups.at(-1).push(block)
+  }
+  return groups
+}
+
+function titled(group) {
+  return group.map((block, k) => {
+    const before = group[k - 1]
+    const isTitle = block.k === 'p' && before?.k === 'h' && before.title && flat(before.title) !== flat(said(before.runs)) && flat(before.title) === flat(said(before.runs) + said(block.runs))
+    return isTitle ? { ...block, k: 'h', lvl: before.lvl, depth: before.depth, toc: before.toc, title: '', open: false, join: true, cls: undefined, align: undefined, begins: signsOf(block.runs), runs: block.runs.filter(({ isPrint }) => !isPrint) } : block
+  })
+}
+
+const beginsAPage = (block) => block?.begins?.length > 0 || !!block?.runs?.[0]?.isPrint
+
+function sectioned(blocks) {
+  const depths = new Map()
+  blocks.forEach((block, k) => {
+    if (block.k !== 'h' || !block.open || !block.toc) return
+    const depth = block.depth ?? 0
+    const seen = depths.get(depth) ?? { all: 0, begins: 0 }
+    depths.set(depth, { all: seen.all + 1, begins: seen.begins + (beginsAPage(block) || blocks[k + 1]?.k !== 'img' && beginsAPage(blocks[k + 1])) })
+  })
+  const rate = (depth) => { const { all, begins } = depths.get(depth); return begins / all }
+  const levels = [...depths.keys()].sort((a, b) => a - b)
+  if (!levels.length || rate(levels[0]) < SURE) return blocks
+  const from = levels.slice(1).find((depth) => depths.get(depth).all >= FEW_HEADS && rate(depth) < CHANCE)
+  if (from === undefined) return blocks
+  return blocks.map((block) => (block.k === 'h' && block.open && block.toc && (block.depth ?? 0) >= from ? { ...block, open: false, lvl: Math.min(LOWEST, (block.depth ?? 0) - from + 1) } : block))
+}
+
+function backMatter(head, rest, name) {
+  const kept = NOTES.test(name) ? rest.filter((block, k) => block.k !== 'h' || rest[k + 1] && rest[k + 1].k !== 'h') : rest
+  return [head, ...kept.map((block) => (block.k === 'h' && block.join ? { ...block, join: false, open: false, lvl: 1, depth: (head.depth ?? 0) + 1, quiet: true } : block))]
+}
+
+function withLabel(head, rest, numbers) {
+  const length = rest[0]?.k === 'h' && rest[0].join ? 0 : labelLength(head, numbers)
+  const [label, title] = length ? cutAfter(head.runs, length) : [[], []]
+  if (!said(title).trim()) return [head, ...rest]
+  return [{ ...head, runs: label, splits: 0 }, { ...head, runs: title, splits: 0, begins: [], open: false, join: true }, ...rest]
+}
+
+function shaped(blocks, rights) {
+  const numbers = chapterNumbers(blocks)
+  let isBlank = false
+  return chapters(blocks).flatMap((whole) => {
+    const group = titled(whole.filter(({ isDropped }) => !isDropped))
+    const [head, ...rest] = group
+    if (group.length < whole.length && group.every(({ k }) => k === 'h')) return []
+    if (head.k !== 'h' || !head.open) return group
+    const name = said(head.runs).trim()
+    const words = rest.map(({ runs }) => said(runs).trim()).filter(Boolean)
+    const isRights = RIGHTS_HEAD.test(name)
+    const isUnnamed = isRights || UNNAMED.test(name)
+    const length = words.join(' ').length
+    if (isUnnamed && length < RIGHTS.most && SAYS_RIGHTS.test(words.join('\n'))) {
+      rights.push(...words)
+      return []
+    }
+    const wasBlank = isBlank
+    isBlank = isUnnamed && length < SHORT_PAGE
+    if (isUnnamed) {
+      if (!rest.some(({ k }) => k !== 'h')) return []
+      return wasBlank && isBlank ? rest : [{ ...head, runs: head.runs.filter(({ n }) => n) }, ...rest]
+    }
+    return BACK_MATTER.test(name) ? backMatter(head, rest, name) : withLabel(head, rest, numbers)
+  })
+}
+
+function callsOf(story) {
+  const calls = new Map()
+  const all = [...story.blocks, ...[...story.notes.values()].flat()].flatMap((block) => [...(block.runs ?? []), ...(block.cap ?? []), ...(block.rows ?? []).flat().flatMap((cell) => cell.runs)]).filter(({ n }) => n)
+  for (const { n, was } of all) {
+    const label = /\d{1,4}|[*†‡§¶]{1,3}/.exec(was ?? '')?.[0]
+    if (label && !calls.has(n)) calls.set(n, label)
+  }
+  return calls.size && calls.size >= NOTE.most * new Set(all.map(({ n }) => n)).size ? calls : null
+}
+
+function creditsOf(more, src) {
+  const [title, ...lines] = more?.credits ?? []
+  if (!title) return []
+  return [{ k: 'h', lvl: 0, depth: 0, open: true, extra: 1, src, runs: [{ t: title, s: 0 }] }, ...lines.map((t) => ({ k: 'p', cls: 'small', flat: 1, extra: 1, src, runs: [{ t, s: 0 }] }))]
 }
 
 Book.prototype.arrange = function (story, look) {
   sort(story)
-  return arrange.call(this, story, look).filter(({ isEmpty }) => !isEmpty)
+  Object.assign(ours(this), { edition: asked, extra })
+  const made = arrange.call(this, story, look).filter(({ isEmpty }) => !isEmpty)
+  if (!isNew(this)) return made
+  if (!look.numerals && look.notes !== 'end') {
+    const calls = callsOf(story)
+    ours(this).calls = calls && { has: (id) => calls.has(id.split('·')[0]), get: (id) => calls.get(id.split('·')[0]) }
+  }
+  if (!STYLES[look.id]) return made.filter(({ isDropped }) => !isDropped)
+  const rights = []
+  const shape = shaped(look.id === FOR_VERSE ? made : sectioned(made), rights)
+  if (rights.length) ours(this).extra = { subtitle: '', others: [], ...extra, rights: [rights.join('\n'), extra?.rights].filter(Boolean).join('\n\n') }
+  return [...shape, ...creditsOf(extra, made.at(-1)?.src ?? 0)]
+}
+
+function afterThePicture(book, i) {
+  const rows = ours(book).moved ?? []
+  const at = rows.findIndex((row) => row.i === i && !book.rowsOf(i).includes(row))
+  const next = at < 0 ? null : rows.slice(at + 1).find((row) => book.rowsOf(row.i).includes(row))
+  return next ? [next.i, book.rowsOf(next.i).indexOf(next)] : [i + 1, 0]
+}
+
+Book.prototype.fillPage = function (i, k, ...how) {
+  const [block, row] = k < 0 ? afterThePicture(this, i) : [i, k]
+  const made = fillPage.call(this, block, row, ...how)
+  if (made.rows[0]?.im || made.rows[1]?.im) ours(this).moved = made.rows
+  return made
+}
+
+Book.prototype.numeral = function (n) {
+  return ours(this).numbers?.(n) ?? numeral.call(this, n)
+}
+
+function withNumbers(book, ids, job) {
+  const { calls } = ours(book)
+  if (!calls) return job()
+  ours(book).numbers = (n) => calls.has(ids[n - 1] ?? '') ? calls.get(ids[n - 1]) : undefined
+  try { return job() } finally { ours(book).numbers = null }
+}
+
+Book.prototype.printRows = function (pdf, p, ...how) {
+  const ids = [...new Set(p.foot.filter(({ id, first }) => first && !this.mute(id)).map(({ id }) => id))]
+  for (const row of p.rows) for (const id of row.notes ?? []) if (!ids.includes(id) && !this.mute(id)) ids.push(id)
+  return withNumbers(this, ids, () => printRows.call(this, pdf, p, ...how))
+}
+
+Book.prototype.opening = function (heads) {
+  if (isNew(this) && heads.every(({ runs }) => !said(runs).trim())) return { lines: Math.round(this.N * BLANK_HEAD), parts: [], mark: null, notes: [] }
+  return opening.call(this, heads)
+}
+
+Book.prototype.printOpening = function (pdf, made, ...how) {
+  const ids = made.parts.flatMap(({ l }) => l.words.filter(({ note }) => note).map(({ note }) => note))
+  let at = 0
+  const { calls } = ours(this)
+  if (!calls || !ids.length) return printOpening.call(this, pdf, made, ...how)
+  ours(this).numbers = () => { const id = ids[at] ?? ids.at(-1); at += 1; return calls.has(id) ? calls.get(id) : undefined }
+  try { return printOpening.call(this, pdf, made, ...how) } finally { ours(this).numbers = null }
 }
 
 const signsOf = (runs) => runs.filter(({ isPrint }) => isPrint).flatMap(({ t }) => signsIn(t))
@@ -173,8 +397,23 @@ function named(book) {
 const together = ([from, to]) => (from === undefined ? '' : from === to || to === undefined ? from : `${from}–${to}`)
 
 Book.prototype.front = function (...how) {
-  ours(this).isFront = true
-  try { return front.apply(this, how) } finally { ours(this).isFront = false }
+  const { extra: more } = ours(this)
+  const { story, set } = this
+  if (!isNew(this) || !more || !STYLES[this.look.id]) return front.apply(this, how)
+  const rights = more.rights ? [`${more.rights}\n`] : story.rights
+  this.story = { ...story, rights, subtitle: story.subtitle || more.subtitle, others: story.others?.length ? story.others : more.others }
+  this.set = function (runs, about) {
+    const text = said(runs)
+    if (!more.rights) return set.call(this, runs, about)
+    const size = about.size * RIGHTS.size
+    const lines = text.trimEnd().split('\n').flatMap((t) => (t ? set.call(this, [{ ...runs[0], t }], { size, width: this.F, center: false, justify: false, hyph: false }).map((line) => ({ ...line, last: true })) : [null]))
+    const room = Math.floor((this.N * this.L) / (about.size * 1.28)) - RIGHTS.left
+    return lines.length > room ? lines.filter(Boolean) : lines
+  }
+  try { return front.apply(this, how) } finally {
+    delete this.set
+    this.story = story
+  }
 }
 
 Book.prototype.page = function (pdf) {
@@ -186,33 +425,54 @@ Book.prototype.page = function (pdf) {
   return page.call(this, pdf)
 }
 
+function onFewerPages(book, pdf, list, job) {
+  const { S, L, N } = book
+  const before = pdf.pages.length
+  for (const share of CLOSER) {
+    Object.assign(book, { S: S * (1 + share) / 2, L: L * share, N: N / share })
+    pdf.pages.length = before
+    ours(book).rows = []
+    job()
+    const pages = ours(book).rows.slice(before)
+    const isTight = share === CLOSER.at(-1)
+    if (pages.length < 2 || pages.at(-1) > FEW * pages[0] || isTight) {
+      if (!isTight || pages.length < 2) break
+      Object.assign(book, { S, L, N })
+      pdf.pages.length = before
+      job()
+      break
+    }
+  }
+  Object.assign(book, { S, L, N })
+}
+
 Book.prototype.contentsPages = function (pdf, list) {
-  if (!ours(this).printed) return contentsPages.call(this, pdf, list)
-  ours(this).listed = list.map(({ i }) => ours(this).starts.get(i)).map((sign) => (sign === undefined || sign === null ? '' : nameOf(sign)))
-  const shown = list.map((line, k) => ({ ...line, page: k }))
-  try { return contentsPages.call(this, pdf, shown) } finally { ours(this).listed = null }
+  const { printed, starts } = ours(this)
+  const shown = printed ? list.map((line, k) => ({ ...line, page: k })) : list
+  if (printed) ours(this).listed = list.map(({ i }) => starts.get(i)).map((sign) => (sign === undefined || sign === null ? '' : nameOf(sign)))
+  const job = () => contentsPages.call(this, pdf, shown)
+  try {
+    if (isNew(this) && STYLES[this.look.id]) onFewerPages(this, pdf, shown, job)
+    else job()
+  } finally { Object.assign(ours(this), { listed: null, rows: null }) }
 }
 
 Book.prototype.one = function (text, ...how) {
   return one.call(this, ours(this).listed && /^\d+$/.test(text) ? ours(this).listed[text - 1] : text, ...how)
 }
 
-const folioOf = (book, folio) => (ours(book).printed ? (ours(book).isFront ? '' : together(ours(book).printed[folio - 1] ?? [])) : folio)
+const folioOf = (book, folio) => (ours(book).printed ? '' : folio)
 
 Book.prototype.footFolio = function (pdf, n, folio) {
   return footFolio.call(this, pdf, n, ours(this).isHead ? folio : folioOf(this, folio))
 }
 
 Book.prototype.runningHead = function (pdf, n, folio, ...titles) {
-  const name = folioOf(this, folio)
   const { headStyle, head } = this.look
-  const isTitled = !!titles[n % 2 ? 0 : 1]
-  const isBeside = ours(this).printed && isTitled && head !== 'none' && head !== 'folio' && headStyle.side && !headStyle.foot
-  const size = headStyle?.folio || 0.96
-  const wide = isBeside && name ? this.one(name, LNUM, this.S * size).w * size + HEAD_GAP : 0
-  ours(this).aside = isBeside ? (name ? Math.max(0, wide - HEAD_ROOM) : -HEAD_ROOM) * this.S * (n % 2 ? 1 : -1) : 0
+  const isBeside = ours(this).printed && titles[n % 2 ? 0 : 1] && head !== 'none' && head !== 'folio' && headStyle.side && !headStyle.foot
+  ours(this).aside = isBeside ? HEAD_ROOM * this.S * (n % 2 ? -1 : 1) : 0
   ours(this).isHead = true
-  try { return runningHead.call(this, pdf, n, name, ...titles) } finally { ours(this).isHead = false; ours(this).aside = 0 }
+  try { return runningHead.call(this, pdf, n, folioOf(this, folio), ...titles) } finally { Object.assign(ours(this), { isHead: false, aside: 0 }) }
 }
 
 Book.prototype.putWords = function (pdf, line, x, ...how) {
@@ -222,7 +482,9 @@ Book.prototype.putWords = function (pdf, line, x, ...how) {
 }
 
 Book.prototype.putLine = function (pdf, how) {
-  const { items, ln, size, y } = how
+  const { rows } = ours(this)
+  if (rows) rows[pdf.pages.length - 1] = (rows[pdf.pages.length - 1] ?? 0) + 1
+  const { items, ln, y } = how
   const inside = []
   let hasWords = false
   for (let k = ln.a; k <= ln.b; k += 1) {
@@ -234,7 +496,7 @@ Book.prototype.putLine = function (pdf, how) {
   if (!inside.length) return putLine.call(this, pdf, how)
   const { image } = pdf
   const kept = inside.map((k) => items[k])
-  for (const k of inside) items[k] = { w: TICK.room, im: tick, tall: 0, at: items[k].at, hr: 0 }
+  for (const k of inside) items[k] = { w: isNew(this) ? 0 : TICK, im: tick, tall: 0, at: items[k].at, hr: 0 }
   const { W } = this
   const { lines } = ours(this)
   let count = 0
@@ -242,10 +504,6 @@ Book.prototype.putLine = function (pdf, how) {
     if (!picture.isTick) return image.call(this, picture, x, ...rest)
     lines?.push({ y, x: x / W, signs: signsIn(kept[count].margin) })
     count += 1
-    const { ink } = this.at.st
-    this.ink(QUIET)
-    this.line([[x - TICK.back * size, y - TICK.up * size], [x - TICK.back * size, y + TICK.down * size]], TICK.wide * size)
-    this.ink(ink.split(' ').map(Number))
   }
   try { return putLine.call(this, pdf, how) } finally {
     delete pdf.image
@@ -308,22 +566,24 @@ const send = self.postMessage.bind(self)
 self.postMessage = (message, ...how) => {
   const { map, about: story } = message.done ?? {}
   if (map && done) map.prints = done
-  if (story?.kind === 'epub' && asked) story.prints = done ? 1 : 0
+  if (story?.kind === 'epub' && asked) Object.assign(story, { prints: done ? 1 : 0, ...(asked > 1 && { edition: asked }) })
   const end = (message.done || message.failed) && ends.get(message.id)
   ends.delete(end && message.id)
   end?.()
   return send(message, ...how)
 }
 
-async function prepared(file) {
+async function prepared(file, key, edition) {
   const bytes = new Uint8Array(file.bytes)
   try {
     if (free > ROOM) free = 0
-    const prints = await printsOf(unzip(bytes), free)
-    if (!prints) return file
-    prints.labels.forEach((name, k) => names.set(free + k, name))
-    free += prints.labels.length
-    return { ...file, bytes: repack(bytes, prints.changed) }
+    const copy = await manuscript(unzip(bytes), free, edition)
+    if (!copy?.changed.size) return file
+    const { labels, changed, subtitle, others, rights, credits } = copy
+    labels?.forEach((name, k) => names.set(free + k, name))
+    free += labels?.length ?? 0
+    extras.set(key, { subtitle, others, rights, credits })
+    return { ...file, bytes: repack(bytes, changed) }
   } catch (failure) {
     console.warn('book', failure.message)
     return file
@@ -337,14 +597,16 @@ self.onmessage = (event) => {
   const { data } = event
   if (data.pictured) return take(event)
   queue = queue.then(async () => {
-    const { withPrints, ...rest } = data
-    const file = withPrints && rest.file ? await prepared(rest.file) : rest.file
+    const { edition = 0, ...rest } = data
+    const key = edition ? `${rest.key} ${edition}` : rest.key
+    const file = edition && rest.file ? await prepared(rest.file, key, edition) : rest.file
     await quiet
-    asked = withPrints
+    asked = edition
+    extra = extras.get(key) ?? null
     let end
     quiet = new Promise((over) => { end = over })
     ends.set(rest.id, end)
     done = null
-    take({ data: withPrints ? { ...rest, key: `${rest.key} prints`, file } : rest })
+    take({ data: { ...rest, key, file } })
   })
 }

@@ -774,7 +774,7 @@ async function printedPages() {
     await page.picture('printed-pages')
     const text = await wordsOf(found.n)
     const covers = found.name.split('–').map(Number)
-    return [is(`${found.name} is not the page with 30`, covers[0] <= 30 && covers.at(-1) >= 30), is(`page 30 begins before ${found.name}`, Number(found.before.split('–').at(-1)) < 30), is('a number stands in the text', !/\p{L} ?\b30\b ?\p{L}/u.test(text))]
+    return [is(`${found.name} is not the page with 30`, covers[0] <= 30 && covers.at(-1) >= 30), is(`page 30 begins before ${found.name}`, Number(found.before.split('–').at(-1)) < 30), is('a number stands in the text', !/\p{L} ?\b30\b ?\p{L}/u.test(text)), is('a number stands over or under the text', !/^\s*\d+(?:–\d+)?\s*$/m.test(text))]
   })
   await check('words that are picked up tell their printed page', async () => {
     const found = await page.inside(async (window, { reader }) => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
 const FAKES = {
-  numbers: 'export const asBefore = async (_blob, job) => job()',
+  numbers: 'export const inEdition = async (_edition, _blob, job) => job()',
   leaves: `
     export const [fromFor, leavesOf, pagesFor, relay] = []
     export const fromOf = () => 1

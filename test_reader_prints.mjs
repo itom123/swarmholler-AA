@@ -20,10 +20,11 @@ globalThis.location = { href: 'https://library.example/reader/' }
 globalThis.window = globalThis
 globalThis.Worker = class { constructor(address) { this.address = String(address) } postMessage(message) { sent.push(message) } }
 
-const { printsOf, signsIn, valueOf, SIGNS } = await import('./babel/reader/prints.js')
+const { DROP, SPLIT, signsIn, valueOf, SIGNS } = await import('./babel/reader/prints.js')
+const { manuscript } = await import('./babel/reader/manuscript.js')
 const { repack } = await import('./babel/reader/repack.js')
-const { asBefore } = await import('./babel/reader/numbers.js')
-const { number, pageWith } = await import('./babel/reader/printed.js')
+const { inEdition } = await import('./babel/reader/numbers.js')
+const { editionOf, isLatest, number, pageWith } = await import('./babel/reader/printed.js')
 const { inner, printedAt, printedFrom, whole } = await import('./babel/reader/quote.js')
 const { Numbers } = await import('../js/text.js').catch(() => import('fake:..%2Fjs%2Ftext.js'))
 
@@ -31,12 +32,13 @@ const WORDS = 'the harbour lay under slow rain and nobody came down to count the
 const prose = (n) => Array.from({ length: 60 }, (_, k) => WORDS[(n * 7 + k) % WORDS.length]).join(' ')
 const upTo = (last, first = 1) => Array.from({ length: last - first + 1 }, (_, k) => first + k)
 
-function book(chapters, { nav = '', ncx = '' } = {}) {
-  const files = new Map(chapters.map((body, k) => [`OPS/c${k + 1}.xhtml`, `<html><head><title>c</title></head><body>${body}</body></html>`]))
+function book(chapters, { nav = '', ncx = '', css = '' } = {}) {
+  const files = new Map(chapters.map((body, k) => [`OPS/c${k + 1}.xhtml`, body.startsWith('<body') ? `<?xml version="1.0"?><html><head><title>c</title></head>${body}</html>` : `<html><head><title>c</title></head><body>${body}</body></html>`]))
   const items = [...files.keys()].map((name, k) => `<item id="i${k}" href="${name.slice(4)}" media-type="application/xhtml+xml"/>`).join('')
   files.set('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
   files.set('OPS/book.opf', `<package><manifest>${items}<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx">${chapters.map((_, k) => `<itemref idref="i${k}"/>`).join('')}</spine></package>`)
   files.set('OPS/nav.xhtml', `<html><body>${nav}</body></html>`)
+  files.set('OPS/book.css', css)
   files.set('OPS/toc.ncx', `<ncx>${ncx}</ncx>`)
   return { names: [...files.keys()], text: async (name) => files.get(name) ?? null }
 }
@@ -61,7 +63,7 @@ test('each usual sign of a printed page is found', async () => {
     'name with a prefix': (n) => `<a id="pagebreak-rw_${n}"/>`,
   }
   for (const [name, sign] of Object.entries(signs)) {
-    const prints = await printsOf(book([inside(sign, upTo(12)), inside(sign, upTo(24, 13))]))
+    const prints = await manuscript(book([inside(sign, upTo(12)), inside(sign, upTo(24, 13))]))
     assert.equal(prints?.labels.join(), upTo(24).join(), name)
     assert.equal(wordAfter(prints, '7'), prose(8).split(' ')[0], name)
   }
@@ -72,7 +74,7 @@ test('the list of pages of the publisher decides', async () => {
   const nav = `<nav epub:type="page-list"><ol>${upTo(20).map((n) => `<li><a href="c1.xhtml#r${n * 3}">${n + 100}</a></li>`).join('')}</ol></nav>`
   const ncx = `<pageList>${upTo(20).map((n) => `<pageTarget value="${n}"><navLabel><text>Page ${n + 100}</text></navLabel><content src="c1.xhtml#r${n * 3}"/></pageTarget>`).join('')}</pageList>`
   for (const lists of [{ nav }, { ncx }]) {
-    const prints = await printsOf(book([inside(mark, upTo(20))], lists))
+    const prints = await manuscript(book([inside(mark, upTo(20))], lists))
     assert.deepEqual([prints.way, prints.labels[0], prints.labels.at(-1)], ['list', '101', '120'])
   }
 })
@@ -89,20 +91,20 @@ test('false signs are refused', async () => {
     'words between two signs': book([upTo(40).map((n) => `<p>the <a id="page${n}"></a>rain</p>`).join('')]),
     'nothing': book([upTo(30).map((n) => `<p>${prose(n)}</p>`).join('')]),
   }
-  for (const [name, one] of Object.entries(books)) assert.equal(await printsOf(one), null, name)
+  for (const [name, one] of Object.entries(books)) assert.equal((await manuscript(one)).labels, null, name)
 })
 
 test('the index of the book can refute its signs', async () => {
   const index = (by) => upTo(12).map((n) => `<p><a href="c1.xhtml#page${n}">${n + by}</a> rain</p>`).join('')
-  const made = (by) => printsOf(book([inside((n) => `<a id="page${n}"></a>`, upTo(20)), index(by)]))
-  assert.equal(await made(12), null)
+  const made = (by) => manuscript(book([inside((n) => `<a id="page${n}"></a>`, upTo(20)), index(by)]))
+  assert.equal((await made(12)).labels, null)
   assert.equal((await made(0)).labels.length, 20)
 })
 
 test('a number that a browser hides leaves the text, and the words around it stay', async () => {
   const sign = (n) => `<span epub:type="pagebreak" id="page${n}" aria-labelledby="pg${n}"></span><span id="pg${n}" hidden="hidden">${n}</span>`
   const one = book([inside(sign, upTo(12))])
-  const prints = await printsOf(one)
+  const prints = await manuscript(one)
   const bare = (text) => text.replace(SIGNS, '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ')
   assert.equal(prints.taken, 12)
   assert.equal(bare(textWith(prints)), bare((await one.text('OPS/c1.xhtml')).replace(/hidden">\d+</g, 'hidden"><')))
@@ -110,19 +112,19 @@ test('a number that a browser hides leaves the text, and the words around it sta
 })
 
 test('a page that begins inside a word begins at the next word', async () => {
-  const prints = await printsOf(book([upTo(12).map((n) => `<p>${prose(n)} har<a id="page${n}"></a>bour rain ${prose(n)}</p>`).join('')]))
+  const prints = await manuscript(book([upTo(12).map((n) => `<p>${prose(n)} har<a id="page${n}"></a>bour rain ${prose(n)}</p>`).join('')]))
   assert.equal(wordAfter(prints, '5'), 'rain')
 })
 
 test('a picture page that was moved gives its number to no other page', async () => {
   const sign = (n) => `<a id="page${n}"></a>`
-  const prints = await printsOf(book([inside(sign, upTo(12)) + `${sign(9)}<figure><img src="a.png"/></figure>` + inside(sign, upTo(24, 13))]))
+  const prints = await manuscript(book([inside(sign, upTo(12)) + `${sign(9)}<figure><img src="a.png"/></figure>` + inside(sign, upTo(24, 13))]))
   assert.deepEqual(prints.labels, upTo(24).map(String))
 })
 
 test('a page before a heading belongs to the heading', async () => {
   const sign = (n) => `<span epub:type="pagebreak" title="${n}"></span>`
-  const prints = await printsOf(book(upTo(12).map((n) => `${sign(n)}<h1>Tides</h1><p>${prose(n)}</p>`)))
+  const prints = await manuscript(book(upTo(12).map((n) => `${sign(n)}<h1>Tides</h1><p>${prose(n)}</p>`)))
   assert.equal(wordAfter(prints, '4'), 'Tides</h1><p>the'.replace('the', prose(4).split(' ')[0]))
 })
 
@@ -182,9 +184,9 @@ test('a book with an older record is first set as before', async () => {
   const setter = new window.Worker('https://library.example/reader/js/type/worker.js')
   assert.match(setter.address, /\/setter\.js$/)
   setter.postMessage({ key: 'key' })
-  await asBefore(new Blob(['x']), () => setter.postMessage({ key: 'key' }))
+  await inEdition(1, new Blob(['x']), () => setter.postMessage({ key: 'key' }))
   setter.postMessage({ pictured: 1 })
-  assert.deepEqual(sent, [{ key: 'key', withPrints: true }, { key: 'key', withPrints: false }, { pictured: 1 }])
+  assert.deepEqual(sent, [{ key: 'key', edition: 2 }, { key: 'key', edition: 1 }, { pictured: 1 }])
   assert.equal(new window.Worker('https://library.example/reader/vendor/pdf.worker.mjs').address, 'https://library.example/reader/vendor/pdf.worker.mjs')
 })
 
@@ -196,4 +198,68 @@ test('picked words get the page on which they stand, also inside a line', () => 
   assert.equal(printedFrom(prints, 1, { v: 0.5, u: 0.1 }, { v: 0.6, u: 0.2 }), '105')
   assert.equal(whole(['the har-', 'bour in 1980-', '1990']), 'the harbour in 1980- 1990')
   assert.equal(inner('the “quiet” quay'), 'the ‘quiet’ quay')
+})
+
+const plainText = (text) => text.replace(/<[^>]*>/g, '')
+const bookOf = (...front) => book([...front, ...upTo(14).map((n) => `<h1>Tides ${n}</h1><p>${prose(n)}</p>`)])
+
+test('the page of rights stands behind the title page, and covers are no chapters', async () => {
+  const made = await manuscript(bookOf(
+    '<body epub:type="cover"><img src="cover.jpg" alt="A cover"/><p>This ebook was prepared for A. Reader. Sharing it is not allowed.</p></body>',
+    '<body><section epub:type="titlepage"><h1>Rain</h1><p role="doc-subtitle">A Ledger</p><p>Translated by</p><p>Ines Varga</p></section></body>',
+    '<body><section epub:type="copyright-page"><p>First published by Fixture Press 1999</p><p>© A. Writer</p><p>ISBN 978-0-00-000000-2</p></section></body>',
+  ))
+  assert.deepEqual([made.subtitle, made.others], ['A Ledger', ['Translated by Ines Varga']])
+  assert.equal(made.rights, 'First published by Fixture Press 1999\n© A. Writer\nISBN 978-0-00-000000-2\nThis ebook was prepared for A. Reader. Sharing it is not allowed.')
+  for (const n of [1, 2, 3]) assert.ok(made.changed.get(`OPS/c${n}.xhtml`).includes(DROP), `part ${n}`)
+  assert.ok(made.changed.get('OPS/c1.xhtml').includes(`<img src="cover.jpg" alt="${DROP}"/>`))
+  assert.equal(made.changed.has('OPS/c4.xhtml'), false)
+})
+
+test('long credits go to the end of the book', async () => {
+  const lines = upTo(60).map((n) => `<p>Page ${n}. A made-up picture of a harbour in the rain, lent by its painter, with many thanks.</p>`).join('')
+  const made = await manuscript(bookOf(`<body><section epub:type="copyright-page"><p>© A. Writer</p><p>ISBN 978-0-00-000000-2</p><h2>Illustration Credits</h2>${lines}</section></body>`))
+  assert.deepEqual([made.rights, made.credits[0], made.credits.length], ['© A. Writer\nISBN 978-0-00-000000-2', 'Illustration Credits', 61])
+})
+
+test('an author who is told about on a front page stays in the book', async () => {
+  const about = `A. Writer keeps the ledgers of a harbour. ${prose(3)}`
+  const made = await manuscript(bookOf(`<body><section epub:type="halftitlepage"><p>${about}</p></section></body>`))
+  assert.equal(made.changed.has('OPS/c1.xhtml'), false)
+})
+
+test('a stamp at the end of each chapter is said once', async () => {
+  const stamp = '<p>This eBook is licensed to A. Reader, reader@example.invalid on 01/02/2021</p>'
+  const made = await manuscript(book(upTo(15).map((n) => `<p>${prose(n)}</p>${stamp}`)))
+  assert.equal(made.rights, plainText(stamp))
+  assert.equal([...made.changed.values()].filter((text) => text.includes(`${DROP}This eBook`)).length, 15)
+})
+
+test('what a browser hides is not set, except links and lists', async () => {
+  const made = await manuscript(book([`<p>For Dad<span hidden="hidden">vi is blank</span></p><p>${prose(1)}<a hidden="hidden" href="#a">back</a></p>`]))
+  assert.equal(plainText(made.changed.get('OPS/c1.xhtml')).replace(SIGNS, ''), `cFor Dad${prose(1)}back`)
+})
+
+test('the label of a chapter stands apart from its title', async () => {
+  const cut = async (heading) => {
+    const made = await manuscript(book([`<h1>${heading}</h1><p>${prose(1)}</p>`]))
+    return plainText(made.changed.get('OPS/c1.xhtml') ?? '').slice(1).split(SPLIT)[0].slice(0, 30)
+  }
+  assert.equal(await cut('<span>Introduction</span> <span>The Quay</span>'), 'Introduction ')
+  assert.equal(await cut('Chapter 4<br/>The Quay'), 'Chapter 4')
+  assert.equal(await cut('<b>12</b><i>The Quay</i>'), '12')
+  assert.equal(await cut('I<small>NTRODUCTION</small>'), '')
+  assert.equal(await cut('<i>The Quay</i> in Winter'), '')
+})
+
+test('the gaps between stanzas stay', async () => {
+  const css = '.line { margin-top: 0 } .first { margin: 1.25em 0 0 }'
+  const poem = ['first', 'line', 'line', 'first', 'line', 'line'].map((name, k) => `<p class="${name}">the rain on the quay ${k}</p>`).join('')
+  const made = await manuscript(book([poem + `<p class="first">${prose(1)} ${prose(2)}</p>`], { css }))
+  assert.deepEqual([...made.changed.get('OPS/c1.xhtml').matchAll(/<p class="(\w+)" style="margin-top:2em">the rain on the quay (\d)/g)].map((found) => found.slice(1)), [['first', '3']])
+})
+
+test('the edition of a text tells whether it is set again', () => {
+  assert.deepEqual([{}, { prints: 0 }, { prints: 1, edition: 2 }, undefined].map(editionOf), [0, 1, 2, 0])
+  assert.deepEqual([{ text: { prints: 1 } }, { text: { edition: 2 } }].map(isLatest), [false, true])
 })

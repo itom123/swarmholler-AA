@@ -1,3 +1,4 @@
+import { EDITION } from './manuscript.js'
 import { valueOf } from './prints.js'
 
 const VERSION = 1
@@ -6,7 +7,9 @@ const labels = new WeakMap()
 export const open = { prints: null }
 
 export const isPrinted = (book) => book?.text?.prints === 1
-export const isNumbered = ({ text }) => text?.prints !== undefined
+export const editionOf = (text) => text?.edition ?? (text?.prints === undefined ? 0 : 1)
+export const isLatest = ({ text }) => editionOf(text) === EDITION
+export { EDITION }
 
 export function number(book, made) {
   if (made?.map?.prints) book.nums = { v: VERSION, labels: made.map.prints.labels }
