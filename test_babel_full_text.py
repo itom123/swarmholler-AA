@@ -227,7 +227,8 @@ class Reading(unittest.TestCase):
             self.conn.execute(f"DELETE FROM {table}")
         self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash) VALUES(1,'a@example.org','a','A','x')")
         self.conn.commit()
-        shutil.rmtree(full_text.folder_of(server.DATA_DIR), ignore_errors=True)
+        for folder in (full_text.folder_of(server.DATA_DIR), server.DATA_DIR / cut_lane.KEPT):
+            shutil.rmtree(folder, ignore_errors=True)
         for target in (mock.patch.object(full_text, "is_on", return_value=True), mock.patch.object(full_text, "RETRY_SECONDS", 0)):
             target.start()
             self.addCleanup(target.stop)
