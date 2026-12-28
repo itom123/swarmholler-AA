@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   last_login_at        TEXT,
   suspended_at         TEXT,
+  account_scope        TEXT NOT NULL DEFAULT 'library' CHECK (account_scope IN ('library','shared')),
   suspended_by         INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 
@@ -63,6 +64,19 @@ CREATE INDEX IF NOT EXISTS upload_sessions_expiry
 CREATE UNIQUE INDEX IF NOT EXISTS upload_sessions_one_active_per_owner_file
   ON upload_sessions(owner_id, original_filename, declared_size_bytes)
   WHERE state IN ('initiated', 'uploading', 'completing');
+
+CREATE TABLE IF NOT EXISTS product_access (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('locked','pending','rejected','granted')),
+  PRIMARY KEY(user_id, product)
+);
+
+CREATE TABLE IF NOT EXISTS account_limits (
+  bucket TEXT PRIMARY KEY,
+  expires INTEGER NOT NULL,
+  hits INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS waitlist_requests (
   id                INTEGER PRIMARY KEY,

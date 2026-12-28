@@ -4,7 +4,7 @@ import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { A, navigate, safeNext, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { AC } from '@/copy/access'
-import { actions, useStore, type InviteCheck } from '@/proto/store'
+import { actions, useStore, type InviteCheck, type LibraryAccess } from '@/proto/store'
 import { EyeIcon, EyeOffIcon } from '@/ui/icons'
 import { Notice, PageHead, Panel, TextArea, TextField, useTitle } from '@/ui/kit'
 import { INK } from '@/ui/tones'
@@ -113,6 +113,29 @@ export function VisitorHome() {
         <GlassButton size="lg" onClick={() => navigate('/waitlist')}>{AC.request}</GlassButton>
       </div>
     </div>
+  )
+}
+
+export function Membership({ access }: { access: Exclude<LibraryAccess, 'granted'> }) {
+  const [note, setNote] = useState('')
+  const { problems, check, refuse } = useForm()
+  const submit = async () => {
+    check({})
+    try { await actions.apply(note) } catch (failure) {
+      refuse({ note: (failure as Error).message || AC.errors.failed })
+    }
+  }
+
+  return (
+    <Access title={AC.membership[access]}>
+      {access === 'locked' && (
+        <AccessForm>
+          <TextArea label={AC.waitlist.note} name="note" value={note} onChange={setNote} optional placeholder={AC.waitlist.noteExample} rows={3} maxLength={400} />
+          {problems.note && <Notice tone="crit">{problems.note}</Notice>}
+          <div className="access__end"><Submit label={AC.waitlist.send} pending={AC.sending} done={AC.sent} onAction={submit} /></div>
+        </AccessForm>
+      )}
+    </Access>
   )
 }
 

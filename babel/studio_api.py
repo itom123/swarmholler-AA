@@ -22,6 +22,7 @@ _BACKUP_LOCK = threading.Lock()
 
 _SENSITIVE_EXACT = {
     "users.password_hash",
+    "account_codes.code_hash",
     "sessions.token_hash",
     "invitations.token_hash",
     "waitlist_tokens.token_hash",

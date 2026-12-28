@@ -8,12 +8,12 @@ import { endReading, leaveBook, readerBelongsTo, themeNow, useReader, useReaderV
 import { hangLamp } from '@/library/room'
 import type { Adapter } from '@/library/types'
 import { bookAt, isArrival } from '@/library/user-library'
-import { actions, useStore, viewerOf, type Viewer } from '@/proto/store'
+import { actions, restrictedAccess, useStore, viewerOf, type Viewer } from '@/proto/store'
 import { BookIcon, PersonIcon, SearchIcon, ShieldIcon } from '@/ui/icons'
 import { Avatar } from '@/ui/kit'
 import { LensTabs, type LensTab } from '@/ui/LensTabs'
 import { Reader } from '@/ui/Reader'
-import { AdminOnly, ForgotPassword, Login, NotFound, Register, ResetPassword, VisitorHome, Waitlist, WaitlistStatus } from '@/views/access'
+import { AdminOnly, ForgotPassword, Membership, Login, NotFound, Register, ResetPassword, VisitorHome, Waitlist, WaitlistStatus } from '@/views/access'
 import { AdminArea } from '@/views/admin'
 import { ItemEditPage, ItemPage, ProfileHome, PublicShelf, UploadPage } from '@/views/member'
 import { ReadingPage } from '@/views/reading'
@@ -60,6 +60,7 @@ const GOODBYE = 'signed-out'
 export function Shell({ adapter }: { adapter: Adapter }) {
   const route = useRoute()
   const viewer = useStore(viewerOf)
+  const access = useStore(restrictedAccess)
   const loaded = useStore((s) => s.loaded)
   const role = viewer?.role ?? 'visitor'
   const place = placeOf(route)
@@ -90,7 +91,7 @@ export function Shell({ adapter }: { adapter: Adapter }) {
 
   useEffect(() => { if (takenAway) leaveBook('/me?focus=vault') }, [takenAway])
 
-  const needsSignIn = loaded && role === 'visitor' && !PUBLIC.has(route.parts[0] ?? '')
+  const needsSignIn = loaded && !access && role === 'visitor' && !PUBLIC.has(route.parts[0] ?? '')
   useEffect(() => {
     if (needsSignIn) navigate(`/login?next=${encodeURIComponent(address)}`, { replace: true })
   }, [needsSignIn, address])
@@ -123,7 +124,7 @@ export function Shell({ adapter }: { adapter: Adapter }) {
         <Header route={route} place={from.current} addresses={last.current} tone={(reading && settled) || themeNow()} />
       </div>
       <div id="main" className="content" ref={content} tabIndex={-1} onKeyDown={moveByRow}>
-        {loaded && (
+        {access ? <Page><Membership access={access} /></Page> : loaded && (
           <Fragment key={viewer?.id ?? 'visitor'}>
             <Kept show={search}><App adapter={adapter} /></Kept>
             <Kept show={shelf}><Page><ReadingPage /></Page></Kept>
@@ -182,6 +183,7 @@ const PLACES: readonly Omit<LensTab<Place>, 'to'>[] = [
 
 function Header({ route, place, addresses, tone }: { route: Route; place: Place; addresses: Addresses; tone: string }) {
   const viewer = useStore(viewerOf)
+  const access = useStore(restrictedAccess)
   const here = placeOf(route)
   const shown: Partial<Record<Place, boolean>> = { admin: viewer?.role === 'admin', reading: useReaderVersion() !== null }
   const tabs = PLACES
@@ -190,7 +192,10 @@ function Header({ route, place, addresses, tone }: { route: Route; place: Place;
 
   const signOut = async () => {
     await endReading()
-    actions.signOut()
+    try { await actions.signOut() } catch {
+      toast.error(S.signOutFailed)
+      return
+    }
     navigate('/', { replace: true })
     toast(S.signedOut, { id: GOODBYE })
   }
@@ -222,6 +227,8 @@ function Header({ route, place, addresses, tone }: { route: Route; place: Place;
               <GlassDropdownMenuItem onSelect={() => void signOut()}>{S.menu.signOut}</GlassDropdownMenuItem>
             </GlassDropdownMenuContent>
           </GlassDropdownMenu>
+        ) : access ? (
+          <GlassButton size="md" onClick={signOut}>{S.menu.signOut}</GlassButton>
         ) : route.path !== '/' && (
           <>
             {route.path !== '/login' && <GlassButton size="md" onClick={() => navigate('/login')}>{S.nav.signIn}</GlassButton>}
