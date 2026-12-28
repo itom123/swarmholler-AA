@@ -60,7 +60,10 @@ def main(library: str, source: str, target: str, front: int, back: int, chosen: 
     count = len(document)
     wanted = [int(number) for number in chosen.split(",") if int(number) < count] if chosen else [*range(min(count, front)), *range(max(front, count - back), count)]
     for index in wanted:
-        page = document[index]
+        try:
+            page = document[index]
+        except RuntimeError:
+            continue
         if not has_ink(picture(page, GLANCE_EDGE, grayscale=True)[2]):
             continue
         image = png(*picture(page, LONG_EDGE, force_bitmap_format=raw.FPDFBitmap_BGR, rev_byteorder=True))

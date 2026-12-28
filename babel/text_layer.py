@@ -26,6 +26,7 @@ SCAN_SHARE = 0.4
 EDGE = 1600
 CHECK_EDGE = 240
 KEPT_WORDS = 0.9
+MOST_LEFT = 0.25
 MOST_LETTERS = 3.0
 LINE_PITCH = 1.5
 LEAST_PITCH = 12
@@ -109,7 +110,8 @@ def lines_in(ink: list[bytes], box: tuple[float, float, float, float]) -> list[L
     strong = sorted(total)[int(height * 0.8)] or max(total)
     if not strong:
         return []
-    limit = max(1, strong * 0.12)
+    shade = sorted(total)[height // 10]
+    limit = max(1, shade + (strong - shade) * 0.12)
     bands, start = [], None
     for at, value in enumerate([*total, 0]):
         if value > limit and start is None:
@@ -345,6 +347,13 @@ def shown_box(page) -> tuple[float, float, float, float]:
     return (max(float(crop.left), float(media.left)), max(float(crop.bottom), float(media.bottom)), min(float(crop.right), float(media.right)), min(float(crop.top), float(media.top)))
 
 
+def loaded(document, number: int):
+    try:
+        return document[number]
+    except RuntimeError:
+        return None
+
+
 def letters(text: str) -> int:
     return sum(mark.isalnum() for mark in text)
 
@@ -354,7 +363,8 @@ def look(document) -> dict:
     chosen = range(count) if count <= LOOK_PAGES else [int((step + 0.5) * count / LOOK_PAGES) for step in range(LOOK_PAGES)]
 
     def is_bare(number: int) -> bool:
-        return document[number].get_textpage().count_chars() < FEW_LETTERS
+        page = loaded(document, number)
+        return page is not None and page.get_textpage().count_chars() < FEW_LETTERS
 
     if not count or sum(map(is_bare, chosen)) < SCAN_SHARE * len(chosen):
         return {"pages": count, "wanted": []}
@@ -367,7 +377,7 @@ def write(document, source: Path, target: Path, answers: dict[int, str]) -> dict
     writer = PdfWriter(clone_from=str(source))
     font, expected = font_for(writer), {}
     for number, answer in answers.items():
-        if not answer.strip():
+        if not answer.strip() or loaded(document, number) is None:
             continue
         ink = ink_of(picture(document[number], EDGE))
         words = page_words(answer, ink)
@@ -380,14 +390,19 @@ def write(document, source: Path, target: Path, answers: dict[int, str]) -> dict
     return expected
 
 
-def check(before, after, expected: dict[int, int]) -> None:
+def check(before, after, expected: dict[int, int]) -> list[int]:
     if len(before) != len(after):
         raise ValueError("the pages do not add up")
+    short = []
     for number in range(len(before)):
-        if picture(before[number], CHECK_EDGE) != picture(after[number], CHECK_EDGE):
+        known, made = loaded(before, number), loaded(after, number)
+        if known is None and made is None:
+            continue
+        if known is None or made is None or picture(known, CHECK_EDGE) != picture(made, CHECK_EDGE):
             raise ValueError(f"page {number + 1} looks different")
-        if number in expected and letters(after[number].get_textpage().get_text_range()) < KEPT_WORDS * expected[number]:
-            raise ValueError(f"page {number + 1} lost words")
+        if number in expected and letters(made.get_textpage().get_text_range()) < KEPT_WORDS * expected[number]:
+            short.append(number)
+    return short
 
 
 def said_in(path: Path) -> dict[int, str]:
@@ -406,12 +421,18 @@ def main(library: str, task: str, source: str, target: str = "", said: str = "")
     document = pypdfium2.PdfDocument(source)
     if task == "look":
         return look(document)
-    expected = write(document, Path(source), Path(target), said_in(Path(said)))
-    if expected:
+    answers, left = said_in(Path(said)), []
+    while expected := write(document, Path(source), Path(target), answers):
         after = pypdfium2.PdfDocument(target)
-        check(document, after, expected)
+        short = check(document, after, expected)
         after.close()
-    return {"pages": len(document), "written": len(expected), "letters": sum(expected.values())}
+        if not short:
+            break
+        left += short
+        answers = {number: answer for number, answer in answers.items() if number not in short}
+    if len(left) > MOST_LEFT * (len(expected) + len(left)):
+        raise ValueError(f"{len(left)} pages lost words")
+    return {"pages": len(document), "written": len(expected), "letters": sum(expected.values()), "left": [number + 1 for number in left]}
 
 
 if __name__ == "__main__":
