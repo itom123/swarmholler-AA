@@ -27,6 +27,7 @@ import cover_lane
 import covers
 import cut_lane
 import details
+import full_text
 import metadata_quality
 import ocr_engine
 import ocr_queue
@@ -734,11 +735,13 @@ def main():
     lanes = {}
     if OCR:
         background = reading_room_scans.Pass(extract_isolated, call_model, llm_enabled, PDF_SCAN_PAGES)
-        lanes = {"scan reading": lambda: ocr_queue.make_lane(remarkable.Scans(background)), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
+        lanes = {"scan reading": lambda: ocr_queue.make_lane(full_text.Reading(remarkable.Scans(background))), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
     if original_pages.is_on():
         lanes["original pages"] = pages_lane.make_lane
     if cut_lane.is_on():
         lanes["page cutting"] = cut_lane.make_lane
+    if full_text.is_on():
+        lanes["full text"] = full_text.make_lane
     if remarkable.is_on():
         lanes["reMarkable"] = remarkable.make_lane
     if covers.is_on():
@@ -749,6 +752,7 @@ def main():
         Watchdog(lanes).start()
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
     print("page cutting is " + ("on" if "page cutting" in lanes else "off"), flush=True)
+    print("full text is " + ("on" if "full text" in lanes else "off"), flush=True)
     print("reMarkable is " + ("on" if "reMarkable" in lanes else "off"), flush=True)
     print("covers are " + ("on" if "covers" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)

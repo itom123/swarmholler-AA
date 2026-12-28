@@ -460,6 +460,24 @@ CREATE TABLE IF NOT EXISTS front_texts (
 
 CREATE INDEX IF NOT EXISTS front_texts_next ON front_texts(status, available_at);
 
+CREATE TABLE IF NOT EXISTS full_texts (
+  sha256       TEXT PRIMARY KEY CHECK (length(sha256) = 64),
+  status       TEXT NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued', 'scan', 'read', 'has_text', 'done', 'failed')),
+  pages        INTEGER NOT NULL DEFAULT 0 CHECK (pages >= 0),
+  wanted       INTEGER NOT NULL DEFAULT 0 CHECK (wanted >= 0),
+  answered     INTEGER NOT NULL DEFAULT 0 CHECK (answered >= 0),
+  made         TEXT CHECK (made IS NULL OR length(made) = 64),
+  reason       TEXT,
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS full_texts_next ON full_texts(status, available_at);
+CREATE INDEX IF NOT EXISTS full_texts_made ON full_texts(made);
+
 CREATE TABLE IF NOT EXISTS original_pages (
   sha256        TEXT PRIMARY KEY CHECK (length(sha256) = 64),
   task          TEXT NOT NULL DEFAULT 'look' CHECK (task IN ('look', 'print')),

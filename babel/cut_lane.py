@@ -105,7 +105,7 @@ def keep_original(data: Path, source: Path, sha256: str) -> None:
     os.replace(part, kept)
 
 
-def exchange(conn: sqlite3.Connection, data: Path, held: sqlite3.Row, made: Path, made_sha256: str, pages: int) -> None:
+def exchange(conn: sqlite3.Connection, data: Path, held: sqlite3.Row, made: Path, made_sha256: str, pages: int, reason: str = REASON, replaced: dict | None = None) -> None:
     place, now = place_of(held["storage_key"]), server.now_iso()
     fresh = place.with_name(place.name + ".incoming")
     shutil.copyfile(made, fresh)
@@ -122,24 +122,27 @@ def exchange(conn: sqlite3.Connection, data: Path, held: sqlite3.Row, made: Path
                 raise Changed("the item has another file now")
             conn.execute("UPDATE reading_room_assets SET bytes=?, sha256=?, updated_at=? WHERE item_id=?", (size, made_sha256, now, held["item_id"]))
             extra = json.loads(held["extra"] or "{}")
-            extra["replaced_file"] = {
+            extra["replaced_file"] = replaced or {
                 "kept_as": f"{KEPT}/{held['sha256']}.pdf", "size_bytes": held["size_bytes"], "page_count": held["page_count"],
-                "sha256": held["sha256"], "reason": REASON, "replaced_at": now,
+                "sha256": held["sha256"], "reason": reason, "replaced_at": now,
             }
             conn.execute("UPDATE items SET extra=?, updated_at=? WHERE id=?", (json.dumps(extra, ensure_ascii=False), now, held["item_id"]))
-            server.audit(conn, None, "database.write", "item", held["item_id"], {"reason": REASON, "old_sha256": held["sha256"], "new_sha256": made_sha256})
+            server.audit(conn, None, "database.write", "item", held["item_id"], {"reason": reason, "old_sha256": held["sha256"], "new_sha256": made_sha256})
             os.replace(fresh, place)
     finally:
         fresh.unlink(missing_ok=True)
 
 
 class Cutter:
-    def __init__(self, data: Path):
+    def __init__(self, data: Path, folder: str = WORK):
         self.data = data
-        self.folder = data / WORK
+        self.folder = data / folder
         self.child: subprocess.Popen | None = None
 
     def cut(self, source: Path, target: Path) -> dict:
+        return self.ask(CUTTER, str(source), str(target))
+
+    def ask(self, script: Path, *words: str) -> dict:
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True)
         if shutil.disk_usage(self.folder).free < FREE_DISK_BYTES:
@@ -150,7 +153,7 @@ class Cutter:
         environment = {**ocr_engine.bare_environment(), "PYTHONIOENCODING": "utf-8"}
         with (self.folder / "trouble.log").open("w+b") as trouble:
             child = self.child = subprocess.Popen(
-                [str(console if console.is_file() else exe), "-I", "-B", str(CUTTER), str(library), str(source), str(target)], cwd=self.folder, env=environment,
+                [str(console if console.is_file() else exe), "-I", "-B", str(script), str(library), *words], cwd=self.folder, env=environment,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=trouble, creationflags=ocr_engine.hidden())
             job = 0
             try:
@@ -165,7 +168,7 @@ class Cutter:
             trouble.seek(0)
             tail = trouble.read()[-300:].decode("utf-8", "replace")
         if child.returncode or not said.strip():
-            raise RuntimeError(f"the cutter stopped with {child.returncode}: {tail}")
+            raise RuntimeError(f"{script.stem} stopped with {child.returncode}: {tail}")
         return json.loads(said)
 
     def interrupt(self) -> None:
