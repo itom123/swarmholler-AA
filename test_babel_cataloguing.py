@@ -201,6 +201,33 @@ class CompletionTests(unittest.TestCase):
             with mock.patch.object(catalogue.httpx, "get", return_value=broken):
                 self.assertEqual(catalogue.congress("The Made-Up Garden", []), [])
 
+    def test_a_record_with_a_later_year_is_a_later_edition(self):
+        dates = "<m:dateIssued>c1969</m:dateIssued><m:dateIssued>1988</m:dateIssued>"
+        said = mock.Mock(status_code=200, content=(self.CONGRESS % (self.BOOK % 1969).replace("<m:dateIssued>c1969</m:dateIssued>", dates)).encode())
+        with mock.patch.object(catalogue.httpx, "get", return_value=said):
+            self.assertEqual([entry["year"] for entry in catalogue.congress("The Made-Up Garden", ["Ada Writer"])], [1988])
+
+    def test_a_volume_is_read_from_a_title(self):
+        for title, wanted in (
+            ("Selected Works, Volume II", {2}), ("The Garden, Part Two: 1894-1900", {2}), ("The Garden III: Autumn", {3}), ("Gardens 2: The Time of Trees", {2}), ("The Garden, Volumes II and III", {2}),
+            ("The Garden", set()), ("Gardens, 1909-1953", set()), ("Part of the Garden", set()), ("Volume and Void", set()),
+        ):
+            with self.subTest(title):
+                self.assertEqual(catalogue.volumes(title), wanted)
+
+    def test_a_record_of_all_volumes_gives_no_isbn_for_one(self):
+        entry = catalogue.record("library of congress", "The Made-Up Garden", None, ["Ada Writer"], 1988, "Invented Press", "0306406152")
+        one = {"title": "The Made-Up Garden", "subtitle": "Volume II", "year": 1988, "publisher": "Invented Press"}
+        self.assertIsNone(catalogue.isbn_of_edition(one, [entry]))
+        self.assertEqual(catalogue.isbn_of_edition(one, [{**entry, "subtitle": "Volume Two"}]), ("0306406152", "library of congress"))
+        self.assertEqual(catalogue.isbn_of_edition({**one, "subtitle": None}, [entry]), ("0306406152", "library of congress"))
+
+    def test_a_volume_takes_its_own_isbn_and_not_the_number_of_the_set(self):
+        for text in ("ISBN 0-306-40615-2 (Set)\nISBN 0-8044-2957-X (Volume IV)", "ISBN Collected Works: 0 306 40615 2\nISBN Volume 4: 0 8044 2957 X"):
+            for title, wanted in (("The Garden, Volume IV", "080442957X"), ("The Garden, Volume V", "0306406152"), ("The Garden", "0306406152")):
+                with self.subTest(title=title, text=text):
+                    self.assertEqual(catalogue.check_against_book({"title": title, "isbn": "0306406152"}, text, text)["isbn"], wanted)
+
     def test_no_connection_changes_nothing(self):
         with mock.patch.object(catalogue, "PAUSES", (0, 0)), mock.patch.object(catalogue.httpx, "get", side_effect=catalogue.httpx.ConnectError("offline")) as get:
             with self.assertRaises(catalogue.Unreachable):

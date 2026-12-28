@@ -34,6 +34,7 @@ LIKE_WORD = 0.8
 LEAST_NAME = 4
 LEAST_PAGES = 20
 STAND_IN = re.compile(r"(?i)cover\s+coming\s+soon|not\s+the\s+actual\s+(?:book\s+)?cover|(?:image|cover|picture)\s+(?:is\s+)?(?:not|un)\s*available|no\s+(?:image|cover|picture)\b")
+EDITION_NAMED = re.compile(r"(?i)\b(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,2}(?:nd|rd|th)|revised|expanded|enlarged|updated|anniversary|centenary)\b(?=(?:\W+\w+){0,3}?\W+edition\b)")
 WAITS_FOR_TEXT = "EXISTS (SELECT 1 FROM full_texts t WHERE t.sha256=f.sha256 AND t.status IN ('queued','scan','read'))"
 ASKED = "i.title||'|'||COALESCE(i.authors,'')||'|'||COALESCE(i.isbn,'')||'|'||COALESCE(i.year,'')||'|'||COALESCE(i.publisher,'')"
 OUTDATED = f"s.asked<>'{RECIPE}|'||{ASKED}"
@@ -91,6 +92,15 @@ def shows_title(title: str, said: str) -> bool:
 
 def shows_author(authors: list[str], said: str) -> bool:
     return any(len(name) >= LEAST_NAME and is_read(name, said) for name in catalogue.surnames(authors))
+
+
+def shows_volume(title: str, said: str) -> bool:
+    ours, theirs = catalogue.volumes(title), catalogue.named_volumes(said)
+    return not ours or not theirs or bool(ours & theirs)
+
+
+def named_editions(said: str) -> set[str]:
+    return {name.lower() for name in EDITION_NAMED.findall(said)}
 
 
 class Words:
@@ -198,12 +208,27 @@ class Lane(Watched):
     def judge(self, conn: sqlite3.Connection, item: sqlite3.Row) -> None:
         said = item["said"] or ""
         is_real = not STAND_IN.search(" ".join(said.split()))
-        if is_real and (item["is_agreed"] or shows_title(item["title"], said) or item["is_named"] and shows_author(json.loads(item["authors"] or "[]"), said)):
+        wrong = self.is_wrong_version(item, said) if is_real else None
+        if wrong:
+            picture_of(self.data, item["id"]).unlink(missing_ok=True)
+            note(conn, item, "none", wrong)
+        elif is_real and (item["is_agreed"] or shows_title(item["title"], said) or item["is_named"] and shows_author(json.loads(item["authors"] or "[]"), said)):
             note(conn, item, "found")
             self.hang(conn, item)
         else:
             picture_of(self.data, item["id"]).unlink(missing_ok=True)
             note(conn, item, "none", "the picture does not show the title" if is_real else "the picture is a stand-in")
+
+    def is_wrong_version(self, item: sqlite3.Row, said: str) -> str | None:
+        if not shows_volume(catalogue.full_title(dict(item)), said):
+            return "the picture shows another volume"
+        named = named_editions(said)
+        if not named:
+            return None
+        front = "\n".join(self.read(item).get("front", []))
+        printed = {cover_find.isbn13(isbn) for isbn in catalogue.printed_isbns(front)}
+        is_ours = (item["source"] or "").split(" ")[-1] in printed or named <= named_editions(front)
+        return None if is_ours else "the picture shows another edition"
 
     def hang(self, conn: sqlite3.Connection, item: sqlite3.Row) -> None:
         sha256 = item["sha256"]

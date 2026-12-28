@@ -26,6 +26,11 @@ AGENT = "library-cataloguer/1.0"
 MODS = {"m": "http://www.loc.gov/mods/v3"}
 PAUSES = (0, 2, 6)
 _COMMON = {"press", "books", "book", "publishing", "publishers", "publisher", "university", "verlag", "editions", "the", "and", "company", "group", "inc", "ltd"}
+_NUMBER = r"(\d{1,2}|(?-i:[IVX]{1,6}|[ivx]{1,6})|one|two|three|four|five|six|seven|eight|nine|ten)"
+_VOLUME = re.compile(rf"(?i)(?:\b(?:volumes?|vols?|parts?|band|bände|tomes?|tomos?)\b\.?|\bv\.)[\s:\[(]*{_NUMBER}\b")
+_VOLUME_AT_END = re.compile(r"\s([IVX]{1,6}|\d{1,2})$")
+_COUNTED = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+_PRINTED_ISBN = re.compile(r"(?<![\dA-Z])(?:97[89][\s‐-―-]?)?\d(?:[\s‐-―-]?\d){8}[\s‐-―-]?[\dX](?![\dA-Z])")
 _ROMAN = {"m": 1000, "d": 500, "c": 100, "l": 50, "x": 10, "v": 5, "i": 1}
 
 
@@ -52,18 +57,47 @@ def valid_isbn(value: str) -> bool:
 
 def printed_isbns(text: str) -> list[str]:
     found: list[str] = []
-    for match in re.finditer(r"(?<![\dA-Z])(?:97[89][\s‐-―-]?)?\d(?:[\s‐-―-]?\d){8}[\s‐-―-]?[\dX](?![\dA-Z])", text.upper()):
+    for match in _PRINTED_ISBN.finditer(text.upper()):
         value = re.sub(r"[^\dX]", "", match.group())
         if valid_isbn(value) and value not in found:
             found.append(value)
     return found
 
 
+def roman(token: str) -> int:
+    values = [_ROMAN[mark] for mark in token.lower() if mark in _ROMAN]
+    return sum(-value if value < following else value for value, following in zip(values, [*values[1:], 0]))
+
+
+def counted(number: str) -> int:
+    word = number.lower()
+    return int(word) if word.isdigit() else _COUNTED.index(word) + 1 if word in _COUNTED else roman(word)
+
+
+def named_volumes(text: str) -> set[int]:
+    return {counted(number) for number in _VOLUME.findall(text)}
+
+
+def volumes(title: str) -> set[int]:
+    ends = (_VOLUME_AT_END.search(part.strip()) for part in re.split(r"[:,]", title))
+    return named_volumes(title) or {counted(end[1]) for end in ends if end}
+
+
+def isbn_of_volume(title: str, text: str) -> str | None:
+    wanted = volumes(title)
+    for match in _PRINTED_ISBN.finditer(text.upper()) if wanted else ():
+        value = re.sub(r"[^\dX]", "", match.group())
+        after = re.match(r"\s*\(([^)]{1,30})\)", text[match.end():match.end() + 40])
+        before = re.search(r"(?i)isbn([^\d\n]{0,12}\d{0,2})\W*$", text[max(0, match.start() - 24):match.start()])
+        if valid_isbn(value) and wanted in [named_volumes(label[1]) for label in (after, before) if label]:
+            return value
+    return None
+
+
 def roman_years(text: str) -> set[int]:
     years = set()
     for token in re.findall(r"\bm[mdclxvi. ]{2,20}\b", text.lower()):
-        values = [_ROMAN[mark] for mark in token if mark in _ROMAN]
-        years.add(sum(-value if value < following else value for value, following in zip(values, [*values[1:], 0])))
+        years.add(roman(token))
     return years
 
 
@@ -80,11 +114,16 @@ def check_against_book(payload: dict, text: str, imprint_text: str) -> dict:
         fixed["isbn"] = own[0] if own else None
         if fixed["isbn"]:
             confidence["identifiers"] = max(FOUND_CONFIDENCE, confidence.get("identifiers") or 0)
+    fixed["isbn"] = isbn_of_volume(full_title(fixed), imprint_text) or fixed["isbn"]
     if fixed.get("year") and not year_is_printed(int(fixed["year"]), text):
         fixed["year"] = None
         confidence["year"] = 0.2
     fixed["confidence"] = confidence
     return fixed
+
+
+def full_title(entry: dict) -> str:
+    return ": ".join(str(entry[part]) for part in ("title", "subtitle") if entry.get(part))
 
 
 def missing(payload: dict) -> list[str]:
@@ -109,6 +148,11 @@ def ask(url: str, **params):
 def first_year(value) -> int | None:
     found = re.search(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)", str(value or ""))
     return int(found.group()) if found else None
+
+
+def last_year(value) -> int | None:
+    found = re.findall(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)", str(value or ""))
+    return max(map(int, found), default=None)
 
 
 def best_isbn(values) -> str | None:
@@ -194,7 +238,7 @@ def congress(title: str, authors: list[str]) -> list[dict]:
         names = [" ".join("".join(node.itertext()).split()) for node in book.iterfind("m:name/m:namePart[1]", MODS)]
         found.append(record(
             "library of congress", " ".join(said("m:titleInfo[1]/m:nonSort") + said("m:titleInfo[1]/m:title")), " ".join(said("m:titleInfo[1]/m:subTitle")), names,
-            first_year(" ".join(said("m:originInfo/m:dateIssued"))), " ".join(said("m:originInfo/m:publisher") or said("m:originInfo/m:agent/m:namePart")), isbn))
+            last_year(" ".join(said("m:originInfo/m:dateIssued"))), " ".join(said("m:originInfo/m:publisher") or said("m:originInfo/m:agent/m:namePart")), isbn))
     return found
 
 
@@ -251,7 +295,7 @@ def named_edition(payload: dict, records: list[dict], filename: str) -> list[dic
 def isbn_of_edition(payload: dict, records: list[dict]) -> tuple[str, str] | None:
     if not (lacks_isbn(payload) and payload.get("year") and payload.get("publisher")):
         return None
-    found = [(entry["isbn"], entry["source"]) for entry in records if entry.get("isbn") and entry.get("publisher") and same_edition(payload, entry)]
+    found = [(entry["isbn"], entry["source"]) for entry in records if entry.get("isbn") and entry.get("publisher") and same_edition(payload, entry) and volumes(full_title(payload)) == volumes(full_title(entry))]
     return min(found, key=lambda pair: len(pair[0]) != 13) if found else None
 
 

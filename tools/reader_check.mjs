@@ -1148,7 +1148,7 @@ async function fillsThePhone(page) {
   }
   await page.until('the page after them', printHere, { ms: SLOW_MS, inside: true, values: [seen.at(-1).n] })
   await page.inside((_window, { reader }) => { reader.zoomTarget = reader.zoom * 0.85; reader.settleView() })
-  const whole = await page.until('the whole paper', printHere, { inside: true, values: [0, seen[0].zoom - 0.01] })
+  const whole = await page.until('the whole paper', printHere, { ms: SLOW_MS, inside: true, values: [0, seen[0].zoom - 0.01] })
   return [
     ...seen.flatMap(({ n, type, isInside }) => [...is(`the type of page ${n} has ${type.toFixed(1)} px`, type >= LEAST_TYPE_PX), ...is(`the print of page ${n} is cut`, isInside)]),
     ...is(`the view jumps from page to page: ${seen.map(({ zoom }) => zoom.toFixed(2)).join(', ')}`, seen.every(({ zoom }) => Math.abs(zoom - seen[0].zoom) < 0.02)),

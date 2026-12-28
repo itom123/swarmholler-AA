@@ -262,6 +262,22 @@ class Search(unittest.TestCase):
             with self.subTest(is_named), mock.patch.object(cover_find, "editions", return_value=[edition]):
                 self.assertEqual(self.work(cover_search.Lane(Maker({"alone": "0.picture"}), Reader()), "D R A W N\nAnn Writer"), wanted)
 
+    def test_a_picture_of_another_volume_is_refused(self):
+        for title, said, is_shown in (("Garden, Volume II", "GARDEN [Volume One]", False), ("Garden, Volume II", "GARDEN Volume Two", True), ("Garden", "GARDEN Library of Trees, Volume 77", True), ("Garden II", "GARDEN", True)):
+            with self.subTest((title, said)):
+                self.assertIs(cover_search.shows_volume(title, said), is_shown)
+        self.add(title="The Made Book, Volume II")
+        self.assertEqual(self.work(cover_search.Lane(Maker({"sure": "0.picture"}), Reader()), "THE MADE BOOK VOLUME ONE"), "none")
+
+    def test_a_picture_of_another_edition_is_refused(self):
+        for front, wanted in (("Copyright 1969", "none"), ("Second, expanded edition", "found"), ("ISBN 0-306-40615-2", "found"), ("Third Edition", "none")):
+            self.setUp()
+            self.add()
+            reader = Reader()
+            reader.ask = lambda task, path, wanted=None, front=front: {"front": [front], "pages": 200}
+            with self.subTest(front):
+                self.assertEqual(self.work(cover_search.Lane(Maker({"sure": "0.picture"}), reader), "THE MADE BOOK Expanded Edition"), wanted)
+
     def test_agreed_pictures_need_no_title_but_a_stand_in_is_refused(self):
         self.add()
         self.assertEqual(self.work(cover_search.Lane(Maker({"sure": "0.picture"}), Reader()), "nothing"), "found")
