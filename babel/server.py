@@ -45,6 +45,7 @@ from library_feed import LibraryFeed, as_kept  # noqa: E402
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import reading_shelf  # noqa: E402
+import shared_accounts
 import site_icons  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 import repository_api  # noqa: E402
@@ -356,6 +357,8 @@ def init_db() -> None:
         conn.commit()
         if is_new:
             _leave_known_pages(conn)
+        _add_column(conn, "users", "account_scope", "TEXT NOT NULL DEFAULT 'library' CHECK (account_scope IN ('library','shared'))")
+        shared_accounts.init_schema(conn)
         _add_scan_mark(conn)
         _add_column(conn, "cover_searches", "is_named", "INTEGER NOT NULL DEFAULT 0 CHECK (is_named IN (0, 1))")
         _add_column(conn, "reading_room_remote_files", "resource_key", "TEXT")
@@ -718,7 +721,7 @@ def verify_turnstile(token: str, remote_ip: str = "") -> bool:
         return False
 
 
-MAIL_LINKS = ("verification_url", "invitation_url", "reset_url", "confirm_url")
+MAIL_LINKS = ("code", "verification_url", "invitation_url", "reset_url", "confirm_url")
 
 
 def mail_details(vars_: dict) -> dict:
@@ -742,6 +745,9 @@ def day_in_words(value: str) -> str:
 def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
     v = {k: ("" if val is None else str(val)) for k, val in (vars_ or {}).items()}
     name = v.get("display_name") or v.get("name") or "there"
+    if template == "email_verification" and v.get("purpose") in ("register", "recover"):
+        action = "create your account" if v["purpose"] == "register" else "reset your password"
+        return "AG account verification", f"Use this code to {action}: {v.get('code', '[expired]')}\n\nIt expires in 10 minutes. Do not share it. If you did not request it, ignore this email."
     site = "The Library of Babel"
     if template == "email_verification":
         return (f"Confirm your email for {site}", f"Hello {name},\n\nPlease confirm your email address to send your request to the librarian:\n{v.get('verification_url','')}\n\nThe link expires in {v.get('expiry_hours','24')} hours. If you did not ask, ignore this message.\n\n- {site}\n")
@@ -749,9 +755,13 @@ def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
         return (f"We received your request - {site}", f"Hello {name},\n\nYour request to join {site} is with the librarian. Every request is reviewed by hand.\nWe will write to this address when there is a decision.\n\n- {site}\n")
     if template == "admin_new_request":
         return (f"New waiting-list request from {name}", f"{name} (desired username @{v.get('desired_username','')}) has asked to join.\nEmail: {v.get('email','')}\nNote: {v.get('note','') or '-'}\nReview: {v.get('admin_waitlist_url','')}\n")
+    if template == "waitlist_approved" and v.get("linked_account"):
+        return "Library access approved", f"Hello {name},\n\nSign in to the Library with your existing shared account. You do not need to register again."
     if template == "waitlist_approved":
         last_day = day_in_words(v.get("expires_at", ""))
         return (f"Your invitation to {site}", f"Hello {name},\n\nGood news - your request has been approved. Create your account:\n{v.get('invitation_url','')}\n\nThis invitation is for {v.get('email','')}, can be used once, and expires {f'on {last_day}' if last_day else 'soon'}.\n\n- {site}\n")
+    if template == "waitlist_rejected" and v.get("linked_account"):
+        return "Library application", f"Hello {name},\n\nYour application was not approved. Your shared account is unchanged.\n{v.get('optional_note', '')}"
     if template == "waitlist_rejected":
         note = v.get("optional_note", "")
         extra = ("\n" + note + "\n") if note else ""
@@ -766,6 +776,8 @@ def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
 
 
 def enqueue_mail(conn: sqlite3.Connection, template: str, recipient: str, vars_: dict, *, invitation_id=None, reset_id=None, email_change_id=None, idem=None) -> tuple[int, str]:
+    if template == "account_code":
+        template = "email_verification"
     key = idem or f"{template}:{uuid.uuid4()}"
     cur = conn.execute(
         "INSERT INTO email_outbox(idempotency_key,template,recipient,vars_json,status,created_at,updated_at,invitation_id,password_reset_id,email_change_id) VALUES(?,?,?,?, 'queued',?,?,?,?,?)",
@@ -774,7 +786,9 @@ def enqueue_mail(conn: sqlite3.Connection, template: str, recipient: str, vars_:
     oid = cur.lastrowid
     transport = os.environ.get("BABEL_MAIL_TRANSPORT") or setting(conn, "mail_transport", "console")
     if transport in ("console", "file"):
-        subject, body = render_mail(template, recipient, vars_)
+        subject, body = render_mail(template, recipient, {**vars_, "code": "[hidden]"})
+        if "code" in vars_:
+            conn.execute("UPDATE email_outbox SET vars_json=? WHERE id=?", (json.dumps(mail_details(vars_)), oid))
         safe_t = re.sub(r"[^a-z0-9_]+", "_", template)
         path = MAIL_PREVIEW / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}-{oid}-{safe_t}.txt"
         path.write_text(f"To: {recipient}\nFrom: {MAIL_FROM}\nReply-To: {MAIL_REPLY_TO}\nSubject: {subject}\n\n{body}", encoding="utf-8")
@@ -802,6 +816,48 @@ def parse_cookie(header: str | None) -> dict[str, str]:
     for k, morsel in c.items():
         out[k] = morsel.value
     return out
+
+
+def library_access(conn, user):
+    if user is None:
+        return None
+    if user["account_scope"] == "library":
+        return "granted"
+    row = conn.execute("SELECT status FROM product_access WHERE user_id=? AND product='library'", (user["id"],)).fetchone()
+    return row[0] if row else "locked"
+
+
+def set_access(conn, uid, status):
+    conn.execute("INSERT INTO product_access(user_id,product,status) VALUES(?,'library',?) "
+                 "ON CONFLICT(user_id,product) DO UPDATE SET status=excluded.status", (uid, status))
+
+
+def apply_for_library(conn, user, note):
+    conn.execute("BEGIN IMMEDIATE")
+    status = library_access(conn, user)
+    if status != "locked":
+        return status
+    uid = user["id"]
+    request = conn.execute("SELECT * FROM waitlist_requests WHERE email=? AND status IN ('pending','approved')", (user["email"],)).fetchone()
+    if request:
+        wid = request["id"]
+        if request["registered_user_id"] not in (None, uid):
+            raise ApiError(409, "invalid_request", "This request belongs to another account.")
+        invitation = conn.execute("SELECT id FROM invitations WHERE waitlist_id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>?", (wid, now_iso())).fetchone()
+        if request["status"] == "approved" and invitation:
+            conn.execute("UPDATE invitations SET used_at=? WHERE id=?", (now_iso(), invitation[0]))
+            conn.execute("UPDATE waitlist_requests SET registered_user_id=?,status='registered',updated_at=? WHERE id=?", (uid, now_iso(), wid))
+            set_access(conn, uid, "granted")
+            audit(conn, uid, "invitation.use", "user", uid)
+            return "granted"
+        conn.execute("UPDATE waitlist_requests SET registered_user_id=?,status='pending',email_verified=1,display_name=?,desired_username=?,note=?,updated_at=? WHERE id=?", (uid, user["display_name"], user["username"], note, now_iso(), wid))
+    else:
+        wid = conn.execute("INSERT INTO waitlist_requests(registered_user_id,display_name,email,desired_username,note,email_verified) VALUES(?,?,?,?,?,1)", (uid, user["display_name"], user["email"], user["username"], note)).lastrowid
+    set_access(conn, uid, "pending")
+    audit(conn, uid, "waitlist.submit", "waitlist_request", wid)
+    enqueue_mail(conn, "waitlist_received", user["email"], {"display_name": user["display_name"]})
+    enqueue_mail(conn, "admin_new_request", ADMIN_EMAIL, {"display_name": user["display_name"], "desired_username": user["username"], "email": user["email"], "note": note, "admin_waitlist_url": f"{PUBLIC_ORIGIN}/admin/waitlist"})
+    return "pending"
 
 
 def session_user(conn: sqlite3.Connection, token: str | None):
@@ -1028,7 +1084,7 @@ def waitlist_list(conn: sqlite3.Connection) -> list[dict]:
     out = []
     for r in conn.execute("SELECT * FROM waitlist_requests ORDER BY created_at DESC, id DESC"):
         inv = conn.execute("SELECT * FROM invitations WHERE waitlist_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
-        out.append({"id": r["id"], "displayName": r["display_name"], "email": r["email"], "desiredUsername": r["desired_username"], "note": r["note"] or "", "emailVerified": bool(r["email_verified"]), "status": r["status"], "createdAt": ms(r["created_at"]) or 0, "reviewedAt": ms(r["reviewed_at"]), "decisionNote": r["decision_note"] or "", "invitation": invitation_obj(inv)})
+        out.append({"id": r["id"], "displayName": r["display_name"], "email": r["email"], "desiredUsername": r["desired_username"], "note": r["note"] or "", "emailVerified": bool(r["email_verified"]), "status": r["status"], "createdAt": ms(r["created_at"]) or 0, "reviewedAt": ms(r["reviewed_at"]), "decisionNote": r["decision_note"] or "", "linkedAccount": bool(r["registered_user_id"] and conn.execute("SELECT 1 FROM users WHERE id=? AND account_scope='shared'", (r["registered_user_id"],)).fetchone()), "invitation": invitation_obj(inv)})
     return out
 
 
@@ -1089,7 +1145,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
             live_limits = {int(r["user_id"]): int(r["daily_limit"]) for r in conn.execute("SELECT user_id,daily_limit FROM user_live_limits")}
             live_usage = live_usage_snapshot()
             live_default = int(live_usage.get("default", 10))
-        for r in conn.execute("SELECT * FROM users ORDER BY id"):
+        for r in conn.execute("SELECT * FROM users WHERE account_scope='library' OR id IN (SELECT user_id FROM product_access WHERE product='library' AND status='granted') ORDER BY id"):
             u = row_user(r)
             if not is_admin and u["id"] != uid:
                 u["email"] = ""
@@ -1133,6 +1189,8 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
 
 
 def client_state(conn: sqlite3.Connection, user) -> dict:
+    if library_access(conn, user) != "granted":
+        user = None
     return {**state_sections(conn, user), "items": LibraryFeed(conn, item_object).changes(user).items}
 
 
@@ -1154,7 +1212,11 @@ def fingerprint(value) -> str:
 
 def sync_state(conn: sqlite3.Connection, user, cursor: str = "") -> dict | None:
     feed = library_feed()
+    access = library_access(conn, user)
+    if access != "granted":
+        user = None
     sections = state_sections(conn, user)
+    sections["libraryAccess"] = access
     marks = [fingerprint(value) for value in sections.values()]
     who = f"{feed.epoch}.{user['id']}.{user['role']}" if user else f"{feed.epoch}.0.visitor"
     known_who, _, known = cursor.rpartition("/")
@@ -1345,6 +1407,10 @@ class Handler(BaseHTTPRequestHandler):
         return parse_cookie(self.headers.get("Cookie"))
 
     def current_user(self, conn: sqlite3.Connection):
+        user = self.identity(conn)
+        return user if library_access(conn, user) == "granted" else None
+
+    def identity(self, conn):
         return session_user(conn, self.cookies_().get(SESSION_COOKIE))
 
     def require_user(self, conn: sqlite3.Connection):
@@ -1665,6 +1731,31 @@ class Handler(BaseHTTPRequestHandler):
             if remaining:
                 self.close_connection = True
 
+    def account_request(self, conn, start):
+        body = self.read_json(8192)
+        local = self.is_direct_local()
+        if os.environ.get("BABEL_SHARED_ACCOUNTS") != "1" or (not local and (
+                not turnstile_site_key() or mail_transport_name(conn) != "cloudflare"
+                or not os.environ.get("BABEL_MAIL_CONNECTOR_TOKEN", "").strip())):
+            raise ApiError(503, "unavailable", "Account verification is unavailable.")
+        address = self.headers.get("CF-Connecting-IP") or self.client_address[0]
+        now = int(time.time())
+        bucket = sha256_hex(f"{address}:{start}:{now // 600}")
+        conn.execute("DELETE FROM account_limits WHERE expires<=?", (now,))
+        conn.execute("INSERT INTO account_limits VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1", (bucket, now + 600))
+        hits = conn.execute("SELECT hits FROM account_limits WHERE bucket=?", (bucket,)).fetchone()[0]
+        conn.commit()
+        if hits > (30 if start else 90):
+            raise ApiError(429, "slow_down", "Please wait before trying again.")
+        if start:
+            self.require_turnstile(body)
+        if body.get("purpose") == "register" and not setting(conn, "registration_open", True):
+            raise ApiError(403, "forbidden", "Registration is closed.")
+        operation = shared_accounts.start if start else shared_accounts.finish
+        result = operation(conn, body, HERE)
+        conn.commit()
+        self.send_json(202 if start else 200, result)
+
     def handle_api(self, method: str, path: str, query: dict):
         conn = db()
         try:
@@ -1676,7 +1767,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/client-state":
             csrf = self.ensure_csrf()
             extra = {"Set-Cookie": self._csrf_set} if self._csrf_set else {}
-            answer = sync_state(conn, self.current_user(conn), query.get("since", ""))
+            answer = sync_state(conn, self.identity(conn), query.get("since", ""))
             if answer is None:
                 self.send_empty(204, extra)
             else:
@@ -1685,6 +1776,10 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/auth/csrf":
             csrf = self.ensure_csrf()
             self.send_json(200, {"csrf_token": csrf}, {"Set-Cookie": self._csrf_set} if self._csrf_set else None)
+            return
+
+        if method == "POST" and path in ("/auth/account/start", "/auth/account/finish"):
+            self.account_request(conn, path.endswith("/start"))
             return
 
         if method == "POST" and path == "/auth/login":
@@ -1709,10 +1804,19 @@ class Handler(BaseHTTPRequestHandler):
             headers = [self.set_cookie(SESSION_COOKIE, raw, max_age=SESSION_ABS_HOURS * 3600)]
             if self._csrf_set:
                 headers.append(self._csrf_set)
-            self.send_json(200, {"ok": True, "role": row["role"], "user": row_user(row), "csrf_token": csrf}, {"Set-Cookie": headers[0]} if len(headers) == 1 else {"Set-Cookie": headers})
+            self.send_json(200, {"ok": True, "role": row["role"], "libraryAccess": library_access(conn, row), "user": row_user(row), "csrf_token": csrf}, {"Set-Cookie": headers[0]} if len(headers) == 1 else {"Set-Cookie": headers})
             return
+        if method == "POST" and path == "/auth/apply":
+            user = self.identity(conn)
+            if user is None:
+                raise ApiError(401, "unauthenticated", "Please sign in to continue.")
+            access = apply_for_library(conn, user, str(self.read_json().get("note", "")).strip()[:500])
+            conn.commit()
+            self.send_json(200, {"ok": True, "libraryAccess": access})
+            return
+
         if method == "POST" and path == "/auth/logout":
-            u = self.current_user(conn)
+            u = self.identity(conn)
             if u:
                 h = sha256_hex(self.cookies_().get(SESSION_COOKIE, ""))
                 conn.execute("UPDATE sessions SET revoked_at=? WHERE token_hash=?", (now_iso(), h))
@@ -1732,11 +1836,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if method == "POST" and path == "/auth/register":
             body = self.read_json()
+            conn.execute("BEGIN IMMEDIATE")
             token = str(body.get("token", ""))
             row = conn.execute("SELECT i.*, w.email, w.desired_username, w.display_name, w.status AS wstatus, w.id AS wid FROM invitations i JOIN waitlist_requests w ON w.id=i.waitlist_id WHERE i.token_hash=?", (sha256_hex(token),)).fetchone()
             valid = bool(row and not row["used_at"] and not row["revoked_at"] and row["wstatus"] == "approved" and (ms(row["expires_at"]) or 0) > int(time.time() * 1000))
             if not valid:
                 raise ApiError(410, "expired_token", "This invitation is no longer valid.", extra={"ok": False, "error": "invalid_token"})
+            if conn.execute("SELECT 1 FROM users WHERE email=?", (row["email"],)).fetchone():
+                raise ApiError(409, "existing_account", "Sign in with your existing account and request access to use this invitation.")
             username = str(body.get("username", "")).strip().lower()
             display = str(body.get("displayName", body.get("display_name", ""))).strip() or row["display_name"]
             pw = str(body.get("password", ""))
@@ -2174,10 +2281,34 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/admin/waitlist/(\d+)/(approve|reject|reopen|resend|revoke)", path)
         if m and method == "POST":
             wid, action = int(m.group(1)), m.group(2)
+            conn.execute("BEGIN IMMEDIATE")
             req = conn.execute("SELECT * FROM waitlist_requests WHERE id=?", (wid,)).fetchone()
             if not req:
                 raise ApiError(404, "not_found", "That request no longer exists.")
             body = self.read_json()
+            linked = req["registered_user_id"]
+            if linked and conn.execute("SELECT 1 FROM users WHERE id=? AND account_scope='shared'", (linked,)).fetchone():
+                if action == "revoke" and conn.execute("SELECT 1 FROM users WHERE id=? AND role='admin'", (linked,)).fetchone():
+                    raise ApiError(409, "invalid_request", "Remove the administrator role first.")
+                transitions = {
+                    "approve": (("pending", "rejected"), "registered", "granted"),
+                    "reject": (("pending",), "rejected", "rejected"),
+                    "reopen": (("rejected",), "pending", "pending"),
+                    "revoke": (("registered",), "rejected", "rejected"),
+                }
+                if action not in transitions or req["status"] not in transitions[action][0]:
+                    raise ApiError(409, "invalid_request", "Check the current request status.")
+                _, state, access = transitions[action]
+                conn.execute("UPDATE waitlist_requests SET status=?,reviewed_by=?,reviewed_at=?,decision_note=?,updated_at=? WHERE id=?", (state, u["id"], now_iso(), str(body.get("note", ""))[:500], now_iso(), wid))
+                set_access(conn, linked, access)
+                if action == "approve":
+                    enqueue_mail(conn, "waitlist_approved", req["email"], {"display_name": req["display_name"], "linked_account": True})
+                if action == "reject" and body.get("sendEmail", True):
+                    enqueue_mail(conn, "waitlist_rejected", req["email"], {"display_name": req["display_name"], "optional_note": str(body.get("note", ""))[:500], "linked_account": True})
+                audit(conn, u["id"], "waitlist.reject" if action == "revoke" else "waitlist." + action, "waitlist_request", wid, {"access": access, "action": action})
+                conn.commit()
+                self.send_json(200, {"ok": True, "libraryAccess": access})
+                return
             if action == "approve":
                 if req["status"] not in ("pending", "rejected", "expired"):
                     raise ApiError(409, "invalid_request", "This request can't be approved in its current state.")
@@ -2267,7 +2398,7 @@ class Handler(BaseHTTPRequestHandler):
         if m and method in ("PATCH", "POST"):
             uid, action = int(m.group(1)), m.group(2)
             target = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-            if not target:
+            if library_access(conn, target) != "granted":
                 raise ApiError(404, "not_found", "Member not found.")
             body = self.read_json() if action != "send-reset" else {}
             active_admins = conn.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND status='active'").fetchone()[0]

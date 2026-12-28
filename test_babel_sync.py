@@ -152,6 +152,65 @@ class LibrarySyncTests(unittest.TestCase):
         status, raw, _ = self.get(f"/api/v2/client-state?since={since}" if since else "/api/v2/client-state", uid)
         return json.loads(raw) if status == 200 else None
 
+    def test_shared_registration_stays_closed_until_enabled(self):
+        conn = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)
+        with patch.dict(os.environ, {"BABEL_SHARED_ACCOUNTS": "0"}):
+            conn.request("POST", "/api/v2/auth/account/start", "{}", {"Cookie": f"babel_csrf={TOKEN}", "X-CSRF-Token": TOKEN, "X-Forwarded-For": "test"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 503)
+            response.read()
+        conn.close()
+
+    @patch.dict(os.environ, {"BABEL_SHARED_ACCOUNTS": "1"})
+    def test_shared_identity_requires_a_separate_library_grant(self):
+        def post(path, body, uid=None):
+            conn = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)
+            cookie = f"babel_csrf={TOKEN}" + (f"; babel_session={self.tokens[uid]}" if uid else "")
+            conn.request("POST", "/api/v2" + path, json.dumps(body), {"Cookie": cookie, "X-CSRF-Token": TOKEN, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            data = json.loads(response.read())
+            conn.close()
+            return response.status, data
+
+        details = {"email": "new@example.invalid", "purpose": "register"}
+        with patch.object(self.mod, "enqueue_mail", wraps=self.mod.enqueue_mail) as mail, patch.dict(os.environ, {"BABEL_MAIL_TRANSPORT": "console"}):
+            self.assertEqual(post("/auth/account/start", details), (202, {"ok": True}))
+            code = mail.call_args.args[3]["code"]
+            sent = self.conn.execute("SELECT * FROM email_outbox WHERE recipient=?", (details["email"],)).fetchone()
+            self.assertNotIn(code, sent["vars_json"])
+            self.assertNotIn(code, self.mod.shown_mail(sent)["body"])
+            self.assertNotIn("Library", self.mod.shown_mail(sent)["body"])
+        password = uuid.uuid4().hex
+        self.assertEqual(post("/auth/account/finish", {**details, "code": code, "username": "new_player", "password": password}), (200, {"ok": True}))
+        status, login = post("/auth/login", {"identifier": details["email"], "password": password})
+        self.assertEqual((status, login["libraryAccess"]), (200, "locked"))
+        uid = login["user"]["id"]
+        self.tokens[uid] = self.mod.make_session(self.conn, uid)
+        self.conn.commit()
+        item = self.make_item(visibility="public")
+        self.assertNotIn(uid, [u["id"] for u in self.state(MEMBER)["state"]["users"]])
+        for expected in ("locked", "pending", "rejected"):
+            state = self.state(uid)["state"]
+            self.assertEqual((state["libraryAccess"], state["viewerId"], state["items"]), (expected, None, []))
+            for path in ("/api/v2/me", "/api/v2/reading", f"/api/v2/items/{item}/download", "/reader/index.html", "/search"):
+                self.assertEqual(self.get(path, uid)[0], 401, path)
+            if expected == "locked":
+                for _ in range(2):
+                    self.assertEqual(post("/auth/apply", {}, uid)[1]["libraryAccess"], "pending")
+                rows = self.conn.execute("SELECT id FROM waitlist_requests WHERE registered_user_id=?", (uid,)).fetchall()
+                self.assertEqual(len(rows), 1)
+                route = f"/admin/waitlist/{rows[0][0]}/"
+            elif expected == "pending":
+                self.assertEqual(post(route + "approve", {}, uid)[0], 401)
+                self.assertEqual(post(route + "approve", {}, ADMIN)[1]["libraryAccess"], "granted")
+                self.assertEqual(self.get("/api/v2/me", uid)[0], 200)
+                active = self.state(uid)
+                self.assertIn(item, [i["id"] for i in active["state"]["items"]])
+                self.assertEqual(post(route + "revoke", {}, ADMIN)[1]["libraryAccess"], "rejected")
+                self.assertEqual(self.state(uid, active["cursor"])["state"]["items"], [])
+        self.assertEqual(post("/auth/logout", {}, uid)[0], 200)
+        self.assertIsNone(self.state(uid)["state"]["libraryAccess"])
+
     def test_nothing_is_sent_when_nothing_changed(self):
         self.make_item()
         cursor = self.state()["cursor"]

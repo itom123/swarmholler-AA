@@ -5,4 +5,5 @@ export const S = {
   accountA11ySuffix: ', account menu',
   menu: { account: 'Account', signOut: 'Sign out' },
   signedOut: 'Signed out.',
+  signOutFailed: 'Could not sign out. Try again.',
 }

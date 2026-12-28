@@ -187,13 +187,14 @@ function OnlineChip({ online }: { online: boolean }) {
 }
 
 type RequestFilter = 'pending' | 'approved' | 'rejected' | 'all'
-type RequestDialog = { kind: 'approve' | 'resend' | 'reject'; request: WaitlistRequest } | null
+type RequestDialog = { kind: 'approve' | 'resend' | 'reject' | 'revoke'; request: WaitlistRequest } | null
 type Sent = { link: string; mailSent: boolean }
 
 const copyInvitation = (link: string) => void copyWithToast(link, AD.waitlist.copyToast)
 
-function announce(result: Sent) {
-  if (result.mailSent) toast.success(AD.waitlist.approvedToast)
+function announce(result: Sent | { libraryAccess: 'granted' }) {
+  if ('libraryAccess' in result) toast.success(AD.waitlist.grantedToast)
+  else if (result.mailSent) toast.success(AD.waitlist.approvedToast)
   else toast(AD.waitlist.emailOffToast, { action: { label: AD.waitlist.copyLink, onAction: () => copyInvitation(result.link) } })
 }
 
@@ -229,7 +230,8 @@ function WaitlistPage() {
   const [dialog, setDialog] = useState<RequestDialog>(null)
   const [note, setNote] = useState('')
   const [sendEmail, setSendEmail] = useState(true)
-  const filtered = useMemo(() => (filter === 'all' ? waitlist : waitlist.filter((request) => request.status === filter)), [filter, waitlist])
+  const filtered = useMemo(() => filter === 'all' ? waitlist : waitlist.filter(({ status, linkedAccount }) =>
+    status === filter || (filter === 'approved' && linkedAccount && status === 'registered')), [filter, waitlist])
   const shown = usePaged(filtered, filter)
   const close = () => setDialog(null)
   const linkOf = (request: WaitlistRequest) => `${location.origin}/register?token=${request.invitation?.token ?? ''}`
@@ -267,7 +269,7 @@ function WaitlistPage() {
                   onReject={() => { setNote(''); setSendEmail(true); setDialog({ kind: 'reject', request }) }}
                   onReopen={() => then(actions.reopen(request.id), AD.waitlist.reopenedToast)}
                   onResend={() => setDialog({ kind: 'resend', request })}
-                  onRevoke={() => then(actions.revokeInvitation(request.id), AD.waitlist.revokedToast)}
+                  onRevoke={() => request.linkedAccount ? setDialog({ kind: 'revoke', request }) : then(actions.revokeWaitlist(request.id), AD.waitlist.revokedToast)}
                   onCopy={() => copyInvitation(linkOf(request))}
                 />
               ))}
@@ -279,9 +281,20 @@ function WaitlistPage() {
       {(dialog?.kind === 'approve' || dialog?.kind === 'resend') && (
         <ConfirmDialog
           title={dialog.kind === 'resend' ? AD.waitlist.resendTitle(dialog.request.displayName) : AD.waitlist.approveTitle(dialog.request.displayName)}
-          text={AD.waitlist.approveText(dialog.request.email, inviteDays)}
+          text={dialog.request.linkedAccount ? AD.waitlist.grantText(dialog.request.email) : AD.waitlist.approveText(dialog.request.email, inviteDays)}
           confirm={dialog.kind === 'resend' ? AD.waitlist.resend : AD.waitlist.approve}
           onConfirm={() => send(dialog.request, dialog.kind === 'resend')}
+          onClose={close}
+        />
+      )}
+      {dialog?.kind === 'revoke' && (
+        <ConfirmDialog
+          title={AD.waitlist.revokeTitle(dialog.request.displayName)}
+          confirm={AD.waitlist.revokeAccess}
+          onConfirm={async () => {
+            await guard(actions.revokeWaitlist(dialog.request.id), AD.common.error)
+            toast.success(AD.waitlist.accessRevoked)
+          }}
           onClose={close}
         />
       )}
@@ -299,7 +312,7 @@ type CardProps = { request: WaitlistRequest; onApprove: () => void; onReject: ()
 
 function RequestCard({ request, onApprove, onReject, onReopen, onResend, onRevoke, onCopy }: CardProps) {
   const { invitation, status } = request
-  const invited = status === 'approved' && invitation && !invitation.revokedAt
+  const invited = !request.linkedAccount && status === 'approved' && invitation && !invitation.revokedAt
   return (
     <article className="librarian-request-card">
       <Avatar name={request.displayName} size={44} />
@@ -310,6 +323,7 @@ function RequestCard({ request, onApprove, onReject, onReopen, onResend, onRevok
       </div>
       <div className="librarian-request-card__state">
         {status === 'pending' && !request.emailVerified && <Chip tone="warn">{AD.waitlist.unverified}</Chip>}
+        {status === 'approved' && !invitation && <Chip>{AD.waitlist.approved}</Chip>}
         {invited && <Chip>{AD.waitlist.expires(dayStamp(invitation.expiresAt))}</Chip>}
         {(status === 'registered' || status === 'expired' || status === 'withdrawn') && <Chip>{AD.waitlist[status]}</Chip>}
         <Stamp at={request.createdAt} />
@@ -332,6 +346,7 @@ function RequestCard({ request, onApprove, onReject, onReopen, onResend, onRevok
             ]}
           />
         )}
+        {request.linkedAccount && status === 'registered' && <GlassButton size="md" onClick={onRevoke}>{AD.waitlist.revokeAccess}</GlassButton>}
         {status === 'rejected' && <GlassButton size="md" onClick={onReopen}>{AD.waitlist.reopen}</GlassButton>}
       </div>
     </article>

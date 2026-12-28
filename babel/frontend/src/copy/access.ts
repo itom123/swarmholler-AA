@@ -34,6 +34,11 @@ export const AC = {
     signedIn: 'Signed in',
     ended: 'Your session ended.',
   },
+  membership: {
+    locked: 'Request library access',
+    pending: 'Your library request is under review',
+    rejected: 'Your library request was declined',
+  },
   waitlist: {
     note: 'Note',
     noteExample: 'What would you like to read or share?',

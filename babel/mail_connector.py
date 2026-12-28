@@ -31,6 +31,8 @@ def deliver(row) -> tuple[bool, str | None, str | None]:
     transport = os.environ.get("BABEL_MAIL_TRANSPORT") or server.setting(server.db(), "mail_transport", "console")
     vars_ = json.loads(row["vars_json"] or "{}")
     subject, body = server.render_mail(row["template"], row["recipient"], vars_)
+    if transport in ("console", "file") and "code" in vars_:
+        return False, None, "provider_unavailable"
     if transport in ("console", "file"):
         safe_t = re.sub(r"[^a-z0-9_]+", "_", row["template"])
         p = server.MAIL_PREVIEW / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}-{row['id']}-{safe_t}.txt"

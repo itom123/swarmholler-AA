@@ -38,6 +38,7 @@ export type Invitation = {
 }
 
 export type WaitlistRequest = {
+  linkedAccount: boolean
   id: number
   displayName: string
   email: string
@@ -197,7 +198,10 @@ export type WorkerHealth = {
 
 export type Backup = { name: string; size: number; trigger: 'manual' | 'before_write'; at: number }
 
+export type LibraryAccess = 'locked' | 'pending' | 'rejected' | 'granted'
+
 export type State = {
+  libraryAccess?: LibraryAccess
   loaded: boolean
   viewerId: number | null
   users: User[]
@@ -325,14 +329,20 @@ let showFrom = 0
 let news: { arrival: Arrival; look: number }[] = []
 const withNews = (): State => (news.length ? { ...saved, arrivals: news.reduce((list, { arrival }) => putIn(list, arrival), saved.arrivals) } : saved)
 
+export const restrictedAccess = ({ libraryAccess }: State) => libraryAccess === 'granted' ? undefined : libraryAccess
+
 const refreshState = singleFlight(async () => {
   const look = ++looks
   try {
     const answer: Answer<State> & { csrf_token?: string } = await api(`/api/v2/client-state${cursor && `?since=${encodeURIComponent(cursor)}`}`)
+    if (look < showFrom) return
     if (answer.csrf_token) csrfToken = answer.csrf_token
     const next = applyAnswer(saved, answer)
     if (next !== saved) {
-      saved = { ...next, arrivals: next.arrivals ?? [], loaded: true }
+      saved = restrictedAccess(next)
+        ? { ...EMPTY_STATE, libraryAccess: next.libraryAccess, loaded: true }
+        : { ...next, arrivals: next.arrivals ?? [], loaded: true }
+      if (saved.viewerId === null) news = []
       cursor = answer.cursor ?? ''
     }
     news = news.filter((entry) => entry.look >= look)
@@ -406,16 +416,33 @@ const arrive = async (body: unknown): Promise<Arrival> => {
 }
 const lastAdmin = () => state.users.filter((user) => user.role === 'admin' && user.status === 'active').length <= 1
 
+async function changeAccess(path: string, body: unknown) {
+  return write(async () => {
+    const result = await send(path, 'POST', body)
+    cursor = ''
+    if (result.csrf_token) csrfToken = result.csrf_token
+    if (result.libraryAccess !== 'granted') {
+      saved = { ...EMPTY_STATE, loaded: true, libraryAccess: result.libraryAccess }
+      news = []
+    }
+    return result
+  })
+}
+
 export const actions = {
   async signIn(identifier: string, password: string, turnstileToken?: string | null): Promise<{ ok: true; role: Role } | { ok: false; error?: string }> {
     try {
-      const { role } = await write(() => send('/api/v2/auth/login', 'POST', { identifier, password, turnstile_token: turnstileToken ?? '' }))
+      const { role } = await changeAccess('/api/v2/auth/login', { identifier, password, turnstile_token: turnstileToken ?? '' })
       return { ok: true, role }
     } catch (failure) { return { ok: false, error: (failure as Error).message } }
   },
 
+  async apply(note: string) {
+    await changeAccess('/api/v2/auth/apply', { note: note.trim() || undefined })
+  },
+
   async signOut() {
-    await write(() => send('/api/v2/auth/logout', 'POST', {})).catch(() => {})
+    await changeAccess('/api/v2/auth/logout', {})
   },
 
   async submitWaitlist(input: { displayName: string; email: string; desiredUsername: string; note: string; turnstile_token?: string | null }): Promise<{ verificationSent: boolean }> {
@@ -430,12 +457,12 @@ export const actions = {
     } catch { return false }
   },
 
-  approve: (id: number) => invite(`/api/v2/admin/waitlist/${id}/approve`),
+  approve: (id: number): Promise<Invite | { libraryAccess: 'granted' }> => write(() => send(`/api/v2/admin/waitlist/${id}/approve`, 'POST', {})),
   resendInvitation: (id: number) => invite(`/api/v2/admin/waitlist/${id}/resend`),
   inviteDirectly: (input: { displayName: string; email: string }) => invite('/api/v2/admin/invitations/direct', input),
   reject: (id: number, note: string, sendEmail: boolean) => write(() => send(`/api/v2/admin/waitlist/${id}/reject`, 'POST', { note, sendEmail })),
   reopen: (id: number) => write(() => send(`/api/v2/admin/waitlist/${id}/reopen`, 'POST', {})),
-  revokeInvitation: (id: number) => write(() => send(`/api/v2/admin/waitlist/${id}/revoke`, 'POST', {})),
+  revokeWaitlist: (id: number) => write(() => send(`/api/v2/admin/waitlist/${id}/revoke`, 'POST', {})),
 
   async checkInvitation(token: string): Promise<InviteCheck> {
     try {
