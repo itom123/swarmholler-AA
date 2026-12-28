@@ -54,6 +54,7 @@ def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
         "SELECT c.sha256 FROM page_cuts c WHERE c.status='queued' AND c.available_at<=? "
         f"AND EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=c.sha256 AND i.deleted_at IS NULL) "
         f"AND NOT EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=c.sha256 AND NOT ({SETTLED})) "
+        "AND NOT EXISTS (SELECT 1 FROM item_files f JOIN remarkable_documents r ON r.item_id=f.item_id WHERE f.sha256=c.sha256 AND r.status='added') "
         "ORDER BY c.created_at LIMIT 1", (server.now_iso(),)).fetchone()
     if not row:
         return None
