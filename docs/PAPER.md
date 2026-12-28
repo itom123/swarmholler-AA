@@ -1,0 +1,145 @@
+# Paper notes
+
+The owner of the library can search the notes of a reMarkable tablet: typed text, highlights and handwriting. All notes are private. The owner can share one page at a time with the members of the library.
+
+The program [babel-paper](https://github.com/itom123/babel-paper) reads the tablet and writes a private index on the same computer. The library only reads this file.
+
+## Who sees what
+
+| Person | Sees |
+| --- | --- |
+| The owner: the account that `admin_cli.py` made first | All notes, and pages with handwriting that possibly has the word |
+| Other members with access to the library, also administrators | Only shared pages |
+| Visitors, suspended accounts, accounts without access to the library | Nothing: `401` |
+
+The server takes the person from the session. A request cannot name an account. The header `X-Library-Account` can only refuse a request: if a different person is signed in now, the answer is `403`.
+
+If the owner loses the access to the library, the shared pages are closed for all.
+
+## Switch it on
+
+Without the setting, the feature is off and the server opens no file.
+
+`BABEL_PAPER_INDEX` is the full path of the index, for example `<private folder>\notes.sqlite3`. There are two places for it. The service reads them one time, at its start:
+
+- **`babel/.env` in the data folder.** This is the better place, because only this library reads the file.
+- **A variable of the Windows user.** `tools/launch_service.py` passes it on. If both are there, this one is used. All programs of this Windows user get it, also a second library for tests.
+
+Two rules protect the notes from a second library:
+
+1. Only a started service reads the setting. A test that loads the code does not get the notes.
+2. The index must have at least one document that this library knows from the tablet (table `remarkable_documents`). If not, the answer is `503`. For a trial with a made-up index, put the id of one of its documents into this table.
+
+Keep the index on a local disk, outside each Git checkout and each folder that is synchronised.
+
+## Parts
+
+| Part | Task |
+| --- | --- |
+| `babel/paper_index.py` | Opens the index with `mode=ro`, finds words, and gives the pages |
+| `babel/paper_words.py` | Folds words exactly as babel-paper does. `FOLDING` must be equal in both |
+| `babel/paper_api.py` | The routes, the rules for access, and the shares |
+| Table `paper_shares` | One row for each shared page |
+
+No code comes from babel-paper at run time. If the index has a different version, the answer is `503`.
+
+## Routes
+
+All routes are `POST` in `/api/v2`, with the CSRF token and `X-Library-Account`. The words are in the body, never in the address. A body with an unknown field gives `400`. No answer is stored on the way (`no-store`).
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `/paper/search` | `q` (1 to 160 characters), `offset`, `limit` (1 to 50) | `enabled`, `total`, `hits`, `possibleInk` |
+| `/paper/page` | `revision` | `revision`, `hits`, `shared`, `owner`, `digest`, `unread` |
+| `/paper/share` | `revision`, `shared`, and `digest` to share | `revision`, `shared` |
+
+A hit has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `revision` | The piece of text, and the version of its page |
+| `kind`, `origin` | `typed`, `highlight` or `ink`. For ink, `origin` is `person` or `machine` |
+| `title`, `page`, `format` | The document, the page on the tablet, and `pdf`, `epub` or `notebook` |
+| `sourcePage` | The page of the PDF, from 1. It is empty for an EPUB, a notebook and an inserted page |
+| `text`, `snippet` | The complete text, and a short part around the word. Both are plain text |
+| `owner`, `ownerName` | If the signed-in person owns it. The name only if the owner shows it |
+| `shared` | Members see this piece now |
+| `itemId` | [The same book in the library](#links-to-books) |
+
+- The hits of one page are together.
+- `possibleInk` has pages where a program guesses the word in the handwriting. It never has the guess, and `total` does not count these pages. Only the owner gets them, only with `offset` 0, and 50 at most.
+- `unread` tells the owner that the page has handwriting without confirmed text. Other members always get 0.
+- For a page that is not there and for a page that is not shared, a member gets the same `404`.
+- `beta` in `client-state` has `paper` for the owner. Other members have it only while a page is shared.
+
+## Shared pages
+
+**The owner shares exactly the text that the owner saw.** `/paper/page` gives a `digest` of this text, and `/paper/share` needs it. If the text is different now, the answer is `409`, and nothing is shared.
+
+**A share contains** the title, typed text, highlights, and handwriting that a person confirmed. **It never contains** text that only a program read, and it does not say that there is more.
+
+`digest` is empty if the page cannot be shared: it has no confirmed text, the index could read only a part of it, or there is a newer version that cannot be read yet.
+
+**A share ends** if one of these things is different:
+
+- the page: an edit, or a newer version that cannot be read
+- the confirmed text, the title, or the page of the PDF
+- the place: the page is removed, or the document is in the bin or missing
+
+The library compares all shares at each request for notes, before it answers. A share that ended does not come back by itself. The audit log has an entry for each share and each end.
+
+The page number is the number at the time of the share. Thus it does not tell that the owner added pages before it.
+
+The owner can always stop a share, also when the index is off or cannot be read. When the index cannot be read, nobody sees a page, and the shares stay for later.
+
+## Links to books
+
+A hit of the owner has a link to a book only if all these points are true:
+
+- The document is a PDF, and the page of the PDF is known.
+- `identity.sqlite3` in the folder of the index has the SHA-256 of this PDF. babel-paper writes it. It has no entry for a PDF that was replaced.
+- Exactly one book of the owner has a PDF with the same SHA-256 today. Books of other members do not count, also public ones. A book that the library changed, for example a [cut one](../babel/README.md#two-page-sheets), has a different one.
+
+In all other cases there is no link. An EPUB never has one, because the tablet sets its own pages. Other members never get one.
+
+## What the library keeps
+
+`paper_shares` has the version of the page, the owner, the digest, the page number and the time. It has no title and no text. The text comes from the index at each request, and only if it still has the same digest. Thus the backups and the database studio have no text of a note.
+
+The log has the kind of an error and its place in the code. It has no words of a request, no note and no path.
+
+The search of a member reads only the shared pages. The order and the number of hits do not depend on private notes.
+
+## Check the index
+
+This command opens the index for reading and prints only numbers:
+
+```powershell
+$env:BABEL_PAPER_INDEX = '<private folder>\notes.sqlite3'
+.venv\Scripts\python.exe -B babel\paper_index.py
+```
+
+`searches_that_agree` must be equal to `searches`. If not, the words of the index are folded in a different way.
+
+## If something is wrong
+
+| Answer | Cause |
+| --- | --- |
+| `enabled` is `false`, or `503` with `disabled` | The setting is not there. Start the service again after you set it |
+| `503` with `unavailable` | The index is not there, busy, damaged, of another version or of another library. The logger `paper` in `babel/logs/` names the kind |
+| `409` with `changed` | The page is different now, or it is not on the tablet |
+
+## Limits
+
+- Traditional and simplified characters are different characters.
+- The search does not look in titles.
+- The library sees a change only after babel-paper reads the tablet again. Until then, a shared page stays open.
+- The index is not encrypted. Windows protects the file.
+
+## Tests
+
+```powershell
+.venv\Scripts\python.exe -B -m unittest test_babel_paper
+```
+
+All notes, books and accounts in the tests are made up. The tests need no babel-paper: they have a copy of the tables that the library reads.

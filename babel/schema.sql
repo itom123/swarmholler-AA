@@ -461,6 +461,14 @@ CREATE TABLE IF NOT EXISTS remarkable_documents (
 CREATE INDEX IF NOT EXISTS remarkable_documents_next ON remarkable_documents(status, available_at);
 CREATE INDEX IF NOT EXISTS remarkable_documents_item ON remarkable_documents(item_id);
 
+CREATE TABLE IF NOT EXISTS paper_shares (
+  revision  TEXT PRIMARY KEY CHECK (length(revision) = 36),
+  owner_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  digest    TEXT NOT NULL CHECK (length(digest) = 64),
+  page      INTEGER NOT NULL CHECK (page > 0),
+  shared_at TEXT NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS front_texts (
   item_id      TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   sha256       TEXT NOT NULL CHECK (length(sha256) = 64),
