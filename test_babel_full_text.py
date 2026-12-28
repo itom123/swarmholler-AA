@@ -23,6 +23,7 @@ os.environ["BABEL_DATA_DIR"] = _TMP
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
 
+import covers  # noqa: E402
 import cut_lane  # noqa: E402
 import editions  # noqa: E402
 import full_text  # noqa: E402
@@ -224,11 +225,11 @@ class Reading(unittest.TestCase):
     def setUp(self):
         self.conn = server.db()
         self.addCleanup(self.conn.close)
-        for table in ("full_texts", "page_cuts", "item_files", "items", "users"):
+        for table in ("full_texts", "page_cuts", "covers", "item_files", "items", "users"):
             self.conn.execute(f"DELETE FROM {table}")
         self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash) VALUES(1,'a@example.org','a','A','x')")
         self.conn.commit()
-        for folder in (full_text.folder_of(server.DATA_DIR), server.DATA_DIR / cut_lane.KEPT):
+        for folder in (full_text.folder_of(server.DATA_DIR), server.DATA_DIR / cut_lane.KEPT, server.DATA_DIR / covers.FOLDER):
             shutil.rmtree(folder, ignore_errors=True)
         for target in (mock.patch.object(full_text, "is_on", return_value=True), mock.patch.object(full_text, "RETRY_SECONDS", 0)):
             target.start()
@@ -275,6 +276,25 @@ class Reading(unittest.TestCase):
         full_text.fill(self.conn)
         cut_lane.fill(self.conn)
         self.assertEqual([self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("full_texts", "page_cuts")], [1, 1])
+
+    def test_the_cover_stays_when_the_text_comes(self):
+        for status, reason, hidden in (("made", "found: page 7 of the file", 0), ("made", None, 1), ("none", "plain cloth", 0), ("queued", None, 0)):
+            self.setUp()
+            (server.DATA_DIR / covers.FOLDER).mkdir()
+            item_id, is_made = self.add(), status == "made"
+            old = self.stored(item_id)["sha256"]
+            size = (320, 400, "a0b0c0") if is_made else (None, None, None)
+            self.conn.execute("INSERT OR REPLACE INTO covers(sha256,status,reason,hidden,width,height,tint,available_at,created_at) VALUES(?,?,?,?,?,?,?,'2000','2000')", (old, status, reason, hidden, *size))
+            self.conn.commit()
+            if is_made:
+                covers.file_of(server.DATA_DIR, old, 160).write_bytes(b"the picture")
+            self.work(Engine())
+            new = self.stored(item_id)["sha256"]
+            row = self.conn.execute("SELECT status, reason, hidden FROM covers WHERE sha256=?", (new,)).fetchone()
+            with self.subTest(status=status, hidden=hidden):
+                self.assertNotEqual(old, new)
+                self.assertEqual(row and tuple(row), None if status == "queued" else (status, reason, hidden))
+                self.assertIs(covers.file_of(server.DATA_DIR, new, 160).is_file(), is_made)
 
     def test_a_book_that_was_cut_keeps_the_record_of_its_original(self):
         before = {"sha256": "b" * 64, "kept_as": "somewhere"}
