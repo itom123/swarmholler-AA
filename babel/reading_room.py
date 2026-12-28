@@ -319,12 +319,17 @@ def title_from_relative_path(relative_path: str) -> str:
     return clean_display_text(strip_extension(Path(relative_path).name))
 
 
+_OF_THE_TITLE = re.compile(r"(?i)(?:\d{4}\s*[-–—_/]+|\b(?:after|since|before|until|from|to))\s*$")
+
+
 def publication_year_from_name(value: str) -> int | None:
     text = clean_source_title(strip_extension(Path(value).name))
     match = re.search(r"(?<!\d)(1[5-9]\d{2}|20\d{2}|2100)\s*[\)\]]?\s*$", text)
     if not match:
         return None
     before = text[: match.start()].rstrip()
+    if _OF_THE_TITLE.search(before):
+        return None
     bracketed = before.endswith(("(", "[")) or match.group(0).rstrip().endswith((")", "]"))
     if not bracketed and _MONTH_OR_RANGE.search(before):
         return None
