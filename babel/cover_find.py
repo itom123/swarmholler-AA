@@ -61,9 +61,10 @@ def isbn13(isbn: str) -> str:
 
 def isbns_of(item: dict, pages: list[str]) -> list[str]:
     known = re.sub(r"[^\dX]", "", str(item.get("isbn") or "").upper())
-    if catalogue.valid_isbn(known):
-        return [isbn13(known)]
-    return list(dict.fromkeys(isbn13(isbn) for isbn in catalogue.printed_isbns(imprint(pages))))[:MOST_ISBNS]
+    listed = list(dict.fromkeys(isbn13(isbn) for isbn in catalogue.printed_isbns(imprint(pages))))[:MOST_ISBNS]
+    if not catalogue.valid_isbn(known):
+        return listed
+    return listed if isbn13(known) in listed else [isbn13(known)]
 
 
 def title_words(title: str) -> set[str]:
@@ -165,7 +166,7 @@ def editions(item: dict, pages: list[str]) -> list[Edition]:
         if known:
             return known
         if item.get("isbn"):
-            return [edition._replace(is_named=False) for edition in listed]
+            return [edition._replace(is_named=False) for edition in listed if edition.isbn == isbn13(re.sub(r"[^\dX]", "", item["isbn"].upper()))]
         if unknown := [edition._replace(is_named=False) for edition in listed if not edition.title]:
             return unknown
     return by_imprint(item, pages)

@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-cataloguing-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_CONGRESS_URL"] = "http://127.0.0.1:9"
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
 
@@ -182,6 +183,23 @@ class CompletionTests(unittest.TestCase):
     def test_a_namesake_by_another_author_is_not_used(self):
         fixed, _, _ = self.complete(answer(year=None, isbn=None), by_title=[edition(authors=("Bob Other",))])
         self.assertIsNone(fixed["year"])
+
+    CONGRESS = """<r xmlns:m="http://www.loc.gov/mods/v3">%s</r>"""
+    BOOK = """<m:mods><m:titleInfo><m:nonSort>The </m:nonSort><m:title>made-up garden</m:title></m:titleInfo><m:name><m:namePart>Writer, Ada.</m:namePart><m:role>author</m:role></m:name>
+        <m:originInfo><m:publisher>Invented Press</m:publisher><m:dateIssued>c%s</m:dateIssued></m:originInfo><m:identifier type="isbn">0306406152 (alk. paper)</m:identifier></m:mods>"""
+
+    def test_the_library_of_congress_gives_the_isbn_that_others_lack(self):
+        said = mock.Mock(status_code=200, content=(self.CONGRESS % (self.BOOK % 1988)).encode())
+        with mock.patch.object(catalogue.httpx, "get", return_value=said) as get:
+            found, = catalogue.congress("The Made-Up Garden: A Story", ["Ada Writer"])
+            self.assertEqual((found["title"], found["authors"], found["year"], found["publisher"], found["isbn"]), ("The made-up garden", ["Writer, Ada."], 1988, "Invented Press", "0306406152"))
+            self.assertIn('dc.creator="writer"', get.call_args.kwargs["params"]["query"])
+            fixed, sources = self.named(answer(year=1988, isbn=None), "")
+            self.assertEqual((fixed["isbn"], sources), ("0306406152", {"isbn": "library of congress"}))
+            self.assertIsNone(self.named(answer(year=1995, isbn=None), "")[0]["isbn"])
+        for broken in (mock.Mock(status_code=500), mock.Mock(status_code=200, content=b"<no")):
+            with mock.patch.object(catalogue.httpx, "get", return_value=broken):
+                self.assertEqual(catalogue.congress("The Made-Up Garden", []), [])
 
     def test_no_connection_changes_nothing(self):
         with mock.patch.object(catalogue, "PAUSES", (0, 0)), mock.patch.object(catalogue.httpx, "get", side_effect=catalogue.httpx.ConnectError("offline")) as get:

@@ -122,6 +122,11 @@ class Editions(unittest.TestCase):
         with mock.patch.object(catalogue, "ask", side_effect=lambda url, **params: {"ISBN:9780306406157": {"details": {"title": "Something else"}}} if "bibkeys" in params else {"docs": []}):
             self.assertEqual(cover_find.editions(self.ITEM, [IMPRINT]), [])
 
+    def test_all_printed_numbers_of_the_book_are_compared(self):
+        both = "All rights reserved. ISBN 978-0-306-40615-7 (hbk) ISBN 978-0-306-40616-4 (pbk)"
+        self.assertEqual(cover_find.isbns_of({"isbn": "9780306406157"}, [both]), ["9780306406157", "9780306406164"])
+        self.assertEqual(cover_find.isbns_of({"isbn": "9780262514774"}, [both]), ["9780262514774"])
+
     def test_the_number_of_the_entry_counts_without_a_record(self):
         for found, is_named in (({}, False), ({"ISBN:9780306406157": {"details": {"title": "Something else"}}}, False), ({"ISBN:9780306406157": {"details": {"title": "The Made Book"}}}, True)):
             with mock.patch.object(catalogue, "ask", return_value=found):

@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-ocr-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_CONGRESS_URL"] = "http://127.0.0.1:9"
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
 

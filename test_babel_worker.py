@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-worker-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_CONGRESS_URL"] = "http://127.0.0.1:9"
 os.environ["BABEL_LLM_API_KEY"] = ""
 
 import chicago_style  # noqa: E402
