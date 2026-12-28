@@ -18,6 +18,7 @@ PASSAGES = 60
 PASSAGE_LETTERS = 40
 MOST_FILE = 64 * 1024 ** 2
 MARK_WORDS, ONE_OF = 8, 64
+REOPENED_AFTER = 300
 PAGE_WORDS, PAGE_ROOM, LEAST_PAGE, LEAST_INSIDE = 5, 15, 60, 0.3
 _WIDE = "\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af"
 _WORD = re.compile(rf"[{_WIDE}]|[^\W\d_{_WIDE}]+")
@@ -37,9 +38,16 @@ def of_pdf(path: Path) -> tuple[list[str], str]:
     document = pypdfium2.PdfDocument(path)
     pages = []
     for number in range(len(document)):
+        if number and number % REOPENED_AFTER == 0:
+            document.close()
+            document = pypdfium2.PdfDocument(path)
         try:
-            pages.append(document[number].get_textpage().get_text_range())
-        except pypdfium2.PdfiumError:
+            page = document[number]
+            text = page.get_textpage()
+            pages.append(text.get_text_range())
+            text.close()
+            page.close()
+        except (pypdfium2.PdfiumError, OSError):
             pages.append("")
     return pages, ""
 

@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import traceback
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import server  # isort: skip
@@ -29,12 +30,15 @@ MAX_ATTEMPTS = 3
 RETRY_SECONDS = 600
 AWAY_SECONDS = 900
 WORDS_ON_COVER = 0.6
+LIKE_WORD = 0.8
+LEAST_NAME = 4
+LEAST_PAGES = 20
 STAND_IN = re.compile(r"(?i)cover\s+coming\s+soon|not\s+the\s+actual\s+(?:book\s+)?cover|(?:image|cover|picture)\s+(?:is\s+)?(?:not|un)\s*available|no\s+(?:image|cover|picture)\b")
 WAITS_FOR_TEXT = "EXISTS (SELECT 1 FROM full_texts t WHERE t.sha256=f.sha256 AND t.status IN ('queued','scan','read'))"
 ASKED = "i.title||'|'||COALESCE(i.authors,'')||'|'||COALESCE(i.isbn,'')||'|'||COALESCE(i.year,'')||'|'||COALESCE(i.publisher,'')"
 OUTDATED = f"s.asked<>'{RECIPE}|'||{ASKED}"
 BARE = (
-    "SELECT i.*, f.sha256, f.extension, f.storage_key, s.status AS search, s.asked, s.attempts AS tries, s.source, s.is_agreed, s.said FROM items i JOIN item_files f ON f.item_id=i.id JOIN covers c ON c.sha256=f.sha256 "
+    "SELECT i.*, f.sha256, f.extension, f.storage_key, s.status AS search, s.asked, s.attempts AS tries, s.source, s.is_agreed, s.is_named, s.said FROM items i JOIN item_files f ON f.item_id=i.id JOIN covers c ON c.sha256=f.sha256 "
     f"LEFT JOIN cover_searches s ON s.item_id=i.id WHERE i.deleted_at IS NULL AND i.kind='book' AND i.metadata_state NOT IN ('queued','enriching') AND (c.status='none' OR substr(COALESCE(c.reason,''),1,7)='found: ' AND c.status='made' AND ({OUTDATED} OR s.status IN ('queued','read')))"
 )
 
@@ -64,20 +68,29 @@ def take_down(conn: sqlite3.Connection, data: Path, item: sqlite3.Row) -> None:
         covers.remove(data, item["sha256"])
 
 
-def note(conn: sqlite3.Connection, item: sqlite3.Row, status: str, reason: str | None = None, source: str | None = None, wait: float = 0.0, attempts: int = 0, is_agreed: bool | None = None) -> None:
+def note(conn: sqlite3.Connection, item: sqlite3.Row, status: str, reason: str | None = None, source: str | None = None, wait: float = 0.0, attempts: int = 0, is_agreed: bool | None = None, is_named: bool | None = None) -> None:
     now = server.now_iso()
     conn.execute(
-        "INSERT INTO cover_searches(item_id,status,asked,source,reason,attempts,available_at,created_at,finished_at,is_agreed) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,COALESCE(?9,0)) "
-        "ON CONFLICT(item_id) DO UPDATE SET status=?2, asked=?3, source=COALESCE(?4,source), reason=?5, attempts=?6, available_at=?7, finished_at=?8, is_agreed=COALESCE(?9,is_agreed)",
-        (item["id"], status, asked_for(item), source, reason and reason[:300], attempts, server.iso_after(seconds=wait), now, is_agreed))
+        "INSERT INTO cover_searches(item_id,status,asked,source,reason,attempts,available_at,created_at,finished_at,is_agreed,is_named) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,COALESCE(?9,0),COALESCE(?10,0)) "
+        "ON CONFLICT(item_id) DO UPDATE SET status=?2, asked=?3, source=COALESCE(?4,source), reason=?5, attempts=?6, available_at=?7, finished_at=?8, is_agreed=COALESCE(?9,is_agreed), is_named=COALESCE(?10,is_named)",
+        (item["id"], status, asked_for(item), source, reason and reason[:300], attempts, server.iso_after(seconds=wait), now, is_agreed, is_named))
     conn.commit()
+
+
+def is_read(word: str, said: str) -> bool:
+    seen = catalogue.folded(said)
+    if word in seen.split() or len(word) >= 4 and word in seen.replace(" ", ""):
+        return True
+    return len(word) >= 6 and any(SequenceMatcher(None, word, one).ratio() >= LIKE_WORD for one in seen.split() if abs(len(one) - len(word)) <= 2)
 
 
 def shows_title(title: str, said: str) -> bool:
     wanted = cover_find.title_words(title.split(":")[0]) or cover_find.title_words(title)
-    seen = catalogue.folded(said)
-    together = seen.replace(" ", "")
-    return bool(wanted) and sum(word in seen.split() or len(word) >= 4 and word in together for word in wanted) >= WORDS_ON_COVER * len(wanted)
+    return bool(wanted) and sum(is_read(word, said) for word in wanted) >= WORDS_ON_COVER * len(wanted)
+
+
+def shows_author(authors: list[str], said: str) -> bool:
+    return any(len(name) >= LEAST_NAME and is_read(name, said) for name in catalogue.surnames(authors))
 
 
 class Words:
@@ -141,17 +154,21 @@ class Lane(Watched):
     def is_refused(self, conn: sqlite3.Connection, item: sqlite3.Row) -> bool:
         return conn.execute("SELECT status FROM cover_searches WHERE item_id=?", (item["id"],)).fetchone()["status"] == "none"
 
-    def pages(self, item: sqlite3.Row) -> list[str]:
+    def read(self, item: sqlite3.Row) -> dict:
         if item["extension"] not in ("pdf", "epub"):
-            return []
+            return {}
         try:
-            return self.reader.ask("read", Path(server._long_path(server.resolve_storage_path(item["storage_key"]))))["front"]
+            return self.reader.ask("read", Path(server._long_path(server.resolve_storage_path(item["storage_key"]))))
         except (ValueError, OSError, subprocess.SubprocessError):
-            return []
+            return {}
 
     def look(self, conn: sqlite3.Connection, item: sqlite3.Row) -> None:
         known = {"title": item["title"], "subtitle": item["subtitle"], "authors": json.loads(item["authors"] or "[]"), "isbn": item["isbn"], "year": item["year"], "publisher": item["publisher"]}
-        editions = cover_find.editions(known, [] if item["isbn"] else self.pages(item))
+        said = self.read(item)
+        if item["extension"] == "pdf" and 0 < said.get("pages", 0) < LEAST_PAGES:
+            note(conn, item, "none", "the file is too short for a book")
+            return
+        editions = cover_find.editions(known, [] if item["isbn"] else said.get("front", []))
         if not editions:
             note(conn, item, "none", "the edition is not known")
             return
@@ -176,12 +193,12 @@ class Lane(Watched):
             return
         one = next(one for one in listed if one["name"] == chosen)
         os.replace(folder / chosen, picture_of(self.data, item["id"]))
-        note(conn, item, "unread", source=f"{one['source']} {one['isbn']}".strip(), is_agreed="sure" in said and one["is_named"])
+        note(conn, item, "unread", source=f"{one['source']} {one['isbn']}".strip(), is_agreed="sure" in said and one["is_named"], is_named=one["is_named"])
 
     def judge(self, conn: sqlite3.Connection, item: sqlite3.Row) -> None:
         said = item["said"] or ""
         is_real = not STAND_IN.search(" ".join(said.split()))
-        if is_real and (item["is_agreed"] or shows_title(item["title"], said)):
+        if is_real and (item["is_agreed"] or shows_title(item["title"], said) or item["is_named"] and shows_author(json.loads(item["authors"] or "[]"), said)):
             note(conn, item, "found")
             self.hang(conn, item)
         else:

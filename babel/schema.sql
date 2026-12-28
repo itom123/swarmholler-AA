@@ -483,6 +483,7 @@ CREATE TABLE IF NOT EXISTS cover_searches (
   status       TEXT NOT NULL CHECK (status IN ('queued', 'unread', 'read', 'found', 'none')),
   asked        TEXT NOT NULL,
   is_agreed    INTEGER NOT NULL DEFAULT 0 CHECK (is_agreed IN (0, 1)),
+  is_named     INTEGER NOT NULL DEFAULT 0 CHECK (is_named IN (0, 1)),
   source       TEXT,
   said         TEXT,
   reason       TEXT,

@@ -70,6 +70,16 @@ class Choice(unittest.TestCase):
         self.assertEqual(found(("open library", "1", PAPER), ("shop", "1", RED)), {"alone": "1"})
         self.assertIn("pages of text", found(("open library", "1", PAPER))["none"])
 
+    def test_a_title_page_with_large_letters_is_no_cover(self):
+        page = cells(lambda across, down: (170, 170, 172) if 3 <= down < 9 and across < 8 else (250, 250, 250))
+        self.assertIn("none", found(("open library", "1", page)))
+        self.assertIn("alone", found(("shop", "1", page)))
+
+    def test_a_picture_with_white_bars_gives_way_to_the_cover(self):
+        barred = cells(lambda across, down: (255, 255, 255) if across in (0, 1, 10, 11) else (200, 30, 30) if down < 9 else (20, 20, 90))
+        self.assertIn("none", found(("open library", "1", barred), size=(500, 500)))
+        self.assertIn("alone", found(("open library", "1", barred)))
+
     def test_different_covers_are_never_chosen_from(self):
         self.assertIn("do not agree", found(("open library", "1", RED), ("shop", "1", BLUE))["none"])
         self.assertIn("two covers", found(*((source, "1", small) for source in ("open library", "shop") for small in (RED, BLUE)))["none"])
@@ -176,10 +186,10 @@ class Maker:
 
 
 class Reader:
-    child = None
+    child, pages = None, 200
 
     def ask(self, task, path, wanted=None):
-        return {"front": [IMPRINT]}
+        return {"front": [IMPRINT], "pages": self.pages}
 
     def interrupt(self):
         pass
@@ -230,9 +240,22 @@ class Search(unittest.TestCase):
 
     def test_a_lone_picture_without_the_title_is_refused(self):
         item_id = self.add()
-        self.assertEqual(self.work(cover_search.Lane(Maker({"alone": "0.picture"}), Reader()), "ANOTHER THING"), "none")
+        self.assertEqual(self.work(cover_search.Lane(Maker({"alone": "0.picture"}), Reader()), "SOMETHING ELSE"), "none")
         self.assertEqual(self.shown()[0], "none")
         self.assertFalse(cover_search.picture_of(server.DATA_DIR, item_id).exists())
+
+    def test_letters_that_are_drawn_are_read_with_some_errors(self):
+        for title, said, is_shown in (("Baroque Reason", "Barioque\nReason", True), ("Failure", "F A I L\nU R E", True), ("Time", "Tine", False), ("Dissemination", "Jacques Derrida", False)):
+            with self.subTest(title):
+                self.assertIs(cover_search.shows_title(title, said), is_shown)
+
+    def test_the_author_is_enough_if_the_catalogue_names_the_book(self):
+        for is_named, wanted in ((True, "found"), (False, "none")):
+            self.setUp()
+            self.add()
+            edition = cover_find.Edition("9780306406157", "", None, "", (), "", is_named)
+            with self.subTest(is_named), mock.patch.object(cover_find, "editions", return_value=[edition]):
+                self.assertEqual(self.work(cover_search.Lane(Maker({"alone": "0.picture"}), Reader()), "D R A W N\nAnn Writer"), wanted)
 
     def test_agreed_pictures_need_no_title_but_a_stand_in_is_refused(self):
         self.add()
@@ -275,6 +298,12 @@ class Search(unittest.TestCase):
         edition = cover_find.Edition("9780306406157", "", None, "", (), "", False)
         with mock.patch.object(cover_find, "editions", return_value=[edition]):
             self.assertEqual(self.work(cover_search.Lane(Maker({"sure": "0.picture"}), Reader()), "ANOTHER BOOK"), "none")
+
+    def test_a_file_of_a_few_pages_gets_no_book_cover(self):
+        self.add(isbn="9780306406157")
+        reader = Reader()
+        reader.pages = 4
+        self.assertEqual(self.work(cover_search.Lane(Maker({"sure": "0.picture"}), reader)), "none")
 
     def test_articles_and_books_that_are_still_read_wait(self):
         self.add(kind="journal")
