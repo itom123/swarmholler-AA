@@ -75,6 +75,10 @@ class Choice(unittest.TestCase):
         self.assertIn("none", found(("open library", "1", page)))
         self.assertIn("alone", found(("shop", "1", page)))
 
+    def test_a_picture_with_white_bars_gives_way_to_the_cover(self):
+        barred = cells(lambda across, down: (255, 255, 255) if across in (0, 1, 10, 11) else (200, 30, 30) if down < 9 else (20, 20, 90))
+        self.assertEqual(found(("open library", "1", barred), ("shop", "1", RED)), {"alone": "1"})
+
     def test_different_covers_are_never_chosen_from(self):
         self.assertIn("do not agree", found(("open library", "1", RED), ("shop", "1", BLUE))["none"])
         self.assertIn("two covers", found(*((source, "1", small) for source in ("open library", "shop") for small in (RED, BLUE)))["none"])

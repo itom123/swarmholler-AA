@@ -10,6 +10,7 @@ LEAST_EDGE = 300
 GOOD_EDGE = 450
 SHAPES = (0.5, 1.2)
 GROUND, BARE = 32, 0.85
+WHITE = 248
 PAPER, GREY, INK, MOST_INK = 225, 26, 150, 0.06
 COPY = "archive"
 SHOP = "shop"
@@ -39,6 +40,12 @@ def is_bare(small: list[int]) -> bool:
     return sum(max(abs(value - middle) for value, middle in zip(dot, paper)) <= GROUND for dot in dots) >= BARE * len(dots)
 
 
+def has_bars(small: list[int]) -> bool:
+    wide, high = SMALL
+    column = [min(small[3 * (down * wide + across) + part] for down in range(high) for part in range(3)) for across in range(wide)]
+    return column[0] >= WHITE and column[-1] >= WHITE and min(column) < WHITE - GROUND
+
+
 def is_title_page(picture: dict) -> bool:
     dots = [picture["small"][at:at + 3] for at in range(0, len(picture["small"]), 3)]
     is_plain = min(ground(picture["small"])) >= PAPER and max(max(dot) - min(dot) for dot in dots) <= GREY
@@ -65,7 +72,7 @@ def choose(pictures: list[dict]) -> dict:
     usable = [one for one in pictures if max(one["width"], one["height"]) >= LEAST_EDGE and SHAPES[0] <= one["width"] / one["height"] <= SHAPES[1]]
     if not usable:
         return {"none": "no picture is large enough"}
-    rich = [one for one in usable if not is_bare(one["small"]) and not is_title_page(one)]
+    rich = [one for one in usable if not is_bare(one["small"]) and not is_title_page(one) and not has_bars(one["small"])]
     alike = groups(rich or usable)
     sure = [group for group in alike if is_agreed(group)]
     if len(sure) > 1:
