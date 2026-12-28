@@ -16,6 +16,9 @@ const { journey } = await from('journey')
 const shelf = await from('shelf-list')
 const { isEcho } = await from('echo')
 const { picturesOf } = await from('covers')
+const { jacketOf } = await from('cloth')
+const { initialsOf, languageOf, linesOf, uprightTitle } = await from('lettering')
+const { inkOf, paint, printJacket } = await from('jacket')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
 const ids = (items) => items.map(({ id }) => id)
@@ -529,6 +532,82 @@ test('a damaged or missing choice is no problem', () => {
   assert.deepEqual(readChoice(undefined), {})
   assert.deepEqual(readChoice({ getItem: () => { throw new Error('closed') }, setItem: () => {} }), {})
   assert.doesNotThrow(() => saveChoice({ getItem: () => null, setItem: () => { throw new Error('full') } }, {}))
+})
+
+test('subject families cross languages and the keyword shade ignores case, duplicates, order and excerpt markers', () => {
+  const binding = (subjects, keywords, coverHue = 45) => jacketOf(sparseBook({ coverHue, meta: { ...sparseBook().meta, subjects, keywords } }))
+  const novel = binding(['fiction'], ['water', 'wood'])
+  assert.deepEqual(binding(['文学'], [' WOOD ', 'excerpt', 'water', 'wood']), novel)
+  assert.equal(binding(['소설'], ['water', 'wood'], 320).cloth, novel.cloth)
+  assert.notEqual(binding(['fiction'], ['city']).cloth, novel.cloth)
+  assert.notEqual(binding(['歴史'], ['water', 'wood']).cloth, novel.cloth)
+  assert.equal(binding(['science fiction'], ['water', 'wood']).cloth, novel.cloth)
+  assert.equal(binding(['computer science'], []).cloth, binding(['컴퓨터'], []).cloth)
+  assert.equal(binding(['政治科学'], []).cloth, binding(['political science'], []).cloth)
+  assert.equal(binding([], ['Histoire']).cloth, binding(['history'], ['Histoire']).cloth)
+  assert.equal(binding([], ['تنوع'], 40).cloth, binding([], ['تنوع'], 128).cloth)
+  assert.deepEqual(binding([], ['excerpt']), binding([], []))
+  assert.equal(jacketOf(coming('pending')).cloth, binding([], [], 120).cloth)
+  assert.equal(jacketOf(sparseBook({ kind: 'journal' })).paper, true)
+  const suggested = sparseBook({ suggestion: { fields: { subjects: ['fiction'], keywords: ['water', 'wood'] } }, coverHue: 45 })
+  assert.deepEqual(jacketOf(suggested), novel)
+  assert.equal(jacketOf({ ...suggested, meta: { ...suggested.meta, subjects: ['history'] } }).cloth, binding(['history'], ['water', 'wood']).cloth)
+})
+
+test('the ink on every automatic cloth has enough contrast for small type', () => {
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16) / 255)
+    const linear = (v) => v < 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+  }
+  for (let coverHue = 0; coverHue < 360; coverHue++) {
+    const { cloth } = jacketOf(coming('new', { coverHue }))
+    const [dark, light] = [cloth, inkOf(cloth)].map(luminance).sort((a, b) => a - b)
+    assert.ok((light + 0.05) / (dark + 0.05) > 4.5, cloth)
+  }
+})
+
+test('jacket lettering keeps native scripts, joined characters and punctuation', () => {
+  assert.deepEqual(uprightTitle('夏の雨'), ['夏', 'の', '雨'])
+  for (const line of ['木・火', '青いノート', '春 2020', '한글', '二つの空と二つの街']) assert.equal(uprightTitle(line), null)
+  assert.equal(initialsOf('「霞と雨」'), '霞と')
+  assert.equal(initialsOf('暮色中的纸'), '暮色')
+  assert.equal(initialsOf('A\u0301gua Nova'), 'A\u0301N')
+  assert.equal(initialsOf('किताब'), 'कि')
+  assert.equal(languageOf('zh_Hant_TW', '書'), 'zh-hant-tw')
+  assert.equal(languageOf('', '星の窓'), 'ja')
+  assert.equal(languageOf('', '달빛'), 'ko')
+  const measure = (text) => Array.from(text).length
+  assert.deepEqual(linesOf('北風「海辺」', measure, 3, 3).lines, ['北風', '「海', '辺」'])
+  assert.deepEqual(linesOf('river harbour', measure, 7, 2).lines, ['river', 'harbour'])
+  assert.deepEqual(linesOf('e\u0301e\u0301e\u0301', measure, 3, 1), { lines: ['e\u0301…'], shortened: true })
+  assert.deepEqual(linesOf('星の窓', measure, 4, 1), { lines: ['星の窓'], shortened: false })
+})
+
+test('one plain ground, title and author for the shelf and the 3D book', async () => {
+  const text = []
+  const grounds = []
+  const pen = {
+    scale() {},
+    fillRect(...box) { grounds.push([this.fillStyle, ...box]) },
+    measureText(line) { return { width: Array.from(line).length * parseFloat(this.font) * 0.55 } },
+    fillText(line, x, y) { text.push([line, x, y, this.direction]) },
+  }
+  const canvas = { getContext: () => pen, toBlob(done) { done('printed') } }
+  const work = coming('proof', { title: '夏の雨', authors: ['光'] })
+  paint(canvas, jacketOf(work), 2 / 3, 200)
+  assert.equal(grounds.length, 1)
+  assert.deepEqual(text.map(([line]) => line), ['夏', 'の', '雨', '光'])
+  assert.ok(text.every(([, x, y], i) => x === 520 && (!i || y > text[i - 1][2])))
+  document.createElement = () => canvas
+  const printed = printJacket(work, 2 / 3)
+  assert.equal(printJacket(work, 2 / 3), printed)
+  assert.equal(await printed, 'printed')
+  assert.deepEqual(text.slice(4), text.slice(0, 4))
+  assert.deepEqual(grounds[0], grounds[1])
+  paint(canvas, jacketOf(coming('rtl', { title: 'نور البحر', authors: [] })), 0.86, 150)
+  assert.equal(text.at(-1)[3], 'rtl')
+  assert.equal(text.at(-1)[1], 920)
 })
 
 test('a cover offers each size that it has, with its true width', () => {

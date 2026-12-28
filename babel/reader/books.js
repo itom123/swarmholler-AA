@@ -89,7 +89,9 @@ async function takeInPieces(item, since, source) {
 
 function dye(book, item) {
   if (book.look.coverMode === 'image') return
-  book.look = { ...book.look, cloth: item.cloth, ink: IVORY, accent: luminance(book.look.accent) > 0.3 ? book.look.accent : GOLD }
+  const dark = luminance(item.cloth) < 0.18
+  const accent = luminance(book.look.accent) > 0.3 ? book.look.accent : GOLD
+  book.look = { ...book.look, cloth: item.cloth, ink: dark ? IVORY : '#182333', accent: dark ? accent : '#182333' }
 }
 
 function dress(book, item) {

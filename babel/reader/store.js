@@ -99,7 +99,7 @@ export async function getFile(id) {
   return { size: source.size, type: 'application/pdf', arrayBuffer: async () => ticketOf(id, source) }
 }
 
-export const getCover = async (id) => await pictureOf(id) ?? files.blobOf(await engine.getCover(id), 'image/jpeg')
+export const getCover = async (id) => await pictureOf(id, bookOf(id)) ?? files.blobOf(await engine.getCover(id), 'image/jpeg')
 
 export async function getMade(id) {
   const made = await engine.getMade(id)

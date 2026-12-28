@@ -4,7 +4,8 @@ import { canGoBack, navigate } from '@/app/router'
 import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
-import { CLOTHS, clothOf } from './cloth'
+import { jacketOf } from './cloth'
+import { printJacket } from './jacket'
 import { noteOf, type Citation } from './citation'
 import { coverPath, LARGEST } from './covers'
 import { fillScreen } from './full-screen'
@@ -23,7 +24,7 @@ type Guest = {
   size: number
   file: string
   cloth: string
-  cover: { url: string; cloth: string } | null
+  cover: { url: string; cloth: string } | { print: (aspect: number) => Promise<Blob | null>; cloth: string } | null
   rtl: boolean
   designed: boolean | null
   pages: boolean
@@ -142,9 +143,11 @@ export function byline(authors: readonly string[]): string {
 function guestOf(item: Item): Guest {
   const { meta, name } = indexed(item)
   const { ext, size, sha256, designed = null } = item.file
+  const { cloth } = jacketOf(item)
+  const fallback = item.kind === 'book' ? { cloth, print: (aspect: number) => printJacket(item, aspect) } : null
   return {
-    id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth: CLOTHS[clothOf(item.coverHue)],
-    cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : null, rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
+    id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth,
+    cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : fallback, rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
     designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
   }
 }

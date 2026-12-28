@@ -14,9 +14,10 @@ const lightness = (hex) => {
 
 const coverOf = (id) => host.item(itemOf(id))?.cover ?? null
 
-export function pictureOf(id) {
+export function pictureOf(id, book) {
   const cover = coverOf(id)
   if (!cover) return null
+  if (cover.print) return book?.look?.own ? null : cover.print(book?.aspect ?? 2 / 3)
   if (!pictures.has(cover.url)) {
     const picture = fetch(cover.url, { credentials: 'same-origin' }).then((answer) => (answer.ok ? answer.blob() : null)).catch(() => null)
     picture.then((blob) => { if (!blob) pictures.delete(cover.url) })
