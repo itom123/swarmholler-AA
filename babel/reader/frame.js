@@ -96,12 +96,18 @@ export function beyond({ data, width, height }, box) {
   return { l: left === undefined ? box.l : left / width, r: right === undefined ? box.r : (right + 1) / width, t: top === undefined ? box.t : top / height, b: foot === undefined ? box.b : (foot + 1) / height }
 }
 
+function onCanvas({ data, width, height }) {
+  const sheet = Object.assign(document.createElement('canvas'), { width, height })
+  sheet.getContext('2d').putImageData(new ImageData(data, width, height), 0, 0)
+  return sheet
+}
+
 function small(canvas) {
   const [width, height] = [GRID, Math.round((GRID * canvas.height) / canvas.width)]
   const copy = Object.assign(document.createElement('canvas'), { width, height })
   const pen = copy.getContext('2d', { willReadFrequently: true })
   pen.imageSmoothingQuality = 'high'
-  pen.drawImage(canvas, 0, 0, width, height)
+  pen.drawImage(canvas.data ? onCanvas(canvas) : canvas, 0, 0, width, height)
   return pen.getImageData(0, 0, width, height)
 }
 
@@ -314,7 +320,8 @@ export function connect({ reader }) {
   }
 
   reader.showPage = (n, canvas, height) => {
-    if (paper && frame !== null && !pictures.has(n)) pictures.set(n, { image: small(canvas), scanned: !reader.press || canvas.typed === 0 })
+    const isLetGo = canvas.data === null || canvas.width < 2
+    if (paper && frame !== null && !isLetGo && !pictures.has(n)) pictures.set(n, { image: small(canvas), scanned: !reader.press || canvas.typed === 0 })
     showPage(n, canvas, height)
     if (frame) refit(n)
     else void study()

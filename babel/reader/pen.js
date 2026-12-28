@@ -213,8 +213,8 @@ export function steadyThePen() {
       return this.within ? lastPart(stroke, ...this.within) : stroke
     },
 
-    setOver(over) {
-      if (!over || !this.over || !sameOver(over, this.over)) setOver.call(this, over)
+    setOver(over, as = 'over') {
+      if (!over || !this[as] || !sameOver(over, this[as])) setOver.call(this, over, as)
     },
 
     drawOver(page, ctx, width, height) {

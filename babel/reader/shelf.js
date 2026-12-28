@@ -94,5 +94,6 @@ export async function arrange(wanted) {
 
 export function connect(folio) {
   app = folio
+  app.putAside = (books) => Promise.all(books.map(({ id }) => deleteBook(id)))
   tellSoon()
 }

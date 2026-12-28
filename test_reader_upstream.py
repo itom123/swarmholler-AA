@@ -227,7 +227,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("panel", places)
         self.assertIn("#rb-close", [control.strip() for control in controls])
         self.assertLessEqual({"rb-close", "setPlank", "openBookById", "this-book", "data-pane", "leaves"}, upstream.needed(ours))
-        self.assertFalse({"data-forms", "data-held", "data-ours", "fff", "55"} & upstream.needed(ours))
+        self.assertFalse({"data-forms", "data-held", "data-ours", "pulse", "fff", "55"} & upstream.needed(ours))
 
     def test_each_file_of_the_engine_that_we_name_is_watched(self):
         watched = {}

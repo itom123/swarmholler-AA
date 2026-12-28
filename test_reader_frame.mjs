@@ -174,6 +174,27 @@ test('a picture beyond the print counts, but not the edges of a scan that has it
   }
 })
 
+test('a page that a worker painted comes as plain pixels, and its picture counts too', async (t) => {
+  const { createElement } = document
+  t.after(() => { document.createElement = createElement; delete globalThis.ImageData })
+  globalThis.ImageData = class { constructor(data, width, height) { Object.assign(this, { data, width, height }) } }
+  document.createElement = () => {
+    const canvas = { getContext: () => ({
+      putImageData: (pixels) => { canvas.pixels = pixels },
+      drawImage: (source) => { if (!source.getContext) throw new TypeError('not a picture'); canvas.pixels = source.pixels },
+      getImageData: () => canvas.pixels,
+    }) }
+    return canvas
+  }
+  const painted = sheet((u, v) => (u > 0.02 && v > 0.3 && v < 0.5 && Math.floor(v * 60) % 2 ? 40 : 250))
+  const { reader } = await opened(onPage)
+  const usual = reader.rest.z
+  reader.showPage(21, { width: 128, height: 192, data: null, typed: 900 }, 192)
+  assert.equal(reader.rest.z, usual)
+  reader.showPage(21, { ...painted, typed: 900 }, 192)
+  assert.ok(reader.rest.z < usual)
+})
+
 test('a scan, a wide screen and a tablet show the paper', async () => {
   const scan = await opened(() => ({ lines: [] }))
   near(scan.reader.rest.z, scan.paper, 1e-9)

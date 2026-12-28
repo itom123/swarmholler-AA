@@ -75,6 +75,17 @@ test('shelves are made, renamed, ordered and removed in one go', async () => {
   assert.deepEqual(w.saved, ['s-3', 's-9', 's-1'])
 })
 
+test('a book that is removed in the reader leaves the account, and does not wait in a hidden bin', async () => {
+  Object.assign(w, { gone: [], finish: [] })
+  const app = { shelves: [], metas: [], putAside() { throw new Error('the bin of the engine') } }
+  ours.connect(app)
+  const books = [{ id: 'a' }, { id: 'b' }]
+  const removed = app.putAside(books)
+  assert.deepEqual([w.gone, books], [['a', 'b'], [{ id: 'a' }, { id: 'b' }]])
+  w.finish.forEach((done) => done())
+  await removed
+})
+
 test('several books are marked as removed at once, so a tab that closes then forgets none of them', async () => {
   Object.assign(w, { gone: [], finish: [] })
   let loaded = 0
