@@ -360,7 +360,7 @@ async function write<T>(work: () => Promise<T>, preview?: (s: State) => State): 
   }
 }
 
-export const send = (path: string, method: string, body?: unknown) => api(path, { method, body })
+export const send = (path: string, method: string, body?: unknown, headers?: Record<string, string>) => api(path, { method, body, headers })
 const onItem = (id: string, change: (item: Item) => Item) => (s: State): State => ({ ...s, items: s.items.map((item) => (item.id === id ? change(item) : item)) })
 const onUser = (id: number, patch: Partial<User>) => (s: State): State => ({ ...s, users: s.users.map((user) => (user.id === id ? { ...user, ...patch } : user)) })
 

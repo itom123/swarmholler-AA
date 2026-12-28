@@ -16,6 +16,30 @@ const { journey } = await from('journey')
 const shelf = await from('shelf-list')
 const { isEcho } = await from('echo')
 const { picturesOf } = await from('covers')
+const notes = await from('notes')
+
+test('a note opens the matching PDF page only, never a tablet EPUB position', () => {
+  const original = { format: 'pdf', page: 15, sourcePage: 12 }
+  assert.equal(notes.pageToRead(original), 12)
+  assert.deepEqual(notes.sheetOf(original), { look: 'pdf', number: 12, tablet: 15 })
+  for (const format of ['notebook', 'epub']) {
+    assert.equal(notes.pageToRead({ ...original, format }), null)
+    assert.equal(notes.sheetOf({ ...original, format }).number, 15)
+  }
+  assert.equal(notes.pageToRead({ ...original, sourcePage: null }), null)
+  assert.equal(notes.queryOf(' 한 '), '한')
+})
+
+test('a page has one card and no machine reading is shared with it', () => {
+  const typed = { id: 'a', kind: 'typed', format: 'pdf', revision: 'r', shared: false }
+  const ink = { ...typed, id: 'b', kind: 'ink', origin: 'machine' }
+  const other = { ...typed, id: 'c', revision: 's', format: 'epub' }
+  const hits = [typed, ink, other]
+  assert.deepEqual(notes.lanesOf(hits).map(lane => [lane.format, lane.pages.length]), [['pdf', 1], ['epub', 1]])
+  const shared = notes.withShare({ hits }, 'r', true)
+  assert.deepEqual(shared.hits.map(hit => hit.shared), [true, false, false])
+  assert.equal(typed.shared, false)
+})
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
 const ids = (items) => items.map(({ id }) => id)
