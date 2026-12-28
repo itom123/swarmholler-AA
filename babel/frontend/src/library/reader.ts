@@ -5,6 +5,7 @@ import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { CLOTHS, clothOf } from './cloth'
+import { noteOf, type Citation } from './citation'
 import { coverPath, LARGEST } from './covers'
 import { fillScreen } from './full-screen'
 import { journey } from './journey'
@@ -50,6 +51,7 @@ type Host = {
   account: number
   theme: Theme
   item(name: string): Guest | null
+  quote(name: string, page: string): Citation | null
   holds(file: string | null): boolean
   connect(engine: Engine): void
   failed(error: Error & { unable?: boolean }): void
@@ -185,6 +187,10 @@ function hostFor(account: number): Host {
     item: (name) => {
       const item = itemNamed(name, current())
       return item && guestOf(item)
+    },
+    quote: (name, page) => {
+      const item = itemNamed(name, current())
+      return item && noteOf({ kind: item.kind, ...indexed(item).meta, title: item.meta.title || item.file.name }, page)
     },
     holds: (file) => current().items.some((item) => item.file.sha256 === file && item.deletedAt === null && (item.visibility === 'public' || isMine(item, account))),
     connect: (made) => {

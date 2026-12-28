@@ -242,6 +242,8 @@ BOOK_SUFFIXES = (
     ".doc", ".docx", ".odt", ".rtf", ".m4b", ".aax",
     ".zip", ".rar", ".7z", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".zst",
 )
+TOP_FILES = {"index.html", "requirements.txt"}
+LOOSE_SUFFIXES = (".txt", ".html", ".htm", ".csv", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".gif")
 MEDIA_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"\x00\x00\x01\x00", b"wOFF", b"wOF2")
 
 
@@ -262,6 +264,8 @@ def forbidden_reason(rel: str) -> str | None:
         return "environment/secret file"
     if name.endswith(FORBIDDEN_SUFFIXES) or ".db-" in name:
         return "database/log/key file"
+    if len(parts) == 1 and name.endswith(LOOSE_SUFFIXES) and name not in TOP_FILES:
+        return "loose page, note or picture in the main folder"
     if parts[0] in BOOK_STORES and len(parts) > 1:
         return "book folder"
     if name.endswith(BOOK_SUFFIXES):

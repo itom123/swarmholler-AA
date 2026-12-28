@@ -1,6 +1,7 @@
+import { open } from './printed.js'
 import { host } from './realm.js'
 
-const ROOM = { side: 14, head: 12, foot: 12 }
+const ROOM = { side: 14, number: 7, head: 12, foot: 12 }
 const READING_PX = 17
 const CLOSEST = 4
 const CLOSER = 1.6
@@ -62,6 +63,8 @@ export function frameOf(pages) {
   const { t, b } = both
   return { sides: alike ? [mirror(both), both] : [{ ...one, t, b }, { ...other, t, b }], type: middling(found.map(({ print }) => print.type)) }
 }
+
+export const withNumbers = (box, n, reach = 0) => (n % 2 ? { ...box, r: Math.min(1, box.r + reach) } : { ...box, l: Math.max(0, box.l - reach) })
 
 export function stretch(box, more) {
   const { l, r, t, b } = more
@@ -147,9 +150,12 @@ export function connect({ reader }) {
 
   const spreadToCome = () => (reader.fan ? reader.fan.s1 : reader.ahead)
   const pageOn = (side) => 2 * spreadToCome() + reader.d.from - 1 + side
+  const reach = () => open.prints?.reach ?? 0
   const usualOn = (n) => frame.sides[Math.abs(n) % 2]
+  const roomOn = (n) => (!reach() ? [ROOM.side, ROOM.side] : n % 2 ? [ROOM.side, ROOM.number] : [ROOM.number, ROOM.side])
+  const boxOf = (n) => withNumbers(printBoxOf(n), n, reach())
 
-  function boxOf(n) {
+  function printBoxOf(n) {
     let box = usualOn(n)
     const print = printOf(reader.text?.words(n, () => refit(n)))
     if (print) box = stretch(box, print)
@@ -193,11 +199,11 @@ export function connect({ reader }) {
 
   function zoomFor(box) {
     const { app } = reader
-    const [across, down] = [app.width - 2 * ROOM.side, app.height - Math.max(ROOM.head, inset('top')) - Math.max(ROOM.foot, inset('bottom'))]
+    const [across, down] = [app.width - ROOM.side - roomOn(0)[0], app.height - Math.max(ROOM.head, inset('top')) - Math.max(ROOM.foot, inset('bottom'))]
     let z = paper
     for (let i = 0; i < 6; i += 1) {
       const page = reader.pageAt(1, z)
-      z *= Math.min(across / (page.w * Math.max(wide(box), ...frame.sides.map(wide))), down / (page.h * (box.b - box.t)), READING_PX / (page.h * frame.type))
+      z *= Math.min(across / (page.w * Math.max(wide(box), ...frame.sides.map((side) => wide(side) + reach()))), down / (page.h * (box.b - box.t)), READING_PX / (page.h * frame.type))
     }
     return Math.min(CLOSEST, z)
   }
@@ -273,7 +279,7 @@ export function connect({ reader }) {
     const box = boxOf(pageOn(side))
     const page = reader.pageAt(side, z)
     const unit = reader.worldPerPx(z)
-    const u = middle(box.l, box.r, page.w, app.width, ROOM.side, ROOM.side)
+    const u = middle(box.l, box.r, page.w, app.width, ...roomOn(pageOn(side)))
     const v = middle(box.t, box.b, page.h, app.height, Math.max(ROOM.head, inset('top')), Math.max(ROOM.foot, inset('bottom')))
     reader.rest = { z, x: page.x + (u - 0.5 + leans[side]) * page.w * unit, y: page.y + (0.5 - v) * page.h * unit }
     feel()

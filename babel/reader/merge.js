@@ -18,9 +18,10 @@ export const plain = (book) => JSON.parse(JSON.stringify({ ...book, id: undefine
 
 export const isWhole = (book) => book?.pages > 0 && !!book.look
 
-const settingOf = ({ text }) => (text ? [text.style, text.choice ?? {}] : null)
+const settingOf = ({ text }) => (text ? [text.style, text.choice ?? {}, ...(text.prints ? ['prints'] : [])] : null)
+const isNumbered = (text) => text?.prints !== undefined
 
-export const isSetLike = ({ text }, book) => !text || same(text.choice ?? {}, book.text?.choice ?? {})
+export const isSetLike = ({ text }, book) => !text || same(text.choice ?? {}, book.text?.choice ?? {}) && isNumbered(text) === isNumbered(book.text)
 export const sameFile = (a, b) => (a.turned || a.pages) === (b.turned || b.pages) && same(settingOf(a), settingOf(b))
 export const alike = (a, b) => sameFile(a, b) && !a.turned === !b.turned
 

@@ -15,6 +15,7 @@ import { holdTheNib } from './nib.js'
 import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
 import * as place from './place.js'
+import { connect as offerQuotes } from './quote.js'
 import * as ours from './shelf.js'
 import { bindInSilk } from './silk.js'
 import { connect as stayOnThePage } from './stay.js'
@@ -131,6 +132,7 @@ async function start() {
   bindInSilk(app)
   showTabs(app)
   stayOnThePage(app)
+  offerQuotes(app)
   ours.connect(app)
   markOnce(app.reader)
   lookAtEdges(app)
