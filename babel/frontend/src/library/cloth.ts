@@ -1,3 +1,59 @@
-export const CLOTHS = ['#2c4a75', '#8a3a41', '#35675a', '#a67a2f', '#67457a', '#505c6c', '#a9573c', '#2e7680']
+import { indexed, isArrival, labelOf, normalizeUploadText, type Book } from './user-library.ts'
 
-export const clothOf = (hue: number) => Math.floor((hue % 360) / 45)
+const DYES: [string, string, RegExp][] = [
+  ['#263967', '#c6d3e4', /^(?:science|sciences)$|\b(?:natural sciences?|physics|mathematics|astronomy|mathematiques|physique)\b|^(?:科学|科學|과학)$|物理|数学|數學|天文|수학/u],
+  ['#702844', '#e7c9c8', /\b(?:literature|fiction|novels?|poetry|litterature|roman|poesie|poesia|literatura)\b|文学|文學|小说|小說|詩|诗|문학|소설/u],
+  ['#155247', '#c8d9c9', /\b(?:nature|biology|ecology|environment|botany|medicine|biologie|ecologie|medecine)\b|自然|生物|生态|生態|环境|環境|医学|醫學|생물|의학/u],
+  ['#763923', '#e9d3b1', /\b(?:history|biography|archaeology|histoire|historia|geschichte|biographie)\b|历史|歷史|歴史|传记|傳記|考古|역사/u],
+  ['#503366', '#d7cee0', /\b(?:philosophy|religion|ethics|psychology|philosophie|psychologie|philosophical)\b|哲学|哲學|宗教|心理|伦理|倫理|철학|심리/u],
+  ['#344257', '#d1d6d8', /\b(?:politics|political|law|society|sociology|economics|politique|droit|sociologie|economie)\b|政治|经济|經濟|法律|社会|社會|사회|정치/u],
+  ['#90343a', '#ebc4ab', /\b(?:arts?|design|architecture|music|cinema|painting|photography|musique|kunst)\b|艺术|藝術|芸術|设计|設計|音楽|音乐|音樂|美术|美術|建築|建筑|예술|음악/u],
+  ['#10546a', '#bcd9d9', /\b(?:computing|computer|technology|engineering|programming|informatics|informatique|software)\b|技术|技術|計算機|计算机|工程|编程|編程|기술|컴퓨터/u],
+]
+
+const colourNumber = (word: string) => {
+  let n = 17
+  for (const letter of word) n = (Math.imul(n, 31) + letter.codePointAt(0)!) >>> 0
+  return n
+}
+
+const terms = (values: string[]) => [...new Set(values.map((value) => normalizeUploadText(value).normalize('NFC')).filter((word) => word && word !== 'excerpt'))].sort()
+
+function family(subjects: string[], keywords: string[], seed: number) {
+  for (const labels of [subjects, keywords]) {
+    const votes = DYES.map(([, , pattern]) => labels.filter((label) => pattern.test(label)).length)
+    const most = Math.max(...votes)
+    if (most) return votes.indexOf(most)
+  }
+  const first = subjects[0] ?? keywords[0]
+  return first ? colourNumber(first) % DYES.length : Math.floor(seed / 45) % DYES.length
+}
+
+const known = new WeakMap<Book, Jacket>()
+
+export function jacketOf(book: Book): Jacket {
+  const made = known.get(book)
+  if (made) return made
+  const jacket = design(book)
+  known.set(book, jacket)
+  return jacket
+}
+
+function design(book: Book) {
+  const meta = isArrival(book) ? null : indexed(book).meta
+  const { title, authors } = labelOf(book)
+  const subjects = terms(meta?.subjects ?? [])
+  const keywords = terms(meta?.keywords ?? [])
+  const seed = Math.abs(Math.floor(book.coverHue || 0)) % 360
+  const [dark, pale] = DYES[family(subjects, keywords, seed)]
+  const tone = keywords.length ? colourNumber(keywords.join('|')) : seed
+  const paper = book.kind !== 'book'
+  const cloth = paper ? '#f6f4ee' : shade(tone % 5 < 2 ? pale : dark, tone % 13 - 6)
+  return { title, author: authors.join(', '), language: meta?.language || '', cloth, paper }
+}
+
+function shade(hex: string, change: number) {
+  return '#' + [1, 3, 5].map((at) => (parseInt(hex.slice(at, at + 2), 16) + change).toString(16).padStart(2, '0')).join('')
+}
+
+export type Jacket = Readonly<ReturnType<typeof design>>

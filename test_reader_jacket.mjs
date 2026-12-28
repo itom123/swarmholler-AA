@@ -64,6 +64,20 @@ test('a binding that the member chose stays, and a choice of the engine is no ch
   assert.deepEqual(seen.map(([, mode]) => mode), ['cloth', 'image'])
 })
 
+test('a missing cover is drawn for each shape, not fetched or written to the book', async () => {
+  const { app, book } = desk()
+  items.set('bound', { cover: { cloth: '#263967', print: async (shape) => `drawing ${shape}` } })
+  const entry = book('bound:pages')
+  const before = structuredClone(entry.meta)
+  app.shelf.buildModel(entry)
+  assert.equal(entry.look.coverMode, 'image')
+  assert.equal(entry.look.cloth, '#263967')
+  assert.deepEqual(entry.meta, before)
+  assert.equal(await pictureOf('bound:pages', { aspect: 0.76 }), 'drawing 0.76')
+  assert.equal(await pictureOf('bound', { look: { own: 1 } }), null)
+  assert.deepEqual(asked, [])
+})
+
 test('a picture is asked for once, and again after a failure', async () => {
   assert.equal(pictureOf('none'), null)
   assert.deepEqual(await Promise.all([pictureOf('real'), pictureOf('real')]), ['the picture', 'the picture'])

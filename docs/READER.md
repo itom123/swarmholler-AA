@@ -85,8 +85,8 @@ The second time, the book is already in the browser and opens at once. If the li
 The 3D book has [the cover of the library](../babel/README.md#covers), so it is the same book on the page and in the hand. `jacket.js` gets the picture once and gives it to Folio. The cloth of the back and the spine has the main colour of the cover, and the lettering on it is light or dark, whichever is easier to read.
 
 - **Only the drawing changes, never the record.** Folio's `coverMode` also decides at which page a book starts. If the module stored it, the notes and the last page of each member would move by one page. Thus the cover goes on the `look` of the moment, not on the stored `meta.look`. `test_reader_jacket.mjs` checks this.
+- **If no picture is available for a book,** the host draws [the same jacket as the shelf](UI.md#10-design-rules) at the book's aspect ratio. Only a cloth that the member chose goes back to the shelf. Otherwise the current labels set its colour, even for a book opened before the worker finished.
 - **The choice of the member wins.** A member who selects a cover or a cloth in the panel keeps it.
-- **A book without a cover** keeps the cloth binding of Folio.
 
 ## Original pages
 

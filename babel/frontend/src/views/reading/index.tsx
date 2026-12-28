@@ -42,7 +42,6 @@ type Tools = { selection: Selection; move: (moving: Moving) => void }
 
 const titleOf = ({ item }: Shelved) => indexed(item).name
 const shapeOf = ({ aspect }: Shelved) => Math.min(WIDEST, Math.max(NARROWEST, aspect ?? USUAL_ASPECT))
-const bindingOf = ({ cloth }: Shelved) => (cloth ? { '--cloth': cloth, '--cloth-deep': `color-mix(in srgb, ${cloth}, #000 34%)` } : {}) as CSSProperties
 
 function entriesFor(book: Shelved, { selection, move }: Tools): MenuEntry[] {
   return [
@@ -71,7 +70,7 @@ function Line({ book, open = false }: { book: Shelved; open?: boolean }) {
 }
 
 function Bound({ book, sizes, ...rest }: { book: Shelved; sizes: string; className?: string; tabIndex?: number; eager?: boolean; 'data-row'?: string }) {
-  return <Cover as={ReadLink} item={book.item} book={book.item} sizes={sizes} shape={shapeOf(book)} style={bindingOf(book)} aria-label={SHELF.goOn(titleOf(book))} {...rest} />
+  return <Cover as={ReadLink} item={book.item} book={book.item} sizes={sizes} shape={shapeOf(book)} cloth={book.cloth} aria-label={SHELF.goOn(titleOf(book))} {...rest} />
 }
 
 function Now({ book, tools }: { book: Shelved; tools: Tools }) {
