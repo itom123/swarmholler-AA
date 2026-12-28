@@ -190,6 +190,18 @@ The table `remarkable_documents` has one row for each document, without its name
 
 On 1,673 documents that were sorted by hand, the rules took 95% of the readable books and articles and no private paper. They also took some guides and reading lists.
 
+### Excerpts of a book that is here
+
+The owner decided on 28 December 2026 that an excerpt is not kept if the library has the whole book. `excerpts.py` checks this for all books and articles of the owner of the library, also when the whole book arrives later.
+
+1. **Marks.** `book_text.py` reads each file once and keeps one of 64 word sequences as a number (`data/text-marks/`). Two files that share enough of them are compared.
+2. **The same pages.** An excerpt has the pages of the book: each page starts and ends at the same words. At least 80% of its words and 70% of its pages must be the same (50% if it has the name of the book). The same text in another print, for example the journal version of a chapter, breaks its pages at other places and stays. On 33 real pairs, true excerpts had 71% to 100% equal pages, and other prints 0% to 27%.
+3. **Named source.** An entry with the keyword `excerpt` that names the book as its source needs 60% of the words only.
+4. **What stays:** a file with an ISBN, library data, DOI, arXiv number or publisher of its own; a file with more than 60% of the pages of the book; an entry with notes or in the vault of a member; the entries of other members; and an excerpt with page numbers of a book that is here only as EPUB.
+5. **To the trash.** The entry goes to the trash for the usual number of days, a Windows notice names it, and the audit log names the book. If a person restores it, it stays for ever.
+
+`BABEL_EXCERPTS=0` sets it to off.
+
 ### Scans in the Reading Room
 
 The owner decided on 25 December 2026 that the worker also reads the scans that were in the Reading Room on that day. `reading_room_scans.py` does this one time, when no uploaded scan waits.
@@ -245,13 +257,14 @@ A member never waits for a pause of more than 2.5 minutes: the book then opens a
 
 ### Covers
 
-The worker makes one cover for each file, for new books and for the books that are in the library already. The newest books come first. A cover comes only from the file of the book, never from another source.
+The worker makes one cover for each file, for new books and for the books that are in the library already. The newest books come first. The file of the book is always the first source. Only if it has no cover, the worker [looks for the cover of the same edition](#covers-from-outside).
 
 | File | Role |
 |---|---|
 | `covers.py` | The state of each file, in the table `covers`, and the place of its pictures |
 | `cover_lane.py` | The lane of the worker: the order, the attempts and the clean-up |
 | `cover_make.py`, `press/cover.js` | Finds the cover and draws it in all sizes, in a child process |
+| `cover_search.py`, `cover_find.py`, `cover_choice.py`, `press/likeness.js` | [Covers from outside](#covers-from-outside) |
 | `cover_sense.py`, `cover_model.json` | Decide if a page is a cover, and where the cover lies on the page |
 | `frontend/src/ui/Cover.tsx` | [Shows it](../docs/UI.md#10-design-rules), or the jacket that we design for a book without one |
 
@@ -284,6 +297,18 @@ A PDF needs the PDF renderer of the [OCR engine](#scans). Without it, PDF files 
 **The pictures are derived files,** `data/covers/<SHA-256>-<width>.webp`. They do not count for the quota. They are deleted with the last item that has the file. If one gets lost, it is made again. A failure gets 3 attempts. A missing file, a missing browser or a full disk costs no attempt.
 
 **A better method makes all covers again.** If you change how a cover is found or drawn, add 1 to `RECIPE` in `covers.py`. New books come first. The old cover stays until the new one is ready, also if the new attempt fails.
+
+#### Covers from outside
+
+Many scans and digital editions start with the title page. The owner decided on 28 December 2026 that the worker then finds the cover online, for all books and in future, but only the cover of exactly this edition. `cover_search.py` is the lane, with the table `cover_searches`.
+
+1. **The edition** (`cover_find.py`). The ISBN of the entry, or the ISBN that is printed on the imprint page. Open Library must have it under the title of the book. A book without an ISBN needs an edition whose year and publisher are both printed on its imprint page. Articles, and texts without an imprint, have no edition and keep our jacket.
+2. **The pictures.** Open Library by edition, the picture that a large bookshop shows for the ISBN, and, if these are not enough, the photograph of the copy in the Internet Archive.
+3. **The choice** (`cover_choice.py`). The pictures are compared in the closed browser. Title pages, plain cloth and small pictures do not count. If two independent sources show the same cover, it is the cover. If they show different covers, for example of the hardback and the paperback, there is no cover: a wrong version is worse than none. Open Library and the Internet Archive count as one source.
+4. **The words.** The [OCR engine](#scans) reads each chosen picture on this PC. A stand-in such as "cover coming soon" is refused. A picture that only one source has must show the title of the book.
+5. **Use.** The picture gets the same sizes as all covers. `covers.reason` starts with `found:` and names the source and the ISBN. The original stays in `data/cover-search/`, so a new file of the same book needs no new search.
+
+A search is made once. It is made again if title, authors or ISBN of the entry change. A book whose pages are [still being read](#full-text-of-a-scan) waits, unless the entry has an ISBN. A service that is away costs no attempt. Only the ISBN, or title and first author, leave the PC. `BABEL_COVER_SEARCH=0` sets it to off.
 
 **A wrong cover.** An administrator selects **This is not the cover** in the menu of the book. The book then has our jacket, for all members. Undo brings the cover back.
 

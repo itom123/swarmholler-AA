@@ -74,7 +74,7 @@ The picture of a [cover](../babel/README.md#covers) comes from the file of a str
 
 - **The closed Chrome draws it.** Our page can load only this one picture. The server stores and sends only the new WebP pictures, never the picture from the file. SVG pictures are refused.
 - **A cover has the access rule of its file.** The server checks it on each request. A browser that got a cover can keep it, but no cache between the browser and the server can (`private`). The address has no secret: without a session it gives nothing.
-- **Nothing is asked outside.** No title, ISBN or picture leaves the PC for a cover.
+- **Little is asked outside.** For a book without a cover in its file, the worker asks Open Library, the Internet Archive and the picture address of a bookshop for [the cover of the edition](../babel/README.md#covers-from-outside). It sends an ISBN, or a title and an author, and nothing about members. The pictures are data of strangers: only the closed browser opens them.
 
 ## The vault in the Library of Babel
 

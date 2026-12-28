@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "babel"))
+
+_TMP = tempfile.mkdtemp(prefix="babel-excerpts-test-")
+os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_LLM_API_KEY"] = ""
+os.environ["BABEL_OCR"] = "0"
+os.environ["LOCALAPPDATA"] = str(Path(_TMP) / "local")
+
+import book_text  # noqa: E402
+import excerpts  # noqa: E402
+import reading_shelf  # noqa: E402
+import server  # noqa: E402
+
+server.init_db()
+
+SOUNDS = [first + second for first in "bdfgklmnprst" for second in "aeiou"]
+
+
+def tearDownModule():
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+def page(number: int, words: int = 220) -> str:
+    chance = random.Random(number)
+    return " ".join("".join(chance.choice(SOUNDS) for _ in range(chance.randint(2, 4))) for _ in range(words))
+
+
+BOOK = [page(number) for number in range(30)]
+PAGES: dict[str, list[str]] = {}
+
+
+def of(path) -> tuple[list[str], str]:
+    return PAGES[Path(path).parent.name], ""
+
+
+class Reader:
+    child, data = None, server.DATA_DIR
+
+    def ask(self, task, path, wanted=None):
+        with mock.patch.object(book_text, "of", side_effect=of):
+            return book_text.marks(path) if task == "marks" else book_text.same(path, Path(wanted[0]))
+
+    def interrupt(self):
+        pass
+
+
+class SamePages(unittest.TestCase):
+    def test_pages_that_break_at_the_same_words_are_the_same(self):
+        again = " ".join(BOOK[4:8]).split()
+        reset = [" ".join(again[start:start + 170]) for start in range(0, len(again), 170)]
+        noisy = [text.replace(text.split()[50], "xx") for text in BOOK[4:8]]
+        PAGES.update(whole=BOOK, part=BOOK[4:8], reset=reset, noisy=noisy, other=[page(900)] * 4)
+        with mock.patch.object(book_text, "of", side_effect=of):
+            for name, inside, same in (("part", 1.0, 1.0), ("noisy", 0.9, 1.0), ("reset", 0.95, 0.0), ("other", 0.0, 0.0)):
+                said = book_text.same(Path(name) / "x", Path("whole") / "x")
+                with self.subTest(name):
+                    self.assertGreaterEqual(said["inside"], inside)
+                    self.assertLessEqual(abs(said["same"] - same), 0.2)
+
+    def test_marks_are_the_same_for_the_same_words(self):
+        PAGES.update(whole=BOOK, part=BOOK[4:12])
+        with mock.patch.object(book_text, "of", side_effect=of):
+            whole, part = (set(book_text.marks(Path(name) / "x")["marks"]) for name in ("whole", "part"))
+        self.assertGreater(len(part & whole), 0.8 * len(part))
+
+    def test_the_reader_runs_alone(self):
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        import zipfile
+
+        with zipfile.ZipFile(folder / "a.epub", "w") as book:
+            book.writestr("0.xhtml", f"<html><body>{BOOK[0]}</body></html>")
+        for task, said in (("marks", b"[]"), ("same", json.dumps([str(folder / "a.epub")]).encode())):
+            done = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "babel/book_text.py"), "", task, str(folder / "a.epub")], input=said, capture_output=True, timeout=60)
+            self.assertEqual(json.loads(done.stdout)["pages"], 1, done.stderr[-300:])
+
+
+class Excerpts(unittest.TestCase):
+    def setUp(self):
+        self.conn = server.db()
+        self.addCleanup(self.conn.close)
+        for table in ("text_marks", "kept_books", "reading_shelf", "item_files", "items", "audit_log", "users"):
+            self.conn.execute(f"DELETE FROM {table}")
+        for number, role in ((1, "admin"), (2, "member")):
+            self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash,role) VALUES(?,?,?,'A','x',?)", (number, f"{number}@example.org", f"u{number}", role))
+        self.conn.execute("INSERT INTO audit_log(action,target_id,created_at) VALUES('user.bootstrap_admin','1',?)", (server.now_iso(),))
+        self.conn.commit()
+        self.lane = excerpts.Lane(Reader())
+
+    def add(self, title: str, pages: list[str], owner: int = 1, extension: str = "pdf", visibility: str = "private", **more) -> str:
+        item_id, now = str(uuid.uuid4()), server.now_iso()
+        PAGES[item_id] = pages
+        values = {"id": item_id, "owner_id": owner, "kind": "book", "title": title, "authors": '["Ann Writer"]', "metadata_state": "ready", "visibility": visibility, "created_at": now, "updated_at": now, **more}
+        self.conn.execute(f"INSERT INTO items({','.join(values)}) VALUES({','.join('?' * len(values))})", tuple(values.values()))
+        self.conn.execute(
+            "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,'a.pdf',?,'application/pdf',1,?,?)",
+            (str(uuid.uuid4()), item_id, f"uploads/{item_id}/original.{extension}", extension, uuid.uuid4().hex * 2, now))
+        self.conn.commit()
+        return item_id
+
+    def work(self) -> list[str]:
+        excerpts.fill(self.conn)
+        with contextlib.redirect_stdout(io.StringIO()):
+            while self.lane.step(self.conn):
+                pass
+        return [row["title"] for row in self.conn.execute("SELECT title FROM items WHERE deleted_at IS NOT NULL ORDER BY title")]
+
+    def test_an_excerpt_goes_to_the_trash_in_both_orders(self):
+        self.add("The Whole Book", BOOK)
+        part = self.add("One Chapter", BOOK[5:12])
+        self.assertEqual(self.work(), ["One Chapter"])
+        row = self.conn.execute("SELECT * FROM items WHERE id=?", (part,)).fetchone()
+        self.assertTrue(row["purge_after"] > row["deleted_at"])
+        self.add("Early Chapter", (other := [page(number) for number in range(100, 130)])[3:9])
+        self.assertEqual(self.work(), ["One Chapter"])
+        self.add("Later Book", other)
+        self.assertEqual(self.work(), ["Early Chapter", "One Chapter"])
+        self.assertEqual(self.lane.moved, ["One Chapter", "Early Chapter"])
+
+    def test_a_restored_excerpt_stays(self):
+        self.add("The Whole Book", BOOK)
+        part = self.add("One Chapter", BOOK[5:12])
+        self.work()
+        self.conn.execute("UPDATE items SET deleted_at=NULL, purge_after=NULL WHERE id=?", (part,))
+        self.conn.execute("DELETE FROM text_marks")
+        self.assertEqual(self.work(), [])
+
+    def test_another_print_of_the_same_text_stays(self):
+        words = " ".join(BOOK[5:12]).split()
+        self.add("The Whole Book", BOOK)
+        self.add("Journal Article", [" ".join(words[start:start + 170]) for start in range(0, len(words), 170)])
+        self.assertEqual(self.work(), [])
+
+    def test_a_publication_of_its_own_stays(self):
+        self.add("The Whole Book", BOOK, publisher="Large House")
+        for title, first, more in (
+            ("Own Number", "All rights reserved. ISBN 978-0-306-40615-7", {}), ("Preprint", "arXiv:math/0101001v2", {}), ("Own House", "", {"publisher": "Small Press"}), ("Own Address", "", {"doi": "10.1234/x"}),
+        ):
+            self.add(title, [first, *BOOK[5:12]], **more)
+        self.assertEqual(self.work(), [])
+
+    def test_a_fragment_with_the_name_of_the_book_is_an_excerpt_in_any_printing(self):
+        self.add("The Whole Book", BOOK, publisher="Large House")
+        self.add("The Whole Book", BOOK[5:12], publisher="Paper Imprint")
+        self.assertEqual(self.work(), ["The Whole Book"])
+
+    def test_most_of_a_book_is_no_excerpt_and_an_epub_has_no_pages(self):
+        self.add("The Whole Book", BOOK)
+        self.add("Nearly All", BOOK[:22])
+        self.assertEqual(self.work(), [])
+        self.add("Another Book", others := [page(number) for number in range(200, 230)], extension="epub")
+        self.add("With Page Numbers", others[3:9])
+        self.assertEqual(self.work(), [])
+
+    def test_an_excerpt_that_names_its_source_needs_fewer_equal_pages(self):
+        words = " ".join(BOOK[5:12]).split()
+        pages = [" ".join(words[start:start + 170]) for start in range(0, len(words), 170)]
+        self.add("The Whole Book", BOOK)
+        self.add("Typed Again", pages, kind="journal", journal_name="The Whole Book", keywords='["excerpt"]')
+        self.assertEqual(self.work(), ["Typed Again"])
+
+    def test_notes_other_members_and_closed_books_protect_an_entry(self):
+        self.add("The Whole Book", BOOK)
+        self.add("Of A Member", BOOK[5:12], owner=2)
+        noted = self.add("With Notes", BOOK[12:19])
+        kept = self.add("In A Vault", BOOK[19:26], visibility="public")
+        self.conn.execute("INSERT INTO kept_books(user_id,item_id,kept_at) VALUES(2,?,'2026')", (kept,))
+        with mock.patch.object(reading_shelf, "noted", side_effect=lambda conn, item, sha256: {1: {1}} if item["id"] == noted else {}):
+            self.assertEqual(self.work(), [])
+
+    def test_a_whole_book_that_the_owner_cannot_open_does_not_count(self):
+        self.add("The Whole Book", BOOK, owner=2)
+        self.add("One Chapter", BOOK[5:12])
+        self.assertEqual(self.work(), [])
+
+    def test_a_notice_names_them_once(self):
+        self.lane.moved, self.lane.tells_at = ["One Chapter"], 0.0
+        self.lane.tell()
+        self.lane.tell()
+        said = [json.loads(path.read_text(encoding="utf-8"))["text"] for path in (Path(_TMP) / "local/SwarmhollerAutoSync/notices").iterdir()]
+        self.assertEqual(len(said), 1)
+        self.assertIn("One Chapter", said[0])
+
+    def test_three_failures_are_the_end(self):
+        self.add("Damaged", BOOK[:3])
+        with mock.patch.object(self.lane.reader, "ask", side_effect=ValueError("no")), mock.patch.object(excerpts, "RETRY_SECONDS", 0), contextlib.redirect_stderr(io.StringIO()):
+            self.work()
+        self.assertEqual(self.conn.execute("SELECT status FROM text_marks").fetchone()[0], "failed")
+
+
+if __name__ == "__main__":
+    unittest.main()

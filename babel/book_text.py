@@ -6,7 +6,10 @@ import re
 import sys
 import unicodedata
 import zipfile
+import zlib
+from collections import Counter
 from pathlib import Path
+from statistics import median
 
 FRONT_PAGES = 8
 BACK_PAGES = 3
@@ -14,6 +17,11 @@ PAGE_LETTERS = 6000
 PASSAGES = 60
 PASSAGE_LETTERS = 40
 MOST_FILE = 64 * 1024 ** 2
+MARK_WORDS, ONE_OF = 8, 64
+PAGE_WORDS, PAGE_ROOM, LEAST_PAGE, LEAST_INSIDE = 5, 15, 60, 0.3
+_WIDE = "\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af"
+_WORD = re.compile(rf"[{_WIDE}]|[^\W\d_{_WIDE}]+")
+_BROKEN = re.compile(r"-\s*\n\s*")
 _PAGE = re.compile(r"(?i)\.x?html?$")
 _UNSEEN = re.compile(r"(?is)<(script|style|head)\b.*?</\1\s*>")
 
@@ -68,6 +76,51 @@ def read(path: Path) -> dict:
     }
 
 
+def words_of(text: str) -> list[bytes]:
+    return [word.encode("utf-8") for word in _WORD.findall(unicodedata.normalize("NFKD", _BROKEN.sub("", text)).casefold())]
+
+
+def runs(words: list[bytes], length: int) -> list[int]:
+    return [zlib.crc32(b" ".join(words[start:start + length])) for start in range(len(words) - length + 1)]
+
+
+def marks(path: Path) -> dict:
+    pages, _ = of(path)
+    words = words_of(" ".join(pages))
+    return {"pages": len(pages), "words": len(words), "marks": sorted({one for one in runs(words, MARK_WORDS) if one % ONE_OF == 0})}
+
+
+def is_same_page(part: list[int], whole: list[int]) -> bool:
+    known = set(whole)
+    shared = [place for place, one in enumerate(part) if one in known]
+    if not shared:
+        return False
+    first, last = whole.index(part[shared[0]]), len(whole) - 1 - whole[::-1].index(part[shared[-1]])
+    return abs(shared[0] - first) <= PAGE_ROOM and abs((len(part) - shared[-1]) - (len(whole) - last)) <= PAGE_ROOM
+
+
+def ends(pages: list[str]) -> list[str]:
+    return [page[:PAGE_LETTERS] for page in (pages if len(pages) <= FRONT_PAGES + BACK_PAGES else pages[:FRONT_PAGES] + pages[-BACK_PAGES:])]
+
+
+def same(path: Path, whole: Path) -> dict:
+    texts, others = of(path)[0], of(whole)[0]
+    parts, wholes = ([runs(words_of(page), PAGE_WORDS) for page in pages] for pages in (texts, others))
+    at: dict[int, set[int]] = {}
+    for number, page in enumerate(wholes):
+        for one in page:
+            at.setdefault(one, set()).add(number)
+    inside, equal, long = [], 0, [page for page in parts if len(page) >= LEAST_PAGE]
+    for page in long:
+        inside.append(sum(one in at for one in page) / len(page))
+        counts = Counter(number for one in set(page) for number in at.get(one, ()))
+        equal += bool(counts) and inside[-1] >= LEAST_INSIDE and is_same_page(page, wholes[counts.most_common(1)[0][0]])
+    return {
+        "pages": len(texts), "pages_of_the_whole": len(others), "inside": median(inside) if inside else 0.0, "same": equal / len(long) if long else 0.0,
+        "front": ends(texts), "front_of_the_whole": ends(others),
+    }
+
+
 def share(path: Path, wanted: list[str]) -> dict:
     pages, _ = of(path)
     whole = letters(" ".join(pages))
@@ -77,7 +130,11 @@ def share(path: Path, wanted: list[str]) -> dict:
 def main(library: str, task: str, path: str) -> None:
     if library:
         sys.path.append(library)
-    answer = read(Path(path)) if task == "read" else share(Path(path), json.loads(sys.stdin.buffer.read()))
+    if task in ("read", "marks"):
+        answer = {"read": read, "marks": marks}[task](Path(path))
+    else:
+        wanted = json.loads(sys.stdin.buffer.read())
+        answer = same(Path(path), Path(wanted[0])) if task == "same" else share(Path(path), wanted)
     sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace"))
 
 

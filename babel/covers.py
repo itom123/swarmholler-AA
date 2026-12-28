@@ -9,6 +9,7 @@ import closed_browser
 
 FOLDER = "covers"
 MIME = "image/webp"
+FOUND = "found: "
 WIDTHS = (160, 320, 640, 1200)
 RECIPE = 1
 OF_ITEMS = "SELECT f.item_id, c.sha256, c.width, c.height, c.tint, c.recipe FROM covers c JOIN item_files f ON f.sha256=c.sha256 WHERE c.width IS NOT NULL AND c.hidden=0"
