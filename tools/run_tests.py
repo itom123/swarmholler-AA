@@ -34,6 +34,7 @@ SECONDS = {
     "test_babel_files": 4.0,
     "test_babel_worker": 3.0,
     "test_babel_full_text": 7.0,
+    "test_babel_cover_search": 3.0,
 }
 
 

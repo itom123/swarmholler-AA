@@ -108,6 +108,34 @@ class Maker(pages_lane.Press):
         return self.run(MAKE_SECONDS, str(source), extension, str(target), str(self.pdf_library() or ""))
 
 
+def keep_found(conn: sqlite3.Connection, sha256: str) -> bool:
+    kept = conn.execute(
+        "UPDATE covers SET status='made', recipe=?, finished_at=? WHERE sha256=? AND width IS NOT NULL AND substr(COALESCE(reason,''),1,?)=?",
+        (covers.RECIPE, server.now_iso(), sha256, len(covers.FOUND), covers.FOUND)).rowcount
+    conn.commit()
+    return bool(kept)
+
+
+def make(conn: sqlite3.Connection, maker: Maker, sha256: str, source: Path, extension: str, reason: str | None = None) -> bool:
+    part = maker.folder / f"{sha256}.part"
+    said = maker.cover(source, extension, part)
+    if "none" in said:
+        if reason is None and not keep_found(conn, sha256):
+            settle(conn, sha256, "none", said["none"])
+        return False
+    folder = maker.data / covers.FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    for width in covers.WIDTHS:
+        made, target = covers.part_of(part, width), covers.file_of(maker.data, sha256, width)
+        if made.is_file():
+            os.replace(made, target)
+        else:
+            target.unlink(missing_ok=True)
+    if not settle(conn, sha256, "made", reason, said["done"]):
+        covers.remove(maker.data, sha256)
+    return True
+
+
 class Lane(Watched):
     def __init__(self, maker: Maker):
         super().__init__("cover-lane")
@@ -138,20 +166,7 @@ class Lane(Watched):
         return True
 
     def make(self, conn: sqlite3.Connection, row: sqlite3.Row, source: Path) -> None:
-        sha256 = row["sha256"]
-        part = self.maker.folder / f"{sha256}.part"
-        said = self.maker.cover(source, row["extension"], part)
-        if "none" in said:
-            settle(conn, sha256, "none", said["none"])
-            return
-        for width in covers.WIDTHS:
-            made, target = covers.part_of(part, width), covers.file_of(self.maker.data, sha256, width)
-            if made.is_file():
-                os.replace(made, target)
-            else:
-                target.unlink(missing_ok=True)
-        if not settle(conn, sha256, "made", None, said["done"]):
-            covers.remove(self.maker.data, sha256)
+        make(conn, self.maker, row["sha256"], source, row["extension"])
 
     def interrupt(self) -> None:
         self.maker.interrupt()

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -20,6 +19,7 @@ import server  # isort: skip
 import beta
 import book_text
 import catalogue
+import notices
 import ocr_engine
 import original_pages
 import plain_title
@@ -387,14 +387,7 @@ def mark_part(conn: sqlite3.Connection, item: sqlite3.Row, shown: str, pages: in
 
 
 def notice(titles: list[str]) -> None:
-    home = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "SwarmhollerAutoSync" / "notices"
-    shown = "\n".join(f"“{title[:70]}”" for title in titles[:4]) + (f"\nand {len(titles) - 4} more" if len(titles) > 4 else "")
-    text = f"Not added from reMarkable\n{shown}\nIt can be a private paper, a book that you have already, or a file that cannot be read. To add it, move it into a reMarkable folder named {CHOSEN}."
-    home.mkdir(parents=True, exist_ok=True)
-    target = home / f"{hashlib.sha256(f'{time.time()}{shown}'.encode()).hexdigest()[:16]}.json"
-    part = target.with_suffix(".new")
-    part.write_text(json.dumps({"text": text, "createdUTC": server.now_iso()}, ensure_ascii=False), encoding="utf-8")
-    os.replace(part, target)
+    notices.tell("Not added from reMarkable", titles, f"It can be a private paper, a book that you have already, or a file that cannot be read. To add it, move it into a reMarkable folder named {CHOSEN}.")
 
 
 class Scans:

@@ -10,6 +10,7 @@ from statistics import median
 from lxml import etree
 
 import closed_browser
+import cover_choice
 import cover_sense
 import covers
 import epub_source
@@ -17,9 +18,11 @@ import ocr_render
 from closed_browser import Answer, Browser
 
 SCRIPT = Path(__file__).resolve().parent / "press/cover.js"
+LIKENESS = Path(__file__).resolve().parent / "press/likeness.js"
 DESK = "https://cover.invalid/"
 RULES = "default-src 'none'; img-src 'self'"
 LOAD_SECONDS = 20
+PICTURE, PICTURES = "picture", "pictures"
 
 LONG_EDGE = 1600
 LEAST_EDGE = 300
@@ -202,7 +205,25 @@ def picture_in(path: Path, extension: str, library: str = "") -> bytes:
             return of_mobi(path)
     except (epub_source.Unreadable, etree.XMLSyntaxError, struct.error, ValueError) as problem:
         raise NoCover(f"the file cannot be read: {type(problem).__name__}") from problem
+    if extension == PICTURE:
+        return path.read_bytes()
     raise NoCover("this type of file has no cover")
+
+
+def seen_together(pictures: list[bytes]) -> list[dict | None]:
+    kinds = [kind_of(picture) for picture in pictures]
+
+    def answer(address: str) -> Answer | None:
+        if address == DESK:
+            return Answer("text/html", b"<!doctype html><meta charset=utf-8>", RULES)
+        number = int(address.removeprefix(DESK)) if address.removeprefix(DESK).isdigit() else len(pictures)
+        return Answer(kinds[number], pictures[number], RULES) if number < len(pictures) and kinds[number] else None
+
+    with Browser(closed_browser.program() or "") as browser:
+        tab = browser.tab(answer, scripts=True)
+        if not tab.visit(DESK, LOAD_SECONDS):
+            raise closed_browser.Trouble("the page did not open")
+        return tab.run(LIKENESS.read_text(encoding="utf-8"), [f"{DESK}{number}" for number in range(len(pictures))], *cover_choice.SMALL)
 
 
 def as_pictures(picture: bytes) -> dict:
@@ -229,7 +250,16 @@ def as_pictures(picture: bytes) -> dict:
     return said
 
 
+def compare(folder: Path) -> dict:
+    listed = json.loads((folder / "list.json").read_text(encoding="utf-8"))
+    looks = seen_together([(folder / one["name"]).read_bytes() for one in listed])
+    return cover_choice.choose([{**one, **look} for one, look in zip(listed, looks) if look])
+
+
 def main(source: str, extension: str, target: str, library: str = "") -> int:
+    if extension == PICTURES:
+        print(json.dumps(compare(Path(source))), flush=True)
+        return 0
     try:
         said = as_pictures(picture_in(Path(source), extension, library))
         for width, data in said.pop("pictures"):

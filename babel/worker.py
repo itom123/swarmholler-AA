@@ -24,9 +24,11 @@ import jsonschema
 import catalogue
 import chicago_style
 import cover_lane
+import cover_search
 import covers
 import cut_lane
 import details
+import excerpts
 import full_text
 import metadata_quality
 import ocr_engine
@@ -735,7 +737,7 @@ def main():
     lanes = {}
     if OCR:
         background = reading_room_scans.Pass(extract_isolated, call_model, llm_enabled, PDF_SCAN_PAGES)
-        lanes = {"scan reading": lambda: ocr_queue.make_lane(full_text.Reading(remarkable.Scans(background))), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
+        lanes = {"scan reading": lambda: ocr_queue.make_lane(full_text.Reading(cover_search.Words(remarkable.Scans(background)))), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
     if original_pages.is_on():
         lanes["original pages"] = pages_lane.make_lane
     if cut_lane.is_on():
@@ -746,6 +748,10 @@ def main():
         lanes["reMarkable"] = remarkable.make_lane
     if covers.is_on():
         lanes["covers"] = cover_lane.make_lane
+    if cover_search.is_on():
+        lanes["cover search"] = cover_search.make_lane
+    if excerpts.is_on():
+        lanes["excerpts"] = excerpts.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
     if lanes:
@@ -754,6 +760,8 @@ def main():
     print("page cutting is " + ("on" if "page cutting" in lanes else "off"), flush=True)
     print("full text is " + ("on" if "full text" in lanes else "off"), flush=True)
     print("reMarkable is " + ("on" if "reMarkable" in lanes else "off"), flush=True)
+    print("the search for covers is " + ("on" if "cover search" in lanes else "off"), flush=True)
+    print("the search for excerpts is " + ("on" if "excerpts" in lanes else "off"), flush=True)
     print("covers are " + ("on" if "covers" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
