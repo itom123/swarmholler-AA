@@ -34,6 +34,7 @@ import text_layer  # noqa: E402
 import vault  # noqa: E402
 
 server.init_db()
+LIBRARY = os.environ.get("BABEL_TEST_PDFIUM", "")
 
 WIDTH, HEIGHT = 400, 600
 SAID = "<|det|>title [250, 80, 750, 120]<|/det|>MADE HEADING\n<|det|>text [100, 200, 900, 360]<|/det|>The amber birch stands near the cedar, and the delta sleeps \\( ^{3} \\) below."
@@ -87,6 +88,17 @@ class Places(unittest.TestCase):
                 for line, (left, top, right, bottom) in zip(lines, PAGE):
                     self.assertLess(max(abs(line.left - left), abs(line.right - right), abs(line.top - top), abs(line.bottom - bottom)), 6)
                 self.assertTrue(all(word.line.left - 1 <= word.left < word.right <= word.line.right + 1 for word in words))
+
+    def test_light_letters_on_a_dark_page_are_found(self):
+        light = [bytes(130 - value // 3 for value in row) for row in bars(*PAGE)]
+        self.assertEqual(len({word.line for word in text_layer.page_words(SAID, text_layer.ink_of(light))}), 4)
+
+    def test_words_without_visible_lines_are_spread_over_their_box(self):
+        blank = [bytes(WIDTH)] * HEIGHT
+        words = text_layer.page_words("<|det|>text [100, 200, 900, 400]<|/det|>" + "some words here " * 8, blank)
+        self.assertEqual(len(words), 24)
+        self.assertGreater(len({word.line for word in words}), 2)
+        self.assertTrue(all(110 < word.line.top < word.line.bottom < 250 for word in words))
 
     def test_a_pencil_mark_is_not_a_line(self):
         ink = text_layer.ink_of(bars(*PAGE[1:], (60, 143, 200, 145)))
@@ -315,6 +327,22 @@ class Reading(unittest.TestCase):
         self.assertTrue(full_text.Reading(other).step(self.conn, engine))
         self.assertEqual(engine.asked, [])
         self.assertIsNotNone(ocr_queue.Lane(mock.Mock(), full_text.Reading()))
+
+
+@unittest.skipUnless(LIBRARY, "needs the PDF renderer")
+class RealFile(unittest.TestCase):
+    def test_both_scripts_come_back_and_the_picture_stays(self):
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        source, target, said = scan(folder / "a.pdf"), folder / "b.pdf", folder / "said.jsonl"
+        said.write_text(json.dumps([1, SAID + "<|det|>text [100, 500, 450, 540]<|/det|>古典时代的词与物"]), encoding="utf-8")
+        with mock.patch.object(sys, "path", list(sys.path)):
+            self.assertEqual(text_layer.main(LIBRARY, "look", str(source))["wanted"], [0, 1, 2])
+            self.assertEqual(text_layer.main(LIBRARY, "write", str(source), str(target), str(said))["written"], 1)
+            import pypdfium2
+
+            text = pypdfium2.PdfDocument(target)[1].get_textpage().get_text_range()
+        self.assertIn("amber birch", text)
+        self.assertIn("古典时代的词与物", text)
 
 
 if __name__ == "__main__":

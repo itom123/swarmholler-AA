@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -26,7 +27,12 @@ EDGE = 1600
 CHECK_EDGE = 240
 KEPT_WORDS = 0.9
 MOST_LETTERS = 3.0
+LINE_PITCH = 1.5
+LEAST_PITCH = 12
+DARK_PAPER = 140
+LIGHT_LETTERS = 45
 FONT = "/ReadText"
+LOW, HIGH = -220, 780
 MOST_SKEW = 0.03
 SKEW_STEPS = 24
 NARROW, BROAD = set("ijltfrI.,:;'!|()[]’‘-"), set("mwMW—@%")
@@ -73,7 +79,7 @@ def ink_of(rows: list[bytes]) -> list[bytes]:
             paper = value
             break
     limit = max(1, int(paper * 0.62))
-    table = bytes(1 if value < limit else 0 for value in range(256))
+    table = bytes(value > paper + LIGHT_LETTERS if paper < DARK_PAPER else value < limit for value in range(256))
     return [row.translate(table) for row in rows]
 
 
@@ -135,6 +141,15 @@ def lines_in(ink: list[bytes], box: tuple[float, float, float, float]) -> list[L
     return found
 
 
+def even_lines(area: tuple[float, float, float, float], wide: float) -> list[Line]:
+    left, top, right, bottom = area
+    count = max(1, round((wide * LINE_PITCH * (bottom - top) / (right - left)) ** 0.5 / LINE_PITCH))
+    pitch = (bottom - top) / count
+    if pitch < LEAST_PITCH or wide * pitch / LINE_PITCH > 1.6 * count * (right - left):
+        return []
+    return [Line(left, right, top + number * pitch, top + (number + 1 / LINE_PITCH) * pitch, 0.0) for number in range(count)]
+
+
 def width_of(text: str) -> float:
     return sum(1.0 if re.match(f"[{_WIDE}]", mark) else 0.28 if mark in NARROW else 0.8 if mark in BROAD else 0.62 if mark.isupper() else 0.48 for mark in text)
 
@@ -194,10 +209,10 @@ def page_words(answer: str, ink: list[bytes]) -> list[Placed]:
     found = []
     for _, box, text in parts(answer):
         area = (box[0] * width / 1000 - 3, box[1] * height / 1000 - 3, box[2] * width / 1000 + 3, box[3] * height / 1000 + 3)
-        lines = lines_in(ink, area) or [Line(area[0], area[2], area[1], area[3], 0.0)]
-        ems = sum((line.right - line.left) / (line.bottom - line.top) for line in lines)
-        if sum(width_of(word) for word, _ in words_of(text)) <= MOST_LETTERS * ems:
-            found += place(text, lines)
+        wide, lines = sum(width_of(word) + SPACE * spaced for word, spaced in words_of(text)), lines_in(ink, area)
+        if wide > MOST_LETTERS * sum((line.right - line.left) / (line.bottom - line.top) for line in lines):
+            lines = even_lines(area, wide)
+        found += place(text, lines)
     return found
 
 
@@ -245,6 +260,25 @@ def drawing(words: list[Placed], width: int, height: int, box: tuple[float, floa
     return "\n".join(said).encode("ascii")
 
 
+def box_font() -> bytes:
+    box = struct.pack(">hhhhh", 1, 0, LOW, 1000, HIGH) + struct.pack(">HH", 3, 0) + b"\x01" * 4 + struct.pack(">hhhh", 0, 1000, 0, -1000) + struct.pack(">hhhh", LOW, 0, HIGH - LOW, 0)
+    tables = {
+        b"glyf": box,
+        b"head": struct.pack(">IIIIHHQQhhhhHHhhh", 0x10000, 0x10000, 0, 0x5F0F3CF5, 0, 1000, 0, 0, 0, LOW, 1000, HIGH, 0, 8, 2, 1, 0),
+        b"hhea": struct.pack(">IhhhHhhhhhhhhhhhH", 0x10000, HIGH, LOW, 0, 1000, 0, 0, 1000, 1, 0, 0, 0, 0, 0, 0, 0, 1),
+        b"hmtx": struct.pack(">HhH", 1000, 0, 0),
+        b"loca": struct.pack(">III", 0, 0, len(box)),
+        b"maxp": struct.pack(">IHHHHHHHHHHHHHH", 0x10000, 2, 4, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    }
+    head, body = struct.pack(">IHHHH", 0x10000, len(tables), 64, 2, len(tables) * 16 - 64), b""
+    for name, data in tables.items():
+        padded = data + b"\0" * (-len(data) % 4)
+        total = sum(struct.unpack(f">{len(padded) // 4}I", padded)) & 0xFFFFFFFF
+        head += name + struct.pack(">III", total, 12 + 16 * len(tables) + len(body), len(data))
+        body += padded
+    return head + body
+
+
 def font_for(writer):
     from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, StreamObject, TextStringObject
 
@@ -257,15 +291,19 @@ def font_for(writer):
     said += "endcmap CMapName currentdict /CMap defineresource pop end end"
     unicode = StreamObject()
     unicode.set_data(said.encode("ascii"))
-    name = NameObject("/ReadText")
+    name, shapes, glyphs = NameObject("/ReadText"), StreamObject(), StreamObject()
+    shapes.set_data(box_font())
+    shapes[NameObject("/Length1")] = NumberObject(len(box_font()))
+    glyphs.set_data(b"\x00\x01" * 0x10000)
     about = writer._add_object(DictionaryObject({
         NameObject("/Type"): NameObject("/FontDescriptor"), NameObject("/FontName"): name, NameObject("/Flags"): NumberObject(4),
-        NameObject("/FontBBox"): ArrayObject(map(NumberObject, (0, -200, 1000, 800))), NameObject("/ItalicAngle"): NumberObject(0),
-        NameObject("/Ascent"): NumberObject(800), NameObject("/Descent"): NumberObject(-200), NameObject("/CapHeight"): NumberObject(700), NameObject("/StemV"): NumberObject(80)}))
+        NameObject("/FontBBox"): ArrayObject(map(NumberObject, (0, LOW, 1000, HIGH))), NameObject("/ItalicAngle"): NumberObject(0),
+        NameObject("/Ascent"): NumberObject(HIGH), NameObject("/Descent"): NumberObject(LOW), NameObject("/CapHeight"): NumberObject(700), NameObject("/StemV"): NumberObject(80),
+        NameObject("/FontFile2"): writer._add_object(shapes.flate_encode())}))
     below = writer._add_object(DictionaryObject({
         NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/CIDFontType2"), NameObject("/BaseFont"): name,
         NameObject("/CIDSystemInfo"): DictionaryObject({NameObject("/Registry"): TextStringObject("Adobe"), NameObject("/Ordering"): TextStringObject("Identity"), NameObject("/Supplement"): NumberObject(0)}),
-        NameObject("/FontDescriptor"): about, NameObject("/DW"): NumberObject(1000), NameObject("/CIDToGIDMap"): NameObject("/Identity")}))
+        NameObject("/FontDescriptor"): about, NameObject("/DW"): NumberObject(1000), NameObject("/CIDToGIDMap"): writer._add_object(glyphs.flate_encode())}))
     return writer._add_object(DictionaryObject({
         NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type0"), NameObject("/BaseFont"): name,
         NameObject("/Encoding"): NameObject("/Identity-H"), NameObject("/DescendantFonts"): ArrayObject([below]), NameObject("/ToUnicode"): writer._add_object(unicode.flate_encode())}))

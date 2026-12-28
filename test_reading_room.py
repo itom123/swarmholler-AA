@@ -720,6 +720,9 @@ class ComparedEditions(unittest.TestCase):
         self.assertTrue(self.same(before, made_pdf(b"scan of one|words of one", b"scan of two|words of two"), 1, 2))
         self.assertFalse(self.same(before, made_pdf(b"scan of one", b"a better scan of two"), 1, 2))
         self.assertFalse(self.same(made_pdf(""), made_pdf("", note="blank"), 1))
+        stamped = made_pdf(b"scan of one|stamp")
+        self.assertTrue(self.same(stamped, made_pdf(b"scan of one|stamp and the words"), 1))
+        self.assertFalse(self.same(stamped, made_pdf(b"scan of one|other words"), 1))
 
     def test_an_epub_is_known_by_its_chapters(self):
         before = made_epub("One", "Two")
