@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 from urllib.parse import quote
 
 import httpx
+from lxml import etree
 
 import metadata_quality
 
@@ -22,6 +23,7 @@ SAME_TITLE = 0.9
 FOUND_CONFIDENCE = 0.85
 BOOK_TYPES = {"book", "monograph", "edited-book", "reference-book"}
 AGENT = "library-cataloguer/1.0"
+MODS = {"m": "http://www.loc.gov/mods/v3"}
 PAUSES = (0, 2, 6)
 _COMMON = {"press", "books", "book", "publishing", "publishers", "publisher", "university", "verlag", "editions", "the", "and", "company", "group", "inc", "ltd"}
 _ROMAN = {"m": 1000, "d": 500, "c": 100, "l": 50, "x": 10, "v": 5, "i": 1}
@@ -172,6 +174,30 @@ def by_title(title: str, authors: list[str]) -> list[dict]:
     return found
 
 
+def congress(title: str, authors: list[str]) -> list[dict]:
+    wanted = " ".join(re.findall(r"\w+", title.split(":")[0]))
+    if len(wanted) < 4:
+        return []
+    name = " ".join(sorted(surnames(authors[:1])))
+    query = f'dc.title="{wanted}"' + (f' and dc.creator="{name}"' if name else "")
+    try:
+        answer = httpx.get(
+            os.environ.get("BABEL_CONGRESS_URL", "http://lx2.loc.gov:210/LCDB"), headers={"User-Agent": AGENT}, follow_redirects=True, timeout=float(os.environ.get("BABEL_CATALOGUE_TIMEOUT_SECONDS", "20")),
+            params={"version": "1.1", "operation": "searchRetrieve", "maximumRecords": 20, "recordSchema": "mods", "query": query})
+        root = etree.fromstring(answer.content, etree.XMLParser(resolve_entities=False, no_network=True)) if answer.status_code == 200 else None
+    except (httpx.TransportError, etree.XMLSyntaxError):
+        return []
+    found = []
+    for book in root.iterfind(".//m:mods", MODS) if root is not None else ():
+        said = lambda path: " ".join(" ".join(node.itertext()) for node in book.iterfind(path, MODS)).split()
+        isbn = best_isbn(re.sub(r"\s.*", "", "".join(node.itertext()).strip()) for node in book.iterfind("m:identifier[@type='isbn']", MODS))
+        names = [" ".join("".join(node.itertext()).split()) for node in book.iterfind("m:name/m:namePart[1]", MODS)]
+        found.append(record(
+            "library of congress", " ".join(said("m:titleInfo[1]/m:nonSort") + said("m:titleInfo[1]/m:title")), " ".join(said("m:titleInfo[1]/m:subTitle")), names,
+            first_year(" ".join(said("m:originInfo/m:dateIssued"))), " ".join(said("m:originInfo/m:publisher") or said("m:originInfo/m:agent/m:namePart")), isbn))
+    return found
+
+
 def surnames(names) -> set[str]:
     return {folded(name.split(",")[0]).split()[-1] for name in map(str, names or []) if folded(name.split(",")[0])}
 
@@ -265,7 +291,10 @@ def complete(payload: dict, last_try: bool = True, filename: str = "") -> tuple[
             for useful, exact in ((named_edition(fixed, records, filename), True), (records, False)):
                 fixed, more = fill(fixed, useful, missing(fixed), exact)
                 sources = {**sources, **more}
-            if found := isbn_of_edition(fixed, records):
+            found = isbn_of_edition(fixed, records)
+            if not found and lacks_isbn(fixed) and fixed.get("year") and fixed.get("publisher"):
+                found = isbn_of_edition(fixed, [entry for entry in congress(fixed["title"], fixed.get("authors") or []) if same_work(fixed, entry)])
+            if found:
                 fixed, sources = {**fixed, "isbn": found[0]}, {**sources, "isbn": found[1]}
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         pass

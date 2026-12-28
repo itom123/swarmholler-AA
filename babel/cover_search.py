@@ -168,7 +168,7 @@ class Lane(Watched):
         if item["extension"] == "pdf" and 0 < said.get("pages", 0) < LEAST_PAGES:
             note(conn, item, "none", "the file is too short for a book")
             return
-        editions = cover_find.editions(known, [] if item["isbn"] else said.get("front", []))
+        editions = cover_find.editions(known, said.get("front", []))
         if not editions:
             note(conn, item, "none", "the edition is not known")
             return
