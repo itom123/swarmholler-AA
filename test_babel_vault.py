@@ -426,6 +426,13 @@ class VaultTests(unittest.TestCase):
     def path_of(self, item):
         return self.mod.resolve_storage_path(item["storage_key"])
 
+    def is_done(self, change, path) -> bool:
+        try:
+            change(path)
+        except PermissionError:
+            return False
+        return True
+
     def make_item(self, owner=OTHER, visibility="public", data=None, room=False, **fields):
         item_id = str(uuid.uuid4())
         data = data or pdf(item_id)
@@ -1496,7 +1503,7 @@ class VaultTests(unittest.TestCase):
         source = self.make_item(OTHER, data=data, room=True)
         own = self.make_item(MEMBER, "private", data)
         for change in (lambda path: path.write_bytes(data[:-1]), lambda path: path.unlink()):
-            change(self.path_of(self.item(source)))
+            self.wait(lambda: self.is_done(change, self.path_of(self.item(source))))
             self.tidy()
             self.assertEqual((self.vault_of(), self.path_of(self.item(own)).read_bytes()), ([own], data))
 

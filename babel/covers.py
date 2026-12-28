@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -50,6 +51,18 @@ def choose(conn: sqlite3.Connection, item_id: str, is_shown: bool) -> bool:
         "UPDATE covers SET hidden=? WHERE width IS NOT NULL AND sha256=(SELECT sha256 FROM item_files WHERE item_id=?)", (not is_shown, item_id)).rowcount
     conn.commit()
     return changed > 0
+
+
+def follow(conn: sqlite3.Connection, data: Path, old: str, new: str) -> None:
+    row = conn.execute("SELECT * FROM covers WHERE sha256=? AND status IN ('made','none')", (old,)).fetchone()
+    if not row:
+        return
+    for width in WIDTHS:
+        if file_of(data, old, width).is_file():
+            shutil.copyfile(file_of(data, old, width), file_of(data, new, width))
+    values = {**dict(row), "sha256": new}
+    conn.execute(f"INSERT OR REPLACE INTO covers({','.join(values)}) VALUES({','.join('?' * len(values))})", tuple(values.values()))
+    conn.commit()
 
 
 def remove(data: Path, sha256: str) -> None:

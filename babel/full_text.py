@@ -11,6 +11,7 @@ import traceback
 from pathlib import Path
 
 import server  # isort: skip
+import covers
 import cut_lane
 import ocr_engine
 import text_layer
@@ -211,6 +212,7 @@ class Lane(Watched):
         if not all(known.values()):
             cut_lane.keep_original(self.data, source, sha256)
         made_sha256 = cut_lane.digest(made)
+        covers.follow(conn, self.data, sha256, made_sha256)
         for held in holders:
             cut_lane.exchange(conn, self.data, held, made, made_sha256, said["pages"], REASON, known[held["item_id"]])
         now = server.now_iso()
