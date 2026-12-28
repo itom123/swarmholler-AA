@@ -227,7 +227,7 @@ The Reading Room sync replaces the file of an item if it changed in Google Drive
 
 | File | The pages are the same if |
 | --- | --- |
-| PDF | both files have the same number of pages, and each page with a note has the same size and the same words. A page without words (a scan) must have the same pictures. |
+| PDF | both files have the same number of pages, and each page with a note has the same size and the same words. A page with the same pictures and at least the old words is also the same: a scan can [get its words later](../babel/README.md#full-text-of-a-scan). |
 | EPUB | all parts are the same, without the package data and the cover |
 | Text, and each file that cannot be compared | never |
 

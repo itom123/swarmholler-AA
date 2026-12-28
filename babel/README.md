@@ -134,6 +134,7 @@ A PDF with fewer than 50 characters of text per page is a scan. The worker reads
 | `ocr_queue.py` | The waiting line for scans, in the table `ocr_jobs` |
 | `ocr_engine.py` | Installs, starts, uses and stops the engine |
 | `ocr_render.py` | Makes page images in a separate process and skips blank pages |
+| `full_text.py`, `text_layer.py` | [Full text of a scan](#full-text-of-a-scan) |
 
 **Installation is automatic.** The first scan starts a download of approximately 3.5 GB into `data/ocr/`. Each file has a fixed version and SHA-256. The feature is on when the PC runs Windows and has an NVIDIA card. `BABEL_OCR=0` in `.env` sets it to off.
 
@@ -142,6 +143,19 @@ A PDF with fewer than 50 characters of text per page is a scan. The worker reads
 **The prompt must be exact.** The chat endpoint of `llama.cpp` puts a line break between the image and the instruction. The model then invents a first sentence. `read_page` therefore uses `/completion` and starts the answer with `<|det|>`. Without that start, the 4-bit file returned nothing for 4 of the 14 pages.
 
 A scan takes 15 to 35 seconds. The engine loads in 4 to 10 seconds. If it is not ready after 60 seconds, it is started again, 3 times at most; `data/ocr/engine-failed.log` then has the output of the last failed start. It stops after one minute without work, and Windows ends it if the worker dies.
+
+### Full text of a scan
+
+The first reading of a scan covers only its front and back pages, because the details need no more. `full_text.py` then reads all other pages in the background and puts the words into the file, so the book can be searched, selected and copied. It covers uploads, books from a reMarkable and the Reading Room. The owner decided this on 28 December 2026: at that time, 301 of 3,409 PDF files had no text.
+
+1. **Look.** One time for each PDF, after its details are ready and the [cutting](#two-page-sheets) is done. If at least 40% of 24 sample pages have fewer than 60 characters, it is a scan (`scan`). All pages below 60 characters are read, the others stay as they are.
+2. **Read.** The [OCR engine](#scans) reads 12 pages at a time, only when no upload, no reMarkable scan and no Reading Room scan waits. Books on a shelf of a reader come first, then short books. Each answer is stored at once in `data/full-text-answers/`, so the work goes on at the same page after a restart. A page that fails 3 times stays without text. The lane waits 5 minutes if the graphics card has less than 700 MiB free.
+3. **Place.** The engine gives a box for each paragraph, not for each line. `text_layer.py` looks for the printed lines in the box, also if the page is slightly turned, and shares the words between them by their width. An answer with far more words than the box can hold is a repetition and is not used.
+4. **Write.** The words are invisible text over the page. The page picture does not change.
+5. **Check.** Each page must look exactly the same as before, and at least 90% of the letters must come back from the new file. If not, the file does not change.
+6. **Exchange.** As for [two-page sheets](#two-page-sheets). The file from before goes to `data/uncut-originals/`, but not if the book has a kept original already. Notes stay, because the page pictures are the same.
+
+The table `full_texts` has one row for each file, and `GET /api/v2/admin/worker` shows the counts in `full_texts`. `BABEL_FULL_TEXT=0` sets it to off.
 
 ### Two-page sheets
 

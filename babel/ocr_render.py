@@ -35,14 +35,15 @@ def picture(page, edge: int, **options) -> tuple[int, int, list[bytes]]:
     return bitmap.width, bitmap.height, [data[start:start + line] for start in range(0, bitmap.stride * bitmap.height, bitmap.stride)]
 
 
-def main(library: str, source: str, target: str, front: int, back: int) -> int:
+def main(library: str, source: str, target: str, front: int, back: int, chosen: str = "") -> int:
     sys.path.insert(0, library)
     import pypdfium2
     import pypdfium2.raw as raw
 
     document = pypdfium2.PdfDocument(source)
     count = len(document)
-    for index in [*range(min(count, front)), *range(max(front, count - back), count)]:
+    wanted = [int(number) for number in chosen.split(",") if int(number) < count] if chosen else [*range(min(count, front)), *range(max(front, count - back), count)]
+    for index in wanted:
         page = document[index]
         if not has_ink(picture(page, GLANCE_EDGE, grayscale=True)[2]):
             continue
@@ -52,4 +53,4 @@ def main(library: str, source: str, target: str, front: int, back: int) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])))
+    raise SystemExit(main(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), *sys.argv[6:]))

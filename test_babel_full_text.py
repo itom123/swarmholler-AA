@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DictionaryObject, NameObject, NumberObject, StreamObject
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "babel"))
+
+_TMP = tempfile.mkdtemp(prefix="babel-full-text-test-")
+os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_LLM_API_KEY"] = ""
+os.environ["BABEL_OCR"] = "0"
+
+import cut_lane  # noqa: E402
+import editions  # noqa: E402
+import full_text  # noqa: E402
+import ocr_engine  # noqa: E402
+import ocr_queue  # noqa: E402
+import server  # noqa: E402
+import text_layer  # noqa: E402
+import vault  # noqa: E402
+
+server.init_db()
+
+WIDTH, HEIGHT = 400, 600
+SAID = "<|det|>title [250, 80, 750, 120]<|/det|>MADE HEADING\n<|det|>text [100, 200, 900, 360]<|/det|>The amber birch stands near the cedar, and the delta sleeps \\( ^{3} \\) below."
+
+
+def tearDownModule():
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+def bars(*lines: tuple[int, int, int, int], slope: float = 0.0) -> list[bytes]:
+    rows = [bytearray(b"\xff" * WIDTH) for _ in range(HEIGHT)]
+    for left, top, right, bottom in lines:
+        for across in range(left, right):
+            for down in range(top, bottom):
+                rows[down + round(slope * (across - WIDTH / 2))][across] = 0
+    return [bytes(row) for row in rows]
+
+
+PAGE = ((100, 50, 300, 68), (40, 122, 360, 140), (40, 150, 350, 168), (40, 178, 180, 196))
+
+
+def scan(path: Path, pages: int = 3) -> Path:
+    writer = PdfWriter()
+    for number in range(pages):
+        page = writer.add_blank_page(300, 450)
+        image = StreamObject()
+        image.set_data(b"".join(bars(*PAGE, (10, 10, 12 + number, 14))))
+        image.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Image"), NameObject("/Width"): NumberObject(WIDTH), NameObject("/Height"): NumberObject(HEIGHT),
+                      NameObject("/ColorSpace"): NameObject("/DeviceGray"), NameObject("/BitsPerComponent"): NumberObject(8)})
+        content = StreamObject()
+        content.set_data(b"300 0 0 450 0 0 cm /Im Do")
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/XObject"): DictionaryObject({NameObject("/Im"): writer._add_object(image.flate_encode())})})
+        page[NameObject("/Contents")] = writer._add_object(content)
+    writer.write(str(path))
+    return path
+
+
+class Places(unittest.TestCase):
+    def test_the_words_come_with_their_places(self):
+        parts = text_layer.parts(SAID + "<|det|>image [1, 1, 9, 9]<|/det|><|end|>")
+        self.assertEqual([(kind, box) for kind, box, _ in parts], [("title", (250, 80, 750, 120)), ("text", (100, 200, 900, 360))])
+        self.assertIn("sleeps3 below", parts[1][2])
+
+    def test_each_word_stands_on_its_line(self):
+        for slope in (0.0, 0.02, -0.02):
+            words = text_layer.page_words(SAID, text_layer.ink_of(bars(*PAGE, slope=slope)))
+            lines = sorted({word.line for word in words}, key=lambda line: line.top)
+            with self.subTest(slope):
+                self.assertEqual("".join(word.text for word in words).split(), "MADE HEADING The amber birch stands near the cedar, and the delta sleeps3 below.".split())
+                self.assertEqual(len(lines), 4)
+                for line, (left, top, right, bottom) in zip(lines, PAGE):
+                    self.assertLess(max(abs(line.left - left), abs(line.right - right), abs(line.top - top), abs(line.bottom - bottom)), 6)
+                self.assertTrue(all(word.line.left - 1 <= word.left < word.right <= word.line.right + 1 for word in words))
+
+    def test_a_pencil_mark_is_not_a_line(self):
+        ink = text_layer.ink_of(bars(*PAGE[1:], (60, 143, 200, 145)))
+        self.assertEqual(len(text_layer.lines_in(ink, (30, 110, 370, 210))), 3)
+
+    def test_chinese_has_no_spaces(self):
+        self.assertEqual(text_layer.words_of("古典 Francisco de"), [("古", False), ("典", False), ("Francisco", True), ("de", True)])
+
+    def test_an_answer_that_repeats_itself_is_not_used(self):
+        self.assertEqual(text_layer.page_words("<|det|>text [250, 80, 750, 120]<|/det|>" + "again and " * 200, text_layer.ink_of(bars(*PAGE))), [])
+
+    def test_a_turned_page_is_written_upright(self):
+        for rotation in (0, 90, 180, 270):
+            to_page = text_layer.ways((10, 20, 110, 220), rotation)
+            corners = {tuple(map(round, to_page(u, v))) for u in (0, 1) for v in (0, 1)}
+            self.assertEqual(corners, {(10, 20), (110, 20), (10, 220), (110, 220)})
+        self.assertEqual(text_layer.ways((0, 0, 100, 200), 90)(0, 0), (0, 0))
+
+
+class Looks:
+    def __init__(self, path):
+        self.pages = [Page(page) for page in PdfReader(path).pages]
+
+    def __len__(self):
+        return len(self.pages)
+
+    def __getitem__(self, number):
+        return self.pages[number]
+
+
+class Page:
+    def __init__(self, page):
+        self.page = page
+
+    def get_textpage(self):
+        text = self.page.extract_text() or ""
+        return mock.Mock(count_chars=lambda: len(text), get_text_range=lambda: text)
+
+
+class Writer:
+    def __init__(self, trouble: Exception | None = None):
+        self.data, self.folder, self.child, self.trouble = server.DATA_DIR, server.DATA_DIR / full_text.WORK, None, trouble
+
+    def ask(self, script, task, source, target="", said=""):
+        if self.trouble:
+            raise self.trouble
+        document = Looks(source)
+        if task == "look":
+            return text_layer.look(document)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(text_layer, "picture", return_value=bars(*PAGE)):
+            expected = text_layer.write(document, Path(source), Path(target), text_layer.said_in(Path(said)))
+            if expected:
+                text_layer.check(document, Looks(target), expected)
+        return {"pages": len(document), "written": len(expected), "letters": sum(expected.values())}
+
+    def interrupt(self):
+        pass
+
+
+class Engine:
+    running = False
+
+    def __init__(self, *troubles):
+        self.troubles, self.asked, self.stops = list(troubles), [], 0
+
+    def answers(self, path, chosen):
+        for number in chosen:
+            if self.troubles and (trouble := self.troubles.pop(0)):
+                raise trouble
+            self.asked.append(number)
+            yield number, SAID
+
+    def stop(self):
+        self.stops += 1
+
+
+class Reading(unittest.TestCase):
+    def setUp(self):
+        self.conn = server.db()
+        self.addCleanup(self.conn.close)
+        for table in ("full_texts", "page_cuts", "item_files", "items", "users"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash) VALUES(1,'a@example.org','a','A','x')")
+        self.conn.commit()
+        shutil.rmtree(full_text.folder_of(server.DATA_DIR), ignore_errors=True)
+        for target in (mock.patch.object(full_text, "is_on", return_value=True), mock.patch.object(full_text, "RETRY_SECONDS", 0)):
+            target.start()
+            self.addCleanup(target.stop)
+        self.lane, self.reading = full_text.Lane(Writer()), full_text.Reading()
+
+    def add(self, pages: int = 3, extra: dict | None = None, state: str = "ready") -> str:
+        item_id, now = str(uuid.uuid4()), server.now_iso()
+        place = server.UPLOADS / item_id / "original.pdf"
+        place.parent.mkdir(parents=True)
+        scan(place, pages)
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,extra,metadata_state,created_at,updated_at) VALUES(?,1,'book','A Made Book',?,?,?,?)", (item_id, json.dumps(extra or {}), state, now, now))
+        self.conn.execute(
+            "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,'a.pdf','pdf','application/pdf',?,?,?)",
+            (str(uuid.uuid4()), item_id, f"uploads/{item_id}/original.pdf", place.stat().st_size, cut_lane.digest(place), now))
+        self.conn.commit()
+        return item_id
+
+    def stored(self, item_id: str):
+        return self.conn.execute("SELECT f.*, i.extra FROM item_files f JOIN items i ON i.id=f.item_id WHERE i.id=?", (item_id,)).fetchone()
+
+    def row(self):
+        return self.conn.execute("SELECT * FROM full_texts").fetchone()
+
+    def work(self, engine) -> None:
+        full_text.fill(self.conn)
+        for _ in range(12):
+            if not (self.lane.step(self.conn) or self.reading.step(self.conn, engine)):
+                break
+
+    def test_a_scan_gets_its_text_and_keeps_its_original(self):
+        item_id = self.add(pages=30)
+        old = self.stored(item_id)["sha256"]
+        engine = Engine()
+        self.work(engine)
+        new, place = self.stored(item_id), server.UPLOADS / item_id / "original.pdf"
+        self.assertEqual((self.row()["status"], engine.asked), ("done", list(range(30))))
+        self.assertEqual((new["sha256"], new["page_count"]), (cut_lane.digest(place), 30))
+        self.assertIn("amber birch", " ".join(PdfReader(place).pages[7].extract_text().split()))
+        self.assertEqual(cut_lane.digest(cut_lane.kept_copy(server.DATA_DIR, old)), old)
+        self.assertEqual(json.loads(new["extra"])["replaced_file"]["reason"], full_text.REASON)
+        self.assertEqual(vault.after_the_cut(self.conn, old), new["sha256"])
+        self.assertEqual(list(full_text.folder_of(server.DATA_DIR).iterdir()), [])
+        full_text.fill(self.conn)
+        cut_lane.fill(self.conn)
+        self.assertEqual([self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("full_texts", "page_cuts")], [1, 1])
+
+    def test_a_book_that_was_cut_keeps_the_record_of_its_original(self):
+        before = {"sha256": "b" * 64, "kept_as": "somewhere"}
+        item_id = self.add(extra={"replaced_file": before})
+        old = self.stored(item_id)["sha256"]
+        self.conn.execute("INSERT INTO page_cuts(sha256,status,made,available_at,created_at) VALUES(?,'cut',?,'2000','2000')", (before["sha256"], old))
+        self.work(Engine())
+        new = self.stored(item_id)
+        self.assertEqual(json.loads(new["extra"])["replaced_file"], before)
+        self.assertEqual((vault.after_the_cut(self.conn, before["sha256"]), vault.after_the_cut(self.conn, old)), (new["sha256"],) * 2)
+        self.assertFalse(cut_lane.kept_copy(server.DATA_DIR, old).exists())
+
+    def test_the_pages_with_notes_are_still_the_same_pages(self):
+        item_id = self.add()
+        place = server.UPLOADS / item_id / "original.pdf"
+        before = Path(_TMP) / "before.pdf"
+        shutil.copyfile(place, before)
+        self.work(Engine())
+        self.assertEqual(editions.keeps_its_pages(before, place, "pdf", [{1, 2, 3}]), [True])
+        self.assertEqual(editions.keeps_its_pages(place, before, "pdf", [{1}]), [False])
+
+    def test_a_book_with_text_is_left_alone(self):
+        item_id = self.add()
+        self.work(Engine())
+        self.conn.execute("DELETE FROM full_texts")
+        self.conn.execute("DELETE FROM page_cuts")
+        now, engine = self.stored(item_id)["sha256"], Engine()
+        self.work(engine)
+        self.assertEqual((self.row()["status"], engine.asked, self.stored(item_id)["sha256"]), ("has_text", [], now))
+
+    def test_the_work_goes_on_where_it_stopped(self):
+        self.add(pages=8)
+        engine = Engine(None, None, None, ocr_engine.Unavailable("in use"))
+        self.work(engine)
+        self.assertEqual((self.row()["status"], engine.asked), ("scan", [0, 1, 2]))
+        self.reading.resume_at = 0.0
+        with full_text.answers_file(server.DATA_DIR, self.row()["sha256"]).open("a") as out:
+            out.write("\n[3, \"half")
+        self.work(engine)
+        self.assertEqual((self.row()["status"], engine.asked), ("done", list(range(8))))
+
+    def test_a_page_that_cannot_be_read_is_passed_over(self):
+        self.add(pages=3)
+        engine = Engine(None, *[ValueError("no")] * (full_text.MAX_ATTEMPTS + 1))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.work(engine)
+        self.assertEqual((self.row()["status"], engine.asked, engine.stops), ("done", [0, 2], full_text.MAX_ATTEMPTS + 1))
+
+    def test_a_failed_check_changes_nothing(self):
+        item_id = self.add()
+        old = self.stored(item_id)["sha256"]
+        self.work(Engine(ocr_engine.Unavailable("later")))
+        self.reading.resume_at = 0.0
+        with mock.patch.object(text_layer, "check", side_effect=ValueError("page 2 looks different")), contextlib.redirect_stderr(io.StringIO()):
+            self.work(Engine())
+        self.assertEqual((self.row()["status"], self.stored(item_id)["sha256"]), ("failed", old))
+        self.assertIn("page 2 looks different", self.row()["reason"])
+
+    def test_uploads_and_the_cut_go_first(self):
+        self.add(state="queued")
+        full_text.fill(self.conn)
+        self.assertIsNone(full_text.next_row(self.conn, "queued"))
+        self.conn.execute("UPDATE items SET metadata_state='ready'")
+        self.conn.execute("INSERT INTO page_cuts(sha256,status,available_at,created_at) SELECT sha256,'queued','2000','2000' FROM item_files")
+        self.assertIsNone(full_text.next_row(self.conn, "queued"))
+        self.conn.execute("UPDATE page_cuts SET status='whole'")
+        self.assertIsNotNone(full_text.next_row(self.conn, "queued"))
+        engine = Engine()
+        other = mock.Mock(step=mock.Mock(return_value=True))
+        self.assertTrue(full_text.Reading(other).step(self.conn, engine))
+        self.assertEqual(engine.asked, [])
+        self.assertIsNotNone(ocr_queue.Lane(mock.Mock(), full_text.Reading()))
+
+
+if __name__ == "__main__":
+    unittest.main()

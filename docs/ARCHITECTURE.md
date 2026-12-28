@@ -19,6 +19,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `instance_lock.py` — per-queue OS lock.
 - `zlib_live.py` — Z-Library live lookup: bounded runner around the `heartleo/zlib` CLI, normaliser, cache-first search, quota/sign-in status, reconciliation, verified `zlive` downloads. Contract: [ZLIB_LIVE.md](ZLIB_LIVE.md).
 - `babel/ocr_queue.py`, `babel/ocr_engine.py`, `babel/ocr_render.py` — reading of scanned uploads on the local graphics card, with a durable queue. Contract: [babel/README.md](../babel/README.md#scans).
+- `babel/full_text.py`, `babel/text_layer.py` — read every page of a scan and put the words into the file. Contract: [babel/README.md](../babel/README.md#full-text-of-a-scan).
 - `babel/remarkable.py`, `babel/published.py`, `babel/book_text.py` — new books from the folder of the reMarkable desktop app, sorted on this computer and compared with the library by their text. Contract: [babel/README.md](../babel/README.md#books-from-a-remarkable).
 - `babel/cut_lane.py`, `babel/page_cut.py` — two-page scans become single pages without a change to the image, and each original is kept. Contract: [babel/README.md](../babel/README.md#two-page-sheets).
 - `babel/reader_engine.py`, `babel/reading_shelf.py`, `babel/reader/` — the reader: a pinned engine that draws books in the browser, and one record for each member, file and form. Contract: [READER.md](READER.md).

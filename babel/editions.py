@@ -43,7 +43,8 @@ class Print:
 def _is_same(before: Look, after: Look) -> bool:
     if any(abs(old - new) > NEAR for old, new in zip(before.size, after.size)):
         return False
-    return before.words == after.words if before.words else bool(before.pictures) and before.pictures == after.pictures
+    is_same_picture = bool(before.pictures) and before.pictures == after.pictures
+    return before.words == after.words or is_same_picture and before.words in after.words
 
 
 def _content(path: Path) -> tuple[list, dict]:

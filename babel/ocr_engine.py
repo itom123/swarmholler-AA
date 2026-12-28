@@ -303,6 +303,9 @@ class Engine:
             self.process = None
 
     def read_page(self, image: bytes) -> str:
+        return plain_text(self.answer(image))
+
+    def answer(self, image: bytes) -> str:
         body = {
             "prompt": {"prompt_string": f"{self.marker}document parsing.{BLOCK}", "multimodal_data": [base64.b64encode(image).decode("ascii")]},
             "temperature": 0, "n_predict": PAGE_TOKENS, "cache_prompt": False,
@@ -312,16 +315,28 @@ class Engine:
         answer = self.client.post("/completion", json=body)
         self.beat()
         answer.raise_for_status()
-        return plain_text(BLOCK + answer.json()["content"])
+        return BLOCK + answer.json()["content"]
+
+    def render(self, path: Path, folder: str, chosen: list[int] | None = None) -> None:
+        exe = Path(sys.executable)
+        console = exe.with_name("python.exe")
+        subprocess.run([str(console if console.is_file() else exe), "-I", str(RENDERER), str(self.home / RELEASE / "pdfium"), str(path), folder, str(PAGES), str(BACK_PAGES), *([",".join(map(str, chosen))] if chosen else [])],
+                       env=bare_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                       timeout=RENDER_SECONDS, check=True, creationflags=hidden())
+
+    def answers(self, path: Path, chosen: list[int]):
+        self.start()
+        with tempfile.TemporaryDirectory(prefix="babel-ocr-") as folder:
+            self.render(path, folder, chosen)
+            for number in chosen:
+                image = Path(folder) / f"page-{number + 1:06d}.png"
+                yield number, self.answer(image.read_bytes()) if image.is_file() else ""
+                self.last_used = time.monotonic()
 
     def read(self, path: Path) -> str:
         self.start()
         with tempfile.TemporaryDirectory(prefix="babel-ocr-") as folder:
-            exe = Path(sys.executable)
-            console = exe.with_name("python.exe")
-            subprocess.run([str(console if console.is_file() else exe), "-I", str(RENDERER), str(self.home / RELEASE / "pdfium"), str(path), folder, str(PAGES), str(BACK_PAGES)],
-                           env=bare_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                           timeout=RENDER_SECONDS, check=True, creationflags=hidden())
+            self.render(path, folder)
             pages: list[str] = []
             for image in sorted(Path(folder).glob("page-*.png")):
                 at_back = int(image.stem.removeprefix("page-")) > PAGES
