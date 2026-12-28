@@ -57,7 +57,7 @@ Best for a clear, contained problem. A fixing agent picks it up within minutes a
    gh pr merge --auto --squash
    ```
 
-5. Remove the worktree with `git worktree remove` once the pull request has merged.
+5. Once the pull request has merged, remove the worktree with `git worktree remove`, then its local branch and work folder. If the worktree has a `node_modules` junction, remove the junction first.
 
 Not ready to merge? Open it with `gh pr create --draft`. Any other pull request is merged once its checks pass, even if you forget auto-merge.
 
