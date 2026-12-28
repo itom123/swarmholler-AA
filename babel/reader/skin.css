@@ -948,6 +948,17 @@ input[type='range']::-moz-range-thumb {
   --flag: #d0263d;
 }
 
+[data-ours='quote'] {
+  gap: 6px;
+  width: auto;
+  padding: 0 14px 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ours='quote'][hidden] {
+  display: none;
+}
+
 #goto-flags {
   inset: 0 24.75px;
 }
@@ -1239,6 +1250,7 @@ body[data-tone='dark'] .tool {
 body[data-mode='shelf'] #find-btn,
 body[data-mode='reading'] #settings-btn,
 #st-keep,
+[data-prints] .goto-own,
 [data-held] {
   display: none;
 }

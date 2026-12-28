@@ -43,6 +43,9 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `forms.js` | The names of the [two forms of a book](#two-forms-of-a-book) |
 | `print.js` | Asks the server for the original pages and follows the print |
 | `change.js` | The control **Text / Original pages**, and the change of form |
+| `prints.js`, `repack.js` | Find the [page numbers of the print](#the-page-numbers-of-the-print) in an EPUB, and put marks in a copy of it for the engine |
+| `setter.js` | Sets a book with these numbers, in the worker of the engine |
+| `numbers.js`, `printed.js`, `quote.js` | Name the pages, find a printed page, and copy a quotation with its page |
 | `passage.js` | Finds the words of a page in the other form |
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
@@ -62,7 +65,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
 
-Folio's own files do not change. An import map replaces two of its modules, `js/store.js` and `vendor/pdfjs/pdf.min.mjs`, with ours. Ours load the original with `?engine` at the end of the address.
+Folio's own files do not change. An import map replaces two of its modules, `js/store.js` and `vendor/pdfjs/pdf.min.mjs`, with ours. Ours load the original with `?engine` at the end of the address. An import map does not work in a worker, so `numbers.js` gives the worker of the typesetter another address.
 
 Folio marks all matches of a search again for each match on a page that it did not read yet. A letter that stands everywhere thus stopped the tab. `markOnce` in `boot.js` lets Folio mark them one time for each page that arrives.
 
@@ -134,6 +137,44 @@ For the member it is one book:
 - **The place goes along.** The other form opens at the same words. If they are not found in 12 seconds, it opens at the same share of the book. The way back leads to the exact place if nobody turned a page.
 - **Bookmarks and notes stay** with the form in which they were made. They are there again when this form opens.
 - **The binding, the paper and the shelf** are the same for both forms.
+
+## The page numbers of the print
+
+Many EPUB files name the pages of the printed edition, so that a reader can cite them. The reader finds these numbers in the books of all publishers, and sets such a book with them (`prints.js`, `setter.js`).
+
+**On the page:**
+
+- **The outer margin** has the number of each printed page, beside the line in which the page begins. In a line, a fine stroke shows the exact place. If the page begins with the line, there is no stroke.
+- **The number of a page** is the number of its print, for example `105`, or `104–105` if two printed pages meet on it. The list of contents, the bar, the slider, the bookmarks and the notes use the same names. A page that is not in the print, such as our title page, has no number.
+- **Go to page** takes a printed number, also a Roman one, and opens the page on which it begins.
+- **Words that are picked up** show their printed page beside the quotation marks. One tap copies them with a note in Chicago form: “words” Author, *Title* (Publisher, Year), page. The notes of a book are copied in the same form.
+- **No number stands in the text.** Some files have the number a second time in a part that a browser hides. The engine shows such parts, so `prints.js` takes these numbers out.
+- **On a phone** the view leaves room for the numbers. They would be outside otherwise.
+- The numbers are drawn without letters behind them. Search, copied words and the change of form do not meet them.
+
+**What counts as a page number.** `prints.js` looks at these signs in this order, and takes the first one that passes:
+
+| Sign | Condition |
+| --- | --- |
+| The list of pages of the publisher (`page-list`, `pageList`, `page-map`) | At least 8 numbers, 90% of them rise, and they cover 40% of their range |
+| `epub:type="pagebreak"`, `role="doc-pagebreak"` | The same |
+| A class such as `pagenum` | Also: 75% rise by exactly one, they cover 80% of their range, there are 20 to 1500 words between two of them, and they do not begin again |
+| The name of an anchor, such as `page_12` | The same. A short name such as `p12` needs more: Roman numbers before it, or a number that is left out. A converter that counts leaves out none |
+
+- **The index of the book is the witness.** If its links lead to other pages than they say, all signs of the book are refused.
+- **Four figures with a zero in front** (`page0012`) count the pictures of a scan. They pass only if the index agrees.
+- **A page out of order** is a picture that was moved. Its number is left out, because the words behind it belong to another page.
+- If nothing passes, the book has our own page numbers as before.
+
+On 28 December 2026, 294 of the 389 EPUB files in the library had such numbers. In 171 of them the index has links, and all agree. All of these books were set, and the numbers go back only where the engine moved a picture to a later page: this page has the number of the picture.
+
+**How it is set.** The engine sets a book in a worker. `numbers.js` starts `setter.js` in its place, which loads the engine's worker and adds to its class `Book`. The marks go through the engine as letters that no typeface has, so each stays at its word. The EPUB file does not change.
+
+**Books from before** have no numbers in their record (`text.prints`). At its next opening, such a book is set again once. The engine moves the place, the bookmarks and the notes with their words, as it does after a change of type. Another device first sets the book in the old way, so that the notes find their pages, and then moves them.
+
+`test_reader_prints.mjs` checks the signs, true and false. The Chrome check `printedPages` reads a made-up book.
+
+**Limits:** Original pages have no numbers in the margin. If the engine puts the notes from the end of a book under the text, the printed pages of these notes are not there. A picture page without words has no number of its own.
 
 ## The last page
 
@@ -521,6 +562,7 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 | `readEpub` or `setScenes`, or what they return | The server cannot compare a book with its text, and prints each new EPUB file | "the engine shows which EPUB needs its original pages": the plain EPUB must stay a text |
 | How it measures the view or reads the words of a page (`measureView`, `setRest`, `pagePx`, `text.words`, `readPage`) | Small letters or cut print on a phone, or a change of form that loses the place | "the print of a PDF fills an upright phone" and the same for the EPUB and the original pages. "the control for the type changes to the original pages, at the same words" |
 | How it lays a book down and opens it again (`hold`, `reopen`, `finishClose`), or its window for the type | No change of form | The same check of the control. "a mark stays with the form in which it was made" |
+| How it sets a page (the methods of `Book` in `js/type/compose.js`) or names it (`Numbers` in `js/text.js`) | Books without their printed numbers, or books that do not open | "a book with the page numbers of its print uses them" |
 | How it lists the books of the shelf (`listBooks`, `metas`) | A book with two forms is there twice | "the shelf shows such a book once" |
 | How a page arrives (`showPage`): a canvas, or plain pixels from a worker | A page stays empty on a phone | "a page that a worker painted comes as plain pixels" in `test_reader_frame.mjs` |
 | How it removes books (`putAside`) | A removed book comes back | `test_reader_shelf.mjs` |

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 const from = (name) => import(new URL(`./babel/frontend/src/library/${name}.ts`, import.meta.url))
 const { applyAnswer, mergeItems, putIn, singleFlight } = await from('sync')
-const { authorsOf, citationOf } = await from('citation')
+const { authorsOf, citationOf, noteOf } = await from('citation')
 const { currentSection, lensAt, pickSection, railStart, releasePick, seeSection } = await from('section-spy')
 const { addressOf, hasTerms, termsOf } = await from('search-address')
 const { createPageCache } = await from('page-cache')
@@ -235,6 +235,16 @@ test('a refresh asked for during another one runs after it, once', async () => {
   assert.equal(runs, 2)
   gates[1]()
   await second
+})
+
+test('a quotation gets a Chicago note with its page', () => {
+  const book = { kind: 'book', title: 'An Atlas of the Harbour', subtitle: 'Tides & Trade', authors: ['Ines Varga', 'Lindahl, Oskar'], publisher: 'Fixture Press', year: 1999 }
+  assert.deepEqual(noteOf(book, '104–105'), {
+    text: 'Ines Varga and Oskar Lindahl, An Atlas of the Harbour: Tides & Trade (Fixture Press, 1999), 104–105.',
+    html: 'Ines Varga and Oskar Lindahl, <i>An Atlas of the Harbour: Tides &amp; Trade</i> (Fixture Press, 1999), 104–105.',
+  })
+  assert.equal(noteOf({ kind: 'book', title: 'Rain', authors: ['A B', 'C D', 'E F'] }, 'xi').text, 'A B et al., Rain (n.d.), xi.')
+  assert.equal(noteOf({ kind: 'journal', title: 'Who Reads Almanacs?', authors: ['Aiko Tanabe'], journalName: 'Made-up Studies', volume: '12', issue: '3', year: 2004 }, '101').text, 'Aiko Tanabe, “Who Reads Almanacs?” Made-up Studies 12, no. 3 (2004): 101.')
 })
 
 test('citations follow the Chicago bibliography form', () => {

@@ -147,7 +147,7 @@ class QueueTests(unittest.TestCase):
             seen.append(extracted["text"])
             return worker.build_local_suggestion(kind, {"title": "A Made-Up Title"}, True)
 
-        with mock.patch.object(worker, "llm_enabled", return_value=True), mock.patch.object(worker, "call_model", model):
+        with mock.patch.object(worker, "llm_enabled", return_value=True), mock.patch.object(worker, "call_model", model), mock.patch.object(worker.catalogue, "ask", return_value=None):
             self.work()
         self.assertEqual(seen, ["A made-up title page\nby A. Writer"])
         self.assertIn("text_from_scan", self.warnings(scan))

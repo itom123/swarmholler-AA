@@ -8,9 +8,11 @@ import { turnAround } from '../js/turned.js'
 import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
 import { drawable, rehearse } from './graphics.js'
 import { ticketOf } from './pdf.js'
+import { asBefore } from './numbers.js'
 import * as place from './place.js'
 import { plain, sameFile, setLike } from './merge.js'
 import { asPages, follow, isLooked, isOver, want } from './print.js'
+import { isNumbered } from './printed.js'
 import { hold, host, isShown, wait, whenShown } from './realm.js'
 import { download, Source } from './source.js'
 import * as store from './store.js'
@@ -50,6 +52,7 @@ function lower() {
   raise = hold()
 }
 
+const itemExt = (id) => (isPages(id) ? 'pdf' : host.item(itemOf(id))?.ext)
 const nameOf = (item) => (item.name.toLowerCase().endsWith(`.${item.ext}`) ? item.name : `${item.name}.${item.ext}`)
 
 const sizeOf = (page) => { const { width, height } = page.getViewport({ scale: 1 }); return [width, height] }
@@ -123,7 +126,8 @@ async function bring(item, since, step, signal) {
   const arrival = { id: item.id, since, source: null, blob, file: item.file, dress: (book) => dress(book, item) }
   const importIt = () => {
     const { text } = place.bookOf(item.id) ?? {}
-    return inStyle(text && (text.choice ?? {}), () => importFiles([new File([blob], nameOf(item))], [], (share) => step(Math.min(1, load + (1 - load) * Math.max(0, share))), { about }))
+    const inTurn = (job) => (text && item.ext === 'epub' && !isNumbered({ text }) ? asBefore(blob, job) : job())
+    return inTurn(() => inStyle(text && (text.choice ?? {}), () => importFiles([new File([blob], nameOf(item))], [], (share) => step(Math.min(1, load + (1 - load) * Math.max(0, share))), { about })))
   }
   do {
     const made = await store.receive(arrival, importIt)
@@ -196,7 +200,19 @@ async function keep(id) {
   }
 }
 
+async function lookForNumbers(id) {
+  const book = place.bookOf(id)
+  if (itemExt(id) !== 'epub' || !book?.text || isNumbered(book) || !app.metas.includes(book)) return false
+  await anew.resetText(id, book.text.choice ?? {}).catch((failure) => console.warn('book', failure.message))
+  return true
+}
+
 async function stand(id) {
+  const entry = await putUp(id)
+  return await lookForNumbers(id) ? putUp(id) : entry
+}
+
+async function putUp(id) {
   void store.getCover(id)
   await place.goOnFromOther(id)
   if (app.metas.some((book) => book.id === id && book === place.bookOf(id))) app.arrange(id)

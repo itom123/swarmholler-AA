@@ -8,6 +8,7 @@ import { pictureOf } from './jacket.js'
 import { fileOf, noteFile } from './ledger.js'
 import { ticketOf } from './pdf.js'
 import { allOf, alone, begin, bookOf, dropFileWith, gone, inFront, isOffSince, know, note, noteMarks } from './place.js'
+import { number } from './printed.js'
 import { host } from './realm.js'
 import { Source } from './source.js'
 
@@ -72,6 +73,7 @@ export function addBook(book, file, cover, made) {
     arrival.isLate = !isSetLike(bookOf(id) ?? {}, book)
     if (arrival.isLate) return
     arrival.dress(book)
+    number(book, made)
     begin(book)
     if (source) sources.set(id, source)
     else sources.delete(id)
@@ -125,6 +127,7 @@ export const putMarks = (id, page, strokes) => unlessGone(id, () => {
 
 export const resetBook = (book, file, made, marks, cover) => unlessGone(book.id, () => {
   if (laid.id === book.id) relay(book, laid.map, made.map)
+  number(book, made)
   note(book, true)
   return files.asFilesOrBytes([file, made.src, cover], (kept, src, picture) => engine.resetBook(book, kept, { ...made, src }, marks, picture))
 })

@@ -761,6 +761,44 @@ const WAYS = {
   },
 }
 
+async function printedPages() {
+  const { printed, epub } = items
+  const page = await Page.open()
+  const wordsOf = (n) => page.inside((_window, { reader }, n) => new Promise((done) => { const words = reader.text.words(n, ({ str }) => done(str)); if (words) done(words.str) }), n)
+  await page.visit(`/read/${printed.id}`)
+  await page.reading(printed.id)
+  await atRest(page)
+  await check('a book with the page numbers of its print uses them, and never in the middle of its text', async () => {
+    const found = await page.inside((_window, { reader }) => { const n = reader.nums.page('30'); reader.goToPage(n); return { n, name: reader.pageName(n), before: reader.pageName(n - 1), pages: reader.meta.pages, last: reader.pageName(reader.meta.pages) } })
+    await atRest(page)
+    await page.picture('printed-pages')
+    const text = await wordsOf(found.n)
+    const covers = found.name.split('–').map(Number)
+    return [is(`${found.name} is not the page with 30`, covers[0] <= 30 && covers.at(-1) >= 30), is(`page 30 begins before ${found.name}`, Number(found.before.split('–').at(-1)) < 30), is('a number stands in the text', !/\p{L} ?\b30\b ?\p{L}/u.test(text))]
+  })
+  await check('words that are picked up tell their printed page', async () => {
+    const found = await page.inside(async (window, { reader }) => {
+      const page = reader.nums.page('30')
+      const words = await new Promise((done) => { const now = reader.text.words(page, done); if (now) done(now) })
+      const lines = words.lines.filter(({ a, b }) => b - a > 30)
+      const nameOf = ({ a, b }) => { reader.pick(page, words, a, b - 1); reader.offerPicked(); return window.document.querySelector('[data-ours="quote"]').textContent }
+      const names = [nameOf(lines[0]), nameOf(lines.at(-1))]
+      reader.dropPicked()
+      return { names, all: reader.pageName(page) }
+    })
+    const [first, last] = [found.all.split('–')[0], found.all.split('–').at(-1)]
+    return [same('the first line', found.names[0].split('–')[0], first), same('the last line', found.names[1].split('–').at(-1), last)]
+  })
+  await check('a book without such numbers keeps its own', async () => {
+    await page.visit(`/read/${epub.id}`)
+    await page.reading(epub.id)
+    const found = await page.inside((window, { reader }) => ({ prints: reader.meta.text.prints, isMarked: window.document.body.hasAttribute('data-prints') }))
+    return [same('what the reader found', found, { prints: 0, isMarked: false })]
+  })
+  tell('no errors in the book with printed numbers', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
 async function samePage() {
   const { pdf, txt } = items
   const page = await Page.open(SMALL)
@@ -1193,7 +1231,7 @@ async function phone() {
   return page.close()
 }
 
-const STEPS = { desktop, samePage, twoForms, phone, shelfLights, lights }
+const STEPS = { desktop, printedPages, samePage, twoForms, phone, shelfLights, lights }
 const began = Date.now()
 try {
   for (const part of parts) await STEPS[part]()

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
 const FAKES = {
+  numbers: 'export const asBefore = async (_blob, job) => job()',
   leaves: `
     export const [fromFor, leavesOf, pagesFor, relay] = []
     export const fromOf = () => 1
@@ -46,7 +47,7 @@ const FAKES = {
     export const putBook = async () => { made.steps.push('kept') }
     export const marksRead = async () => { await null; made.steps.push('notes') }`,
 }
-const FAKED = { '../js/leaves.js': 'leaves', '../js/pdfdoc.js': 'pdfdoc', '../js/text.js': 'text', '../js/icons.js': 'icons', '../js/turned.js': 'turned', '../js/cover.js': 'cover', '../js/library.js': 'library', '../js/textures.js': 'textures', './graphics.js': 'graphics', './pdf.js': 'pdf', './source.js': 'source', './account.js': 'account', './realm.js': 'realm', './books.js': 'books', './place.js': 'place', './store.js': 'store' }
+const FAKED = { '../js/leaves.js': 'leaves', '../js/pdfdoc.js': 'pdfdoc', '../js/text.js': 'text', '../js/icons.js': 'icons', '../js/turned.js': 'turned', '../js/cover.js': 'cover', '../js/library.js': 'library', '../js/textures.js': 'textures', './graphics.js': 'graphics', './pdf.js': 'pdf', './source.js': 'source', './numbers.js': 'numbers', './account.js': 'account', './realm.js': 'realm', './books.js': 'books', './place.js': 'place', './store.js': 'store' }
 const made = (globalThis.made = { opened: [], files: {}, books: {}, steps: [], events: [], told: [], answer: null, fetch: null, download: null })
 globalThis.matchMedia = () => ({ matches: true })
 

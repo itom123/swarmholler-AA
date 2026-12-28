@@ -31,7 +31,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "samePage", "twoForms", "phone", "shelfLights", "lights")
+PARTS = ("desktop", "printedPages", "samePage", "twoForms", "phone", "shelfLights", "lights")
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -47,6 +47,7 @@ BOOKS = {
     "epub": Book("Reading the Orchard", "Priya Raman", "epub"),
     "txt": Book("The Quiet Quarry", "Tobias Achterberg", "txt"),
     "designed": Book("The Measure of the Tide", "Nadia Okafor", "epub"),
+    "printed": Book("A Ledger of Rain", "Lucia Ferrand", "epub"),
 }
 
 
@@ -101,6 +102,20 @@ def made_up_formulas(title: str, author: str, chance: random.Random) -> bytes:
     return made_up_epub(title, author, chance, formulas=True)
 
 
+def made_up_printed(title: str, author: str, chance: random.Random) -> bytes:
+    files, number = {}, 0
+    for n in range(1, CHAPTERS + 1):
+        parts = []
+        for k, part in enumerate(paragraphs(chance, 24)):
+            number += k % 2 == 0
+            mark = f'<span epub:type="pagebreak" role="doc-pagebreak" id="page{number}" aria-labelledby="pg{number}"></span><span id="pg{number}" hidden="hidden">{number}</span>'
+            words = part.split(" ")
+            middle = 0 if k == 0 else len(words) // 2
+            parts.append(" ".join(words[:middle]) + (" " if middle else "") + (mark if k % 2 == 0 else "") + " ".join(words[middle:]))
+        files[f"c{n}.xhtml"] = made_up_books.page(f"<h1>Chapter {n}</h1>" + "".join(f"<p>{part}</p>" for part in parts), f"Chapter {n}")
+    return made_up_books.epub(files, title=title, author=author)
+
+
 def made_up_text(title: str, author: str, chance: random.Random) -> bytes:
     chapters = [f"CHAPTER {n + 1}\n\n" + "\n\n".join(paragraphs(chance, 16)) for n in range(CHAPTERS)]
     return "\n\n".join([title, f"by {author}", *chapters]).encode()
@@ -119,7 +134,7 @@ def open_library(home: Path, page: Path, chrome: str):
 
 def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
     chance, items = random.Random(7), {}
-    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text, "designed": made_up_formulas}
+    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text, "designed": made_up_formulas, "printed": made_up_printed}
     with server.db() as conn:
         conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'reader','reader@example.invalid','Mira Solberg','-','member','active')")
         for kind, (title, author, ext) in BOOKS.items():

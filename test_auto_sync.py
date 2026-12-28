@@ -216,7 +216,8 @@ class AutoSyncTests(unittest.TestCase):
         self.assertEqual(self.tool.count_problems(None, []), ({}, []))
 
     def test_images_and_code_about_books_are_committed(self):
-        (self.live / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0")
+        (self.live / "site-icons").mkdir()
+        (self.live / "site-icons" / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0")
         (self.live / "src").mkdir()
         (self.live / "src" / "vault").mkdir()
         self.write(self.live, "src/vault/reader.py", "SIGNATURE = b'%PDF-'\n")
@@ -270,7 +271,13 @@ class BookRuleTests(unittest.TestCase):
     def test_book_names_and_folders_are_refused(self):
         for name in ("a.pdf", "docs/B.EPUB", "x.azw3", "x.fb2.zip", "x.djvu", "x.lit", "vault/chapter.txt", "Books/a.html"):
             self.assertTrue(self.tool.forbidden_reason(name), name)
-        for name in ("src/vault/reader.py", "live-ui/src/library/a.tsx", "ebook_convert.py", "cover.png", "vault"):
+        for name in ("src/vault/reader.py", "live-ui/src/library/a.tsx", "ebook_convert.py", "site-icons/cover.png", "vault"):
+            self.assertIsNone(self.tool.forbidden_reason(name), name)
+
+    def test_what_an_agent_left_in_the_main_folder_is_refused(self):
+        for name in ("out.txt", "search-results.html", "Page.PNG", "table.csv"):
+            self.assertTrue(self.tool.forbidden_reason(name), name)
+        for name in ("index.html", "requirements.txt", "source.json", "README.md", "docs/notes.txt"):
             self.assertIsNone(self.tool.forbidden_reason(name), name)
 
     def test_book_content_is_refused_under_any_name(self):
