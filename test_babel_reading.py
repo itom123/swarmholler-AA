@@ -390,11 +390,19 @@ class ShelfTests(unittest.TestCase):
 
     def add(self, item, uid=MEMBER, look=None, **options):
         sha = self.conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (item,)).fetchone()[0]
-        return self.req("POST", f"/{item}?file={sha}", uid, {"book": {"pages": 36, "look": look or {}, "shelf": "Private shelf"}}, **options)
+        return self.req("PUT", f"/{item}?file={sha}", uid, {"adding": True, "book": {"pages": 36, "look": look or {}, "shelf": "Private shelf"}}, **options)
 
     def jacket(self, item, uid=MEMBER):
         viewer = self.conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         return next((entry.get("jacket") for entry in self.mod.library_feed().changes(viewer).items if entry["id"] == item), None)
+
+    def test_reading_sends_the_only_explicit_addition(self):
+        jackets, designer = self.commissions()
+        item = self.item(visibility="public")
+        self.assertEqual(self.keep(item)[0], 200)
+        self.assertFalse(jackets.run_one(self.conn, designer))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM jacket_requests").fetchone()[0], 0)
+        self.assertIsNone(self.jacket(item))
 
     def test_import_navigation_vault_ordinary_read_reload_and_sync_never_order_a_jacket(self):
         jackets, designer = self.commissions()
@@ -443,7 +451,7 @@ class ShelfTests(unittest.TestCase):
         with ThreadPoolExecutor(2) as pool:
             sha = self.conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (item,)).fetchone()[0]
             body = {"book": {"pages": 36, "look": {}}}
-            results = list(pool.map(lambda uid: self.req("POST", f"/{item}?file={sha}", uid, body)[0], [MEMBER, OTHER]))
+            results = list(pool.map(lambda uid: self.req("PUT", f"/{item}?file={sha}", uid, {"adding": True, **body})[0], [MEMBER, OTHER]))
             self.assertEqual(results, [200, 200])
             barrier = threading.Barrier(2)
 
@@ -467,7 +475,8 @@ class ShelfTests(unittest.TestCase):
         item = self.item()
         self.assertEqual(self.add(item, OTHER)[0], 404)
         self.assertEqual(self.add(item, account=OTHER)[0], 403)
-        self.assertEqual(self.req("POST", f"/{item}?file=" + "f" * 64, body={"book": {"pages": 36, "look": {}}})[0], 409)
+        self.assertEqual(self.req("PUT", f"/{item}?file=" + "f" * 64, body={"adding": True, "book": {"pages": 36, "look": {}}})[0], 409)
+        self.assertEqual(self.req("PUT", f"/{item}", body={"adding": True, "book": {"pages": 36, "look": {}}})[0], 400)
         self.assertEqual(self.add(item, look={"own": 1})[0], 200)
         real = self.item()
         self.art(real)
