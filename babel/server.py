@@ -2072,11 +2072,8 @@ class Handler(BaseHTTPRequestHandler):
             read = query["file"] if re.fullmatch(r"[0-9a-f]{64}", query.get("file", "")) else None
             if method == "GET":
                 self.send_json(200, reading_shelf.book(conn, u, item_id, form, read) if item_id else {"books": reading_shelf.books(conn, u, query.get("item"), read)}); return
-            if method in ("PUT", "POST") and item_id:
-                added = method == "POST"
-                if added and not read:
-                    raise ApiError(400, "invalid_request", "Specify the edition to add.")
-                saved = reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso(), read, added=added)
+            if method == "PUT" and item_id:
+                saved = reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso(), read)
                 self.send_json(200, {"ok": True, **saved}); return
             if method == "DELETE" and item_id:
                 since = re.fullmatch(r"\d{1,12}", query.get("since", "0"))

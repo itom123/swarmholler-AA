@@ -5,22 +5,23 @@ import { registerHooks } from 'node:module'
 const FAKES = {
   numbers: 'export const inEdition = async (_edition, _blob, job) => job()',
   leaves: `
-    export const [fromFor, leavesOf, pagesFor, relay] = []
+    export const [leavesOf, pagesFor, relay] = []
+    export const fromFor = () => 1
     export const fromOf = () => 1
     export const firstInside = () => 1
     export const spreadOf = (_, page) => Math.floor(page / 2)
     export const onRight = (_, page) => page % 2 === 1
     export const startOf = (book) => (book.rtl ? Math.ceil(book.pages / 2) : 0)
     export const pagesAt = (_, pages, spread) => ({ left: spread ? 2 * spread : null, right: 2 * spread < pages ? 2 * spread + 1 : null })`,
-  pdfdoc: 'export const [canvasToBlob, openPdf, renderPageToCanvas] = []; export const openBookPdf = async (id, { turned }) => { const doc = { pages: turned ? made.files[id].toReversed() : made.files[id], read: 0, open: true, destroy() { doc.open = false } }; made.opened.push(doc); return doc }',
+  pdfdoc: 'export const canvasToBlob = async () => null; export const renderPageToCanvas = async () => ({}); export const openPdf = async () => ({ numPages: 3, getPage: async () => ({ getViewport: () => ({ width: 600, height: 900 }) }), destroy() {} }); export const openBookPdf = async (id, { turned }) => { const doc = { pages: turned ? made.files[id].toReversed() : made.files[id], read: 0, open: true, destroy() { doc.open = false } }; made.opened.push(doc); return doc }',
   text: `export const readPage = async (doc, page) => { doc.read += 1; return { str: (await doc.pages[page - 1]) ?? '' } }`,
   turned: 'export const turnAround = null',
-  cover: 'export const judgeCover = null',
-  textures: 'export const [chooseLook, luminance] = []',
+  cover: 'export const judgeCover = async () => ({})',
+  textures: 'export const chooseLook = () => ({}); export const luminance = () => 0',
   graphics: 'export const [drawable, rehearse] = []',
-  pdf: 'export const ticketOf = null',
+  pdf: 'export const ticketOf = () => null',
   library: 'export const importFiles = async ([file]) => { made.steps.push(file.name); return { failed: [] } }',
-  source: 'export const Source = null; export const download = (...asked) => made.download(...asked)',
+  source: 'export class Source { refused = new Promise(() => {}) }; export const download = (...asked) => made.download(...asked)',
   account: 'export const [pageTags, tagOf] = []; export const call = (...asked) => made.answer(...asked)',
   realm: `export const [isShown, whenShown] = []; export const hold = () => () => {}; export const wait = async () => made.events.shift()?.(); export const host = { item: (id) => made.item(id) }`,
   icons: 'export const ICON = {}',
@@ -42,7 +43,8 @@ const FAKES = {
     export const isHere = (id) => !!made.books[id] && !made.books[id].isFar
     export const isCurrent = (id, item) => isHere(id) && (!item?.file || made.books[id].file === item.file)
     export const addressOf = (id) => id
-    export const receive = async ({ id, file }, job) => { const done = await job(); made.books[id] = file ? { file } : {}; return done }
+    export const addBook = async () => {}
+    export const receive = async ({ id, file, fromRead }, job) => { made.arrived?.(id, fromRead); const done = await job(); made.books[id] = file ? { file } : {}; return done }
     export const getFile = async (id) => { made.look?.(); return { arrayBuffer: async () => id } }
     export const putBook = async () => { made.steps.push('kept') }
     export const marksRead = async () => { await null; made.steps.push('notes') }`,
@@ -213,6 +215,15 @@ test('a form that is on its way keeps only itself waiting', async () => {
   arrive.a()
   await Promise.all([slow, again])
   assert.deepEqual([asked, made.steps], [['a', 'b'], ['b.epub', 'a.epub']])
+})
+
+test('a book that arrives in full and one that arrives in pieces both know if Read brought them', async () => {
+  const arrived = []
+  Object.assign(made, { books: {}, steps: [], download: async () => new Blob(['x']), arrived: (...news) => arrived.push(news) })
+  const ways = [['a', 'epub', 3, true], ['b', 'pdf', 7e6, true], ['c', 'pdf', 7e6, false]]
+  for (const [id, ext, size, fromRead] of ways) await fetchForm({ id, ext, name: id, size, title: '', author: '' }, () => {}, undefined, fromRead)
+  made.arrived = null
+  assert.deepEqual(arrived, [['a', true], ['b', true], ['c', false]])
 })
 
 test('the other form opens at the page that lies open once the book lies still, and is free when its notes are there', async () => {
