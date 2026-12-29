@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import base64
-import contextlib
 import hashlib
-import io
 import json
 import os
 import re
@@ -15,19 +12,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import covers
 import paper_index
 import tablet_inbox
 
 VERSION = 1
 KEY = re.compile(r"bt_[A-Za-z0-9_-]{43}")
 BEARER = re.compile(rf"Bearer ({KEY.pattern})")
-ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum|cover)")
+ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum)")
 INBOX = "/inbox"
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,60}")
 WORD = re.compile(r"[^\W_]+")
 UNSEEN = dict.fromkeys((0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, *range(0x300, 0x370), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
-COVER = (160, 240)
 SEEN_EVERY = timedelta(hours=1)
 HOLDER = (
     "SELECT k.id AS key_id, k.last_used_at, k.can_send, u.* FROM tablet_keys k JOIN users u ON u.id=k.user_id "
@@ -101,19 +96,6 @@ def catalogue(conn: sqlite3.Connection, user_id: int) -> bytes:
     return json.dumps({"version": VERSION, "books": rows}, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def cover(conn: sqlite3.Connection, data: Path, item_id: str) -> bytes | None:
-    found = covers.read(conn, data, item_id, covers.WIDTHS[0])
-    with contextlib.suppress(ImportError, OSError, ValueError):
-        from PIL import Image
-
-        if found:
-            picture, out = Image.open(io.BytesIO(found[0])).convert("RGB"), io.BytesIO()
-            picture.thumbnail(COVER)
-            picture.save(out, "JPEG", quality=82)
-            return b"data:image/jpeg;base64," + base64.b64encode(out.getvalue())
-    return None
-
-
 def holder(handler, conn: sqlite3.Connection, context):
     given = BEARER.fullmatch(handler.headers.get("Authorization") or "")
     row = conn.execute(HOLDER, (hash_of(given[1]),)).fetchone() if given else None
@@ -158,12 +140,6 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
         file = conn.execute(f"SELECT f.* {MINE} AND i.id=?", (user["id"], wanted[1])).fetchone()
         if not file:
             raise context.ApiError(404, "not_found", "Nothing here.")
-        if wanted[2] == "cover":
-            picture = cover(conn, context.DATA_DIR, file["item_id"])
-            if not picture:
-                raise context.ApiError(404, "not_found", "Nothing here.")
-            send(handler, picture, "text/plain; charset=utf-8", "private, max-age=86400")
-            return
         if wanted[2] == "sum":
             send(handler, f"{file['sha256']} {file['extension'].lower()}\n".encode(), "text/plain; charset=utf-8", "private, no-store")
             return
