@@ -1,6 +1,6 @@
 const letters = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const words = new Intl.Segmenter(undefined, { granularity: 'word' })
-const EAST = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+export const EAST = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const OPEN = /[「『（【《〈“‘(\[]$/u
 const CLOSE = /^[、。！？，；：」』）】》〉”’.,;:!?\])・ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ]/u
 
@@ -29,7 +29,7 @@ export function languageOf(language: string, text: string) {
 export function typeface(lang: string) {
   if (/^(ja|jpn)\b/.test(lang)) return '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif'
   if (/^(ko|kor)\b/.test(lang)) return '"AppleMyungjo", Batang, "Noto Serif KR", serif'
-  if (/^zh-(hant|tw|hk|mo)\b/.test(lang)) return '"Songti TC", "Noto Serif TC", PMingLiU, serif'
+  if (/^zh-(hant|tw|hk|mo)\b/.test(lang)) return '"Songti TC", "Noto Serif TC", PMingLiU, SimSun, serif'
   return '"Songti SC", "Noto Serif SC", SimSun, serif'
 }
 
@@ -48,9 +48,36 @@ function piecesOf(text: string) {
 }
 
 export function uprightTitle(text: string) {
-  if (!/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{M}々]+$/u.test(text) || CLOSE.test(text)) return null
+  if (text.length > 48 || !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}々][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{M}々]*$/u.test(text)) return null
   const glyphs = Array.from(letters.segment(text), ({ segment }) => segment)
-  return glyphs.length <= 8 && !glyphs.some((glyph) => CLOSE.test(glyph) && glyph !== '々') ? glyphs : null
+  return glyphs.length <= 18 && !glyphs.some((glyph) => CLOSE.test(glyph) && glyph !== '々') ? glyphs : null
+}
+
+export function columnsOf(title: string, lang: string) {
+  if (/^[가-힣]{2,5}$/u.test(title)) return { style: 'hangul', columns: [[...title]] } as const
+  const glyphs = uprightTitle(title)
+  if (!glyphs) return null
+  const japanese = /^(ja|jpn)\b/.test(lang) || /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(title)
+  const count = Math.ceil(glyphs.length / (japanese ? 5 : 6))
+  const columns: string[][] = []
+  for (let left = count; left > 0; left--) {
+    const middle = Math.ceil(glyphs.length / left)
+    const boundary = (at: number) => glyphs[at] !== '々' && !/^[のをはがにでとへも]$/u.test(glyphs[at])
+    const ends = new Set(Array.from(words.segment(glyphs.join('')), ({ index }) => index))
+    const cuts = [middle, middle - 1, middle + 1].filter((n) => n > 0 && n < glyphs.length && boundary(n))
+    const cut = cuts.find((n) => ends.has(glyphs.slice(0, n).join('').length)) ?? cuts[0] ?? middle
+    columns.push(glyphs.splice(0, left === 1 ? glyphs.length : cut))
+  }
+  return { style: japanese ? 'kana' : 'han', columns } as const
+}
+
+export function titleParts(title: string) {
+  const colon = title.match(/^(.{2,60}?(?:[:：]))(\s+|(?<=[：]))(.{3,})$/u)
+  if (colon) return [colon[1], colon[3]]
+  const pair = title.match(/^([\p{Script=Latin}\p{M}\d '’.-]+)\s+([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Hangul}ー ]+)$/u)
+  if (pair && EAST.test(pair[2])) return [pair[1], pair[2]]
+  const reverse = title.match(/^([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Hangul}ー ]+)\s+([\p{Script=Latin}][\p{Script=Latin}\p{M}\d '’.-]*)$/u)
+  return reverse && EAST.test(reverse[1]) ? [reverse[1], reverse[2]] : null
 }
 
 export function linesOf(text: string, measure: Measure, width: number, limit: number, split = true) {
