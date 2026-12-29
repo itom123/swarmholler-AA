@@ -1255,7 +1255,87 @@ async function phone() {
   return page.close()
 }
 
-const STEPS = { desktop, printedPages, samePage, twoForms, phone, shelfLights, lights }
+async function tablet() {
+  const { pdf, txt } = items
+  const page = await Page.open()
+  const inkAt = (n, u, v) => page.inside((_window, { reader }, n, u, v) => {
+    const layer = reader.ink.layers.get(n)
+    if (!layer) return 0
+    reader.ink.flush()
+    return layer.ctx.getImageData(Math.round(u * layer.canvas.width), Math.round(v * layer.canvas.height), 1, 1).data[3]
+  }, n, u, v)
+  const seen = async () => [await inkAt(3, 0.5, 0.5), await inkAt(3, 0.5, 0.25), await inkAt(3, 0.5, 0.4)].map((alpha) => alpha > 60)
+  const isPressed = (wanted) => page.until(`the button ${wanted ? 'on' : 'off'}`, (window, _folio, wanted) => { const button = window.document.getElementById('rb-tablet'); return !button.hidden && button.getAttribute('aria-pressed') === String(wanted) }, { ms: SLOW_MS, inside: true, values: [wanted] })
+  const press = async () => {
+    await page.inside((_window, { ui }) => ui.pokeChrome())
+    await page.tap('the button of the tablet notes', (window) => window.document.getElementById('rb-tablet'), { inside: true })
+  }
+  const own = () => page.inside((_window, { reader }) => reader.ink.marks.get(3)?.length ?? 0)
+  await check('the notes of the tablet lie on their place in the page', async () => {
+    await page.visit(`/read/${pdf.id}`)
+    await page.reading(pdf.id)
+    await page.inside((_window, { reader }) => reader.goToPage(3))
+    await atRest(page)
+    await isPressed(true)
+    await page.until('the ink of the tablet', (_window, { reader }) => reader.ink.layers.has(3), { ms: SLOW_MS, inside: true })
+    await wait(300)
+    await page.picture('tablet-notes')
+    return [same('the ink', await seen(), [true, true, false]), same('the own marks', await own(), 0)]
+  })
+  await check('one tap hides them, a reload remembers it, and one more tap shows them', async () => {
+    await press()
+    await isPressed(false)
+    const hidden = await seen()
+    await page.visit(`/read/${pdf.id}`)
+    await page.reading(pdf.id)
+    await isPressed(false)
+    await page.inside((_window, { reader }) => reader.goToPage(3))
+    await atRest(page)
+    const after = await seen()
+    await press()
+    await isPressed(true)
+    await page.until('the ink of the tablet', (_window, { reader }) => reader.ink.layers.has(3), { ms: SLOW_MS, inside: true })
+    return [same('the hidden ink', hidden, [false, false, false]), same('the ink after a reload', after, [false, false, false]), same('the ink', await seen(), [true, true, false])]
+  })
+  await check('own marks stay apart from the notes of the tablet', async () => {
+    await page.inside((_window, { reader }) => {
+      const { ink } = reader
+      ink.begin(3, 'pen', 0.3, 0.8)
+      ink.extend(0.5, 0.8)
+      ink.extend(0.7, 0.8)
+      ink.end()
+      ink.saveNow()
+    })
+    await wait(600)
+    const both = [await inkAt(3, 0.5, 0.8), ...(await seen())].map((alpha) => alpha === true || alpha > 60)
+    const kept = await own()
+    await page.inside((_window, { reader }) => { while (reader.ink.undoStack.length) reader.ink.undo() })
+    return [same('the ink', both, [true, true, true, false]), same('the own marks', kept, 1), same('the own marks after undo', await own(), 0), same('the ink after undo', await seen(), [true, true, false])]
+  })
+  await check('a search in the book finds the words of the tablet and goes to the page', async () => {
+    await page.inside((_window, { reader, ui }) => { reader.goToPage(20); ui.openBook('notes') })
+    await atRest(page)
+    const notes = await page.inside((window) => [...window.document.querySelectorAll('[data-pane="notes"] [data-note]')].map((row) => row.dataset.page))
+    await page.inside((window) => { const field = window.document.getElementById('f-q'); field.value = 'lighthouse'; field.dispatchEvent(new window.Event('input', { bubbles: true })) })
+    await page.until('the find of the tablet', (window) => window.document.querySelector('.from-tablet [data-page="3"]')?.checkVisibility(), { ms: SLOW_MS, inside: true })
+    const wrong = [...(await strangers(page)), ...(await letters(page, '#panel'))]
+    await page.picture('tablet-search')
+    await page.tap('the find', (window) => window.document.querySelector('.from-tablet [data-page="3"]'), { inside: true })
+    await atRest(page)
+    const spread = await page.inside((_window, { reader }) => Object.values(reader.spreadPages()))
+    return [wrong, is('the notes of the tablet are not in the list', notes.includes('3')), is('the page of the find is not open', spread.includes(3))]
+  })
+  await check('a book without tablet notes has no button', async () => {
+    await page.visit(`/read/${txt.id}`)
+    await page.reading(txt.id)
+    await wait(600)
+    return is('the button shows', await page.inside((window) => !window.document.getElementById('rb-tablet').checkVisibility()))
+  })
+  tell('no errors with the notes of the tablet', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
+const STEPS = { desktop, printedPages, samePage, twoForms, phone, shelfLights, lights, tablet }
 const began = Date.now()
 try {
   for (const part of parts) await STEPS[part]()

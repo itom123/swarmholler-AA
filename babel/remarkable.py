@@ -58,6 +58,11 @@ PART = re.compile(r"(?i)\b(?:excerpts?|extracts?|chapters?|ch\s?\d+|pages from|p
 NUMBER = re.compile(r"(?i)\b(?:vol(?:ume)?|band|bd|tome|part|book|issue|no|[ivxl]+)\b|\d+|第[\d一二三四五六七八九十]+[卷册冊]|[上中下]$")
 
 
+UNUSABLE = (OSError, ValueError, RecursionError)
+OVER_WIFI = ".over-wifi"
+MOST_NAME = 1000
+
+
 class Gone(Exception):
     pass
 
@@ -66,19 +71,30 @@ class Unread(Exception):
     pass
 
 
-def folder() -> Path | None:
-    chosen = os.environ.get("BABEL_REMARKABLE", "")
-    return Path(chosen) if chosen and chosen != "0" else None
+def folders() -> list[Path]:
+    chosen = [os.environ.get(name, "") for name in ("BABEL_REMARKABLE", "BABEL_REMARKABLE_ALSO")]
+    return [Path(one) for one in chosen if one and one != "0"] if chosen[0] and chosen[0] != "0" else []
 
 
 def is_on() -> bool:
-    return folder() is not None and ocr_engine.supported()
+    return bool(folders()) and ocr_engine.supported()
+
+
+def described_in(roots: list[Path]) -> dict[str, dict]:
+    found = {}
+    for root in reversed(roots):
+        found.update(described(root))
+    return found
+
+
+def home_of(roots: list[Path], name: str) -> Path:
+    return next((root for root in roots if file_of(root, name)), roots[0])
 
 
 def described(root: Path) -> dict[str, dict]:
     found = {}
     for path in root.glob("*.metadata"):
-        with contextlib.suppress(OSError, ValueError):
+        with contextlib.suppress(*UNUSABLE):
             said = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(said, dict):
                 found[path.stem] = said
@@ -86,7 +102,7 @@ def described(root: Path) -> dict[str, dict]:
 
 
 def kind_of(root: Path, name: str) -> str | None:
-    with contextlib.suppress(OSError, ValueError):
+    with contextlib.suppress(*UNUSABLE):
         said = json.loads((root / f"{name}.content").read_text(encoding="utf-8"))
         return said.get("fileType") if isinstance(said, dict) else None
     return None
@@ -129,14 +145,14 @@ def is_chosen(name: str, known: dict[str, dict]) -> bool:
     return False
 
 
-def look(conn: sqlite3.Connection, root: Path) -> int:
-    if not root.is_dir():
+def look(conn: sqlite3.Connection, roots: list[Path]) -> int:
+    if not roots[0].is_dir():
         return 0
-    known = described(root)
+    known = described_in(roots)
     rows = {row["id"]: row for row in conn.execute("SELECT id, status, is_chosen, finished_at FROM remarkable_documents")}
     now, is_first, new = server.now_iso(), not rows, 0
     for name, said in known.items():
-        path = file_of(root, name) if is_live(said) else None
+        path = file_of(home_of(roots, name), name) if is_live(said) else None
         if path is None:
             continue
         chosen = is_chosen(name, known)
@@ -189,12 +205,14 @@ def authors_in(conn: sqlite3.Connection) -> set[tuple[str, str]]:
 
 
 def add(conn: sqlite3.Connection, user: sqlite3.Row, name: str, said: dict, source: Path) -> vault.Kept:
-    item_id, shown = str(uuid.uuid4()), str(said.get("visibleName") or "Untitled")
+    item_id, shown = str(uuid.uuid4()), shown_name(said)
     ending = source.suffix.lower().lstrip(".")
     with vault.arriving(server, item_id) as path:
         with source.open("rb") as stream:
             file = vault.write(path, iter(lambda: stream.read(vault.BLOCK_BYTES), b""))
         extra = {"hue": vault.colour(file.sha256), "source": "remarkable", "remarkable_id": name, "original_filename": shown[:300]}
+        if source.with_suffix(OVER_WIFI).exists():
+            extra["route"] = "wifi"
         values = {"kind": "book", "title": first_title(shown), "authors": "[]", "extra": json.dumps(extra, ensure_ascii=False)}
         return vault.store(server, conn, user, item_id, file, file_name(shown.strip().removesuffix(f".{ending}"), ending), values, by="remarkable")
 
@@ -405,11 +423,11 @@ class Scans:
         self.other = other
 
     def step(self, conn: sqlite3.Connection, engine) -> bool:
-        root = folder()
-        row = next_row(conn, "scan") if root else None
+        roots = folders()
+        row = next_row(conn, "scan") if roots else None
         if not row:
-            return root and self.read_front(conn, engine) or bool(self.other and self.other.step(conn, engine))
-        path = file_of(root, row["id"])
+            return bool(roots) and self.read_front(conn, engine) or bool(self.other and self.other.step(conn, engine))
+        path = file_of(home_of(roots, row["id"]), row["id"])
         if path is None:
             settle(conn, row["id"], "gone")
             return True
@@ -476,9 +494,10 @@ class Lane(Watched):
             notice(self.left_out)
             self.left_out = []
 
-    def step(self, conn: sqlite3.Connection, root: Path) -> bool:
+    def step(self, conn: sqlite3.Connection, roots: list[Path]) -> bool:
         for status, work in (("added", self.finish), ("waiting", self.take)):
             if row := next_row(conn, status):
+                root = home_of(roots, row["id"])
                 try:
                     work(conn, root, row)
                 except Gone:
@@ -578,13 +597,13 @@ class Lane(Watched):
     def serve(self, conn: sqlite3.Connection) -> None:
         while not self.halt.is_set():
             self.beat()
-            root = folder()
+            roots = folders()
             try:
                 self.tell()
-                if root and time.monotonic() >= self.looks_at:
+                if roots and time.monotonic() >= self.looks_at:
                     self.looks_at = time.monotonic() + LOOK_SECONDS
-                    look(conn, root)
-                if root and self.step(conn, root):
+                    look(conn, roots)
+                if roots and self.step(conn, roots):
                     continue
             except Exception:
                 sys.stderr.write(traceback.format_exc())
@@ -592,18 +611,22 @@ class Lane(Watched):
             self.halt.wait(2)
 
 
+def shown_name(said: dict) -> str:
+    return str(said.get("visibleName") or "Untitled")[:MOST_NAME].encode("utf-8", "replace").decode("utf-8")
+
+
 def status_of(conn: sqlite3.Connection, name: str) -> str:
     return conn.execute("SELECT status FROM remarkable_documents WHERE id=?", (name,)).fetchone()["status"]
 
 
 def title_of(root: Path, name: str) -> str:
-    return str(described_one(root, name).get("visibleName") or "Untitled")
+    return shown_name(described_one(root, name))
 
 
 def described_one(root: Path, name: str) -> dict:
     try:
         said = json.loads((root / f"{name}.metadata").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except UNUSABLE:
         return {}
     return said if isinstance(said, dict) else {}
 

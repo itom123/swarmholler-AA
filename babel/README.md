@@ -176,6 +176,8 @@ On 377 files that were sorted by eye, the decision had no wrong cut and found 9 
 
 `remarkable.py` takes new books and articles from the folder that the reMarkable desktop app keeps in step with the tablet. The setting `BABEL_REMARKABLE` in `.env` names that folder, for example `%APPDATA%\remarkable\desktop` written out in full. Without it the lane is off, so a second library never reads the real folder. The folder is only read.
 
+`BABEL_REMARKABLE_ALSO` can name a second folder of the same form. babel-paper fills it with new books that came straight from the tablet, over USB or Wi-Fi. The two folders are one list: a document has the same id in both, so it has one row and becomes one book. If a document is in both, the first folder decides its name, place and file. It does not matter which one is earlier.
+
 1. **Look.** Once a minute. The first look marks everything that is there as `known` and takes nothing. Notebooks, templates and the trash are not looked at. The app does not have to stay open: new files arrive when it is opened, and a file whose end is missing waits for the next time.
 2. **Sort.** A tablet also holds private papers. `published.py` decides on this computer, without a model service, from printed signs: ISBN, imprint, DOI, journal line, publisher, or an author who is in the library already. A thesis, a form, a letter or a diary counts against it. The [scan reader](#scans) reads a scan first. A document without enough signs is `left_out`; its text does not leave the computer.
 3. **Add.** The document becomes a private book of the owner of the library and goes through the [same steps as an upload](#what-happens-to-an-upload).

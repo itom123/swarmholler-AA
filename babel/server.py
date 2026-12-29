@@ -366,6 +366,7 @@ def init_db() -> None:
         _add_scan_mark(conn)
         _add_column(conn, "cover_searches", "is_named", "INTEGER NOT NULL DEFAULT 0 CHECK (is_named IN (0, 1))")
         _add_column(conn, "reading_room_remote_files", "resource_key", "TEXT")
+        _add_column(conn, "tablet_keys", "can_send", "INTEGER NOT NULL DEFAULT 0 CHECK (can_send IN (0, 1))")
         _migrate_reading_room_schema(conn)
         conn.executescript(schema)
         _migrate_items_fts_trigger(conn)
@@ -1324,6 +1325,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         try:
             line = re.sub(r"(/[^\s?\"']*)\?[^\s\"']*", r"\1?…", fmt % args)
+            line = re.sub(r"(/tablet/inbox/\w{1,12})/[^\s\"']*", r"\1/…", line)
             logging.getLogger("access").info("%s - %s", self.address_string(), line)
         except Exception:
             pass
