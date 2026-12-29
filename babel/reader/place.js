@@ -426,7 +426,11 @@ async function copyOf(id) {
   return { since, base, tag, marked, over, book, marks: marked > over ? await engine.getMarks(id) : null }
 }
 
-async function send(id, tries = 0) {
+export function addToReading(id) {
+  return inLine(id, () => send(id, 0, true))
+}
+
+async function send(id, tries = 0, adding = false) {
   hand.save(id)
   const entry = { ...NOTHING, ...entryOf(id) }
   if (entry.gone) {
@@ -449,7 +453,7 @@ async function send(id, tries = 0) {
   if (packed && !tooMany && packed.tag !== tag) body.marks = packed.data ? packed : null
   try {
     if (tooMany) throw Object.assign(new Error('There are too many notes for the account.'), { status: 413 })
-    const { id: name = id, revision, file: of } = await ask('PUT', addressOf(id), body)
+    const { id: name = id, revision, file: of } = await ask(adding ? 'POST' : 'PUT', addressOf(id), body)
     const as = name === id ? undefined : name
     if (isOffSince(id, since)) {
       if (books.has(id)) instead(id, revision)
@@ -458,7 +462,13 @@ async function send(id, tries = 0) {
     }
     const now = { ...NOTHING, ...entryOf(id) }
     write(id, { ...now, as, of, revision, by: body.by, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
+    return true
   } catch (failure) {
+    if (adding && failure.code === 'on_shelf') return false
+    if (adding && failure.record?.removed && tries < MOST_TRIES) {
+      change(id, { revision: failure.record.revision })
+      return send(id, tries + 1, true)
+    }
     if (failure.status === 413 && (tooMany || 'marks' in body)) {
       if (!over) host.tooMuch()
       change(id, { over: marked })

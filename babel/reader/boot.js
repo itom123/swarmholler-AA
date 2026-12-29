@@ -151,6 +151,7 @@ async function start() {
   if (late) void pulled.then((changed) => { if (changed && app.reader.isOpen) app.libraryDirty = true; else if (changed) void app.loadLibrary() })
   return {
     read: books.read,
+    add: books.add,
     shelf: books.shelf,
     putAway: () => { awake.rest(); return books.putAway() },
     news: books.news,
