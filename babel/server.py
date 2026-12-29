@@ -50,6 +50,7 @@ import paper_index  # noqa: E402
 import reading_shelf  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
+import tablet  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 import repository_api  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
@@ -2202,6 +2203,10 @@ class Handler(BaseHTTPRequestHandler):
             if not beta.sees(conn, u, "repositories"):
                 raise ApiError(404, "not_found", "Nothing here.")
             repository_api.handle(self, conn, u, method, path.removeprefix("/repositories"), query, HERE)
+            return
+
+        if path.startswith("/tablet/"):
+            tablet.handle(self, conn, method, path.removeprefix("/tablet"), HERE)
             return
 
         if path.startswith("/paper/"):
