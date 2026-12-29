@@ -35,7 +35,8 @@ test('a card names the page that the reader shows', () => {
 
 test('a card has the progress, the bookmarks and the cloth', () => {
   const { share, last, marks, cloth, shelf } = ours.cardOf(book({ bookmarks: [10, 45] }))
-  assert.deepEqual([share, last, cloth, shelf], [0.4, '100', '#123456', null])
+  assert.deepEqual([share, last, cloth, shelf], [0.4, '100', null, null])
+  assert.equal(ours.cardOf(book({ look: { own: 1, coverMode: 'cloth', cloth: '#123456' } })).cloth, '#123456')
   assert.deepEqual(marks, [{ page: 20, label: '20', name: '', at: 0.2 }, { page: 90, label: '90', name: '', at: 0.9 }])
   assert.equal(ours.cardOf(book({ look: { coverMode: 'image', cloth: '#123456' } })).cloth, null)
 })

@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { A } from '@/app/router'
-import { clothOf } from '@/library/cloth'
 import { initials, type Visibility } from '@/proto/store'
 import { GlassField } from './GlassField'
 import { Chip, digits, type ChipTone } from './parts'

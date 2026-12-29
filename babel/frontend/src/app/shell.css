@@ -296,46 +296,6 @@ a.stat:hover {
   letter-spacing: 0.02em;
 }
 
-[data-cloth] {
-  --cloth: #2c4a75;
-  --cloth-deep: #1b2f4d;
-}
-
-[data-cloth='1'] {
-  --cloth: #8a3a41;
-  --cloth-deep: #5c232a;
-}
-
-[data-cloth='2'] {
-  --cloth: #35675a;
-  --cloth-deep: #21463c;
-}
-
-[data-cloth='3'] {
-  --cloth: #a67a2f;
-  --cloth-deep: #77551b;
-}
-
-[data-cloth='4'] {
-  --cloth: #67457a;
-  --cloth-deep: #452c54;
-}
-
-[data-cloth='5'] {
-  --cloth: #505c6c;
-  --cloth-deep: #353f4c;
-}
-
-[data-cloth='6'] {
-  --cloth: #a9573c;
-  --cloth-deep: #783a27;
-}
-
-[data-cloth='7'] {
-  --cloth: #2e7680;
-  --cloth-deep: #1c515a;
-}
-
 .shelf {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
