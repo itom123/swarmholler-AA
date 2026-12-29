@@ -795,6 +795,24 @@ async function printedPages() {
     const found = await page.inside((window, { reader }) => ({ prints: reader.meta.text.prints, isMarked: window.document.body.hasAttribute('data-prints') }))
     return [same('what the reader found', found, { prints: 0, isMarked: false })]
   })
+  await check('words that are picked up without a printed page have no empty button, and each icon is in the middle of its button', async () => {
+    const middlePage = await page.inside((_window, { reader }) => { const n = Math.ceil(reader.meta.pages / 2); reader.goToPage(n); return n })
+    await atRest(page)
+    return page.inside(async (window, { reader }, n) => {
+      const words = await new Promise((done) => { const now = reader.text.words(n, done); if (now) done(now) })
+      const line = words.lines.find(({ a, b }) => b - a > 3)
+      if (!line) return ['the page has no words']
+      reader.pick(n, words, line.a, line.b - 1)
+      reader.offerPicked()
+      const middle = (el) => { const { left, width } = el.getBoundingClientRect(); return left + width / 2 }
+      const shown = [...window.document.querySelectorAll('#picked > button')].filter((el) => el.checkVisibility())
+      const wrong = shown.filter((el) => Math.abs(middle(el) - middle(el.firstElementChild)) > 0.5).map((el) => `the icon of “${el.ariaLabel}” is not in the middle`)
+      if (!shown.length) wrong.push('the bar does not show')
+      if (shown.some((el) => el.dataset.ours === 'quote')) wrong.push('the quotation button shows without a page')
+      reader.dropPicked()
+      return wrong
+    }, middlePage)
+  })
   tell('no errors in the book with printed numbers', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()
 }
