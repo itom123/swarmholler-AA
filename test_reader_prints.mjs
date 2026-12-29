@@ -25,7 +25,7 @@ const { manuscript } = await import('./babel/reader/manuscript.js')
 const { repack } = await import('./babel/reader/repack.js')
 const { inEdition } = await import('./babel/reader/numbers.js')
 const { editionOf, isLatest, number, pageWith } = await import('./babel/reader/printed.js')
-const { inner, printedAt, printedFrom, whole } = await import('./babel/reader/quote.js')
+const { connect, inner, printedAt, printedFrom, whole } = await import('./babel/reader/quote.js')
 const { Numbers } = await import('../js/text.js').catch(() => import('fake:..%2Fjs%2Ftext.js'))
 
 const WORDS = 'the harbour lay under slow rain and nobody came down to count the boats that evening because the ledger was already closed'.split(' ')
@@ -198,6 +198,24 @@ test('picked words get the page on which they stand, also inside a line', () => 
   assert.equal(printedFrom(prints, 1, { v: 0.5, u: 0.1 }, { v: 0.6, u: 0.2 }), '105')
   assert.equal(whole(['the har-', 'bour in 1980-', '1990']), 'the harbour in 1980- 1990')
   assert.equal(inner('the “quiet” quay'), 'the ‘quiet’ quay')
+})
+
+test('without a printed page the quotation button stays away, and the bar is placed without it', (t) => {
+  const button = { dataset: {}, lastChild: {}, addEventListener() {} }
+  const picked = { querySelector: () => ({ after() {} }) }
+  globalThis.document = { getElementById: () => picked, createElement: () => button }
+  t.after(() => { delete globalThis.document })
+  const placed = []
+  const ui = {
+    updateReaderBar() {},
+    fillNotes() {},
+    placePicked() { placed.push(button.hidden) },
+    showPicked() { button.hidden = false; this.placePicked() },
+  }
+  connect({ reader: { openText() {}, picked: {} }, ui })
+  ui.showPicked()
+  assert.equal(button.hidden, true)
+  assert.equal(placed.at(-1), true)
 })
 
 const plainText = (text) => text.replace(/<[^>]*>/g, '')
