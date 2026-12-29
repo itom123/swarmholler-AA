@@ -4,4 +4,5 @@ EbookLib==0.21
 httpx==0.29.0
 jsonschema==4.26.0
 lxml==6.2.1
+pillow==13.0.0
 pypdf==7.4.2

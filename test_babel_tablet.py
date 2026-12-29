@@ -155,6 +155,28 @@ class Books(TabletCase):
         other, _ = self.file("Private of another", b"%PDF two", MEMBER)
         self.assertEqual([self.get(f"/tablet/items/{other}/sum")[0], self.get(f"/tablet/items/{item}/sum", "")[0]], [404, 401])
 
+    def test_the_list_says_what_kind_of_book_it_is(self):
+        self.file("Harbour", b"%PDF harbour", extension="PDF")
+        self.file("Orchard", b"epub", extension="epub")
+        self.assertEqual({row[0]: row[6] for row in self.books()}, {"Harbour": "pdf", "Orchard": "epub"})
+
+    def test_a_cover_comes_in_a_form_that_the_tablet_can_show(self):
+        from PIL import Image
+        item, digest = self.file("Harbour", b"%PDF harbour")
+        other, theirs = self.file("Private of another", b"%PDF two", MEMBER)
+        bare, _ = self.file("No cover", b"%PDF three")
+        for sha256 in (digest, theirs):
+            place = self.tablet.covers.file_of(Path(self.server.DATA_DIR), sha256, 160)
+            place.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (160, 240), (200, 30, 40)).save(place, "WEBP")
+            self.conn.execute("INSERT OR REPLACE INTO covers(sha256,status,width,height,tint,recipe,available_at,created_at) VALUES(?,'made',160,240,'aabbcc',1,?,?)", (sha256, made.WHEN, made.WHEN))
+        self.conn.commit()
+        status, _, data = self.get(f"/tablet/items/{item}/cover")
+        kind, _, text = data.decode().partition(",")
+        self.assertEqual((status, kind, Image.open(io.BytesIO(base64.b64decode(text))).format), (200, "data:image/jpeg;base64", "JPEG"))
+        self.assertEqual([self.get(f"/tablet/items/{one}/cover")[0] for one in (other, bare)], [404, 404])
+        self.assertEqual(self.get(f"/tablet/items/{item}/cover", "")[0], 401)
+
     def test_the_same_file_is_listed_one_time(self):
         self.file("Harbour", b"%PDF same")
         self.file("Harbour, second entry", b"%PDF same", MEMBER)
