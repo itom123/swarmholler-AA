@@ -152,12 +152,21 @@ class Inbox:
     def answer(self, path: str) -> str:
         with _guard:
             turn = _turns[self.root]
+        usual = self.handler.connection.gettimeout()
+        self.handler.connection.settimeout(PATIENCE_SECONDS)
         if not turn.acquire(blocking=False):
+            self.handler.close_connection = True
             raise self.refuse(429, "rate_limited", "This tablet is sending already.")
+        is_done = False
         try:
-            self.handler.connection.settimeout(PATIENCE_SECONDS)
-            return self.take(path)
+            said = self.take(path)
+            is_done = True
+            return said
         finally:
+            if is_done:
+                self.handler.connection.settimeout(usual)
+            else:
+                self.handler.close_connection = True
             turn.release()
 
     def take(self, path: str) -> str:

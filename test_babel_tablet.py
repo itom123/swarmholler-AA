@@ -171,6 +171,10 @@ class Books(TabletCase):
             ledger.execute("INSERT INTO latest VALUES(?,?,1,1)", (document, kind))
         ledger.commit()
         self.assertEqual([(row[0], row[3]) for row in self.books()], [("Harbour", ["same"]), ("Orchard", [])])
+        ledger.execute("CREATE TABLE listed(document TEXT PRIMARY KEY, kind TEXT, size INTEGER, sha256 TEXT, read_at TEXT)")
+        ledger.executemany("INSERT INTO listed VALUES(?,'pdf',1,?,?)", [("only on the tablet", digest, made.WHEN), ("same", digest, made.WHEN)])
+        ledger.commit()
+        self.assertEqual([row[3] for row in self.books()], [["same", "only on the tablet"], []])
         ledger.execute("UPDATE facts SET value='2' WHERE name='account'")
         ledger.commit()
         ledger.close()
@@ -385,6 +389,20 @@ class Sending(TabletCase):
             self.assertEqual(self.post(f"/notes/{self.name}.metadata", b"{}")[0], 429)
             self.assertEqual(slow.getresponse().status, 408)
         self.assertEqual(self.post(f"/notes/{self.name}.metadata", b"{}")[0], 200)
+
+    def test_the_time_limit_does_not_stay_on_a_connection_that_others_use_next(self):
+        guard = "tablet-1234567890-1234567890"
+        shared = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        self.addCleanup(shared.close)
+        with patch.object(self.inbox, "PATIENCE_SECONDS", 0.4):
+            shared.request("POST", f"/api/v2/tablet/inbox/notes/{self.name}.metadata", b"{}", {
+                "Authorization": f"Bearer {self.key}", "Cookie": f"babel_csrf={guard}", "X-CSRF-Token": guard, "X-Sum": hashlib.sha256(b"{}").hexdigest()})
+            self.assertEqual(shared.getresponse().read(), b"ok\n")
+            before = shared.sock
+            time.sleep(0.9)
+            shared.request("GET", "/api/v2/tablet/catalogue", headers={"Authorization": f"Bearer {self.reading}"})
+            self.assertEqual(shared.getresponse().status, 200)
+            self.assertIs(shared.sock, before)
 
     def test_a_list_with_a_time_from_the_future_is_refused(self):
         self.assertEqual(self.post("/originals", f"{self.name} pdf 5 999999999999 {'0' * 64}\n".encode())[0], 400)

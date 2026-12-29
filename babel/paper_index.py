@@ -210,6 +210,10 @@ def tablet_files(owner: int | str) -> dict[str, list[str]]:
                 "SELECT k.sha256, k.document FROM latest l JOIN known_files k USING (document, kind, size, changed_ns) JOIN facts f ON f.name = 'account' "
                 "WHERE k.is_whole = 1 AND f.value = ? ORDER BY k.sha256, k.document", (str(owner),)):
             found.setdefault(row["sha256"], []).append(row["document"])
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'listed'").fetchone():
+            for row in conn.execute("SELECT t.sha256, t.document FROM listed t JOIN facts f ON f.name = 'account' WHERE f.value = ? ORDER BY t.sha256, t.document", (str(owner),)):
+                if row["document"] not in found.get(row["sha256"], []):
+                    found.setdefault(row["sha256"], []).append(row["document"])
     return found
 
 
