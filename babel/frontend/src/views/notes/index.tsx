@@ -7,7 +7,7 @@ import { copyWithToast } from '@/library/clipboard'
 import { guardEchoes } from '@/library/echo'
 import { answersOf, lanesOf, pageToRead, sheetOf, textOf, wordsIn, type InkPage, type NoteFormat, type NoteHit, type NotePage } from '@/library/notes'
 import { isRightToLeft, openAt, useCanRead } from '@/library/reader'
-import { stopSharing, useNotes } from '@/library/useNotes'
+import { stopSharing, useNotes, type Outcome } from '@/library/useNotes'
 import { bookAt, isArrival } from '@/library/user-library'
 import { useStore, type Item } from '@/proto/store'
 import { SearchField } from '@/ui/GlassField'
@@ -52,7 +52,6 @@ function PageCard({ page, words, onOpen }: { page: NotePage; words: string[]; on
   const item = book && !isArrival(book) ? book : null
   const canRead = useCanRead()
   const { look, tablet } = sheetOf(page)
-  const more = passages.length - PASSAGES_ON_A_CARD
   const show = () => onOpen({ leaf: page, passages, shares: false, shared })
   return (
     <li className="rec note">
@@ -69,7 +68,7 @@ function PageCard({ page, words, onOpen }: { page: NotePage; words: string[]; on
       </div>
       <div className="note__text">
         <ul className="passages">{passages.slice(0, PASSAGES_ON_A_CARD).map((hit) => <Passage key={hit.id} hit={hit} words={words} />)}</ul>
-        {more > 0 && <button type="button" className="note__more quiet-link" onClick={show}>{NOTES.morePassages(more)}</button>}
+        {passages.length > PASSAGES_ON_A_CARD && <button type="button" className="note__more quiet-link" onClick={show}>{NOTES.moreHere}</button>}
       </div>
       {item && canRead(item) && <ReadHere page={page} item={item} />}
       <MoreMenu
@@ -141,11 +140,16 @@ export function NotesPage() {
     close()
     forget()
   }
-  const tell = ({ revision, title }: Leaf, shared: boolean) => {
-    notes.markShared(revision, shared)
-    if (!shared) return void toast(NOTES.stopped, { description: title })
-    const undo = () => stopSharing(revision).then(() => tell({ revision, title } as Leaf, false), (failure: Error) => { toast.error(failure.message) })
-    toast.success(NOTES.sharedNow, { description: title, action: { label: NOTES.undo, onAction: undo } })
+  const tell = (leaf: Leaf, outcome: Outcome) => {
+    const description = leaf.title
+    if (outcome === 'changed') {
+      notes.again()
+      return void toast.error(NOTES.changed, { description })
+    }
+    notes.markShared(leaf.revision, outcome === 'shared')
+    if (outcome === 'stopped') return void toast(NOTES.stopped, { description })
+    const undo = () => stopSharing(leaf.revision).then((next) => tell(leaf, next), (failure: Error) => { toast.error(failure.message) })
+    toast.success(NOTES.sharedNow, { description, action: { label: NOTES.undo, onAction: undo } })
   }
 
   return (
@@ -157,7 +161,7 @@ export function NotesPage() {
         </div>
         <p className="visually-hidden" role="status">{isWaiting ? NOTES.searching : answer ? NOTES.matches(answer.total, ink.length) : ''}</p>
         {!isOn ? <Empty icon={<NotebookIcon className="size-6" />} title={NOTES.off} />
-          : trouble ? <div role="alert"><Empty title={trouble.text} action={trouble.canRetry && <GlassButton size="md" onClick={notes.retry}>{NOTES.again}</GlassButton>} /></div>
+          : trouble ? <div role="alert"><Empty title={trouble.text} action={trouble.canRetry && <GlassButton size="md" onClick={notes.again}>{NOTES.again}</GlassButton>} /></div>
           : answer ? (
             <div className="notes__found" data-paged="" data-stale={isWaiting || undefined} aria-busy={isWaiting}>
               <h2 className="visually-hidden">{NOTES.results}</h2>
@@ -178,8 +182,8 @@ export function NotesPage() {
           : <div className="sheet-fan" aria-hidden>{FAN.map((leaf) => <Sheet key={leaf.format} leaf={leaf} />)}</div>}
       </Panel>
       {opened && (opened.shares
-        ? <ShareDialog leaf={opened.leaf} shared={opened.shared} onOut={out} onClose={close} onDone={(shared) => tell(opened.leaf, shared)} />
-        : <LookDialog leaf={opened.leaf} passages={opened.passages} words={words} onOut={out} onClose={close} />)}
+        ? <ShareDialog leaf={opened.leaf} shared={opened.shared} onOut={out} onGone={notes.again} onClose={close} onEnd={(outcome) => tell(opened.leaf, outcome)} />
+        : <LookDialog leaf={opened.leaf} passages={opened.passages} words={words} onOut={out} onGone={notes.again} onClose={close} />)}
     </>
   )
 }

@@ -333,7 +333,7 @@
   outline-offset: 2px;
 }
 
-.note-page > .note-top {
+.note-page > .note-top:not(:has(+ .note-page__end)) {
   margin-bottom: 14px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
