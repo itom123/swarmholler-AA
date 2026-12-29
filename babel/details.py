@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 
+import catalogue
 import plain_title
 import reading_room
 import reading_room_scans
@@ -72,6 +73,9 @@ def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str
     is_unnamed = is_placeholder(item["title"], stored["original_filename"])
     if asked_for_gaps(item) and not is_unnamed and not is_of_the_file(item, payload):
         return
+    volume = catalogue.volumes(catalogue.full_title(dict(item)))
+    if "isbn" in sources and volume and volume != catalogue.volumes(catalogue.full_title(payload)):
+        payload = {**payload, "isbn": None}
     listed = of_the_listing(conn, item, payload, sources)
     fresh_title = is_unnamed or "title" in listed or is_cut_off(item["title"], payload.get("title"))
     title, is_part = plain_title.plain(payload.get("title"), payload.get("authors"))

@@ -149,6 +149,14 @@ class Intake(unittest.TestCase):
             with self.subTest(kind=kind, **payload):
                 self.assertEqual(details.may_change_kind(item, kind, payload), wanted)
 
+    def test_a_volume_does_not_take_the_number_of_the_set_from_a_catalogue(self):
+        found = {"title": "Made Works", "year": 1984, "isbn": "9780306406157", "confidence": {}}
+        for title, sources, wanted in (("Made Works, Volume 2", {"isbn": "open library"}, None), ("Made Works, Volume 2", {}, "9780306406157"), ("Made Works", {"isbn": "open library"}, "9780306406157")):
+            item_id = self.add(title, extra={"gaps": "asked"})
+            details.use(self.conn, item_id, found, sources)
+            with self.subTest(title=title, sources=sources):
+                self.assertEqual((self.item(item_id)["isbn"], self.item(item_id)["year"]), (wanted, 1984))
+
     def test_an_entry_that_was_looked_at_does_not_go_back_to_review(self):
         said = {"detected_kind": "journal", "title": "A Paper", "confidence": {"title": 0.9, "kind": 0.9}}
         for gaps, changed in (("looked", 0), (None, 1)):
