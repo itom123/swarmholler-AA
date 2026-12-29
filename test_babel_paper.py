@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 import uuid
+import zlib
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -875,6 +876,57 @@ class Books(PaperCase):
         for visibility in ("private", "public"):
             self.item(owner=MEMBER, visibility=visibility)
             self.assertEqual(self.link(), item)
+
+    def layers(self, **made) -> None:
+        held = sqlite3.connect(self.folder / "layers.sqlite3", isolation_level=None)
+        self.addCleanup(held.close)
+        held.executescript("CREATE TABLE IF NOT EXISTS layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID; PRAGMA application_id=1112558641; PRAGMA user_version=1;")
+        for revision, data in made.items():
+            held.execute("INSERT INTO layers VALUES(?,'1',1,?)", (revision, zlib.compress(json.dumps(data).encode())))
+
+    def drawn_book(self) -> tuple[str, str, str]:
+        self.original(self.document, self.sum)
+        item = self.item(self.sum)
+        first, second = (self.notes.page(self.document, ("highlight", f"marked words {number}"), source_page=number, ink=True) for number in (3, 7))
+        self.notes.page(self.document, ("typed", "marked on an added page"), ink=True)
+        self.notes.guess(second, "guessed words")
+        self.layers(**{first: {"old": False, "strokes": [[17, "#000000", [1, 2, 3]]], "lit": []}, second: {"old": True, "strokes": [], "lit": [["yellow", "words", [[1, 2, 3, 4]]]]}})
+        return item, first, second
+
+    def test_the_owner_gets_the_drawn_pages_of_exactly_this_file(self):
+        item, _, _ = self.drawn_book()
+        pages = self.ask("/paper/layer", {"book": item})["pages"]
+        self.assertEqual((list(pages), len(set(pages.values()))), (["3", "7"], 2))
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "pages": [3, 4]}), {"layers": [{"page": 3, "old": False, "strokes": [[17, "#000000", [1, 2, 3]]], "lit": []}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": self.item("e" * 64)}), {"pages": {}})
+
+    def test_the_words_of_the_tablet_are_found_in_their_book(self):
+        item, _, _ = self.drawn_book()
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "marked"}), {"found": [{"page": 3, "text": "marked word"}, {"page": 3, "text": "marked words 3"}, {"page": 7, "text": "marked words 7"}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "guessed"}), {"found": [{"page": 7, "text": None}]})
+
+    def test_nobody_else_gets_a_layer(self):
+        item, first, _ = self.drawn_book()
+        self.conn.execute("UPDATE items SET visibility='public'")
+        self.conn.commit()
+        self.share(first)
+        for who in (ADMIN, MEMBER):
+            for more in ({}, {"pages": [3]}, {"q": "marked"}):
+                self.refused(404, "not_found", "/paper/layer", {"book": item, **more}, who)
+        for who in (None, GUEST):
+            self.refused(401, "unauthenticated", "/paper/layer", {"book": item}, who)
+
+    def test_a_layer_request_is_checked(self):
+        item, _, _ = self.drawn_book()
+        for more in ({"pages": []}, {"pages": list(range(9))}, {"pages": ["3"]}, {"pages": [True]}, {"pages": 3}, {"q": ""}, {"q": "x", "pages": [3]}, {"owner": 1}, {"book": "../x"}, {"book": None}):
+            with self.subTest(more):
+                self.refused(400, "invalid_request", "/paper/layer", {"book": item, **more})
+        self.refused(404, "not_found", "/paper/layer", {"book": str(uuid.uuid4())})
+
+    def test_without_the_file_of_layers_there_are_no_drawn_pages(self):
+        item, _, _ = self.drawn_book()
+        (self.folder / "layers.sqlite3").write_bytes(b"something else")
+        self.assertEqual((self.ask("/paper/layer", {"book": item}), self.ask("/paper/layer", {"book": item, "pages": [3]})), ({"pages": {}}, {"layers": []}))
 
     def test_there_is_no_link_without_a_sure_checksum(self):
         self.item()

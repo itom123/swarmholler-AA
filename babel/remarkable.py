@@ -66,13 +66,24 @@ class Unread(Exception):
     pass
 
 
-def folder() -> Path | None:
-    chosen = os.environ.get("BABEL_REMARKABLE", "")
-    return Path(chosen) if chosen and chosen != "0" else None
+def folders() -> list[Path]:
+    chosen = [os.environ.get(name, "") for name in ("BABEL_REMARKABLE", "BABEL_REMARKABLE_ALSO")]
+    return [Path(one) for one in chosen if one and one != "0"] if chosen[0] and chosen[0] != "0" else []
 
 
 def is_on() -> bool:
-    return folder() is not None and ocr_engine.supported()
+    return bool(folders()) and ocr_engine.supported()
+
+
+def described_in(roots: list[Path]) -> dict[str, dict]:
+    found = {}
+    for root in reversed(roots):
+        found.update(described(root))
+    return found
+
+
+def home_of(roots: list[Path], name: str) -> Path:
+    return next((root for root in roots if file_of(root, name)), roots[0])
 
 
 def described(root: Path) -> dict[str, dict]:
@@ -129,14 +140,14 @@ def is_chosen(name: str, known: dict[str, dict]) -> bool:
     return False
 
 
-def look(conn: sqlite3.Connection, root: Path) -> int:
-    if not root.is_dir():
+def look(conn: sqlite3.Connection, roots: list[Path]) -> int:
+    if not roots[0].is_dir():
         return 0
-    known = described(root)
+    known = described_in(roots)
     rows = {row["id"]: row for row in conn.execute("SELECT id, status, is_chosen, finished_at FROM remarkable_documents")}
     now, is_first, new = server.now_iso(), not rows, 0
     for name, said in known.items():
-        path = file_of(root, name) if is_live(said) else None
+        path = file_of(home_of(roots, name), name) if is_live(said) else None
         if path is None:
             continue
         chosen = is_chosen(name, known)
@@ -405,11 +416,11 @@ class Scans:
         self.other = other
 
     def step(self, conn: sqlite3.Connection, engine) -> bool:
-        root = folder()
-        row = next_row(conn, "scan") if root else None
+        roots = folders()
+        row = next_row(conn, "scan") if roots else None
         if not row:
-            return root and self.read_front(conn, engine) or bool(self.other and self.other.step(conn, engine))
-        path = file_of(root, row["id"])
+            return bool(roots) and self.read_front(conn, engine) or bool(self.other and self.other.step(conn, engine))
+        path = file_of(home_of(roots, row["id"]), row["id"])
         if path is None:
             settle(conn, row["id"], "gone")
             return True
@@ -476,9 +487,10 @@ class Lane(Watched):
             notice(self.left_out)
             self.left_out = []
 
-    def step(self, conn: sqlite3.Connection, root: Path) -> bool:
+    def step(self, conn: sqlite3.Connection, roots: list[Path]) -> bool:
         for status, work in (("added", self.finish), ("waiting", self.take)):
             if row := next_row(conn, status):
+                root = home_of(roots, row["id"])
                 try:
                     work(conn, root, row)
                 except Gone:
@@ -578,13 +590,13 @@ class Lane(Watched):
     def serve(self, conn: sqlite3.Connection) -> None:
         while not self.halt.is_set():
             self.beat()
-            root = folder()
+            roots = folders()
             try:
                 self.tell()
-                if root and time.monotonic() >= self.looks_at:
+                if roots and time.monotonic() >= self.looks_at:
                     self.looks_at = time.monotonic() + LOOK_SECONDS
-                    look(conn, root)
-                if root and self.step(conn, root):
+                    look(conn, roots)
+                if roots and self.step(conn, roots):
                     continue
             except Exception:
                 sys.stderr.write(traceback.format_exc())

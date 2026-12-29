@@ -808,6 +808,18 @@ body[data-mode='shelf'] #bar-name {
   text-overflow: ellipsis;
 }
 
+#rb-tablet[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.finds .tablet svg {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-inline-end: 7px;
+  vertical-align: -4px;
+}
+
 [data-cut] {
   gap: 8px;
   font-weight: 500;

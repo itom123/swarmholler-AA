@@ -6,6 +6,7 @@ import http.client
 import importlib.util
 import io
 import json
+import shutil
 import sys
 import tempfile
 import time
@@ -215,7 +216,7 @@ class Commands(TabletCase):
             spec = importlib.util.spec_from_file_location("tablet_admin_cli", made.ROOT / "babel" / "admin_cli.py")
             cli = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(cli)
-            return getattr(cli, command)(Namespace(**said)), out.getvalue()
+            return getattr(cli, command)(Namespace(**{"send": False, **said})), out.getvalue()
 
     def test_the_key_is_only_in_the_file(self):
         output = Path(tempfile.mkdtemp(dir=self.home)) / "key"
@@ -249,6 +250,138 @@ class Commands(TabletCase):
         for name in ("guest", "nobody"):
             self.assertEqual(self.run_command("add_tablet", username=name, name="Paper Pro", output=str(output))[0], 2)
         self.assertFalse(output.exists())
+
+
+class Sending(TabletCase):
+    def setUp(self):
+        super().setUp()
+        self.home_of_files = self.server.DATA_DIR / "tablet-inbox"
+        shutil.rmtree(self.home_of_files, ignore_errors=True)
+        inbox = self.server.tablet.tablet_inbox
+        for held in (inbox._held, inbox._today, inbox._places):
+            held.clear()
+        self.enterContext(patch.object(inbox, "LEAST_FREE", 0))
+        self.inbox, self.name = inbox, str(uuid.uuid4())
+        self.reading = self.key
+        self.key = self.tablet.add_key(self.conn, OWNER, "Paper Pro", self.server.now_iso(), True)[1]
+        self.conn.commit()
+
+    def post(self, path: str, data: bytes = b"", key: str | None = None, sum_: str | None = None, method: str = "POST", **more) -> tuple[int, str]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        guard = "tablet-1234567890-1234567890"
+        connection.request(method, "/api/v2/tablet/inbox" + path, data, {
+            "Authorization": f"Bearer {self.key if key is None else key}", "Cookie": f"babel_csrf={guard}", "X-CSRF-Token": guard,
+            "X-Sum": hashlib.sha256(data).hexdigest() if sum_ is None else sum_, **{name.replace("_", "-"): value for name, value in more.items()}})
+        answer = connection.getresponse()
+        said = answer.status, answer.read().decode()
+        connection.close()
+        return said
+
+    def held(self) -> dict[str, bytes]:
+        return {path.relative_to(self.home_of_files / str(OWNER)).as_posix(): path.read_bytes() for path in self.home_of_files.rglob("*") if path.is_file()}
+
+    def rows(self, *files: tuple[str, str, bytes]) -> bytes:
+        return "".join(f"{name} {kind} {len(data)} 1700000000 {hashlib.sha256(data).hexdigest()}\n" for name, kind, data in files).encode()
+
+    def test_one_key_reads_and_the_other_sends(self):
+        item, _ = self.file("Harbour", b"%PDF harbour")
+        for path in ("/tablet/catalogue", f"/tablet/items/{item}/file", f"/tablet/items/{item}/sum", "/items", "/admin/users", "/tablet/inbox/originals"):
+            self.assertIn(self.get(path)[0], (401, 404))
+        self.assertEqual(self.post(f"/notes/{self.name}.metadata", b"{}", key=self.reading)[0], 404)
+        self.assertEqual(self.post(f"/notes/{self.name}.metadata", b"{}", key="")[0], 401)
+        self.assertEqual(self.post(f"/notes/{self.name}.metadata", b"{}")[:2], (200, "ok\n"))
+        self.assertEqual(self.held(), {f"notes/{self.name}.metadata": b"{}"})
+
+    def test_a_cancelled_or_suspended_key_sends_nothing(self):
+        self.tablet.revoke_all(self.conn, OWNER, self.server.now_iso())
+        self.conn.commit()
+        self.assertEqual((self.post(f"/notes/{self.name}.metadata", b"{}")[0], self.home_of_files.exists()), (401, False))
+
+    def test_only_known_names_are_kept(self):
+        good = (f"{self.name}.metadata", f"{self.name}.content", f"{self.name}.pagedata", f"{self.name}/{uuid.uuid4()}.rm", f"{self.name}/12-metadata.json", f"{self.name}.highlights/{uuid.uuid4()}.json")
+        for name in good:
+            self.assertEqual(self.post(f"/notes/{name}", b"x")[0], 200, name)
+        for name in (
+            "../../user-library.sqlite3", f"{self.name}/../../x.rm", f"{self.name}/%2e%2e/x.rm", f"{self.name}\\x.rm", f"{self.name}.pdf", f"{self.name}.metadata/", f"{self.name}.metadata%00", "C:/x.rm",
+            f"{self.name}.metadata:stream", f"{self.name.upper()}.metadata", f"{self.name}/123456.rm", "", "con.metadata", f"{self.name}.metadata%0a",
+        ):
+            self.assertEqual(self.post(f"/notes/{name}", b"x")[0], 404, name)
+        self.assertEqual(set(self.held()), {f"notes/{name}" for name in good})
+
+    def test_a_file_that_is_not_whole_or_too_large_is_refused(self):
+        path = f"/notes/{self.name}.metadata"
+        self.assertEqual(self.post(path, b"{}", sum_="0" * 64)[0], 400)
+        self.assertEqual(self.post(path, b"{}", sum_="")[0], 400)
+        with patch.object(self.inbox, "MOST_BODY", 10):
+            self.assertEqual(self.post(path, b"x" * 11)[0], 413)
+        for name, limit in (("MOST_HELD", 507), ("MOST_FILES", 507), ("MOST_A_DAY", 429)):
+            with patch.object(self.inbox, name, 0):
+                self.assertEqual(self.post(path, b"{}")[0], limit, name)
+        with patch.object(self.inbox, "LEAST_FREE", 1 << 62):
+            self.assertEqual(self.post(path, b"{}")[0], 507)
+        self.assertFalse(self.home_of_files.exists() and self.held())
+
+    def test_the_library_asks_only_for_files_that_it_does_not_have(self):
+        here, new, cut = b"%PDF here\n%%EOF", b"%PDF new\n%%EOF", b"%PDF two pages on one\n%%EOF"
+        self.file("Harbour", here)
+        self.file("Private of another", b"%PDF theirs\n%%EOF", MEMBER)
+        made_from = self.file("Cut", b"%PDF single pages\n%%EOF")[1]
+        self.conn.execute("INSERT INTO page_cuts(sha256,status,made,available_at,created_at) VALUES(?,'cut',?,?,?)", (hashlib.sha256(cut).hexdigest(), made_from, made.WHEN, made.WHEN))
+        known = str(uuid.uuid4())
+        self.conn.execute("INSERT INTO remarkable_documents(id,status,available_at,created_at) VALUES(?,'left_out',?,?)", (known, made.WHEN, made.WHEN))
+        self.conn.commit()
+        ids = [str(uuid.uuid4()) for _ in range(5)]
+        data = self.rows((ids[0], "pdf", here), (ids[1], "pdf", new), (ids[2], "pdf", new), (ids[3], "pdf", cut), (known, "pdf", b"private paper"), (ids[4], "pdf", b"%PDF theirs\n%%EOF"))
+        self.assertEqual(self.post("/originals", data), (200, f"{ids[1]}.pdf\n{ids[4]}.pdf\n"))
+        self.assertEqual(self.held()["originals.txt"], data)
+        self.assertEqual(self.post("/originals", data + b"../x pdf 1 1 " + b"0" * 64)[0], 400)
+
+    def send_book(self, data: bytes, kind: str = "pdf", size: int = 1, start: str = "ask") -> list[str]:
+        mebibyte, address, said = 1024 * 1024, f"/books/{self.name}.{kind}/{hashlib.sha256(data).hexdigest()}/{len(data)}", []
+        at = self.post(f"{address}/{start}")[1].strip()
+        said.append(at)
+        while at.isdigit():
+            at = self.post(f"{address}/{at}", data[int(at):int(at) + size * mebibyte])[1].strip()
+            said.append(at)
+        return said
+
+    def test_a_large_book_comes_in_parts_and_goes_on_where_it_stopped(self):
+        data = b"%PDF " + bytes(range(256)) * 10_000 + b"\n%%EOF"
+        digest, mebibyte = hashlib.sha256(data).hexdigest(), 1024 * 1024
+        address = f"/books/{self.name}.pdf/{digest}/{len(data)}"
+        self.assertEqual(self.post(f"{address}/0", data[:mebibyte]), (200, f"{mebibyte}\n"))
+        for at, part in ((0, data[:mebibyte]), (2 * mebibyte, data[2 * mebibyte:]), (mebibyte, b""), (mebibyte, data[mebibyte:mebibyte + 5]), (mebibyte, data[mebibyte:] + b"more")):
+            self.assertEqual(self.post(f"{address}/{at}", part)[0], 409)
+        self.assertEqual(self.send_book(data), [str(mebibyte), str(2 * mebibyte), "have"])
+        self.assertEqual({name: hashlib.sha256(held).hexdigest() for name, held in self.held().items()}, {f"books/{self.name}.pdf": digest})
+        self.assertEqual(self.send_book(data), ["have"])
+
+    def test_a_part_that_was_cut_off_is_taken_back_to_a_whole_step(self):
+        data = b"%PDF " + b"x" * (2 * 1024 * 1024) + b"\n%%EOF"
+        part = self.home_of_files / str(OWNER) / "parts" / f"{self.name}.pdf.{hashlib.sha256(data).hexdigest()}"
+        part.parent.mkdir(parents=True)
+        part.write_bytes(data[:1024 * 1024 + 77])
+        self.assertEqual(self.send_book(data)[0], str(1024 * 1024))
+        self.assertEqual(self.held(), {f"books/{self.name}.pdf": data})
+
+    def test_a_book_with_the_wrong_sum_or_without_its_end_is_not_kept(self):
+        data = b"%PDF words"
+        address = f"/books/{self.name}.pdf/{hashlib.sha256(data).hexdigest()}/{len(data)}"
+        self.assertEqual(self.post(f"{address}/0", data)[0], 400)
+        self.assertEqual(self.post(f"/books/{self.name}.pdf/{'0' * 64}/{len(data)}/0", data)[0], 400)
+        self.assertEqual(self.held(), {})
+
+    def test_nothing_that_arrives_changes_the_library(self):
+        before = [tuple(row) for table in ("items", "item_files", "remarkable_documents") for row in self.conn.execute(f"SELECT * FROM {table}")]
+        self.send_book(b"%PDF new\n%%EOF")
+        self.post(f"/notes/{self.name}.metadata", b"{}")
+        self.assertEqual([tuple(row) for table in ("items", "item_files", "remarkable_documents") for row in self.conn.execute(f"SELECT * FROM {table}")], before)
+
+    def test_an_old_table_gets_the_new_column_and_old_keys_only_read(self):
+        self.conn.execute("ALTER TABLE tablet_keys DROP COLUMN can_send")
+        self.conn.commit()
+        self.server.init_db()
+        self.assertEqual({row[0] for row in self.conn.execute("SELECT can_send FROM tablet_keys")}, {0})
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ import { bindInSilk } from './silk.js'
 import { connect as stayOnThePage } from './stay.js'
 import * as store from './store.js'
 import { connect as offerStrips, takeStrips } from './strips.js'
+import { connect as layTheTablet, lendTheTablet } from './tablet.js'
 import { connect as showTabs } from './tabs.js'
 import { fillTheScreen, stayAwake } from './whole.js'
 import { keepOurTray, standInTheTray } from './tools.js'
@@ -122,6 +123,7 @@ async function start() {
   nameIt(document.getElementById('rb-close'), 'Back')
   frameThePrint(app)
   putOnJackets(app)
+  lendTheTablet()
   standInTheTray(app)
   keepOurTray(app)
   holdTheNib(app)
@@ -133,6 +135,7 @@ async function start() {
   showTabs(app)
   stayOnThePage(app)
   offerQuotes(app)
+  layTheTablet(app)
   ours.connect(app)
   markOnce(app.reader)
   lookAtEdges(app)

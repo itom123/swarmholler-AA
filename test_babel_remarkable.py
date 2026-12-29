@@ -115,26 +115,31 @@ class Intake(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(dir=_TMP))
         self.lane = remarkable.Lane(Reader())
         self.document("old", "An Old Book")
-        remarkable.look(self.conn, self.root)
+        remarkable.look(self.conn, self.roots())
         for target in (mock.patch.object(remarkable, "STILL_SECONDS", -5), mock.patch.object(remarkable, "whole_length", return_value=None)):
             target.start()
             self.addCleanup(target.stop)
 
-    def document(self, name: str, title: str, *pages: str, parent: str = "", **more) -> None:
-        epub(self.root / f"{name}.epub", *(pages or (IMPRINT, STORY)))
-        self.describe(name, title, parent, **more)
+    also = None
 
-    def describe(self, name: str, title: str, parent: str = "", kind: str = "DocumentType", **more) -> None:
-        (self.root / f"{name}.metadata").write_text(json.dumps({"visibleName": title, "parent": parent, "type": kind, **more}), encoding="utf-8")
+    def roots(self) -> list[Path]:
+        return [self.root, *([self.also] if self.also else [])]
+
+    def document(self, name: str, title: str, *pages: str, parent: str = "", root: Path | None = None, **more) -> None:
+        epub((root or self.root) / f"{name}.epub", *(pages or (IMPRINT, STORY)))
+        self.describe(name, title, parent, root=root, **more)
+
+    def describe(self, name: str, title: str, parent: str = "", kind: str = "DocumentType", root: Path | None = None, **more) -> None:
+        ((root or self.root) / f"{name}.metadata").write_text(json.dumps({"visibleName": title, "parent": parent, "type": kind, **more}), encoding="utf-8")
 
     def work(self, ready: dict | None = None) -> None:
-        remarkable.look(self.conn, self.root)
+        remarkable.look(self.conn, self.roots())
         for _ in range(12):
             if ready:
                 self.conn.execute(
                     "UPDATE items SET metadata_state='ready', title=?, authors=?, isbn=? WHERE metadata_state='queued'", (ready["title"], json.dumps(ready["authors"]), ready.get("isbn")))
                 self.conn.commit()
-            if not self.lane.step(self.conn, self.root):
+            if not self.lane.step(self.conn, self.roots()):
                 break
 
     def status(self, name: str) -> str:
@@ -165,6 +170,47 @@ class Intake(unittest.TestCase):
         self.assertEqual((len(self.items()), item["title"], item["visibility"], item["owner_id"]), (1, "The Made Book", "private", 1))
         self.assertEqual(json.loads(item["extra"])["remarkable_id"], "new")
         self.assertTrue((self.root / "new.epub").is_file())
+
+    def second(self) -> Path:
+        self.also = Path(tempfile.mkdtemp(dir=_TMP))
+        return self.also
+
+    def test_a_document_in_both_folders_is_one_book_and_the_first_folder_decides(self):
+        self.document("new", "The Name On The Tablet", root=self.second())
+        self.document("new", "The Name In Windows")
+        self.work(self.BOOK)
+        self.assertEqual((self.status("new"), len(self.items())), ("taken", 1))
+        self.assertEqual(json.loads(self.items()[0]["extra"])["original_filename"], "The Name In Windows")
+
+    def test_a_book_that_came_straight_from_the_tablet_is_not_added_again_by_the_app(self):
+        self.document("new", "The Made Book", root=self.second())
+        self.work(self.BOOK)
+        before = [dict(item) for item in self.items()]
+        self.document("new", "The Made Book")
+        self.work(self.BOOK)
+        shutil.rmtree(self.also)
+        self.work(self.BOOK)
+        self.assertEqual((self.status("new"), [dict(item) for item in self.items()]), ("taken", before))
+
+    def test_a_book_that_the_library_sent_comes_back_as_the_same_entry(self):
+        sent = self.held("The Made Book", ["Ann Writer"], IMPRINT, STORY)
+        self.describe("new", "The Made Book", root=self.second())
+        shutil.copy(server.UPLOADS / sent / "original.epub", self.also / "new.epub")
+        self.work(self.BOOK)
+        self.assertEqual((self.status("new"), [item["id"] for item in self.items()]), ("double", [sent]))
+
+    def test_an_old_document_of_the_first_folder_stays_known(self):
+        self.document("old", "An Old Book", root=self.second())
+        self.work(self.BOOK)
+        self.assertEqual((self.status("old"), self.items()), ("known", []))
+
+    def test_the_second_folder_alone_or_missing_changes_nothing(self):
+        with mock.patch.dict(os.environ, {"BABEL_REMARKABLE": "", "BABEL_REMARKABLE_ALSO": str(self.root)}):
+            self.assertEqual((remarkable.folders(), remarkable.is_on()), ([], False))
+        self.also = self.root / "not there"
+        self.document("new", "The Made Book")
+        self.work(self.BOOK)
+        self.assertEqual(self.status("new"), "taken")
 
     def rendering(self, name: str, title: str, data: bytes = b"%PDF-1.7 made by the tablet\n%%EOF") -> None:
         (self.root / f"{name}.pdf").write_bytes(data)
@@ -312,12 +358,12 @@ class Intake(unittest.TestCase):
 
     def test_a_file_that_cannot_be_read_is_named_too(self):
         self.document("bad", "A Broken Book")
-        remarkable.look(self.conn, self.root)
+        remarkable.look(self.conn, self.roots())
         with mock.patch.object(self.lane.reader, "ask", side_effect=ValueError("broken")), contextlib.redirect_stderr(io.StringIO()):
             for _ in range(remarkable.MAX_ATTEMPTS):
                 self.conn.execute("UPDATE remarkable_documents SET available_at='2000'")
                 self.conn.commit()
-                self.lane.step(self.conn, self.root)
+                self.lane.step(self.conn, self.roots())
         self.assertEqual((self.status("bad"), self.lane.left_out), ("left_out", ["A Broken Book"]))
 
     def test_the_owner_can_choose_with_a_folder(self):
@@ -341,12 +387,12 @@ class Intake(unittest.TestCase):
     def test_a_file_that_still_arrives_is_not_read(self):
         self.document("new", "The Made Book")
         with mock.patch.object(remarkable, "STILL_SECONDS", 60):
-            remarkable.look(self.conn, self.root)
-            self.lane.step(self.conn, self.root)
+            remarkable.look(self.conn, self.roots())
+            self.lane.step(self.conn, self.roots())
         self.assertEqual((self.status("new"), self.items()), ("waiting", []))
         (self.root / "new.epub").unlink()
         self.conn.execute("UPDATE remarkable_documents SET available_at='2000'")
-        self.lane.step(self.conn, self.root)
+        self.lane.step(self.conn, self.roots())
         self.assertEqual(self.status("new"), "gone")
         self.document("new", "The Made Book")
         self.work(self.BOOK)
@@ -361,7 +407,7 @@ class Intake(unittest.TestCase):
         self.assertEqual((self.status("new"), self.items()), ("waiting", []))
         self.conn.execute("UPDATE remarkable_documents SET available_at='2000'")
         with mock.patch.object(remarkable, "UNFINISHED_SECONDS", 0):
-            self.lane.step(self.conn, self.root)
+            self.lane.step(self.conn, self.roots())
         self.assertEqual((self.status("new"), self.lane.left_out), ("left_out", ["The Made Book"]))
         self.conn.execute("UPDATE remarkable_documents SET finished_at='2000-01-01T00:00:00.000Z' WHERE id='new'")
         place.write_bytes(whole)
@@ -375,7 +421,7 @@ class Intake(unittest.TestCase):
     def test_a_new_file_of_a_document_that_was_left_out_is_read(self):
         self.document("new", "An Unclear Essay", "Only words")
         self.work()
-        self.assertEqual((self.status("new"), remarkable.look(self.conn, self.root)), ("left_out", 0))
+        self.assertEqual((self.status("new"), remarkable.look(self.conn, self.roots())), ("left_out", 0))
         self.conn.execute("UPDATE remarkable_documents SET finished_at='2000-01-01T00:00:00.000Z' WHERE id='new'")
         self.document("new", "The Made Book")
         self.work(self.BOOK)
@@ -385,8 +431,8 @@ class Intake(unittest.TestCase):
         self.document("new", "The Made Book")
         self.work(self.BOOK)
         self.document("soon", "Another Book", IMPRINT, STORY[::-1])
-        remarkable.look(self.conn, self.root)
-        self.lane.step(self.conn, self.root)
+        remarkable.look(self.conn, self.roots())
+        self.lane.step(self.conn, self.roots())
         self.assertEqual(self.status("soon"), "added")
         before = [(item["id"], item["deleted_at"]) for item in self.items()]
         self.describe("new", "The Made Book", "trash")

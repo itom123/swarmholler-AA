@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import re
 import sqlite3
 import traceback
+from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -12,6 +14,7 @@ from typing import Any, NamedTuple
 import beta
 import paper_index
 import paper_words
+import reading_shelf
 from paper_index import Page, Piece
 
 LOG = logging.getLogger("paper")
@@ -21,6 +24,8 @@ MOST_QUERY = 160
 MOST_HITS, USUAL_HITS, FARTHEST = 50, 20, 10_000
 REVISION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+BOOK = re.compile(r"[0-9a-fA-F-]{8,64}")
+MOST_LAYERS = 8
 SAME_FILE = (
     "SELECT min(i.id) AS item_id, min(f.page_count) AS pages FROM item_files f JOIN items i ON i.id=f.item_id "
     "WHERE f.sha256=? AND f.extension='pdf' AND i.deleted_at IS NULL AND i.owner_id=? GROUP BY f.sha256 HAVING count(*)=1"
@@ -166,6 +171,42 @@ class Desk:
         hits = self.own_hits({revision: page}, shares, [], [(revision, piece.note) for piece in paper_index.confirmed(page)])
         return {"revision": revision, "hits": hits, "shared": share is not None, "owner": True, "digest": paper_index.digest_of(page), "unread": page.unread}
 
+    def layer(self) -> dict[str, Any]:
+        said = self.body("book", "pages", "q")
+        name, wanted, query = self.named(said, "book", BOOK), said.get("pages"), said.get("q")
+        if wanted is not None and (not isinstance(wanted, list) or not 0 < len(wanted) <= MOST_LAYERS or any(type(page) is not int for page in wanted)):
+            raise self.wrong()
+        if query is not None and (wanted is not None or not isinstance(query, str) or not 0 < len(query.strip()) <= MOST_QUERY):
+            raise self.wrong()
+        self.need_index()
+        file = reading_shelf.file_named(self.conn, self.user, name) if self.is_owner else None
+        if not file:
+            raise self.nothing()
+        documents = paper_index.documents_with(self.owner["id"], file["sha256"])
+        with self.notes() as index:
+            placed = index.placed(documents)
+            if query is not None:
+                return {"found": self.found_in(index, placed, query)}
+        chosen = placed if wanted is None else [revision for revision, page in placed.items() if page in wanted]
+        layers = paper_index.layers(self.owner["id"], chosen, wanted is not None)
+        if wanted is None:
+            drawn = defaultdict(list)
+            for revision, page in placed.items():
+                if revision in layers:
+                    drawn[page].append(revision)
+            return {"pages": {page: hashlib.sha256(" ".join(revisions).encode()).hexdigest()[:12] for page, revisions in drawn.items()}}
+        return {"layers": [{"page": placed[revision], **layers[revision]} for revision in chosen if revision in layers]}
+
+    def found_in(self, index: paper_index.Index, placed: dict[str, int], query: str) -> list[dict[str, Any]]:
+        wanted = paper_words.terms(query)
+        if not wanted:
+            return []
+        found = [
+            {"page": placed[page.revision], "text": paper_words.snippet(piece.text, wanted)}
+            for page in index.pages(placed).values() for piece in page.pieces if paper_words.holds(paper_words.runs(piece.text), wanted)]
+        found += [{"page": placed[lead.revision], "text": None} for lead in index.leads(query, FARTHEST) if lead.revision in placed]
+        return sorted(found, key=lambda one: (one["page"], one["text"] is None, one["text"] or ""))[:FARTHEST]
+
     def share(self) -> dict[str, Any]:
         if not self.is_owner:
             raise self.nothing()
@@ -197,7 +238,7 @@ class Desk:
             raise self.refuse(503, "disabled", "The notes are switched off.")
 
     def answer(self, method: str, path: str) -> dict[str, Any]:
-        work = {"/search": self.search, "/page": self.page, "/share": self.share}.get(path)
+        work = {"/search": self.search, "/page": self.page, "/share": self.share, "/layer": self.layer}.get(path)
         if work is None or method != "POST":
             raise self.nothing()
         try:
