@@ -41,10 +41,29 @@ The search page has a Notes section after the local library. It asks the same ro
 A PDF shows the notes of the tablet on its pages: handwriting, highlighter and marked words, in their colours. The button with the small tablet switches them on and off, and the browser remembers it. They are a layer of their own. The reader paints them below the marks of the member and never stores them with these marks, so an eraser, undo, the account and a download do not touch them.
 
 - **Only the owner gets the layer,** also for a public book and for a shared page. For all others, and without the setting, the answer is that there are no pages (`enabled` is `false`), whatever the book is. The reader then does not ask again.
-- **Only exactly the same file** has a layer. The SHA-256 decides, as for a [link](#links-to-books). An EPUB has none.
+- **Only exactly the same file** has a layer. The SHA-256 decides, as for a [link](#links-to-books). An EPUB has its notes [at its words](#in-an-epub).
 - **One exception:** the library itself [cut the double pages](../babel/README.md#two-page-sheets) of this file. The two halves have the coordinates of the sheet, so each half gets its own part (`babel/paper_sheets.py`). It needs the kept original, and each page must agree with it. If not, there is no layer.
 - **New notes appear by themselves.** An open book asks once a minute and gets only the pages that changed.
 - The search in the book also finds the words of the tablet, and pages with possible handwriting. The list of notes has them too.
+
+### In an EPUB
+
+The tablet and the reader set an EPUB on different pages. Thus the notes go to the **words**, not to a page. They stand there in each type and size, and also on the [original pages](READER.md#two-forms-of-a-book). The file and its typesetting do not change.
+
+| On the tablet | In the reader |
+| --- | --- |
+| Highlight | The same words, in the same colour, below the print. It can go over a line, a page, and the notes at the foot |
+| Line under words, ring around words | The same stroke at the same letters |
+| Line beside a paragraph | Beside the same sentences |
+| Handwriting | In the outer margin beside its sentence, as large as on the tablet if there is room, and smaller if not. A tap shows it large on a slip, and the next tap takes the slip away |
+
+- **Nothing new to learn.** It is the same button, the same search and the same list of notes as in a PDF. There is no sign on the page that tells about the tablet: the ink stands where a reader would write it.
+- **Small notes never lie on the print, on each other or on a printed page number** (`layInMargin` in `babel/reader/tied.js`).
+- **If the words are not found,** the words around them lead to the place. A highlight then is a line in the margin with its colour, not a guess on other words.
+- A phrase that occurs more than one time gets its place from the 80 letters before and after it, and then from the order of the notes.
+- The reader matches the words in the browser (`locateAll`), because each type and each device has its own pages. The longest real book with 497 notes takes 1.3 seconds, one time for each opening.
+- `page` in the answer of `/paper/layer` is the page of the tablet for an EPUB. Only the reader knows its own page.
+- Ink needs the pages that the tablet made from the EPUB. They come [over Wi-Fi](TABLET.md#what-the-tablet-sends) with new ink. Until then only the highlights show.
 
 `layers.sqlite3` beside the index has the drawn pages. babel-paper writes it, and the library only reads it. Without this file there is no layer, and all other parts operate as before.
 
@@ -120,7 +139,7 @@ A hit of the owner has a link to a book only if all these points are true:
 - `identity.sqlite3` in the folder of the index has the SHA-256 of this PDF. babel-paper writes it. It has no entry for a PDF that was replaced.
 - Exactly one book of the owner has a PDF with the same SHA-256 today. Books of other members do not count, also public ones. A book that the library changed, for example a [cut one](../babel/README.md#two-page-sheets), has a different one.
 
-In all other cases there is no link. An EPUB never has one, because the tablet sets its own pages. Other members never get one.
+In all other cases there is no link. An EPUB never has one here, because the tablet sets its own pages. Its notes stand in the book itself. Other members never get one.
 
 ## What the library keeps
 

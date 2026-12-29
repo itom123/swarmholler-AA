@@ -203,9 +203,9 @@ class Desk:
 
     def placed(self, index: paper_index.Index, file: sqlite3.Row) -> dict[str, list[tuple[int, tuple | None]]]:
         owner = self.owner["id"]
-        found = {revision: [(page, None)] for revision, page in index.placed(paper_index.documents_with(owner, file["sha256"])).items()}
         if file["extension"] != "pdf":
-            return found
+            return {revision: [(page, None)] for revision, page in index.placed(paper_index.tablet_files(owner).get(file["sha256"], [])).items()}
+        found = {revision: [(page, None)] for revision, page in index.placed(paper_index.documents_with(owner, file["sha256"])).items()}
         for before, (pages, sheets) in paper_sheets.earlier(self.conn, self.context.DATA_DIR, file["sha256"], self.context.resolve_storage_path(file["storage_key"])).items():
             for revision, page in index.placed(paper_index.documents_with(owner, before)).items():
                 if page in pages and not sheets[page - 1].rotation:

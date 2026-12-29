@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import importlib
 import io
 import json
 import os
 import random
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -16,6 +18,7 @@ import tempfile
 import threading
 import time
 import uuid
+import zipfile
 import zlib
 from pathlib import Path
 from typing import NamedTuple
@@ -153,7 +156,29 @@ def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
     return session, items
 
 
-def write_on_the_tablet(server, home: Path, book: dict[str, str]) -> None:
+def said_in(server, book: dict[str, str]) -> list[list[str]]:
+    with server.db() as conn:
+        key = conn.execute("SELECT storage_key FROM item_files WHERE item_id=?", (book["id"],)).fetchone()[0]
+    with zipfile.ZipFile(server.VAULT / key) as held:
+        chapters = [held.read(next(name for name in held.namelist() if name.endswith(f"c{n}.xhtml"))).decode() for n in range(1, CHAPTERS + 1)]
+    return [[" ".join(html.unescape(re.sub(r"<span[^>]*>[^<]*</span>|<[^>]+>", "", part)).split()) for part in re.findall(r"<p>(.*?)</p>", chapter, re.S)] for chapter in chapters]
+
+
+def notes_in_an_epub(said: list[list[str]]) -> dict:
+    lit, under, beside, barred = said[1][2], said[1][4], said[1][5], said[1][7]
+    words = " ".join(under.split()[3:6])
+    first = under.index(words)
+    wave = [value for k in range(12) for value in ((round(8.5 * len(words)) if k else 0), 3 if k % 2 else -3, 8)]
+    scrawl = [[17, "#4e69c9", [value for k in range(40) for value in (60 if k else 8 * row, (240 if k % 2 else -240) if k else 400 * (row + 1), 40)]] for row in range(3)]
+    return {"notes": [
+        {"k": "lit", "c": "yellow", "t": lit, "b": said[1][1][-80:], "a": said[1][3][:80]},
+        {"k": "on", "t": words, "b": under[:first][-80:], "a": under[first + len(words):][:80], "s": [[17, "#b33e39", wave]]},
+        {"k": "note", "t": beside[:60], "b": under[-80:], "a": beside[60:140], "w": 300, "h": 190, "s": scrawl},
+        {"k": "by", "t": barred, "b": said[1][6][-80:], "a": said[1][8][:80], "e": 0, "s": [[17, "#000000", [-60, 0, 8, 0, 50, 0, 0, 50, 0]]]},
+    ]}
+
+
+def write_on_the_tablet(server, home: Path, book: dict[str, str], novel: dict[str, str]) -> None:
     sys.path.insert(0, str(ROOT))
     made = importlib.import_module("test_babel_paper")
     place = home / "tablet"
@@ -163,17 +188,21 @@ def write_on_the_tablet(server, home: Path, book: dict[str, str]) -> None:
     document = notes.document("Notes on the Harbour", "pdf")
     drawn = notes.page(document, ("highlight", "marked on the tablet"), source_page=3, ink=True)
     notes.guess(drawn, "lighthouse")
+    chapters = said_in(server, novel)
+    printed = notes.document("The printed one", "epub")
+    tied = notes.page(printed, ("highlight", chapters[1][2]), ink=True)
     notes.conn.close()
     with server.db() as conn:
         conn.execute("UPDATE users SET role='admin' WHERE id=1")
         conn.execute("INSERT INTO audit_log(action,target_type,target_id) VALUES('user.bootstrap_admin','user','1')")
         conn.execute("INSERT INTO remarkable_documents(id,status,available_at,created_at) VALUES(?,'known',?,?)", (document, made.WHEN, made.WHEN))
-        sha256 = conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (book["id"],)).fetchone()[0]
+        sums = [conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (one["id"],)).fetchone()[0] for one in (book, novel)]
         conn.commit()
     ledger = sqlite3.connect(place / "identity.sqlite3")
     ledger.executescript(made.LEDGER)
-    ledger.execute("INSERT INTO originals VALUES(?,'pdf',1,1,?,1,?)", (document, sha256, made.WHEN))
-    ledger.execute("INSERT INTO latest VALUES(?,'pdf',1,1)", (document,))
+    for name, kind, sha256 in ((document, "pdf", sums[0]), (printed, "epub", sums[1])):
+        ledger.execute("INSERT INTO originals VALUES(?,?,1,1,?,1,?)", (name, kind, sha256, made.WHEN))
+        ledger.execute("INSERT INTO latest VALUES(?,?,1,1)", (name, kind))
     ledger.commit()
     ledger.close()
     middle = 324 * 227 / 72
@@ -181,7 +210,8 @@ def write_on_the_tablet(server, home: Path, book: dict[str, str]) -> None:
     layer = {"old": False, "strokes": stroke, "lit": [["yellow", "marked on the tablet", [[-200, middle / 2 - 30, 400, 60]]]]}
     layers = sqlite3.connect(place / "layers.sqlite3")
     layers.executescript("CREATE TABLE layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID; PRAGMA application_id=1112558641; PRAGMA user_version=1;")
-    layers.execute("INSERT INTO layers VALUES(?,'1',1,?)", (drawn, zlib.compress(json.dumps(layer).encode())))
+    for revision, form, data in ((drawn, 1, layer), (tied, 2, notes_in_an_epub(chapters))):
+        layers.execute("INSERT INTO layers VALUES(?,'1',?,?)", (revision, form, zlib.compress(json.dumps(data).encode())))
     layers.commit()
     layers.close()
     importlib.import_module("paper_index").start()
@@ -254,7 +284,7 @@ def main() -> int:
         server = open_library(home, args.page, chrome)
         session, items = fill(server)
         if "tablet" in args.parts:
-            write_on_the_tablet(server, home, items["pdf"])
+            write_on_the_tablet(server, home, items["pdf"], items["printed"])
         server.READER.load(folder)
         lane = look_at_the_epubs(server, folder)
         sign = home / "print"

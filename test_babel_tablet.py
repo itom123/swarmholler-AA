@@ -383,6 +383,15 @@ class Sending(TabletCase):
         self.assertEqual({name: hashlib.sha256(held).hexdigest() for name, held in self.held().items()}, {f"books/{self.name}.pdf": digest})
         self.assertEqual(self.send_book(data), ["have"])
 
+    def test_the_pages_of_an_epub_lie_apart_from_the_books(self):
+        data = b"%PDF " + b"y" * (1024 * 1024) + b"\n%%EOF"
+        address = f"/renderings/{self.name}.pdf/{hashlib.sha256(data).hexdigest()}/{len(data)}"
+        said = [self.post(f"{address}/ask", b""), self.post(f"{address}/0", data[:1024 * 1024]), self.post(f"{address}/{1024 * 1024}", data[1024 * 1024:]), self.post(f"{address}/ask", b"")]
+        self.assertEqual(said, [(200, "0\n"), (200, f"{1024 * 1024}\n"), (200, "have\n"), (200, "have\n")])
+        self.assertEqual(self.held(), {f"renderings/{self.name}.pdf": data})
+        self.assertEqual(self.post(f"/renderings/{self.name}.pdf/{'0' * 64}/{129 * 1024 * 1024}/ask", b"")[0], 400)
+        self.assertEqual(self.post(f"/renderings/{self.name}.epub/{'0' * 64}/9/ask", b"")[0], 404)
+
     def test_a_part_that_was_cut_off_is_taken_back_to_a_whole_step(self):
         data = b"%PDF " + b"x" * (2 * 1024 * 1024) + b"\n%%EOF"
         part = self.home_of_files / str(OWNER) / "parts" / f"{self.name}.pdf.{hashlib.sha256(data).hexdigest()}"
