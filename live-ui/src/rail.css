@@ -60,6 +60,12 @@
   background: linear-gradient(145deg, #4fd887, #1e9e4a 55%, #157a38);
 }
 
+.lens-tab[data-tone='notes'] .lens-tab__icon,
+.section-chip[aria-pressed='true'][data-tone='notes'] .section-chip__orb,
+.lane-head[data-tone='notes'] .lane-head__orb {
+  background: linear-gradient(145deg, #ffd166, #f59e0b 55%, #c26a00);
+}
+
 .lens-tab[data-tone='github'] .lens-tab__icon,
 .section-chip[aria-pressed='true'][data-tone='github'] .section-chip__orb,
 .lane-head[data-tone='github'] .lane-head__orb {

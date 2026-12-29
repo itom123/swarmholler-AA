@@ -1,31 +1,32 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { navigate } from '@/app/router'
 import { toast } from '@/app/toast'
 import { NOTES } from '@/copy/notes'
 import { copyWithToast } from '@/library/clipboard'
 import { guardEchoes } from '@/library/echo'
-import { answersOf, lanesOf, pageToRead, sheetOf, textOf, wordsIn, type InkPage, type NoteFormat, type NoteHit, type NotePage } from '@/library/notes'
+import { answersOf, lanesOf, pagesOf, pageToRead, sheetOf, textOf, wordsIn, type InkPage, type NoteFormat, type NoteHit, type NotePage } from '@/library/notes'
 import { isRightToLeft, openAt, useCanRead } from '@/library/reader'
 import { stopSharing, useNotes, type Outcome } from '@/library/useNotes'
 import { bookAt, isArrival } from '@/library/user-library'
 import { useStore, type Item } from '@/proto/store'
 import { SearchField } from '@/ui/GlassField'
 import { Hit } from '@/ui/Hit'
-import { BookIcon, FileIcon, SearchEmptyIcon } from '@/ui/icons'
+import { BookIcon, FileIcon, NotebookIcon, SearchEmptyIcon } from '@/ui/icons'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
 import { Chip, Empty, PageHead, Panel } from '@/ui/parts'
 import { ReadLink } from '@/ui/ReadLink'
 import { SectionHead } from '@/ui/SectionHead'
 import { INK } from '@/ui/tones'
-import { NotebookIcon, ScribbleIcon, TabletIcon } from './icons'
+import { ScribbleIcon, TabletIcon } from './icons'
 import { LookDialog, ShareDialog } from './PageDialog'
 import { nameOf, Passage, Sheet, type Leaf } from './parts'
 import './notes.css'
 
 const PASSAGES_ON_A_CARD = 3
 const FEW_INK_PAGES = 6
+const FEW_PAGES = 5
 const LANE_ICON: Record<NoteFormat, typeof FileIcon> = { notebook: NotebookIcon, pdf: FileIcon, epub: TabletIcon }
 const FAN: readonly Leaf[] = (['notebook', 'epub', 'pdf'] as const).map((format, k) => ({ revision: '', title: '', format, page: k + 1, sourcePage: k + 1 }))
 
@@ -116,24 +117,12 @@ function Waiting() {
   )
 }
 
-export function NotesPage() {
-  const notes = useNotes()
-  const { answer, query, trouble, isOn, isWaiting, page, forget } = notes
-  const [opened, setOpened] = useState<Opened | null>(null)
-  const words = useMemo(() => wordsIn(query), [query])
-  const lanes = useMemo(() => lanesOf(answer?.hits ?? []), [answer])
-  const field = useRef<HTMLDivElement>(null)
-  const wasFocused = useRef(false)
-  const ink = answer?.possibleInk ?? []
-  const pages = answersOf(answer?.total ?? 0)
+type Notes = ReturnType<typeof useNotes>
 
-  useEffect(guardEchoes, [])
+function useOpened(notes: Notes, words: string[]): { open: Open; dialog: ReactNode } {
+  const { forget } = notes
+  const [opened, setOpened] = useState<Opened | null>(null)
   useEffect(() => () => setOpened(null), [])
-  useEffect(() => {
-    if (wasFocused.current || !window.matchMedia('(pointer: fine)').matches) return
-    wasFocused.current = true
-    field.current?.querySelector('input')?.focus({ preventScroll: true })
-  }, [])
 
   const close = () => setOpened(null)
   const out = () => {
@@ -151,6 +140,53 @@ export function NotesPage() {
     const undo = () => stopSharing(leaf.revision).then((next) => tell(leaf, next), (failure: Error) => { toast.error(failure.message) })
     toast.success(NOTES.sharedNow, { description, action: { label: NOTES.undo, onAction: undo } })
   }
+  const dialog = opened && (opened.shares
+    ? <ShareDialog leaf={opened.leaf} shared={opened.shared} onOut={out} onGone={notes.again} onClose={close} onEnd={(outcome) => tell(opened.leaf, outcome)} />
+    : <LookDialog leaf={opened.leaf} passages={opened.passages} words={words} onOut={out} onGone={notes.again} onClose={close} />)
+  return { open: setOpened, dialog }
+}
+
+export function NotesFound({ notes }: { notes: Notes }) {
+  const { answer, query, isWaiting } = notes
+  const words = useMemo(() => wordsIn(query), [query])
+  const pages = useMemo(() => pagesOf(answer?.hits ?? []), [answer])
+  const { open, dialog } = useOpened(notes, words)
+  const [all, setAll] = useState('')
+  const showsAll = all === query
+  const ink = answer?.possibleInk ?? []
+  return (
+    <div data-stale={isWaiting || undefined} aria-busy={isWaiting}>
+      {pages.length > 0 && (
+        <section className="lane" aria-labelledby="notes-title">
+          <SectionHead tone="notes" icon={<NotebookIcon />} title={NOTES.title} id="notes-title">
+            {pages.length > FEW_PAGES && <GlassButton size="md" aria-expanded={showsAll} onClick={() => setAll(showsAll ? '' : query)}>{showsAll ? NOTES.showFewer : NOTES.showAll(pages.length)}</GlassButton>}
+          </SectionHead>
+          <ol className="recs">{pages.slice(0, showsAll ? undefined : FEW_PAGES).map((entry) => <PageCard key={entry.revision} page={entry} words={words} onOpen={open} />)}</ol>
+        </section>
+      )}
+      {ink.length > 0 && <PossibleInk key={query} pages={ink} onOpen={open} />}
+      {dialog}
+    </div>
+  )
+}
+
+export function NotesPage() {
+  const notes = useNotes()
+  const { answer, query, trouble, isOn, isWaiting, page } = notes
+  const words = useMemo(() => wordsIn(query), [query])
+  const { open, dialog } = useOpened(notes, words)
+  const lanes = useMemo(() => lanesOf(answer?.hits ?? []), [answer])
+  const field = useRef<HTMLDivElement>(null)
+  const wasFocused = useRef(false)
+  const ink = answer?.possibleInk ?? []
+  const pages = answersOf(answer?.total ?? 0)
+
+  useEffect(guardEchoes, [])
+  useEffect(() => {
+    if (wasFocused.current || !window.matchMedia('(pointer: fine)').matches) return
+    wasFocused.current = true
+    field.current?.querySelector('input')?.focus({ preventScroll: true })
+  }, [])
 
   return (
     <>
@@ -170,20 +206,18 @@ export function NotesPage() {
                 return (
                   <section key={format} className="lane" aria-labelledby={`notes-${format}`}>
                     <SectionHead tone="index" icon={<Icon />} title={NOTES.lane[format]} id={`notes-${format}`} count={pages === 1 ? shown.length : 0} />
-                    <ol className="recs">{shown.map((entry) => <PageCard key={entry.revision} page={entry} words={words} onOpen={setOpened} />)}</ol>
+                    <ol className="recs">{shown.map((entry) => <PageCard key={entry.revision} page={entry} words={words} onOpen={open} />)}</ol>
                   </section>
                 )
               })}
               {!lanes.length && <Empty icon={<SearchEmptyIcon className="size-6" />} title={NOTES.none} />}
               <ListPager page={page} pages={pages} step={notes.go} label={NOTES.pages} />
-              {ink.length > 0 && <PossibleInk key={query} pages={ink} onOpen={setOpened} />}
+              {ink.length > 0 && <PossibleInk key={query} pages={ink} onOpen={open} />}
             </div>
           ) : isWaiting ? <div className="notes__found"><Waiting /></div>
           : <div className="sheet-fan" aria-hidden>{FAN.map((leaf) => <Sheet key={leaf.format} leaf={leaf} />)}</div>}
       </Panel>
-      {opened && (opened.shares
-        ? <ShareDialog leaf={opened.leaf} shared={opened.shared} onOut={out} onGone={notes.again} onClose={close} onEnd={(outcome) => tell(opened.leaf, outcome)} />
-        : <LookDialog leaf={opened.leaf} passages={opened.passages} words={words} onOut={out} onGone={notes.again} onClose={close} />)}
+      {dialog}
     </>
   )
 }

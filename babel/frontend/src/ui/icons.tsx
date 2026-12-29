@@ -150,6 +150,14 @@ export const FolderIcon = (p: P) => (
     <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
   </svg>
 )
+export const NotebookIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M7.5 3.5h9a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-9z" />
+    <path d="M5 7.5h4M5 12h4M5 16.5h4" />
+    <path d="M12 8.5h3.5M12 12h3.5" />
+  </svg>
+)
+
 export const RepositoryIcon = (p: P) => (
   <svg {...base(p)}>
     <circle cx="7" cy="6" r="2.2" />
