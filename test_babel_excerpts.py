@@ -134,6 +134,11 @@ class Excerpts(unittest.TestCase):
         self.assertEqual(self.work(), ["Early Chapter", "One Chapter"])
         self.assertEqual(self.lane.moved, ["One Chapter", "Early Chapter"])
 
+    def test_a_book_that_came_only_over_wifi_moves_nothing_to_the_trash(self):
+        self.add("The Whole Book", BOOK, extra='{"source":"remarkable","route":"wifi"}')
+        self.add("One Chapter", BOOK[5:12])
+        self.assertEqual(self.work(), [])
+
     def test_a_restored_excerpt_stays(self):
         self.add("The Whole Book", BOOK)
         part = self.add("One Chapter", BOOK[5:12])

@@ -258,7 +258,7 @@ class Sending(TabletCase):
         self.home_of_files = self.server.DATA_DIR / "tablet-inbox"
         shutil.rmtree(self.home_of_files, ignore_errors=True)
         inbox = self.server.tablet.tablet_inbox
-        for held in (inbox._held, inbox._today, inbox._places):
+        for held in (inbox._held, inbox._today, inbox._turns):
             held.clear()
         self.enterContext(patch.object(inbox, "LEAST_FREE", 0))
         self.inbox, self.name = inbox, str(uuid.uuid4())
@@ -370,6 +370,32 @@ class Sending(TabletCase):
         self.assertEqual(self.post(f"{address}/0", data)[0], 400)
         self.assertEqual(self.post(f"/books/{self.name}.pdf/{'0' * 64}/{len(data)}/0", data)[0], 400)
         self.assertEqual(self.held(), {})
+
+    def test_one_tablet_sends_one_thing_at_a_time_and_a_slow_one_is_cut_off(self):
+        path = f"/api/v2/tablet/inbox/notes/{self.name}.metadata"
+        guard = "tablet-1234567890-1234567890"
+        slow = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        self.addCleanup(slow.close)
+        with patch.object(self.inbox, "PATIENCE_SECONDS", 1.5):
+            slow.putrequest("POST", path)
+            for name, value in {"Authorization": f"Bearer {self.key}", "Cookie": f"babel_csrf={guard}", "X-CSRF-Token": guard, "X-Sum": "0" * 64, "Content-Length": str(1 << 20)}.items():
+                slow.putheader(name, value)
+            slow.endheaders()
+            time.sleep(0.6)
+            self.assertEqual(self.post(f"/notes/{self.name}.metadata", b"{}")[0], 429)
+            self.assertEqual(slow.getresponse().status, 408)
+        self.assertEqual(self.post(f"/notes/{self.name}.metadata", b"{}")[0], 200)
+
+    def test_a_list_with_a_time_from_the_future_is_refused(self):
+        self.assertEqual(self.post("/originals", f"{self.name} pdf 5 999999999999 {'0' * 64}\n".encode())[0], 400)
+
+    def test_the_log_does_not_name_what_was_sent(self):
+        with self.assertLogs("access", "INFO") as log:
+            self.send_book(b"%PDF new\n%%EOF")
+            self.post(f"/notes/{self.name}.metadata", b"{}")
+            time.sleep(0.2)
+        self.assertNotIn(self.name, "\n".join(log.output))
+        self.assertIn("/tablet/inbox/books/…", "\n".join(log.output))
 
     def test_nothing_that_arrives_changes_the_library(self):
         before = [tuple(row) for table in ("items", "item_files", "remarkable_documents") for row in self.conn.execute(f"SELECT * FROM {table}")]

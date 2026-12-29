@@ -58,6 +58,11 @@ PART = re.compile(r"(?i)\b(?:excerpts?|extracts?|chapters?|ch\s?\d+|pages from|p
 NUMBER = re.compile(r"(?i)\b(?:vol(?:ume)?|band|bd|tome|part|book|issue|no|[ivxl]+)\b|\d+|第[\d一二三四五六七八九十]+[卷册冊]|[上中下]$")
 
 
+UNUSABLE = (OSError, ValueError, RecursionError)
+OVER_WIFI = ".over-wifi"
+MOST_NAME = 1000
+
+
 class Gone(Exception):
     pass
 
@@ -89,7 +94,7 @@ def home_of(roots: list[Path], name: str) -> Path:
 def described(root: Path) -> dict[str, dict]:
     found = {}
     for path in root.glob("*.metadata"):
-        with contextlib.suppress(OSError, ValueError):
+        with contextlib.suppress(*UNUSABLE):
             said = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(said, dict):
                 found[path.stem] = said
@@ -97,7 +102,7 @@ def described(root: Path) -> dict[str, dict]:
 
 
 def kind_of(root: Path, name: str) -> str | None:
-    with contextlib.suppress(OSError, ValueError):
+    with contextlib.suppress(*UNUSABLE):
         said = json.loads((root / f"{name}.content").read_text(encoding="utf-8"))
         return said.get("fileType") if isinstance(said, dict) else None
     return None
@@ -200,12 +205,14 @@ def authors_in(conn: sqlite3.Connection) -> set[tuple[str, str]]:
 
 
 def add(conn: sqlite3.Connection, user: sqlite3.Row, name: str, said: dict, source: Path) -> vault.Kept:
-    item_id, shown = str(uuid.uuid4()), str(said.get("visibleName") or "Untitled")
+    item_id, shown = str(uuid.uuid4()), shown_name(said)
     ending = source.suffix.lower().lstrip(".")
     with vault.arriving(server, item_id) as path:
         with source.open("rb") as stream:
             file = vault.write(path, iter(lambda: stream.read(vault.BLOCK_BYTES), b""))
         extra = {"hue": vault.colour(file.sha256), "source": "remarkable", "remarkable_id": name, "original_filename": shown[:300]}
+        if source.with_suffix(OVER_WIFI).exists():
+            extra["route"] = "wifi"
         values = {"kind": "book", "title": first_title(shown), "authors": "[]", "extra": json.dumps(extra, ensure_ascii=False)}
         return vault.store(server, conn, user, item_id, file, file_name(shown.strip().removesuffix(f".{ending}"), ending), values, by="remarkable")
 
@@ -604,18 +611,22 @@ class Lane(Watched):
             self.halt.wait(2)
 
 
+def shown_name(said: dict) -> str:
+    return str(said.get("visibleName") or "Untitled")[:MOST_NAME].encode("utf-8", "replace").decode("utf-8")
+
+
 def status_of(conn: sqlite3.Connection, name: str) -> str:
     return conn.execute("SELECT status FROM remarkable_documents WHERE id=?", (name,)).fetchone()["status"]
 
 
 def title_of(root: Path, name: str) -> str:
-    return str(described_one(root, name).get("visibleName") or "Untitled")
+    return shown_name(described_one(root, name))
 
 
 def described_one(root: Path, name: str) -> dict:
     try:
         said = json.loads((root / f"{name}.metadata").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except UNUSABLE:
         return {}
     return said if isinstance(said, dict) else {}
 

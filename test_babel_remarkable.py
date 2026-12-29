@@ -199,6 +199,27 @@ class Intake(unittest.TestCase):
         self.work(self.BOOK)
         self.assertEqual((self.status("new"), [item["id"] for item in self.items()]), ("double", [sent]))
 
+    def test_files_that_cannot_be_read_do_not_stop_the_others(self):
+        self.document("deep", "Deep", root=self.second())
+        (self.also / "deep.epub").rename(self.also / "deep.pdf")
+        (self.also / "deep.content").write_text("[" * 200_000, encoding="utf-8")
+        (self.also / "deeper.metadata").write_text("[" * 200_000, encoding="utf-8")
+        self.document("half", "A letter \ud800", "Only words", root=self.also)
+        self.document("new", "The Made Book")
+        self.work(self.BOOK)
+        with mock.patch.object(remarkable, "NOTICE_SECONDS", 0):
+            self.lane.tells_at = 0
+            self.lane.tell()
+        self.assertEqual((self.status("new"), self.status("half"), self.lane.left_out), ("taken", "left_out", []))
+
+    def test_a_book_that_came_only_over_wifi_says_so(self):
+        for name, wifi in (("one", True), ("two", False)):
+            self.document(name, name, IMPRINT, STORY[::-1] if wifi else STORY, root=self.also or self.second())
+            if wifi:
+                (self.also / f"{name}.over-wifi").touch()
+        self.work()
+        self.assertEqual({json.loads(item["extra"])["original_filename"]: json.loads(item["extra"]).get("route") for item in self.items()}, {"one": "wifi", "two": None})
+
     def test_an_old_document_of_the_first_folder_stays_known(self):
         self.document("old", "An Old Book", root=self.second())
         self.work(self.BOOK)

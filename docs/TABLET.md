@@ -46,6 +46,9 @@ With a sending key, the tablet brings changed notes and new originals over the e
 - Each request has the SHA-256 of its body in `X-Sum`. A book is kept only if the whole file has the SHA-256 of its address.
 - The library asks only for files that it does not have. A book that the owner removed, an earlier edition and a file before the [cut](../babel/README.md#two-page-sheets) count as known.
 - There are limits for one file, for one day, for the number of files, for the full inbox, and for the free space of the disk.
+- One account sends one thing at a time. A second request gets `429`, and a body that stops for a minute gets `408`.
+- **What arrives is not trusted.** A time later than tomorrow is refused. A file that cannot be read is left out and stops nothing else. A document that came only over Wi-Fi is compared with the tablet again at the next USB connection, and the tablet wins. A book that came only over Wi-Fi never counts as the whole book that sends an [excerpt](../babel/README.md#excerpts-of-a-book-that-is-here) to the trash.
+- The access log shows only the kind of a request, not the document.
 - The answers tell the holder of the sending key one thing: if the library has a file with this SHA-256.
 - babel-paper takes the files from the inbox. The [intake](../babel/README.md#books-from-a-remarkable) then decides about each book, as for the Windows app.
 

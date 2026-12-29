@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import os
 import re
@@ -22,7 +23,7 @@ ROW = re.compile(rf"({UUID}) (pdf|epub) (\d{{1,10}}) (\d{{1,12}}) ([0-9a-f]{{64}
 SUM = re.compile(r"[0-9a-f]{64}")
 MEBIBYTE = 1024 * 1024
 MOST_BODY = 16 * MEBIBYTE
-MOST_LIST = 4 * MEBIBYTE
+MOST_LIST = MEBIBYTE
 MOST_BOOK = 1024 * MEBIBYTE
 MOST_HELD = 20 * 1024 * MEBIBYTE
 MOST_FILES = 200_000
@@ -30,6 +31,7 @@ MOST_A_DAY = 12 * 1024 * MEBIBYTE
 LEAST_FREE = 20 * 1024 * MEBIBYTE
 DAY = 24 * 3600
 END_BYTES = 4096
+PATIENCE_SECONDS = 60
 OWNED = (
     "WITH RECURSIVE line(sha256, step) AS (SELECT ?1, 0 UNION SELECT e.next, step+1 FROM line JOIN file_editions e USING (sha256) WHERE step<100 "
     "UNION SELECT c.made, step+1 FROM line JOIN page_cuts c USING (sha256) WHERE step<100 AND c.made IS NOT NULL) "
@@ -38,7 +40,7 @@ OWNED = (
 SETTLED = "SELECT 1 FROM remarkable_documents WHERE id=? AND status NOT IN ('waiting','scan','gone')"
 
 _guard = threading.Lock()
-_places: dict[Path, threading.Lock] = defaultdict(threading.Lock)
+_turns: dict[Path, threading.Lock] = defaultdict(threading.Lock)
 _held: dict[Path, tuple[float, int, int]] = {}
 _today: dict[Path, tuple[float, int]] = {}
 
@@ -55,7 +57,11 @@ class Inbox:
         said = self.handler.headers.get("X-Sum") or ""
         if self.handler.headers.get("Transfer-Encoding") or not SUM.fullmatch(said):
             raise self.refuse(400, "invalid_request", "This request is not valid.")
-        data = self.handler.read_body(limit)
+        try:
+            data = self.handler.read_body(limit)
+        except TimeoutError:
+            self.handler.close_connection = True
+            raise self.refuse(408, "invalid_request", "The file did not arrive in time.") from None
         if hashlib.sha256(data).hexdigest() != said:
             raise self.refuse(400, "invalid_request", "The file did not arrive whole.")
         return data
@@ -94,7 +100,7 @@ class Inbox:
     def originals(self) -> str:
         data = self.body(MOST_LIST)
         rows = [ROW.fullmatch(line) for line in data.decode("ascii", "replace").splitlines()]
-        if not all(rows):
+        if not all(rows) or any(int(row[4]) > time.time() + DAY for row in rows):
             raise self.refuse(400, "invalid_request", "This request is not valid.")
         self.put("originals.txt", data)
         seen, wanted = set(), []
@@ -115,38 +121,46 @@ class Inbox:
         if not 0 < size <= MOST_BOOK or at == "ask" and data:
             raise self.refuse(400, "invalid_request", "This request is not valid.")
         place, part = self.root / "books" / name, self.root / "parts" / f"{name}.{sha256}"
-        with _guard:
-            lock = _places[part]
-        with lock:
-            if self.has(name[:36], sha256) or place.is_file() and sum_of(place) == sha256:
-                part.unlink(missing_ok=True)
-                return "have\n"
-            there = part.stat().st_size if part.is_file() else 0
-            if at == "ask":
-                if there % MEBIBYTE or there > size:
-                    with part.open("r+b") as out:
-                        out.truncate(0 if there > size else there - there % MEBIBYTE)
-                    there = part.stat().st_size
-                if there < size:
-                    return f"{there}\n"
-            else:
-                if int(at) != there or not data or there + len(data) > size or len(data) % MEBIBYTE and there + len(data) != size:
-                    raise self.refuse(409, "changed", "This part does not continue the file.")
-                self.make_room(len(data))
-                part.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                with part.open("ab") as out:
-                    out.write(data)
-                there += len(data)
+        if self.has(name[:36], sha256) or place.is_file() and sum_of(place) == sha256:
+            part.unlink(missing_ok=True)
+            return "have\n"
+        there = part.stat().st_size if part.is_file() else 0
+        if at == "ask":
+            if there % MEBIBYTE or there > size:
+                with part.open("r+b") as out:
+                    out.truncate(0 if there > size else there - there % MEBIBYTE)
+                there = part.stat().st_size
             if there < size:
                 return f"{there}\n"
-            if sum_of(part) != sha256 or not is_whole(part, kind):
-                part.unlink(missing_ok=True)
-                raise self.refuse(400, "invalid_request", "The file did not arrive whole.")
-            place.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.replace(part, place)
-            return "have\n"
+        else:
+            if int(at) != there or not data or there + len(data) > size or len(data) % MEBIBYTE and there + len(data) != size:
+                raise self.refuse(409, "changed", "This part does not continue the file.")
+            self.make_room(len(data))
+            part.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with part.open("ab") as out:
+                out.write(data)
+            there += len(data)
+        if there < size:
+            return f"{there}\n"
+        if sum_of(part) != sha256 or not is_whole(part, kind):
+            part.unlink(missing_ok=True)
+            raise self.refuse(400, "invalid_request", "The file did not arrive whole.")
+        place.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.replace(part, place)
+        return "have\n"
 
     def answer(self, path: str) -> str:
+        with _guard:
+            turn = _turns[self.root]
+        if not turn.acquire(blocking=False):
+            raise self.refuse(429, "rate_limited", "This tablet is sending already.")
+        try:
+            self.handler.connection.settimeout(PATIENCE_SECONDS)
+            return self.take(path)
+        finally:
+            turn.release()
+
+    def take(self, path: str) -> str:
         if path == "/originals":
             return self.originals()
         if note := NOTE.fullmatch(path):
@@ -158,7 +172,13 @@ class Inbox:
 
 
 def sum_of(path: Path) -> str:
-    with path.open("rb") as stream:
+    said = path.stat()
+    return _sum(str(path), said.st_size, said.st_mtime_ns, said.st_ino)
+
+
+@functools.lru_cache(maxsize=512)
+def _sum(path: str, _size: int, _changed: int, _file: int) -> str:
+    with open(path, "rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 

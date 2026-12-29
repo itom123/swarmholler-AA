@@ -1325,6 +1325,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         try:
             line = re.sub(r"(/[^\s?\"']*)\?[^\s\"']*", r"\1?…", fmt % args)
+            line = re.sub(r"(/tablet/inbox/\w{1,12})/[^\s\"']*", r"\1/…", line)
             logging.getLogger("access").info("%s - %s", self.address_string(), line)
         except Exception:
             pass
