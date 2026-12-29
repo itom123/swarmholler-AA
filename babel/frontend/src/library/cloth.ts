@@ -39,6 +39,13 @@ export function jacketOf(book: Book): Jacket {
   return jacket
 }
 
+export function jacketWithDesign(book: Book): Jacket {
+  const base = jacketOf(book)
+  if (!('jacket' in book) || !book.jacket) return base
+  const { tone, face, weight, align, position, scale } = book.jacket
+  return { ...base, cloth: tone === 'pale' ? shade(base.cloth, 22) : shade(base.cloth, -12), design: { tone, face, weight, align, position, scale } }
+}
+
 function design(book: Book) {
   const meta = isArrival(book) ? null : indexed(book).meta
   const { title, authors } = labelOf(book)
@@ -56,4 +63,6 @@ function shade(hex: string, change: number) {
   return '#' + [1, 3, 5].map((at) => (parseInt(hex.slice(at, at + 2), 16) + change).toString(16).padStart(2, '0')).join('')
 }
 
-export type Jacket = Readonly<ReturnType<typeof design>>
+type Design = { tone: 'pale' | 'deep'; face: 'serif' | 'grotesk'; weight: 'regular' | 'bold'; align: 'start' | 'end' | 'step'; position: 'high' | 'middle' | 'low'; scale: 'quiet' | 'display' | 'poster' }
+
+export type Jacket = Readonly<ReturnType<typeof design> & { design?: Design }>

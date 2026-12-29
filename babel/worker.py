@@ -30,6 +30,7 @@ import cut_lane
 import details
 import excerpts
 import full_text
+import jackets
 import metadata_quality
 import ocr_engine
 import ocr_queue
@@ -746,6 +747,8 @@ def main():
         lanes["full text"] = full_text.make_lane
     if remarkable.is_on():
         lanes["reMarkable"] = remarkable.make_lane
+    if jackets.configured():
+        lanes["jackets"] = lambda: jackets.Lane(server)
     if covers.is_on():
         lanes["covers"] = cover_lane.make_lane
     if cover_search.is_on():

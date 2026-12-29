@@ -42,6 +42,7 @@ import covers  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
 from library_feed import LibraryFeed, as_kept  # noqa: E402
+import jackets
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import reading_shelf  # noqa: E402
@@ -1007,6 +1008,10 @@ def item_from_row(conn: sqlite3.Connection, row) -> dict:
 def item_for(conn: sqlite3.Connection, user, row) -> dict:
     item = item_from_row(conn, row)
     kept = vault.reference(conn, user["id"], row["id"]) if user["id"] != row["owner_id"] else None
+    if row["kind"] == "book" and not row["deleted_at"] and not item["file"]["cover"]:
+        made = conn.execute("SELECT d.design FROM jacket_designs d WHERE d.sha256=? AND EXISTS (SELECT 1 FROM jacket_requests r JOIN reading_shelf b ON b.user_id=r.user_id AND b.sha256=r.sha256 AND b.removed=0 WHERE r.user_id=? AND r.sha256=d.sha256) AND NOT EXISTS (SELECT 1 FROM reading_shelf b WHERE b.user_id=? AND b.sha256=d.sha256 AND b.removed=0 AND json_extract(b.book,'$.look.own'))", (item["file"]["sha256"], user["id"], user["id"])).fetchone()
+        if made:
+            item["jacket"] = json.loads(made["design"])
     return {**item, **as_kept(item, kept)} if kept else item
 
 
@@ -2065,8 +2070,12 @@ class Handler(BaseHTTPRequestHandler):
             read = query["file"] if re.fullmatch(r"[0-9a-f]{64}", query.get("file", "")) else None
             if method == "GET":
                 self.send_json(200, reading_shelf.book(conn, u, item_id, form, read) if item_id else {"books": reading_shelf.books(conn, u, query.get("item"), read)}); return
-            if method == "PUT" and item_id:
-                self.send_json(200, {"ok": True, **reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso(), read)}); return
+            if method in ("PUT", "POST") and item_id:
+                added = method == "POST"
+                if added and not read:
+                    raise ApiError(400, "invalid_request", "Specify the edition to add.")
+                saved = reading_shelf.save(conn, u, item_id, form, self.read_json(reading_shelf.BODY_BYTES), now_iso(), read, added=added)
+                self.send_json(200, {"ok": True, **saved}); return
             if method == "DELETE" and item_id:
                 since = re.fullmatch(r"\d{1,12}", query.get("since", "0"))
                 self.send_json(200, {"ok": True, "removed": reading_shelf.remove(conn, u, item_id, moment(-int(since[0]) if since else 0), read)}); return

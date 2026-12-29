@@ -3,6 +3,7 @@ import lend from 'virtual:lent-glass'
 import { canGoBack, navigate } from '@/app/router'
 import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
+import { SHELF } from '@/copy/shelf'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { jacketOf } from './cloth'
 import { printJacket } from './jacket'
@@ -25,6 +26,7 @@ type Guest = {
   file: string
   cloth: string
   cover: { url: string; cloth: string } | { print: (aspect: number) => Promise<Blob | null>; cloth: string } | null
+  jacket?: Item['jacket']
   rtl: boolean
   designed: boolean | null
   pages: boolean
@@ -36,6 +38,7 @@ type Trip = { step: (share: number) => void; waits: (on: boolean) => void; signa
 
 export type Engine = {
   read(guest: Guest, trip: Trip): Promise<void>
+  add(guest: Guest): Promise<boolean>
   putAway(): void
   news?(): Promise<void>
   show(on: boolean): void
@@ -147,7 +150,7 @@ function guestOf(item: Item): Guest {
   const fallback = item.kind === 'book' ? { cloth, print: (aspect: number) => printJacket(item, aspect) } : null
   return {
     id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth,
-    cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : fallback, rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
+    jacket: item.jacket, cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : fallback, rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
     designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
   }
 }
@@ -383,6 +386,26 @@ export function takeCover(id: string): DOMRect | undefined {
   const origin = origins.get(id)
   origins.clear()
   return origin
+}
+
+const adding = new Set<string>()
+
+export async function addToReading(item: Item) {
+  const viewer = current().viewerId
+  const edition = item.file.sha256
+  if (!viewer || adding.has(edition)) return
+  adding.add(edition)
+  try {
+    const reader = await awake()
+    if (viewer !== current().viewerId) return
+    if (!reader) throw new Error('The reader did not start.')
+    const added = await reader.add(guestOf(item))
+    if (viewer === current().viewerId) toast.success(added ? SHELF.added : SHELF.already)
+  } catch {
+    if (viewer === current().viewerId) toast.error(SHELF.failed)
+  } finally {
+    adding.delete(edition)
+  }
 }
 
 export function openBook(book: Book) {
