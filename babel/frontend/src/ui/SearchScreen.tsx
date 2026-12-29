@@ -37,15 +37,18 @@ type Props = {
   shelf?: ReactNode
   vault?: Vault
   repositories?: RepositoryLane
+  notes?: RepositoryLane
 }
 
-export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, repositories: lane }: Props) {
+export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, repositories: lane, notes: notesLane }: Props) {
   const hasLocal = !!findLocal
   const hasLane = !!lane
-  const present = useMemo<SectionId[]>(() => [...(hasLocal ? ['sec-library' as const] : []), ...(hasLane ? ['sec-github' as const] : []), 'sec-zlib', 'sec-index'], [hasLocal, hasLane])
+  const hasNotes = !!notesLane
+  const present = useMemo<SectionId[]>(() => [...(hasLocal ? ['sec-library' as const] : []), ...(hasNotes ? ['sec-notes' as const] : []), ...(hasLane ? ['sec-github' as const] : []), 'sec-zlib', 'sec-index'], [hasLocal, hasNotes, hasLane])
   const { on, toggle } = useSections(present)
   const find = on.has('sec-library') ? findLocal : undefined
   const repositories = on.has('sec-github') ? lane : undefined
+  const notes = on.has('sec-notes') ? notesLane : undefined
   const hasZ = on.has('sec-zlib')
   const hasIndex = on.has('sec-index')
   const lib = useLibrary(adapter)
@@ -66,6 +69,9 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
   const onTerms = lane?.onTerms
   const showsLane = !!repositories
   useEffect(() => onTerms?.(showsLane ? typed : null), [onTerms, showsLane, typed])
+  const askNotes = notesLane?.onTerms
+  const showsNotes = !!notes
+  useEffect(() => askNotes?.(showsNotes ? typed : null), [askNotes, showsNotes, typed])
   const [look, setLook] = useState(0)
   const lookAnew = useCallback(() => {
     setLook((n) => n + 1)
@@ -297,8 +303,10 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     : '0'
   const matches = local?.count ?? 0
   const repositoryMatches = repositories?.count ?? 0
+  const noteMatches = notes?.count ?? 0
   const sections: RailSection[] = [
     ...(find ? [{ id: 'sec-library' as const, count: lib.empty ? '–' : String(matches), ready: matches > 0 }] : []),
+    ...(notes ? [{ id: 'sec-notes' as const, count: lib.empty ? '–' : `${noteMatches}${notes.more ? '+' : ''}`, ready: noteMatches > 0 }] : []),
     ...(repositories ? [{ id: 'sec-github' as const, count: lib.empty ? '–' : `${repositoryMatches}${repositories.more ? '+' : ''}`, ready: repositoryMatches > 0 }] : []),
     ...(hasZ ? [{ id: 'sec-zlib' as const, count: zlibCount, ready: live.started }] : []),
     ...(hasIndex ? [{ id: 'sec-index' as const, count: indexCount, ready: view.phase !== 'initial' }] : []),
@@ -333,9 +341,10 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
             shelf={shelf}
             uploadedSlot={matches > 0 && local?.list}
             hasIndex={hasIndex}
+            notesSlot={notes && (noteMatches > 0 && notes.list)}
             githubSlot={repositories && (repositoryMatches > 0 && repositories.list)}
-            othersShown={matches > 0 || repositoryMatches > 0 || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
-            liveSlot={hasZ && <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !repositoryMatches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
+            othersShown={matches > 0 || noteMatches > 0 || repositoryMatches > 0 || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
+            liveSlot={hasZ && <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !noteMatches && !repositoryMatches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
             onPage={onPage}
             onRefresh={onRefresh}
             refreshing={view.paging || live.refreshing || live.paging}

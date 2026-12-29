@@ -312,7 +312,8 @@ class SharedPageTests(unittest.TestCase):
         for path in own_sources(direct, ".ts", ".tsx"):
             self.assertNotIn("api/v2/repositories", path.read_text(encoding="utf-8"), path.name)
         self.assertFalse((direct / "library" / "repositories.ts").exists())
-        self.assertNotIn("repositories=", (direct / "App.tsx").read_text(encoding="utf-8"))
+        for lane in ("repositories=", "notes="):
+            self.assertNotIn(lane, (direct / "App.tsx").read_text(encoding="utf-8"))
         library = (FRONTEND / "App.tsx").read_text(encoding="utf-8")
         self.assertIn("useRepositorySearch(seesRepositories)", library)
         self.assertIn("!!s.beta?.includes('repositories')", library)
