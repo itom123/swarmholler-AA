@@ -412,7 +412,7 @@ def match_local_assets(conn, remote_files: list[dict[str, Any]], allow_size_fall
 def _existing_work_keys(conn) -> dict[str, list[tuple[str, str]]]:
     keys: dict[str, list[tuple[str, str]]] = {}
     rows = conn.execute(
-        "SELECT a.asset_id,a.relative_path,a.extension,a.bytes,i.title,i.authors FROM reading_room_assets a JOIN items i ON i.id=a.item_id"
+        "SELECT a.asset_id,a.relative_path,a.original_filename,a.extension,a.bytes,i.title,i.authors FROM reading_room_assets a JOIN items i ON i.id=a.item_id"
     ).fetchall()
     for row in rows:
         try:
@@ -426,9 +426,11 @@ def _existing_work_keys(conn) -> dict[str, list[tuple[str, str]]]:
             "bytes": row["bytes"],
             "asset_id": row["asset_id"],
         }
-        title, surname = reading_room.work_key(record)
-        if title:
-            keys.setdefault(title, []).append((surname, str(row["asset_id"])))
+        by_file = reading_room.analyze_asset(row["relative_path"], "The Reading Room", row["original_filename"], row["extension"])["working"]
+        for working in (record["working"], by_file):
+            title, surname = reading_room.work_key({**record, "working": working})
+            if title and (surname, str(row["asset_id"])) not in keys.setdefault(title, []):
+                keys[title].append((surname, str(row["asset_id"])))
     return keys
 
 
@@ -445,12 +447,9 @@ def classify_remote_for_index(remote: dict[str, Any], existing_keys: dict[str, l
     mime = str(remote.get("mime_type") or remote.get("mimeType") or "")
     name = str(remote.get("name") or Path(str(remote.get("relative_path") or "")).name)
     rel = str(remote.get("relative_path") or name)
-    if mime == "application/vnd.google-apps.document":
-        extension = "pdf"
-    elif mime.startswith("application/vnd.google-apps."):
+    if mime.startswith("application/vnd.google-apps."):
         return False, "ignored_non_book_google_type"
-    else:
-        extension = Path(name).suffix.lstrip(".").lower()
+    extension = Path(name).suffix.lstrip(".").lower()
     ok, reason = reading_room.is_indexable_asset(rel, name, extension)
     if not ok:
         return False, "ignored_" + reason
@@ -785,7 +784,8 @@ def process_pending_downloads(conn, client: DriveClient, root: Path, owner_id: i
                 stats["updated"] += 1
             else:
                 record = drive_record_for_new({**metadata, "drive_file_id": file_id}, actual_rel, str(row["relative_path"]), download["sha256"], download["md5"], download["bytes"], export_ext, export_mime)
-                reading_room.insert_item(conn, record, owner_id, stamp, f"reading-room/{actual_rel}", source="google_drive", drive_file_id=file_id)
+                record["working"] = {**record["working"], "title": server.title_from_filename(record["original_filename"])}
+                reading_room.insert_item(conn, record, owner_id, stamp, f"reading-room/{actual_rel}", source="google_drive", drive_file_id=file_id, waits=True)
                 asset_id = record["asset_id"]
                 conn.execute("UPDATE reading_room_assets SET md5=?,remote_modified_time=?,remote_version=?,updated_at=? WHERE asset_id=?", (download["md5"], remote.get("modified_time"), remote.get("version"), stamp, asset_id))
                 stats["downloaded"] += 1

@@ -30,6 +30,7 @@ import cut_lane
 import details
 import excerpts
 import full_text
+import intake
 import jackets
 import metadata_quality
 import ocr_engine
@@ -580,7 +581,7 @@ def process_job(conn, job):
         f = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
         if not item or not f:
             raise ValueError("file_missing")
-        path = (server.VAULT / f["storage_key"]).resolve()
+        path = Path(server._long_path(server.resolve_storage_path(f["storage_key"])))
         if not path.is_file(): raise ValueError("file_missing")
         heartbeat(conn, "running", job_id); conn.commit()
         with Pulse(job_id):
@@ -681,7 +682,7 @@ def _run_job(conn, job, item, f, path: Path):
                 if retry_later(conn, job, item_id):
                     return
         status = metadata_quality.job_status(payload, kind, "model")
-        if kind != item["kind"] and status == "succeeded":
+        if kind != item["kind"] and status == "succeeded" and not details.asked_for_gaps(item):
             conn.execute("UPDATE items SET kind=? WHERE id=? AND kind=?", (kind, item_id, item["kind"]))
     finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"), sources)
     conn.commit()
@@ -755,6 +756,8 @@ def main():
         lanes["cover search"] = cover_search.make_lane
     if excerpts.is_on():
         lanes["excerpts"] = excerpts.make_lane
+    if intake.is_on():
+        lanes["intake"] = intake.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
     if lanes:

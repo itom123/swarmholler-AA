@@ -323,8 +323,8 @@ class ReadingRoomImport(unittest.TestCase):
         asset = self.conn.execute("SELECT * FROM reading_room_assets WHERE drive_file_id='drv-new'").fetchone()
         self.assertIsNotNone(asset)
         item = self.conn.execute("SELECT * FROM items WHERE id=?", (asset["item_id"],)).fetchone()
-        self.assertEqual(item["visibility"], "public")
-        self.assertEqual(item["metadata_state"], "ready")
+        self.assertEqual((item["visibility"], item["metadata_state"], item["published_at"], json.loads(item["extra"])["arrival"]), ("private", "queued", None, "waiting"))
+        self.assertEqual([row["status"] for row in self.conn.execute("SELECT status FROM enrichment_jobs WHERE item_id=?", (item["id"],))], ["queued"])
         self.assertIn("Wittgenstein", json.loads(item["authors"])[0])
         local_path = self.room / asset["relative_path"]
         self.assertTrue(str(asset["relative_path"]).startswith("Incoming/"))
@@ -540,6 +540,21 @@ class ReadingRoomQueue(DriveQueue):
         self.assertEqual(self.scan(self.remote(0, data, "2", md5=None))["changed_pending"], 1)
         self.assertEqual(self.row(0)["state"], "pending_download")
 
+    def test_a_google_document_is_not_a_book(self):
+        document = self.remote(0, b"converted", md5=None, name="Invented Tale - Complete Book", relative_path="Maker, Ada/Invented Tale - Complete Book", mime_type="application/vnd.google-apps.document")
+        sync.upsert_remote_files(self.conn, [document], baseline=True)
+        self.scan({**document, "version": "2"})
+        self.assertEqual(self.download(RecordingDrive({"made-up-00": b"%PDF-1.4 converted"}))["skipped"], 1)
+        self.assertEqual((self.row(0)["state"], self.row(0)["last_error"]), ("baseline", "ignored_non_book_google_type"))
+        self.assertEqual(self.scan({**document, "version": "3"})["changed_pending"], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 0)
+
+    def test_a_book_is_known_by_its_file_name_after_its_title_changed(self):
+        self.arrive(0, b"%PDF-1.4 first\n")
+        self.conn.execute("UPDATE items SET title='A Wholly Different Printed Title', authors='[]'")
+        self.conn.commit()
+        self.assertEqual(self.scan(self.remote(0, b"%PDF-1.4 first\n"), self.remote(0, b"%PDF-1.4 second\n", drive_file_id="made-up-77"))["ignored"], 1)
+
     def test_new_files_arrive_before_files_that_failed(self):
         failing = [self.remote(index, b"%PDF-1.4 unreachable\n") for index in range(30)]
         self.scan(*failing)
@@ -754,6 +769,8 @@ class NewEditions(DriveQueue):
             self.conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(?,?,?,?,'fake','member','active')", (number, name, f"{name}@example.invalid", name))
         self.arrive(0, self.OLD)
         self.item_id = self.conn.execute("SELECT id FROM items").fetchone()["id"]
+        self.conn.execute("UPDATE items SET visibility='public', metadata_state='ready'")
+        self.conn.commit()
 
     def user(self, number: int):
         return self.conn.execute("SELECT * FROM users WHERE id=?", (number,)).fetchone()

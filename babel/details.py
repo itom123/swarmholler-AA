@@ -6,11 +6,13 @@ import sqlite3
 
 import plain_title
 import reading_room
+import reading_room_scans
 import server
 
 FIELDS = ("title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn", "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects")
 LISTS = ("authors", "keywords", "subjects")
 SURE_OF_KIND = 0.85
+LEAST_CUT = 20
 SURE_OF_THE_BOOK = 0.85
 JUDGED_BY = {"title": "title", "authors": "authors", "year": "year", "publisher": "title", "isbn": "identifiers"}
 
@@ -24,6 +26,15 @@ def says_nothing(filename: str, title: str) -> bool:
         return set(re.findall(r"[^\W\d_]{3,}", value.lower()))
 
     return not parts(re.sub(r"\.[^.]+$", "", filename)) & parts(title)
+
+
+def is_cut_off(known: str | None, found: str | None) -> bool:
+    ours, theirs = (" ".join(re.findall(r"\w+", str(title or "").casefold())) for title in (known, found))
+    return len(ours) >= LEAST_CUT and theirs.startswith(ours) and theirs[len(ours):len(ours) + 1].isalnum()
+
+
+def asked_for_gaps(item: sqlite3.Row) -> bool:
+    return json.loads(item["extra"] or "{}").get("gaps") == "asked"
 
 
 def right_kind(item: sqlite3.Row, extension: str, payload: dict) -> str:
@@ -48,10 +59,13 @@ def of_the_listing(conn: sqlite3.Connection, item: sqlite3.Row, payload: dict, s
 def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str, str]) -> None:
     item = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
     stored = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()
-    if not item or not stored or not stored["storage_key"].startswith(server.UPLOAD_KEY_PREFIX):
+    if not item or not stored:
+        return
+    is_unnamed = is_placeholder(item["title"], stored["original_filename"])
+    if asked_for_gaps(item) and not is_unnamed and not reading_room_scans.same_work(f"{item['title']} {item['subtitle'] or ''}", f"{payload.get('title') or ''} {payload.get('subtitle') or ''}"):
         return
     listed = of_the_listing(conn, item, payload, sources)
-    fresh_title = is_placeholder(item["title"], stored["original_filename"]) or "title" in listed
+    fresh_title = is_unnamed or "title" in listed or is_cut_off(item["title"], payload.get("title"))
     title, is_part = plain_title.plain(payload.get("title"), payload.get("authors"))
     words = [*(payload.get("keywords") or [])]
     payload = {**payload, "title": title or None, "keywords": [plain_title.EXCERPT, *words] if is_part and plain_title.EXCERPT not in words else words}

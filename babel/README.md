@@ -67,7 +67,18 @@ The first import is idempotent and can be repeated:
 
 ### Google Drive monitor
 
-`babel/reading_room_sync.py` monitors `The Reading Room` Google Drive folder (`0B-rOYbaelc9xOWFzV1BjRjJiM00`, resource key `0-JQeqjd3aIj4mN40z4GXPkw`) for future activity. It scans folder metadata recursively with the connector's OAuth token, stores the current remote inventory in `reading_room_remote_files`, and renders `00_Manifests/google_drive_index.json`. The baseline pass records existing remote files without downloading them and links matching local snapshot assets by path, source member, filename/size or checksum. Later passes enqueue new files and files with changed content. The checksum from Drive decides: when it is the same as the checksum of the local copy, the file stays `indexed` and only the new version number is stored. The monitor calculates a missing local MD5 sum once. Only files without a checksum (Google documents) use the version number. Files that did not fail yet are downloaded first; then the files that failed, the oldest attempt first. A Drive resource key is stored with its file and sent with each read and download. The worker downloads each pending file with checksum checks, exports Google Docs/Sheets/Slides/Drawings to PDF/XLSX/PPTX/PNG, stores future files under `I:\The Reading Room\Incoming\<Drive folder path>\<safe filename>`, and inserts a public ready item with the same local naming recommendation. Junk names (`.DS_Store`, `._*`, `.icloud`, partial downloads) are ignored. Removal is recorded in the remote index without deleting the local library copy.
+`babel/reading_room_sync.py` monitors `The Reading Room` Google Drive folder (`0B-rOYbaelc9xOWFzV1BjRjJiM00`, resource key `0-JQeqjd3aIj4mN40z4GXPkw`) for future activity. It scans folder metadata recursively with the connector's OAuth token, stores the current remote inventory in `reading_room_remote_files`, and renders `00_Manifests/google_drive_index.json`. The baseline pass records existing remote files without downloading them and links matching local snapshot assets by path, source member, filename/size or checksum. Later passes enqueue new files and files with changed content. The checksum from Drive decides: when it is the same as the checksum of the local copy, the file stays `indexed` and only the new version number is stored. The monitor calculates a missing local MD5 sum once. Google documents, sheets and slides are never books: Google often makes them itself from a PDF, with a broken layout and only the first pages. They are not imported. Files that did not fail yet are downloaded first; then the files that failed, the oldest attempt first. A Drive resource key is stored with its file and sent with each read and download. The monitor downloads each pending file with checksum checks, stores future files under `I:\The Reading Room\Incoming\<Drive folder path>\<safe filename>`, and inserts a private item with a details job. [The intake](#the-intake) then decides. A new file whose name or title is the same as a book here is not downloaded; the file names of all books count too, also after their titles were corrected. Junk names (`.DS_Store`, `._*`, `.icloud`, partial downloads) are ignored. Removal is recorded in the remote index without deleting the local library copy.
+
+#### The intake
+
+`intake.py` is a lane of the worker. The owner decided on 29 December 2026 that no import skips the worker and that there are no duplicates, except true variations of an edition.
+
+1. **Details first.** A file from Google Drive gets its details as an upload does. Until then it is private.
+2. **Is the book here already?** The text is compared with the books that share its words (`data/text-marks/`), whatever their titles are, and then with the books of the same title, author or ISBN, with the rules for [books from a reMarkable](#books-from-a-remarkable). If the library has the book, the entry and its copy in `Incoming` go, the file on Google Drive stays, `last_error` in `reading_room_remote_files` names the book, and a Windows notice tells the owner. A copy with notes stays.
+3. **Then public.** All others become public. An entry that waits under Needs review stays private until a person confirms it.
+4. **Gaps.** When the worker has nothing else to do, the lane looks for entries of any origin that never had a details job and have no author, year or publisher (for an article: journal). One at a time goes to the worker. It fills empty fields only, and only if the title in the file is the title of the entry; a title that was cut off is completed. The entry stays visible, and each is asked for once (`extra.gaps`).
+
+`BABEL_INTAKE=0` sets the lane to off.
 
 The `Babel Reading Room Sync` Windows task runs the script every 10 minutes and logs to `babel\logs\reading-room-sync.log`. Manual runs:
 
@@ -417,7 +428,8 @@ If an item appears or goes, these fields change on other items with the same fil
 | `beta.py` | Who sees a feature that is in a closed test |
 | `reading_room_scans.py` | The one-time pass over the [scans in the Reading Room](#scans-in-the-reading-room) |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
-| `reading_room_sync.py` | Google Drive folder monitor, export/download, vault placement, and public indexing |
+| `reading_room_sync.py` | Google Drive folder monitor and download |
+| `intake.py` | [The intake](#the-intake): checks new files from Google Drive, and finds entries without details |
 | `mail_connector.py` | Outbox → Cloudflare Email Worker connector |
 | `admin_cli.py` | Host-only admin bootstrap / list users / purge expired |
 | `logsetup.py` | Rotating, redacted log files for the three services |

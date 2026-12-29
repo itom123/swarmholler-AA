@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import uuid
+from array import array
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent
+_TMP = tempfile.mkdtemp(prefix="babel-intake-test-")
+os.environ.update({"BABEL_DATA_DIR": str(Path(_TMP) / "data"), "BABEL_READING_ROOM_ROOT": str(Path(_TMP) / "room")})
+if str(ROOT / "babel") not in sys.path:
+    sys.path.insert(0, str(ROOT / "babel"))
+
+import details  # noqa: E402
+import excerpts  # noqa: E402
+import intake  # noqa: E402
+import remarkable  # noqa: E402
+import server  # noqa: E402
+
+
+def tearDownModule():
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+class Reader:
+    child, data = None, None
+    share, trouble = 1.0, None
+
+    def ask(self, task, path, wanted=None):
+        if self.trouble:
+            raise self.trouble
+        if task == "share":
+            return {"pages": 500, "letters": 700_000, "share": self.share}
+        return {"pages": 80, "letters": 120_000, "passages": ["made up words"] * 60, "is_pdf": True, "front": []}
+
+    def interrupt(self):
+        pass
+
+
+class Intake(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(_TMP, ignore_errors=True)
+        for name, value in (("DATA_DIR", Path(_TMP, "data")), ("DB_PATH", Path(_TMP, "data", "user-library.sqlite3")), ("VAULT", Path(_TMP, "data", "vault")), ("UPLOADS", Path(_TMP, "data", "vault", "uploads")), ("READING_ROOM_ROOT", Path(_TMP, "room"))):
+            patch = mock.patch.object(server, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        server.init_db()
+        self.conn = server.db()
+        self.addCleanup(self.conn.close)
+        self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash,role,status) VALUES(1,'a@example.org','a','A','x','admin','active')")
+        self.reader = Reader()
+        self.reader.data = server.DATA_DIR
+        self.lane = intake.Lane(self.reader)
+
+    def add(self, title, marks=(), arrival=None, extension="pdf", state="ready", **columns):
+        item_id, now, sha256 = str(uuid.uuid4()), server.now_iso(), uuid.uuid4().hex * 2
+        key = f"reading-room/{'Incoming' if arrival else 'Shelf'}/{item_id}.{extension}"
+        place = server.resolve_storage_path(key)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_bytes(b"made up")
+        extra = {"drive_file_id": item_id, **({"arrival": arrival} if arrival else {}), **columns.pop("extra", {})}
+        values = {"kind": "book", "authors": "[]", "visibility": "private" if arrival else "public", **columns, "id": item_id, "owner_id": 1, "title": title, "extra": json.dumps(extra), "metadata_state": state, "created_at": now, "updated_at": now}
+        self.conn.execute(f"INSERT INTO items({','.join(values)}) VALUES({','.join('?' * len(values))})", tuple(values.values()))
+        self.conn.execute("INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,?,?,'application/pdf',7,?,?)", (str(uuid.uuid4()), item_id, key, f"{title}.{extension}", extension, sha256, now))
+        self.conn.execute("INSERT INTO reading_room_remote_files(drive_file_id,relative_path,name,mime_type,state,first_seen_at,last_seen_at) VALUES(?,?,?,'application/pdf','indexed',?,?)", (item_id, key, title, now, now))
+        self.conn.execute("INSERT INTO text_marks(sha256,status,words,pages,available_at,created_at) VALUES(?,'done',9000,80,?,?)", (sha256, now, now))
+        target = excerpts.file_of(server.DATA_DIR, sha256)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(array("I", marks).tobytes())
+        self.conn.commit()
+        return item_id
+
+    def item(self, item_id):
+        row = self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        return row and {**dict(row), "extra": json.loads(row["extra"])}
+
+    def jobs(self):
+        return [row["item_id"] for row in self.conn.execute("SELECT item_id FROM enrichment_jobs ORDER BY id")]
+
+    def test_a_second_copy_with_another_title_is_left_out(self):
+        whole = self.add("Invented Loam: The Future of Gardens", range(2000), authors='["Ada Maker"]', year=2021, publisher="Made")
+        copy = self.add("4 InventedLoam   Complete Book", range(380), arrival="waiting")
+        place = server.resolve_storage_path(f"reading-room/Incoming/{copy}.pdf")
+        self.assertTrue(self.lane.step(self.conn))
+        self.assertIsNone(self.item(copy))
+        self.assertIsNotNone(self.item(whole))
+        self.assertFalse(place.exists())
+        row = self.conn.execute("SELECT state, last_error FROM reading_room_remote_files WHERE drive_file_id=?", (copy,)).fetchone()
+        self.assertEqual(tuple(row), ("baseline", f"ignored_duplicate_of:{whole}"))
+        self.assertEqual(self.lane.left_out, ["Invented Loam: The Future of Gardens"])
+
+    def test_a_new_book_becomes_public_only_after_the_check(self):
+        self.add("Another Tale", range(5000, 7000), authors='["Bo Other"]', year=1999, publisher="Made")
+        self.reader.share = 0.0
+        item_id = self.add("A New Tale", range(300), arrival="waiting", authors='["Ada Maker"]', year=2020, publisher="Made")
+        self.lane.step(self.conn)
+        item = self.item(item_id)
+        self.assertEqual((item["visibility"], item["extra"]["arrival"], bool(item["published_at"])), ("public", "checked", True))
+
+    def test_nothing_is_judged_before_its_details_are_ready(self):
+        for state in ("queued", "enriching", "review", "failed"):
+            item_id = self.add(f"A Tale in {state}", arrival="waiting", state=state)
+            self.lane.step(self.conn)
+            self.assertEqual((self.item(item_id)["visibility"], self.item(item_id)["extra"]["arrival"]), ("private", "waiting"))
+
+    def test_a_copy_with_notes_stays(self):
+        self.add("Invented Loam", range(2000), authors='["Ada Maker"]', year=2021, publisher="Made")
+        copy = self.add("Loam copy", range(380), arrival="waiting")
+        with mock.patch.object(remarkable, "has_notes", return_value=True):
+            self.lane.step(self.conn)
+        self.assertIsNotNone(self.item(copy))
+
+    def test_a_file_that_cannot_be_read_now_is_tried_later(self):
+        item_id = self.add("A New Tale", range(300), arrival="waiting")
+        self.reader.trouble = ValueError("busy")
+        with mock.patch.object(sys, "stderr"):
+            self.assertTrue(self.lane.step(self.conn))
+        self.assertEqual((self.item(item_id)["visibility"], self.lane.waits.keys()), ("private", {item_id}))
+
+    def test_a_book_without_details_is_sent_to_the_worker_once(self):
+        whole = self.add("A Complete Tale", authors='["Ada Maker"]', year=2020, publisher="Made")
+        bare = self.add("A Bare Tale")
+        half = self.add("A Half Tale", authors='["Ada Maker"]', year=2020)
+        paper = self.add("A Paper", kind="journal", authors='["Ada Maker"]', year=2020, journal_name="Made Studies")
+        self.assertTrue(self.lane.step(self.conn))
+        self.assertEqual((self.jobs(), self.item(bare)["metadata_state"]), ([bare], "queued"))
+        self.assertFalse(self.lane.step(self.conn))
+        self.conn.execute("UPDATE enrichment_jobs SET status='needs_review'")
+        self.conn.execute("UPDATE items SET metadata_state='review' WHERE id=?", (bare,))
+        self.conn.commit()
+        self.assertTrue(self.lane.step(self.conn))
+        self.assertEqual((self.jobs(), self.item(bare)["metadata_state"], self.item(bare)["extra"]["gaps"], self.item(bare)["visibility"]), ([bare, half], "ready", "looked", "public"))
+        self.conn.execute("UPDATE enrichment_jobs SET status='succeeded'")
+        self.conn.execute("UPDATE items SET metadata_state='ready' WHERE id=?", (half,))
+        self.conn.commit()
+        self.assertFalse(self.lane.step(self.conn))
+        self.assertEqual({self.item(one)["extra"].get("gaps") for one in (whole, paper)}, {None})
+
+    def test_gaps_are_filled_and_known_details_stay(self):
+        found = {"title": "A Bare Tale of Gardens", "authors": ["Ada Maker"], "year": 2021, "publisher": "Made", "confidence": {}}
+        for title, payload, wanted in (
+            ("A Bare Tale of Gardens", found, ("A Bare Tale of Gardens", '["Ada Maker"]', 2021, "Known House")),
+            ("A Bare Tale of Gardens", {**found, "title": "Quite Different Matters"}, ("A Bare Tale of Gardens", "[]", None, "Known House")),
+            ("A Bare Tale of Garde", found, ("A Bare Tale of Gardens", '["Ada Maker"]', 2021, "Known House")),
+        ):
+            item_id = self.add(title, publisher="Known House", extra={"gaps": "asked"})
+            self.conn.execute("UPDATE item_files SET original_filename='scan 12.pdf' WHERE item_id=?", (item_id,))
+            details.use(self.conn, item_id, payload, {})
+            item = self.item(item_id)
+            with self.subTest(title=title, found=payload["title"]):
+                self.assertEqual((item["title"], item["authors"], item["year"], item["publisher"]), wanted)
+
+
+if __name__ == "__main__":
+    unittest.main()

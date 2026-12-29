@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import server  # isort: skip
+import excerpts
+import notices
+import original_pages
+import remarkable
+import vault
+from remarkable import Reader, Unread
+from watchdog import Watched
+
+ARRIVAL, GAPS = "arrival", "gaps"
+WAITING, CHECKED = "waiting", "checked"
+ASKED, LOOKED = "asked", "looked"
+DRIVE_FOLDER = "reading-room/Incoming/"
+READABLE = ("pdf", "epub", "txt", "fb2", "mobi", "azw3", "djvu")
+LEAST_SHARED = 0.3
+MOST_COMPARED = 4
+RETRY_SECONDS = 60
+NOTICE_SECONDS = 600
+OF_THE_FILE = "i.*, f.storage_key, f.extension, f.sha256, f.page_count"
+IS_EMPTY = "(COALESCE(i.{0},'') IN ('','[]'))"
+LACKS_DETAILS = (
+    f"({IS_EMPTY.format('authors')} OR {IS_EMPTY.format('year')} OR CASE i.kind WHEN 'book' THEN {IS_EMPTY.format('publisher')} ELSE {IS_EMPTY.format('journal_name')} END)"
+)
+
+
+def is_on() -> bool:
+    return os.environ.get("BABEL_INTAKE", "1") != "0"
+
+
+def queue_details(conn: sqlite3.Connection, item_id: str) -> None:
+    now = server.now_iso()
+    vault.put(conn, "enrichment_jobs", {"item_id": item_id, "status": "queued", "phase": "extract", "progress": 0, "attempts": 0, "max_attempts": 3, "available_at": now, "created_at": now})
+
+
+def mark(conn: sqlite3.Connection, item: sqlite3.Row, name: str, value: str, **columns) -> None:
+    extra = {**json.loads(conn.execute("SELECT extra FROM items WHERE id=?", (item["id"],)).fetchone()["extra"] or "{}"), name: value}
+    columns = {**columns, "extra": json.dumps(extra, ensure_ascii=False), "updated_at": server.now_iso()}
+    conn.execute(f"UPDATE items SET {', '.join(f'{column}=?' for column in columns)} WHERE id=?", (*columns.values(), item["id"]))
+
+
+def arrived(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    has_marks = "AND (f.extension NOT IN ('pdf','epub') OR EXISTS (SELECT 1 FROM text_marks t WHERE t.sha256=f.sha256 AND t.status IN ('done','failed')))" if excerpts.is_on() else ""
+    return conn.execute(
+        f"SELECT {OF_THE_FILE} FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.deleted_at IS NULL AND i.metadata_state='ready' "
+        f"AND json_extract(i.extra,'$.{ARRIVAL}')=? {has_marks} ORDER BY i.created_at, i.id", (WAITING,)).fetchall()
+
+
+def with_the_same_words(conn: sqlite3.Connection, data: Path, item: sqlite3.Row) -> list[sqlite3.Row]:
+    with contextlib.suppress(OSError):
+        ours, found = set(excerpts.read_marks(data, item["sha256"])), []
+        for row in conn.execute(
+            f"SELECT {OF_THE_FILE} FROM items i JOIN item_files f ON f.item_id=i.id JOIN text_marks t ON t.sha256=f.sha256 "
+            "WHERE t.status='done' AND i.deleted_at IS NULL AND i.id<>? AND (i.owner_id=? OR i.visibility='public')", (item["id"], item["owner_id"])).fetchall():
+            with contextlib.suppress(OSError):
+                theirs = set(excerpts.read_marks(data, row["sha256"]))
+                small = min(len(ours), len(theirs))
+                shared = len(ours & theirs)
+                if small >= excerpts.LEAST_MARKS and shared >= max(excerpts.LEAST_SHARED, LEAST_SHARED * small):
+                    found.append((shared, row))
+        return [row for _, row in sorted(found, key=lambda one: -one[0])[:MOST_COMPARED]]
+    return []
+
+
+def place_of(row: sqlite3.Row) -> Path:
+    return Path(server._long_path(server.resolve_storage_path(row["storage_key"])))
+
+
+def the_same_book(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, beat) -> sqlite3.Row | None:
+    if item["extension"] not in ("pdf", "epub"):
+        return None
+    path = place_of(item)
+    seen = remarkable.with_words(reader.ask("read", path), "", path)
+    for row in with_the_same_words(conn, reader.data, item):
+        beat()
+        with contextlib.suppress(ValueError, OSError, subprocess.TimeoutExpired):
+            if remarkable.is_twin(item, row, seen, reader.ask("share", place_of(row), seen["passages"])):
+                return row
+    return (remarkable.already_there(conn, reader, item, seen, beat) or (None, False))[0]
+
+
+def leave_out(conn: sqlite3.Connection, item: sqlite3.Row, twin: sqlite3.Row) -> None:
+    vault.let_go(server, conn, item["id"])
+    drive_file = json.loads(item["extra"] or "{}").get("drive_file_id")
+    with vault.writing(conn):
+        conn.execute("UPDATE reading_room_remote_files SET state='baseline', local_asset_id=NULL, last_error=?, last_synced_at=? WHERE drive_file_id=?", (f"ignored_duplicate_of:{twin['id']}", server.now_iso(), drive_file))
+        conn.execute("DELETE FROM items WHERE id=?", (item["id"],))
+        server.audit(conn, None, "item.delete", "item", item["id"], {"permanent": True, "reason": "the library has this text", "kept": twin["id"], "drive_file_id": drive_file})
+    original_pages.forget(conn, server.DATA_DIR, item["sha256"])
+    if item["storage_key"].startswith(DRIVE_FOLDER) and not conn.execute("SELECT 1 FROM item_files WHERE storage_key=?", (item["storage_key"],)).fetchone():
+        place_of(item).unlink(missing_ok=True)
+
+
+def ask_for_gaps(conn: sqlite3.Connection) -> bool:
+    for item in conn.execute(f"SELECT * FROM items WHERE json_extract(extra,'$.{GAPS}')=? AND metadata_state IN ('ready','review','failed')", (ASKED,)).fetchall():
+        with vault.writing(conn):
+            mark(conn, item, GAPS, LOOKED, metadata_state="ready")
+    if conn.execute("SELECT 1 FROM enrichment_jobs WHERE status IN ('queued','running') LIMIT 1").fetchone():
+        return False
+    item = conn.execute(
+        f"SELECT i.* FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.deleted_at IS NULL AND i.metadata_state='ready' AND i.kind IN ('book','journal') AND {LACKS_DETAILS} "
+        f"AND f.extension IN ({','.join('?' * len(READABLE))}) AND json_extract(i.extra,'$.{GAPS}') IS NULL AND NOT EXISTS (SELECT 1 FROM enrichment_jobs j WHERE j.item_id=i.id) "
+        f"ORDER BY {IS_EMPTY.format('authors')}+{IS_EMPTY.format('year')} DESC, i.created_at DESC, i.id LIMIT 1", READABLE).fetchone()
+    if not item:
+        return False
+    with vault.writing(conn):
+        mark(conn, item, GAPS, ASKED, metadata_state="queued")
+        queue_details(conn, item["id"])
+    return True
+
+
+class Lane(Watched):
+    def __init__(self, reader: Reader):
+        super().__init__("intake")
+        self.reader = reader
+        self.halt = threading.Event()
+        self.waits: dict[str, float] = {}
+        self.left_out: list[str] = []
+        self.tells_at = 0.0
+
+    def silent_for(self) -> float:
+        return 0.0 if self.reader.child else super().silent_for()
+
+    def step(self, conn: sqlite3.Connection) -> bool:
+        item = next((row for row in arrived(conn) if self.waits.get(row["id"], 0.0) <= time.monotonic()), None)
+        if not item:
+            return ask_for_gaps(conn)
+        try:
+            twin = the_same_book(conn, self.reader, item, self.beat)
+        except (Unread, ValueError, OSError, subprocess.SubprocessError, RuntimeError) as problem:
+            conn.rollback()
+            if not isinstance(problem, Unread):
+                sys.stderr.write(traceback.format_exc())
+            self.waits[item["id"]] = time.monotonic() + RETRY_SECONDS
+            return True
+        if twin and not remarkable.has_notes(conn, item):
+            leave_out(conn, item, twin)
+            self.tells_at = self.tells_at if self.left_out else time.monotonic() + NOTICE_SECONDS
+            self.left_out.append(twin["title"])
+            print("a file from Google Drive was left out: the library has the book", flush=True)
+            return True
+        with vault.writing(conn):
+            mark(conn, item, ARRIVAL, CHECKED, visibility="public", published_at=server.now_iso())
+            server.audit(conn, None, "item.publish", "item", item["id"], {"by": "intake"})
+        print("a book from Google Drive is in the library", flush=True)
+        return True
+
+    def tell(self) -> None:
+        if self.left_out and time.monotonic() >= self.tells_at:
+            notices.tell("Not added from Google Drive: you have this book", self.left_out, "The file stays on Google Drive.")
+            self.left_out = []
+
+    def interrupt(self) -> None:
+        self.reader.interrupt()
+
+    def run(self) -> None:
+        conn = server.db()
+        try:
+            while not self.halt.is_set():
+                self.beat()
+                try:
+                    self.tell()
+                    if self.step(conn):
+                        continue
+                except Exception:
+                    sys.stderr.write(traceback.format_exc())
+                    conn.rollback()
+                self.halt.wait(3)
+        finally:
+            self.reader.interrupt()
+            conn.close()
+
+
+def make_lane() -> Lane:
+    return Lane(Reader(server.DATA_DIR))
