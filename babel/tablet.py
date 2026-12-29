@@ -13,17 +13,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import paper_index
+import tablet_inbox
 
 VERSION = 1
 KEY = re.compile(r"bt_[A-Za-z0-9_-]{43}")
 BEARER = re.compile(rf"Bearer ({KEY.pattern})")
 ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum)")
+INBOX = "/inbox"
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,60}")
 WORD = re.compile(r"[^\W_]+")
 UNSEEN = dict.fromkeys((0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, *range(0x300, 0x370), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
 SEEN_EVERY = timedelta(hours=1)
 HOLDER = (
-    "SELECT k.id AS key_id, k.last_used_at, u.* FROM tablet_keys k JOIN users u ON u.id=k.user_id "
+    "SELECT k.id AS key_id, k.last_used_at, k.can_send, u.* FROM tablet_keys k JOIN users u ON u.id=k.user_id "
     "WHERE k.key_hash=? AND k.revoked_at IS NULL AND u.status='active'"
 )
 MINE = "FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.deleted_at IS NULL AND lower(f.extension) IN ('pdf','epub')"
@@ -33,11 +35,11 @@ def hash_of(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def add_key(conn: sqlite3.Connection, user_id: int, name: str, now: str) -> tuple[str, str]:
+def add_key(conn: sqlite3.Connection, user_id: int, name: str, now: str, can_send: bool = False) -> tuple[str, str]:
     if not NAME.fullmatch(name) or not name.strip():
         raise ValueError("The name must have 1 to 60 characters.")
     key, key_id = f"bt_{secrets.token_urlsafe(32)}", str(uuid.uuid4())
-    conn.execute("INSERT INTO tablet_keys(id,user_id,name,key_hash,created_at) VALUES(?,?,?,?,?)", (key_id, user_id, name.strip(), hash_of(key), now))
+    conn.execute("INSERT INTO tablet_keys(id,user_id,name,key_hash,created_at,can_send) VALUES(?,?,?,?,?,?)", (key_id, user_id, name.strip(), hash_of(key), now, can_send))
     return key_id, key
 
 
@@ -125,6 +127,12 @@ def send(handler, data: bytes, kind: str, kept: str) -> None:
 
 def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -> None:
     user = holder(handler, conn, context)
+    if user["can_send"]:
+        if method != "POST" or not path.startswith(INBOX):
+            raise context.ApiError(404, "not_found", "Nothing here.")
+        said = tablet_inbox.Inbox(handler, conn, user["id"], context).answer(path.removeprefix(INBOX))
+        send(handler, said.encode(), "text/plain; charset=utf-8", "private, no-store")
+        return
     wanted = ITEM.fullmatch(path)
     if method != "GET" or path != "/catalogue" and not wanted:
         raise context.ApiError(404, "not_found", "Nothing here.")

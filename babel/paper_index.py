@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import time
+import zlib
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
@@ -14,8 +15,9 @@ from typing import NamedTuple
 import paper_words
 
 SETTING = "BABEL_PAPER_INDEX"
-NOTES, LEDGER = (0x42504E31, 1), (0x42504931, 1)
-LEDGER_NAME = "identity.sqlite3"
+NOTES, LEDGER, LAYERS = (0x42504E31, 1), (0x42504931, 1), (0x42504C31, 1)
+LEDGER_NAME, LAYERS_NAME = "identity.sqlite3", "layers.sqlite3"
+MOST_LAYER = 32 * 1024 * 1024
 WAIT_SECONDS = 5
 MOST_LEADS = 50
 SAMPLE = 200
@@ -38,6 +40,10 @@ PIECES = (
     "SELECT p.revision, p.note, p.kind, p.text, t.method FROM passages p JOIN revisions r ON r.key = p.revision "
     "LEFT JOIN inks i ON i.key = r.ink AND i.owner = :owner LEFT JOIN transcripts t ON t.key = p.transcript AND t.ink = i.key "
     f"WHERE p.is_current AND p.revision IN (SELECT value FROM json_each(:keys)) ORDER BY p.revision, {IN_ORDER}"
+)
+PLACED = (
+    f"SELECT r.id AS revision, g.source_page FROM revisions r {ON_TABLET} "
+    "WHERE d.kind = 'pdf' AND g.source_page IS NOT NULL AND d.id IN (SELECT value FROM json_each(:documents)) ORDER BY g.source_page, d.modified_ms, g.number"
 )
 LEADS = (
     "SELECT r.id AS revision, d.title, g.number, d.kind FROM ink_candidates c JOIN inks i ON i.key = c.ink AND i.owner = :owner "
@@ -153,6 +159,9 @@ class Index:
                 format_of(row["kind"]), tuple(pieces[row["key"]]), row["unread"], bool(row["is_certain"]))
             for row in rows}
 
+    def placed(self, documents: Iterable[str]) -> dict[str, int]:
+        return {row["revision"]: row["source_page"] for row in self.rows(PLACED, documents=json.dumps(sorted(documents)))}
+
     def leads(self, query: str, limit: int = MOST_LEADS) -> list[Lead]:
         parts = paper_words.folded(query).split()
         if not parts or not self.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ink_candidates' AND :owner IS NOT NULL"):
@@ -183,6 +192,15 @@ def checksums(owner: int | str, documents: Iterable[str]) -> dict[str, str]:
     return {}
 
 
+def documents_with(owner: int | str, sha256: str) -> list[str]:
+    place = path()
+    if place is None:
+        return []
+    with contextlib.suppress(Unreadable), _opened(place.with_name(LEDGER_NAME), LEDGER) as conn:
+        return [row["document"] for row in conn.execute("SELECT document FROM pdfs WHERE owner = ? AND sha256 = ? ORDER BY document", (str(owner), sha256))]
+    return []
+
+
 def tablet_files(owner: int | str) -> dict[str, list[str]]:
     place, found = path(), {}
     if place is None:
@@ -192,6 +210,22 @@ def tablet_files(owner: int | str) -> dict[str, list[str]]:
                 "SELECT k.sha256, k.document FROM latest l JOIN known_files k USING (document, kind, size, changed_ns) JOIN facts f ON f.name = 'account' "
                 "WHERE k.is_whole = 1 AND f.value = ? ORDER BY k.sha256, k.document", (str(owner),)):
             found.setdefault(row["sha256"], []).append(row["document"])
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'listed'").fetchone():
+            for row in conn.execute("SELECT t.sha256, t.document FROM listed t JOIN facts f ON f.name = 'account' WHERE f.value = ? ORDER BY t.sha256, t.document", (str(owner),)):
+                if row["document"] not in found.get(row["sha256"], []):
+                    found.setdefault(row["sha256"], []).append(row["document"])
+    return found
+
+
+def layers(owner: int | str, revisions: Iterable[str], with_data: bool = True) -> dict[str, dict]:
+    place, found = path(), {}
+    if place is None:
+        return found
+    with contextlib.suppress(Unreadable), _opened(place.with_name(LAYERS_NAME), LAYERS) as conn:
+        for row in conn.execute(
+                f"SELECT revision, {'data' if with_data else 'NULL AS data'} FROM layers WHERE owner = ? AND format = 1 AND revision IN (SELECT value FROM json_each(?))",
+                (str(owner), json.dumps(sorted(set(revisions))))):
+            found[row["revision"]] = json.loads(zlib.decompressobj().decompress(row["data"], MOST_LAYER)) if with_data else {}
     return found
 
 

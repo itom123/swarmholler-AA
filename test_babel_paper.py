@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 import uuid
+import zlib
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -875,6 +876,110 @@ class Books(PaperCase):
         for visibility in ("private", "public"):
             self.item(owner=MEMBER, visibility=visibility)
             self.assertEqual(self.link(), item)
+
+    def layers(self, **made) -> None:
+        held = sqlite3.connect(self.folder / "layers.sqlite3", isolation_level=None)
+        self.addCleanup(held.close)
+        held.executescript("CREATE TABLE IF NOT EXISTS layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID; PRAGMA application_id=1112558641; PRAGMA user_version=1;")
+        for revision, data in made.items():
+            held.execute("INSERT INTO layers VALUES(?,'1',1,?)", (revision, zlib.compress(json.dumps(data).encode())))
+
+    def drawn_book(self) -> tuple[str, str, str]:
+        self.original(self.document, self.sum)
+        item = self.item(self.sum)
+        first, second = (self.notes.page(self.document, ("highlight", f"marked words {number}"), source_page=number, ink=True) for number in (3, 7))
+        self.notes.page(self.document, ("typed", "marked on an added page"), ink=True)
+        self.notes.guess(second, "guessed words")
+        self.layers(**{first: {"old": False, "strokes": [[17, "#000000", [1, 2, 3]]], "lit": []}, second: {"old": True, "strokes": [], "lit": [["yellow", "words", [[1, 2, 3, 4]]]]}})
+        return item, first, second
+
+    def test_the_owner_gets_the_drawn_pages_of_exactly_this_file(self):
+        item, _, _ = self.drawn_book()
+        pages = self.ask("/paper/layer", {"book": item})["pages"]
+        self.assertEqual((list(pages), len(set(pages.values()))), (["3", "7"], 2))
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "pages": [3, 4]}), {"layers": [{"page": 3, "old": False, "strokes": [[17, "#000000", [1, 2, 3]]], "lit": []}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": self.item("e" * 64)}), {"enabled": True, "pages": {}})
+
+    def test_the_words_of_the_tablet_are_found_in_their_book(self):
+        item, _, _ = self.drawn_book()
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "marked"}), {"found": [{"page": 3, "text": "marked word"}, {"page": 3, "text": "marked words 3"}, {"page": 7, "text": "marked words 7"}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "guessed"}), {"found": [{"page": 7, "text": None}]})
+
+    def pdf_file(self, place: Path, sizes: list[tuple[int, int]], rotation: int = 0) -> str:
+        from pypdf import PdfWriter
+        writer = PdfWriter()
+        for size in sizes:
+            writer.add_blank_page(*size).rotate(rotation)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        writer.write(str(place))
+        return hashlib.sha256(place.read_bytes()).hexdigest()
+
+    def cut_book(self, rotation: int = 0) -> str:
+        import page_cut
+        data = Path(self.server.DATA_DIR)
+        made = self.folder / "first.pdf"
+        before = self.pdf_file(made, [(400, 600), (800, 600), (800, 600), (400, 600)], rotation)
+        kept = data / "uncut-originals" / f"{before}.pdf"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(made, kept)
+        item = str(uuid.uuid4())
+        place = self.server.VAULT / f"uploads/{item}/original.pdf"
+        place.parent.mkdir(parents=True)
+        self.assertEqual(page_cut.write(kept, place, {1: 0.5, 2: 0.48}), 6)
+        now = hashlib.sha256(place.read_bytes()).hexdigest()
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,visibility) VALUES(?,1,'book','Cut','private')", (item,))
+        self.conn.execute(
+            "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,page_count) VALUES(?,?,?,'x','pdf','x',1,?,6)", (str(uuid.uuid4()), item, f"uploads/{item}/original.pdf", now))
+        self.conn.execute("DELETE FROM page_cuts")
+        self.conn.execute("INSERT INTO page_cuts(sha256,status,made,available_at,created_at) VALUES(?,'cut',?,?,?)", (before, now, WHEN, WHEN))
+        self.conn.commit()
+        document = self.notes.document("Two pages on each sheet", "pdf")
+        self.original(document, before)
+        pages = [self.notes.page(document, ("highlight", f"on sheet {number}"), source_page=number, ink=True) for number in (1, 3)]
+        self.layers(**{revision: {"old": False, "strokes": [], "lit": []} for revision in pages})
+        return item
+
+    def test_a_book_with_cut_sheets_gets_the_notes_on_both_halves(self):
+        item = self.cut_book()
+        self.assertEqual(list(self.ask("/paper/layer", {"book": item})["pages"]), ["1", "4", "5"])
+        sheet = {"sheet": [0, 0, 800, 600], "old": False, "strokes": [], "lit": []}
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "pages": [2, 4, 5]}), {"layers": [{"page": 4, **sheet}, {"page": 5, **sheet}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "sheet 3"}), {"found": [{"page": 4, "text": "on sheet 3"}]})
+
+    def test_a_turned_or_a_different_file_gets_no_notes_of_an_earlier_one(self):
+        self.assertEqual(self.ask("/paper/layer", {"book": self.cut_book(90)}), {"enabled": True, "pages": {}})
+        item = self.cut_book()
+        place = self.server.VAULT / f"uploads/{item}/original.pdf"
+        self.pdf_file(place, [(400, 600)] * 5)
+        self.assertEqual(self.ask("/paper/layer", {"book": item}), {"enabled": True, "pages": {}})
+
+    def test_nobody_else_gets_a_layer(self):
+        item, first, _ = self.drawn_book()
+        self.conn.execute("UPDATE items SET visibility='public'")
+        self.conn.commit()
+        self.share(first)
+        for who in (ADMIN, MEMBER):
+            for book in (item, str(uuid.uuid4())):
+                self.assertEqual(self.ask("/paper/layer", {"book": book}, who), {"enabled": False, "pages": {}})
+                for more in ({"pages": [3]}, {"q": "marked"}):
+                    self.refused(404, "not_found", "/paper/layer", {"book": book, **more}, who)
+        with self.setting(""):
+            for who in (OWNER, MEMBER):
+                self.assertEqual(self.ask("/paper/layer", {"book": item}, who), {"enabled": False, "pages": {}})
+        for who in (None, GUEST):
+            self.refused(401, "unauthenticated", "/paper/layer", {"book": item}, who)
+
+    def test_a_layer_request_is_checked(self):
+        item, _, _ = self.drawn_book()
+        for more in ({"pages": []}, {"pages": list(range(9))}, {"pages": ["3"]}, {"pages": [True]}, {"pages": 3}, {"q": ""}, {"q": "x", "pages": [3]}, {"owner": 1}, {"book": "../x"}, {"book": None}):
+            with self.subTest(more):
+                self.refused(400, "invalid_request", "/paper/layer", {"book": item, **more})
+        self.refused(404, "not_found", "/paper/layer", {"book": str(uuid.uuid4())})
+
+    def test_without_the_file_of_layers_there_are_no_drawn_pages(self):
+        item, _, _ = self.drawn_book()
+        (self.folder / "layers.sqlite3").write_bytes(b"something else")
+        self.assertEqual((self.ask("/paper/layer", {"book": item}), self.ask("/paper/layer", {"book": item, "pages": [3]})), ({"enabled": True, "pages": {}}, {"layers": []}))
 
     def test_there_is_no_link_without_a_sure_checksum(self):
         self.item()

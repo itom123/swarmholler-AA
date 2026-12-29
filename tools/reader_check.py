@@ -9,6 +9,7 @@ import json
 import os
 import random
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "printedPages", "samePage", "twoForms", "phone", "shelfLights", "lights")
+PARTS = ("desktop", "printedPages", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet")
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -152,6 +153,40 @@ def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
     return session, items
 
 
+def write_on_the_tablet(server, home: Path, book: dict[str, str]) -> None:
+    sys.path.insert(0, str(ROOT))
+    made = importlib.import_module("test_babel_paper")
+    place = home / "tablet"
+    place.mkdir()
+    os.environ["BABEL_PAPER_INDEX"] = str(place / "notes.sqlite3")
+    notes = made.Notes(place / "notes.sqlite3")
+    document = notes.document("Notes on the Harbour", "pdf")
+    drawn = notes.page(document, ("highlight", "marked on the tablet"), source_page=3, ink=True)
+    notes.guess(drawn, "lighthouse")
+    notes.conn.close()
+    with server.db() as conn:
+        conn.execute("UPDATE users SET role='admin' WHERE id=1")
+        conn.execute("INSERT INTO audit_log(action,target_type,target_id) VALUES('user.bootstrap_admin','user','1')")
+        conn.execute("INSERT INTO remarkable_documents(id,status,available_at,created_at) VALUES(?,'known',?,?)", (document, made.WHEN, made.WHEN))
+        sha256 = conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (book["id"],)).fetchone()[0]
+        conn.commit()
+    ledger = sqlite3.connect(place / "identity.sqlite3")
+    ledger.executescript(made.LEDGER)
+    ledger.execute("INSERT INTO originals VALUES(?,'pdf',1,1,?,1,?)", (document, sha256, made.WHEN))
+    ledger.execute("INSERT INTO latest VALUES(?,'pdf',1,1)", (document,))
+    ledger.commit()
+    ledger.close()
+    middle = 324 * 227 / 72
+    stroke = [[17, "#b33e39", [-300 * 8, round(middle * 8), 40 * 8, 600 * 8, 0, 40 * 8]]]
+    layer = {"old": False, "strokes": stroke, "lit": [["yellow", "marked on the tablet", [[-200, middle / 2 - 30, 400, 60]]]]}
+    layers = sqlite3.connect(place / "layers.sqlite3")
+    layers.executescript("CREATE TABLE layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID; PRAGMA application_id=1112558641; PRAGMA user_version=1;")
+    layers.execute("INSERT INTO layers VALUES(?,'1',1,?)", (drawn, zlib.compress(json.dumps(layer).encode())))
+    layers.commit()
+    layers.close()
+    importlib.import_module("paper_index").start()
+
+
 def look_at_the_epubs(server, folder: Path):
     pages_lane = importlib.import_module("pages_lane")
     lane = pages_lane.make_lane()
@@ -218,6 +253,8 @@ def main() -> int:
             return 1
         server = open_library(home, args.page, chrome)
         session, items = fill(server)
+        if "tablet" in args.parts:
+            write_on_the_tablet(server, home, items["pdf"])
         server.READER.load(folder)
         lane = look_at_the_epubs(server, folder)
         sign = home / "print"

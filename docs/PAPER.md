@@ -36,11 +36,26 @@ Keep the index on a local disk, outside each Git checkout and each folder that i
 
 The search page has a Notes section after the local library. It asks the same route as the Notes page, so the same rules decide who sees what. It shows five pages of notes, and pages with possible handwriting in a group of their own. A person can switch the section off, like the others. Without the setting it is not there.
 
+## In the reader
+
+A PDF shows the notes of the tablet on its pages: handwriting, highlighter and marked words, in their colours. The button with the small tablet switches them on and off, and the browser remembers it. They are a layer of their own. The reader paints them below the marks of the member and never stores them with these marks, so an eraser, undo, the account and a download do not touch them.
+
+- **Only the owner gets the layer,** also for a public book and for a shared page. For all others, and without the setting, the answer is that there are no pages (`enabled` is `false`), whatever the book is. The reader then does not ask again.
+- **Only exactly the same file** has a layer. The SHA-256 decides, as for a [link](#links-to-books). An EPUB has none.
+- **One exception:** the library itself [cut the double pages](../babel/README.md#two-page-sheets) of this file. The two halves have the coordinates of the sheet, so each half gets its own part (`babel/paper_sheets.py`). It needs the kept original, and each page must agree with it. If not, there is no layer.
+- **New notes appear by themselves.** An open book asks once a minute and gets only the pages that changed.
+- The search in the book also finds the words of the tablet, and pages with possible handwriting. The list of notes has them too.
+
+`layers.sqlite3` beside the index has the drawn pages. babel-paper writes it, and the library only reads it. Without this file there is no layer, and all other parts operate as before.
+
+The place on the page follows from measurements on 1,067 highlights: the tablet has 227 units for an inch, 0 is the middle of the page, and the top is the top. A page of an older version is made to fit 1404 x 1872 instead, from the upper left corner. Ink follows the page as it shows. Marked words follow the origin of the PDF, which can be a different one (`placing` in `babel/reader/tablet.js`).
+
 ## Parts
 
 | Part | Task |
 | --- | --- |
 | `babel/paper_index.py` | Opens the index with `mode=ro`, finds words, and gives the pages |
+| `babel/paper_sheets.py` | Finds the pages of a cut file in its original |
 | `babel/paper_words.py` | Folds words exactly as babel-paper does. `FOLDING` must be equal in both |
 | `babel/paper_api.py` | The routes, the rules for access, and the shares |
 | Table `paper_shares` | One row for each shared page |
@@ -56,6 +71,7 @@ All routes are `POST` in `/api/v2`, with the CSRF token and `X-Library-Account`.
 | `/paper/search` | `q` (1 to 160 characters), `offset`, `limit` (1 to 50) | `enabled`, `total`, `hits`, `possibleInk` |
 | `/paper/page` | `revision` | `revision`, `hits`, `shared`, `owner`, `digest`, `unread` |
 | `/paper/share` | `revision`, `shared`, and `digest` to share | `revision`, `shared` |
+| `/paper/layer` | `book`, and `pages` (1 to 8) or `q` | `pages` with a sign for each version, or `layers`, or `found` |
 
 A hit has these fields:
 

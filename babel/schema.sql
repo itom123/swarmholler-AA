@@ -861,7 +861,8 @@ CREATE TABLE IF NOT EXISTS tablet_keys (
   key_hash     TEXT NOT NULL UNIQUE,
   created_at   TEXT NOT NULL,
   last_used_at TEXT,
-  revoked_at   TEXT
+  revoked_at   TEXT,
+  can_send     INTEGER NOT NULL DEFAULT 0 CHECK (can_send IN (0, 1))
 );
 
 CREATE TRIGGER IF NOT EXISTS file_sums_go_with_the_last_file AFTER DELETE ON item_files

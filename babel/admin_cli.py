@@ -5,6 +5,7 @@ Usage:
   python babel/admin_cli.py list-users
   python babel/admin_cli.py purge-expired
   python babel/admin_cli.py add-tablet --username librarian --name "Paper Pro" --output FILE
+  python babel/admin_cli.py add-tablet --username librarian --name "Paper Pro" --send --output FILE
   python babel/admin_cli.py list-tablets
   python babel/admin_cli.py cancel-tablet --id ID
 """
@@ -100,7 +101,7 @@ def add_tablet(args) -> int:
         output = Path(args.output)
         if tablet.is_open_place(output, (server.ROOT, server.DATA_DIR)):
             print("Choose a private folder outside each Git checkout and outside the data of the library.", file=sys.stderr); return 2
-        key_id, key = tablet.add_key(conn, user["id"], args.name, server.now_iso())
+        key_id, key = tablet.add_key(conn, user["id"], args.name, server.now_iso(), args.send)
         tablet.write_alone(output, key)
         try:
             conn.commit()
@@ -123,7 +124,7 @@ def list_tablets(_args) -> int:
     server.load_env_file(); server.init_db(); conn = server.db()
     try:
         for r in conn.execute("SELECT k.*, u.username FROM tablet_keys k JOIN users u ON u.id=k.user_id ORDER BY k.created_at, k.id"):
-            print(r["id"], f"@{r['username']}", ascii(r["name"]), "cancelled" if r["revoked_at"] else "active", "last used", r["last_used_at"] or "never")
+            print(r["id"], f"@{r['username']}", ascii(r["name"]), "sends" if r["can_send"] else "reads", "cancelled" if r["revoked_at"] else "active", "last used", r["last_used_at"] or "never")
         return 0
     finally:
         conn.close()
@@ -147,7 +148,7 @@ def main() -> int:
     p = sub.add_parser("create-admin"); p.add_argument("--username", required=True); p.add_argument("--email", required=True); p.add_argument("--display-name", required=True); p.add_argument("--password-stdin", action="store_true"); p.add_argument("--additional", action="store_true"); p.set_defaults(func=create_admin)
     p = sub.add_parser("list-users"); p.set_defaults(func=list_users)
     p = sub.add_parser("purge-expired"); p.set_defaults(func=purge_expired)
-    p = sub.add_parser("add-tablet"); p.add_argument("--username", required=True); p.add_argument("--name", required=True); p.add_argument("--output", required=True); p.set_defaults(func=add_tablet)
+    p = sub.add_parser("add-tablet"); p.add_argument("--username", required=True); p.add_argument("--name", required=True); p.add_argument("--output", required=True); p.add_argument("--send", action="store_true"); p.set_defaults(func=add_tablet)
     p = sub.add_parser("list-tablets"); p.set_defaults(func=list_tablets)
     p = sub.add_parser("cancel-tablet"); p.add_argument("--id", required=True); p.set_defaults(func=cancel_tablet)
     args = ap.parse_args()

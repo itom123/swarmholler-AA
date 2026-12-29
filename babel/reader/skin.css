@@ -808,6 +808,22 @@ body[data-mode='shelf'] #bar-name {
   text-overflow: ellipsis;
 }
 
+#rb-tablet path {
+  transition: opacity 0.2s ease;
+}
+
+#rb-tablet[aria-pressed='false'] path {
+  opacity: 0;
+}
+
+.finds .tablet svg {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-inline-end: 7px;
+  vertical-align: -4px;
+}
+
 [data-cut] {
   gap: 8px;
   font-weight: 500;

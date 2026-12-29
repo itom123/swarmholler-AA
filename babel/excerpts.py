@@ -205,7 +205,7 @@ class Lane(Watched):
         for part_file, whole_file in self.pairs(sha256):
             self.beat()
             parts = [item for item in item_with(conn, part_file, owner) if item["owner_id"] == owner and not was_moved(conn, item["id"]) and not has_reader(conn, item)]
-            wholes = [item for item in item_with(conn, whole_file, owner) if item["kind"] == "book"]
+            wholes = [item for item in item_with(conn, whole_file, owner) if item["kind"] == "book" and json.loads(item["extra"] or "{}").get("route") != "wifi"]
             if not parts or not wholes or tested >= MOST_TESTED:
                 continue
             tested += 1
