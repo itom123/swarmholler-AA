@@ -1,4 +1,4 @@
-import { Activity, Fragment, useEffect, useRef, type ReactNode } from 'react'
+import { Activity, Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { GlassButton, GlassLayer } from '@/components/liquid-glass'
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu'
 import { GlassToaster } from '@/components/liquid-glass/glass-toast'
@@ -16,20 +16,23 @@ import { Reader } from '@/ui/Reader'
 import { AdminOnly, ForgotPassword, Membership, Login, NotFound, Register, ResetPassword, VisitorHome, Waitlist, WaitlistStatus } from '@/views/access'
 import { AdminArea } from '@/views/admin'
 import { ItemEditPage, ItemPage, ProfileHome, PublicShelf, UploadPage } from '@/views/member'
+import { NotesPage } from '@/views/notes'
+import { NotebookIcon } from '@/views/notes/icons'
 import { ReadingPage } from '@/views/reading'
 import { S } from './copy'
 import { focusSearch, moveByRow, wantsSearch } from './keys'
 import { A, navigate, useRoute, type Route } from './router'
 import { toast } from './toast'
 
-type Place = 'search' | 'reading' | 'profile' | 'admin'
+type Place = 'search' | 'reading' | 'notes' | 'profile' | 'admin'
 type Addresses = Record<Place, string>
 
-const HOME: Addresses = { search: '/', reading: '/read', profile: '/me', admin: '/admin' }
+const HOME: Addresses = { search: '/', reading: '/read', notes: '/notes', profile: '/me', admin: '/admin' }
 const PUBLIC = new Set(['', 'waitlist', 'login', 'forgot-password', 'reset-password', 'register'])
 
 function placeOf({ path, parts: [first, second] }: Route): Place | null {
   if (path === '/') return 'search'
+  if (path === '/notes') return 'notes'
   if (first === 'admin') return 'admin'
   if (first === 'read') return 'reading'
   return first === 'me' && second !== 'items' ? 'profile' : null
@@ -56,6 +59,7 @@ function Page({ children }: { children: ReactNode }) {
 }
 
 const GOODBYE = 'signed-out'
+const useHasNotes = () => useStore((s) => !!s.beta?.includes('paper'))
 
 export function Shell({ adapter }: { adapter: Adapter }) {
   const route = useRoute()
@@ -67,6 +71,9 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   const search = place === 'search' && role !== 'visitor'
   const profile = route.path === '/me' && role !== 'visitor'
   const admin = place === 'admin' && role === 'admin'
+  const hasNotes = useHasNotes() && role !== 'visitor'
+  const notes = place === 'notes' && hasNotes
+  const [goodbyes, setGoodbyes] = useState(0)
   const canRead = useReaderVersion() !== null
   const bookId = place === 'reading' ? route.parts[1] ?? null : null
   const book = useStore((s) => (bookId ? bookAt(bookId, s) : null))
@@ -121,17 +128,18 @@ export function Shell({ adapter }: { adapter: Adapter }) {
       <a className="skip" href="#main">{T.skip}</a>
       <div className="page-band" data-away={(reading && !shelf) || undefined} {...lit}>
         <div className="lamp" ref={hangLamp} aria-hidden />
-        <Header route={route} place={from.current} addresses={last.current} tone={(reading && settled) || themeNow()} />
+        <Header route={route} place={from.current} addresses={last.current} tone={(reading && settled) || themeNow()} onLeave={() => setGoodbyes((n) => n + 1)} />
       </div>
       <div id="main" className="content" ref={content} tabIndex={-1} onKeyDown={moveByRow}>
         {access ? <Page><Membership access={access} /></Page> : loaded && (
           <Fragment key={viewer?.id ?? 'visitor'}>
             <Kept show={search}><App adapter={adapter} /></Kept>
             <Kept show={shelf}><Page><ReadingPage /></Page></Kept>
+            {hasNotes && <Kept key={`notes-${goodbyes}`} show={notes}><Page><NotesPage /></Page></Kept>}
             <Kept show={profile}><Page><ProfileHome /></Page></Kept>
             <Kept show={admin}><Page><AdminArea section={section.current} /></Page></Kept>
             {viewer && <Reader shown={reading && !shelf} id={bookId} />}
-            {!search && !profile && !admin && !reading && !takenAway && !needsSignIn && <Page><View route={route} role={role} /></Page>}
+            {!search && !notes && !profile && !admin && !reading && !takenAway && !needsSignIn && <Page><View route={route} role={role} /></Page>}
           </Fragment>
         )}
       </div>
@@ -177,20 +185,22 @@ function View({ route, role }: { route: Route; role: Viewer }) {
 const PLACES: readonly Omit<LensTab<Place>, 'to'>[] = [
   { value: 'search', label: S.nav.search, icon: <SearchIcon /> },
   { value: 'reading', label: S.nav.reading, icon: <BookIcon /> },
+  { value: 'notes', label: S.nav.notes, icon: <NotebookIcon /> },
   { value: 'profile', label: S.nav.profile, icon: <PersonIcon /> },
   { value: 'admin', label: S.nav.admin, icon: <ShieldIcon /> },
 ]
 
-function Header({ route, place, addresses, tone }: { route: Route; place: Place; addresses: Addresses; tone: string }) {
+function Header({ route, place, addresses, tone, onLeave }: { route: Route; place: Place; addresses: Addresses; tone: string; onLeave: () => void }) {
   const viewer = useStore(viewerOf)
   const access = useStore(restrictedAccess)
   const here = placeOf(route)
-  const shown: Partial<Record<Place, boolean>> = { admin: viewer?.role === 'admin', reading: useReaderVersion() !== null }
+  const shown: Partial<Record<Place, boolean>> = { admin: viewer?.role === 'admin', reading: useReaderVersion() !== null, notes: useHasNotes() }
   const tabs = PLACES
     .filter(({ value }) => shown[value] !== false)
     .map((tab) => ({ ...tab, to: tab.value === here ? HOME[tab.value] : addresses[tab.value] }))
 
   const signOut = async () => {
+    onLeave()
     await endReading()
     try { await actions.signOut() } catch {
       toast.error(S.signOutFailed)
