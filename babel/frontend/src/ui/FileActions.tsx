@@ -10,10 +10,8 @@ import {
   addToVault, canManage, canPreview, copyCitation, downloadItems, itemLink, leaveItems, previewPath, purgeItems, rejectCover, removedByAdmin, restoreItems,
   setItemsVisibility, splitFileName, titleOf, trashItems, type Selection,
 } from '@/library/file-actions'
-import { addToReading, openBook, useCanRead } from '@/library/reader'
-import { SHELF } from '@/copy/shelf'
-import { useShelf } from '@/library/shelf'
-import { canAdd, isKept, readingName } from '@/library/user-library'
+import { openBook, useCanRead } from '@/library/reader'
+import { canAdd, isKept } from '@/library/user-library'
 import { actions, formatSize, KIND_LABEL, useStore, userById, viewerOf, type Item } from '@/proto/store'
 import { ConfirmDialog } from './ConfirmDialog'
 import { GlassField } from './GlassField'
@@ -99,8 +97,6 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
   const [open, setOpen] = useState(false)
   const [dialog, setDialog] = useState<Open>(null)
   const canRead = useCanRead()
-  const { stock } = useShelf(viewer?.id ?? null)
-  const canShelve = item.kind === 'book' && canRead(item) && !stock?.books.some((book) => book.id === readingName(item))
   const free = useStore((s) => canAdd(item, s.items, s.viewerId))
   const trashed = item.deletedAt !== null
   const manage = canManage(viewer, item)
@@ -145,7 +141,6 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
         canRead(item)
           ? { label: FILES.read, onSelect: () => openBook(item) }
           : canPreview(item) && { label: FILES.open, onSelect: () => void window.open(previewPath(item), '_blank', 'noopener') },
-        canShelve && { label: SHELF.add, onSelect: () => void addToReading(item) },
         { label: FILES.download, onSelect: () => downloadItems([item]) },
         free && { label: FILES.addToVault, onSelect: () => void addToVault([item]) },
         { label: FILES.cite, onSelect: () => void copyCitation(item) },

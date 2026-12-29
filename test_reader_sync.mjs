@@ -292,7 +292,8 @@ class Tab {
   }
 
   async read(id = 'a', kind) {
-    await this.bring(id, kind)
+    const fromRead = !this.book(id)
+    await this.bring(id, { ...kind, fromRead })
     await calmly(this.place.bringMarks(id))
     const isDone = await this.place.alone(id, async () => {
       if (!this.store.isHere(id)) return false
@@ -431,24 +432,18 @@ const settle = async (...all) => { for (let k = 0; k < 4; k += 1) for (const tab
 const pagesOf = async (tab, id = 'a') => [...(await tab.store.getMarks(id)).keys()].sort((a, b) => a - b)
 const strokesOf = async (tab, id = 'a') => [...(await tab.store.getMarks(id)).values()].flat().map(({ x }) => x).sort()
 
-test('import, opening, reloading, and syncing never repeat the explicit addition', async () => {
+test('import, opening, reloading, and syncing never send a separate addition request', async () => {
   const account = new Account()
   const tab = await Tab.open(browserFor(account))
-  const additions = () => account.log.filter(({ method }) => method === 'POST').map(({ id }) => id)
-  await tab.bring('a')
   await tab.read('a')
   await tab.close()
   await tab.place.pull()
-  assert.deepEqual(additions(), [])
-  await tab.bring('b', { file: 'f'.repeat(64) })
-  assert.equal(await tab.place.addToReading('b'), true)
-  assert.equal(tab.book('b').openedAt, 0)
-  await tab.place.addToReading('b')
+  assert.deepEqual(account.log.filter(({ method }) => method === 'POST'), [])
   const again = await tab.reload()
-  await again.read('b')
+  await again.read('a')
   await again.close()
   await settle(again)
-  assert.deepEqual(additions(), ['b'])
+  assert.deepEqual(account.log.filter(({ method }) => method === 'POST'), [])
 })
 
 async function one(more = {}) {

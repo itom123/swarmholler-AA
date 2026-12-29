@@ -74,7 +74,7 @@ export function addBook(book, file, cover, made) {
     if (arrival.isLate) return
     arrival.dress(book)
     number(book, made)
-    begin(book)
+    begin(book, arrival.fromRead === true)
     if (source) sources.set(id, source)
     else sources.delete(id)
     if (sha256 && isHere(id)) await Promise.all([dropPages(id), dropWords(id)])

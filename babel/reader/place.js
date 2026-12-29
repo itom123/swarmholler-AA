@@ -208,10 +208,12 @@ export function note(book, marked = false) {
   plan(marked ? SOON_MS : TURN_MS)
 }
 
-export function begin(book) {
+export const needsAddition = (id) => !entryOf(id)?.revision
+
+export function begin(book, fromRead = false) {
   const isNew = !books.has(book.id) && !entryOf(book.id)?.revision
   note(book)
-  change(book.id, { markedAt: Date.now(), ...(isNew && { book: plain(book) }) })
+  change(book.id, { markedAt: Date.now(), ...(isNew && { book: plain(book), adding: fromRead }) })
 }
 
 export function noteMarks(id) {
@@ -426,13 +428,10 @@ async function copyOf(id) {
   return { since, base, tag, marked, over, book, marks: marked > over ? await engine.getMarks(id) : null }
 }
 
-export function addToReading(id) {
-  return inLine(id, () => send(id, 0, true))
-}
-
-async function send(id, tries = 0, adding = false) {
+async function send(id, tries = 0) {
   hand.save(id)
   const entry = { ...NOTHING, ...entryOf(id) }
+  const adding = entry.adding === true
   if (entry.gone) {
     await ask('DELETE', addressOf(id, { since: Date.now() - entry.gone }))
     offThere.set(id, turn += 1)
@@ -447,7 +446,7 @@ async function send(id, tries = 0, adding = false) {
   if (entry.wanted && entry.marked) await look(id)
   const { since, base, tag, marked, over, book, marks } = await alone(id, () => copyOf(id))
   if (!book) return
-  const body = { base, book, by: writerOf(id) }
+  const body = { base, book, by: writerOf(id), ...(adding && { adding: true }) }
   const packed = marks && await packMarks(marks)
   const tooMany = packed?.data?.length > MOST_MARKS
   if (packed && !tooMany && packed.tag !== tag) body.marks = packed.data ? packed : null
@@ -461,13 +460,16 @@ async function send(id, tries = 0, adding = false) {
       return send(id)
     }
     const now = { ...NOTHING, ...entryOf(id) }
-    write(id, { ...now, as, of, revision, by: body.by, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
+    write(id, { ...now, as, of, revision, by: body.by, book: body.book, ...(adding ? { adding: undefined } : {}), ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
     return true
   } catch (failure) {
-    if (adding && failure.code === 'on_shelf') return false
+    if (adding && failure.code === 'on_shelf') {
+      change(id, { adding: undefined })
+      return send(id, tries)
+    }
     if (adding && failure.record?.removed && tries < MOST_TRIES) {
       change(id, { revision: failure.record.revision })
-      return send(id, tries + 1, true)
+      return send(id, tries + 1)
     }
     if (failure.status === 413 && (tooMany || 'marks' in body)) {
       if (!over) host.tooMuch()
