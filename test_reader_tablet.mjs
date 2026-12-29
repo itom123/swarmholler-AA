@@ -11,7 +11,7 @@ registerHooks({
   resolve: (specifier, context, next) => (FAKES[specifier] ? { url: `fake:${encodeURIComponent(specifier)}`, shortCircuit: true } : next(specifier, context)),
   load: (url, context, next) => (url.startsWith('fake:') ? { format: 'module', source: FAKES[decodeURIComponent(url.slice(5))], shortCircuit: true } : next(url, context)),
 })
-const { connect, layUnder, lendTheTablet, partsOf, placing } = await import('./babel/reader/tablet.js')
+const { connect, layUnder, lendTheTablet, lightOf, partsOf, placing } = await import('./babel/reader/tablet.js')
 const strokesOf = (...given) => { const { marks, ink } = partsOf(...given); return [...marks, ...ink] }
 const { InkLayer } = await import('../js/ink.js').catch(() => import('fake:' + encodeURIComponent('../js/ink.js')))
 const near = (found, wanted) => found.forEach((value, k) => assert.ok(Math.abs(value - wanted[k]) < 1e-3, `${found} is not ${wanted}`))
@@ -184,6 +184,21 @@ test('an EPUB has the notes on its own pages, at their words, and small handwrit
   ui.showFinds()
   await new Promise((done) => setTimeout(done, 260))
   assert.equal(box.html.match(/data-page="2"/g).length, 2)
+})
+
+test('grey and black highlighters are one light grey, and the print below them stays readable', () => {
+  const grey = lightOf('grey')
+  for (const colour of ['black', '#000000', '#c7c7c6', '#7d7d7d', '#909090']) assert.deepEqual([lightOf(colour), lightOf(colour, 0.6)], [grey, grey])
+  const paper = (colour) => { const [r, g, b, a] = lightOf(colour); return Math.min(...[r, g, b].map((one) => 1 - a + (a * one) / 255)) }
+  for (const colour of ['grey', 'black', '#000000', 'yellow', 'pink', 'orange', 'blue', 'green']) assert.ok(paper(colour) > 0.6, colour)
+  assert.ok(paper('grey') < 0.9)
+})
+
+test('other highlighters keep their colour, and see-through paint covers as much as on the tablet', () => {
+  assert.deepEqual([lightOf('yellow'), lightOf('#ffed75'), lightOf('#fefd60', 0.6)], [[255, 240, 130, 0.8], [255, 237, 117, 0.75], [254, 253, 96, 0.6]])
+  assert.deepEqual(lightOf('#211e1c40'), [33, 30, 28, 64 / 255])
+  const [marker] = strokesOf({ old: false, lit: [], strokes: [[18, '#000000', moves([0, 0, 30], [90, 0, 30])]] }, { width: 432, height: 648, place: 432 / 648 })
+  assert.deepEqual([...marker.c, marker.a], lightOf('grey'))
 })
 
 test('a highlight has straight edges, no dark overlap, and lies under the ink', () => {

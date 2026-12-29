@@ -46,6 +46,14 @@ A PDF shows the notes of the tablet on its pages: handwriting, highlighter and m
 - **New notes appear by themselves.** An open book asks once a minute and gets only the pages that changed.
 - The search in the book also finds the words of the tablet, and pages with possible handwriting. The list of notes has them too.
 
+**Colours.** `lightOf` in `babel/reader/tablet.js` is the one rule for all highlighters, words and strokes, in a PDF and in an EPUB:
+
+- A named colour has our light version of it (`LIGHT`).
+- **Grey and black highlighters are one soft grey, and so is each colour without a hue.** The print below stays easy to read, as on the tablet. The owner asked for this on 29 December 2026: they had been so dark that the words were lost.
+- Another colour keeps its value. A see-through paint covers as much as on the tablet.
+
+The reader draws the notes at each opening, so a change of this rule reaches all notes, also old ones.
+
 ### In an EPUB
 
 The tablet and the reader set an EPUB on different pages. Thus the notes go to the **words**, not to a page. They stand there in each type and size, and also on the [original pages](READER.md#two-forms-of-a-book). The file and its typesetting do not change.

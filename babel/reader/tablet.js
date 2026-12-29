@@ -20,10 +20,21 @@ const MARKERS = new Set([5, 18, 23])
 const COVER = 0.8
 const NUMBER_HIGH = 0.012
 const BAR = { apart: 0.012, wide: 0.004 }
-const LIGHT = { yellow: [255, 240, 130, 0.8], green: [176, 238, 142, 0.62], pink: [255, 150, 200, 0.48], grey: [196, 196, 200, 0.6], blue: [150, 208, 255, 0.55] }
+const GREY = [178, 178, 184, 0.62]
+const LIGHT = { yellow: [255, 240, 130, 0.8], green: [176, 238, 142, 0.62], pink: [255, 150, 200, 0.48], blue: [150, 208, 255, 0.55], orange: [255, 195, 140, 0.7], grey: GREY, black: GREY }
+const COVERS = { film: 0.75, marker: 0.6 }
+const NO_HUE = 24
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.8" y="3.4" width="14.4" height="17.2" rx="2.4"/><path d="M8.2 14.4c1.5-4.4 2.8-5.4 3.4-4.7.8 1.1-1.9 4.5-.5 5 1.2.4 1.8-2.1 2.8-2.1.8 0 .6 1.5 1.9 1.5"/></svg>'
 
 const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))
+
+export function lightOf(colour, covers = COVERS.film) {
+  if (colour[0] !== '#') return LIGHT[colour] ?? LIGHT.yellow
+  const own = rgb(colour)
+  if (colour.length === 9) return [...own, parseInt(colour.slice(7), 16) / 255]
+  return Math.max(...own) - Math.min(...own) < NO_HUE ? GREY : [...own, covers]
+}
+
 const round = (value) => Math.round(value * 1e5) / 1e5
 const escaped = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -60,7 +71,10 @@ function drawn([tool, paint, moves], { ink, wide }) {
 function looks(tool, paint, pts, widths) {
   const w = widths.reduce((sum, one) => sum + one, 0) / widths.length || 0.001
   const look = { c: rgb(paint), w: round(w), wf: widths.map((one) => Math.round((100 * one) / w) / 100 || 1), pts, tip: 'round' }
-  if (MARKERS.has(tool)) return { ...look, tool: 'yellow', a: 0.6 }
+  if (MARKERS.has(tool)) {
+    const [r, g, b, a] = lightOf(paint, COVERS.marker)
+    return { ...look, tool: 'yellow', c: [r, g, b], a }
+  }
   if (PENCILS.has(tool)) return { ...look, tool: 'pencil', a: 0.92, gf: widths.map(() => COVER) }
   return { ...look, tool: 'pen', a: 0.96 }
 }
@@ -101,7 +115,7 @@ function placed(text, boxes, { ink, byOrigin }, words) {
 }
 
 function filmOf(colour) {
-  const [r, g, b, a] = LIGHT[colour] ?? (colour[0] === '#' ? [...rgb(colour), 0.75] : LIGHT.yellow)
+  const [r, g, b, a] = lightOf(colour)
   return { c: [r, g, b], a }
 }
 
