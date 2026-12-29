@@ -704,14 +704,14 @@ def dedupe_records(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
     return winners, losers
 
 
-def insert_item(conn, record: dict[str, Any], owner_id: int, stamp: str, storage_key: str, source: str = "local_manifest", drive_file_id: str | None = None) -> None:
+def insert_item(conn, record: dict[str, Any], owner_id: int, stamp: str, storage_key: str, source: str = "local_manifest", drive_file_id: str | None = None, waits: bool = False) -> None:
     working = record["working"]
-    extra = dict(record["extra"])
-    extra["drive_file_id"] = drive_file_id
+    extra = {**record["extra"], "drive_file_id": drive_file_id, **({"arrival": "waiting"} if waits else {})}
+    visibility, state = ("private", "queued") if waits else ("public", "ready")
     conn.execute(
         """
         INSERT INTO items(id,owner_id,kind,title,subtitle,authors,language,year,publisher,isbn,journal_name,issn,volume,issue,pages,doi,abstract,keywords,subjects,description,extra,visibility,metadata_state,published_at,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'public','ready',?,?,?)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         (
             record["item_id"], owner_id, record["kind"], working.get("title"), working.get("subtitle"),
@@ -719,7 +719,7 @@ def insert_item(conn, record: dict[str, Any], owner_id: int, stamp: str, storage
             working.get("publisher"), working.get("isbn"), working.get("journal_name"), working.get("issn"),
             working.get("volume"), working.get("issue"), working.get("pages"), working.get("doi"), working.get("abstract"),
             json.dumps(working.get("keywords") or [], ensure_ascii=False), json.dumps(working.get("subjects") or [], ensure_ascii=False),
-            working.get("description"), json.dumps(extra, ensure_ascii=False), stamp, stamp, stamp,
+            working.get("description"), json.dumps(extra, ensure_ascii=False), visibility, state, None if waits else stamp, stamp, stamp,
         ),
     )
     conn.execute(
@@ -739,6 +739,11 @@ def insert_item(conn, record: dict[str, Any], owner_id: int, stamp: str, storage
             record["source_container"], record["source_member"], None, None, stamp, stamp,
         ),
     )
+    if waits:
+        conn.execute(
+            "INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,available_at,created_at) VALUES(?,'queued','extract',0,0,3,?,?)",
+            (record["item_id"], stamp, stamp),
+        )
 
 
 def import_manifest(conn, root: Path | str = DEFAULT_READING_ROOM_ROOT, owner_id: int | None = None, limit: int | None = None, dry_run: bool = False, refresh: bool = False) -> dict[str, Any]:
