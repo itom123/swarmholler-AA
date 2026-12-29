@@ -4,16 +4,23 @@ Usage:
   python babel/admin_cli.py create-admin --username admin --email you@example.com --display-name Librarian [--password-stdin] [--additional]
   python babel/admin_cli.py list-users
   python babel/admin_cli.py purge-expired
+  python babel/admin_cli.py add-tablet --username librarian --name "Paper Pro" --output FILE
+  python babel/admin_cli.py list-tablets
+  python babel/admin_cli.py cancel-tablet --id ID
 """
 from __future__ import annotations
 
 import argparse
 import getpass
+import sqlite3
+import subprocess
 import sys
+from pathlib import Path
 
 import covers
 import original_pages
 import server
+import tablet
 
 
 def create_admin(args) -> int:
@@ -84,12 +91,65 @@ def purge_expired(_args) -> int:
         conn.close()
 
 
+def add_tablet(args) -> int:
+    server.load_env_file(); server.init_db(); conn = server.db()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE username=? AND status='active'", (args.username.strip().lower(),)).fetchone()
+        if server.library_access(conn, user) != "granted":
+            print("This account cannot use the library.", file=sys.stderr); return 2
+        output = Path(args.output)
+        if tablet.is_open_place(output, (server.ROOT, server.DATA_DIR)):
+            print("Choose a private folder outside each Git checkout and outside the data of the library.", file=sys.stderr); return 2
+        key_id, key = tablet.add_key(conn, user["id"], args.name, server.now_iso())
+        tablet.write_alone(output, key)
+        try:
+            conn.commit()
+        except sqlite3.Error:
+            output.unlink(missing_ok=True)
+            raise
+        print(f"Tablet {key_id} belongs to @{user['username']}. Its key is only in the output file.")
+        return 0
+    except FileExistsError:
+        print("The output file exists already.", file=sys.stderr); return 2
+    except ValueError as trouble:
+        print(trouble, file=sys.stderr); return 2
+    except (OSError, subprocess.SubprocessError):
+        print("The key could not be written to a file that only you can read.", file=sys.stderr); return 2
+    finally:
+        conn.close()
+
+
+def list_tablets(_args) -> int:
+    server.load_env_file(); server.init_db(); conn = server.db()
+    try:
+        for r in conn.execute("SELECT k.*, u.username FROM tablet_keys k JOIN users u ON u.id=k.user_id ORDER BY k.created_at, k.id"):
+            print(r["id"], f"@{r['username']}", ascii(r["name"]), "cancelled" if r["revoked_at"] else "active", "last used", r["last_used_at"] or "never")
+        return 0
+    finally:
+        conn.close()
+
+
+def cancel_tablet(args) -> int:
+    server.load_env_file(); server.init_db(); conn = server.db()
+    try:
+        if not tablet.revoke(conn, args.id, server.now_iso()):
+            print("No active tablet has this id.", file=sys.stderr); return 2
+        conn.commit()
+        print("Cancelled.")
+        return 0
+    finally:
+        conn.close()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("create-admin"); p.add_argument("--username", required=True); p.add_argument("--email", required=True); p.add_argument("--display-name", required=True); p.add_argument("--password-stdin", action="store_true"); p.add_argument("--additional", action="store_true"); p.set_defaults(func=create_admin)
     p = sub.add_parser("list-users"); p.set_defaults(func=list_users)
     p = sub.add_parser("purge-expired"); p.set_defaults(func=purge_expired)
+    p = sub.add_parser("add-tablet"); p.add_argument("--username", required=True); p.add_argument("--name", required=True); p.add_argument("--output", required=True); p.set_defaults(func=add_tablet)
+    p = sub.add_parser("list-tablets"); p.set_defaults(func=list_tablets)
+    p = sub.add_parser("cancel-tablet"); p.add_argument("--id", required=True); p.set_defaults(func=cancel_tablet)
     args = ap.parse_args()
     return args.func(args)
 

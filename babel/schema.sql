@@ -854,6 +854,16 @@ BEGIN
   WHERE sha256 = OLD.sha256 AND book_id = NEW.item_id;
 END;
 
+CREATE TABLE IF NOT EXISTS tablet_keys (
+  id           TEXT PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name         TEXT NOT NULL,
+  key_hash     TEXT NOT NULL UNIQUE,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+
 CREATE TRIGGER IF NOT EXISTS file_sums_go_with_the_last_file AFTER DELETE ON item_files
 WHEN NOT EXISTS (SELECT 1 FROM item_files WHERE sha256 = OLD.sha256)
 BEGIN

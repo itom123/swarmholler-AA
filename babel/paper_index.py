@@ -183,6 +183,18 @@ def checksums(owner: int | str, documents: Iterable[str]) -> dict[str, str]:
     return {}
 
 
+def tablet_files(owner: int | str) -> dict[str, list[str]]:
+    place, found = path(), {}
+    if place is None:
+        return found
+    with contextlib.suppress(Unreadable), _opened(place.with_name(LEDGER_NAME), LEDGER) as conn:
+        for row in conn.execute(
+                "SELECT k.sha256, k.document FROM latest l JOIN known_files k USING (document, kind, size, changed_ns) JOIN facts f ON f.name = 'account' "
+                "WHERE k.is_whole = 1 AND f.value = ? ORDER BY k.sha256, k.document", (str(owner),)):
+            found.setdefault(row["sha256"], []).append(row["document"])
+    return found
+
+
 def survey() -> list[dict]:
     with reading("") as index:
         owners = [row[0] for row in index.rows("SELECT DISTINCT owner FROM documents WHERE owner <> :owner ORDER BY owner")]
