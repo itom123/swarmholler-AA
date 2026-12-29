@@ -233,6 +233,8 @@ def _authorizer(state):
         if action in (insert, update, delete):
             if not trigger_action and lower_arg1.startswith("sqlite_"):
                 return deny("Writes to SQLite internal tables are not allowed.")
+            if lower_arg1 == "tablet_keys" and not trigger_action and action != delete:
+                return deny("Tablet keys are made on the computer of the library.")
             if lower_arg1.startswith("items_fts"):
                 if state.get("mode") == "write":
                     return allow()

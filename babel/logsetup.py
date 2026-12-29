@@ -16,7 +16,7 @@ _QUERY = re.compile(r"(/[^\s?\"']*)\?[^\s\"']*")
 _SECRET = re.compile(
     r"(?i)\b(authorization:\s*(?:bearer|basic|token)\s+|authorization:\s*|bearer\s+|(?:api[_-]?key|token|secret|password|passwd)\s*[=:]\s*)[^\s,;\"']+"
 )
-_KEYSHAPE = re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}")
+_KEYSHAPE = re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bbt_[A-Za-z0-9_-]{16,}")
 
 
 def redact(text: str) -> str:

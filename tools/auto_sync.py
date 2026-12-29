@@ -296,6 +296,7 @@ SECRET_PATTERNS = [
     ("sk-token", re.compile(rb"sk-[A-Za-z0-9_-]{20,}")),
     ("aws-access-key", re.compile(rb"AKIA[0-9A-Z]{16}")),
     ("slack-token", re.compile(rb"xox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("tablet-key", re.compile(rb"\bbt_[A-Za-z0-9_-]{43}")),
     ("bearer-token", re.compile(rb"(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9._~+/-]{16,}")),
 ]
 GENERATED_BUNDLES = set(LIVE_ARTIFACTS)

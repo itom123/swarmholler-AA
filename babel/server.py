@@ -50,6 +50,7 @@ import paper_index  # noqa: E402
 import reading_shelf  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
+import tablet  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 import repository_api  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
@@ -2204,6 +2205,10 @@ class Handler(BaseHTTPRequestHandler):
             repository_api.handle(self, conn, u, method, path.removeprefix("/repositories"), query, HERE)
             return
 
+        if path.startswith("/tablet/"):
+            tablet.handle(self, conn, method, path.removeprefix("/tablet"), HERE)
+            return
+
         if path.startswith("/paper/"):
             paper_api.handle(self, conn, self.require_user(conn), method, path.removeprefix("/paper"), HERE)
             return
@@ -2420,7 +2425,9 @@ class Handler(BaseHTTPRequestHandler):
                 if st == "suspended" and target["role"] == "admin" and target["status"] == "active" and active_admins <= 1:
                     self.send_json(409, {"error": {"code": "last_admin", "message": "The last active admin cannot be suspended."}, "ok": False, "error": "last_admin"}); return
                 conn.execute("UPDATE users SET status=?, suspended_at=?, suspended_by=? WHERE id=?", (st, now_iso() if st == "suspended" else None, u["id"] if st == "suspended" else None, uid))
-                if st == "suspended": conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), uid))
+                if st == "suspended":
+                    conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), uid))
+                    tablet.revoke_all(conn, uid, now_iso())
                 audit(conn, u["id"], "user.suspend" if st == "suspended" else "user.reactivate", "user", uid); conn.commit(); self.send_json(200, {"ok": True}); return
             if action == "role":
                 role = str(body.get("role", ""))
