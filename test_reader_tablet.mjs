@@ -11,7 +11,8 @@ registerHooks({
   resolve: (specifier, context, next) => (FAKES[specifier] ? { url: `fake:${encodeURIComponent(specifier)}`, shortCircuit: true } : next(specifier, context)),
   load: (url, context, next) => (url.startsWith('fake:') ? { format: 'module', source: FAKES[decodeURIComponent(url.slice(5))], shortCircuit: true } : next(url, context)),
 })
-const { connect, lendTheTablet, placing, strokesOf } = await import('./babel/reader/tablet.js')
+const { connect, layUnder, lendTheTablet, partsOf, placing } = await import('./babel/reader/tablet.js')
+const strokesOf = (...given) => { const { marks, ink } = partsOf(...given); return [...marks, ...ink] }
 const { InkLayer } = await import('../js/ink.js').catch(() => import('fake:' + encodeURIComponent('../js/ink.js')))
 const near = (found, wanted) => found.forEach((value, k) => assert.ok(Math.abs(value - wanted[k]) < 1e-3, `${found} is not ${wanted}`))
 const moves = (...points) => points.flatMap(([x, y, w], k) => [8 * (x - (points[k - 1]?.[0] ?? 0)), 8 * (y - (points[k - 1]?.[1] ?? 0)), 8 * w])
@@ -32,11 +33,25 @@ test('a page of another shape keeps its margins', () => {
   near(narrow.ink((-100 * 227) / 72, 0), [(1 - 200 / 432) / 2, 0])
 })
 
-test('marked words follow the origin of the page and ink does not', () => {
-  const crop = 40
-  const page = placing({ width: 400, height: 600, place: 400 / 600, isOld: false, toView: (x, y) => [x, 600 - (y - crop)] })
-  near(page.words(0, (300 * 227) / 72), [0.5, (300 + crop) / 600])
-  near(page.ink(0, (300 * 227) / 72), [0.5, 0.5])
+const typed = (...lines) => {
+  const words = { str: '', xs: [], xe: [], lines: [] }
+  for (const [text, x0, step, y0, y1] of lines) {
+    const a = words.str.length
+    for (const [k, letter] of [...text].entries()) { words.str += letter; words.xs.push(x0 + k * step); words.xe.push(x0 + (k + 1) * step) }
+    words.lines.push({ a, b: words.str.length, x0, x1: x0 + text.length * step, y0, y1 })
+  }
+  return words
+}
+
+test('marked words of a cropped page lie where their words are, whichever rule the tablet used', () => {
+  const units = 227 / 72
+  const page = { width: 400, height: 600, place: 400 / 600, toView: (x, y) => [x - 30, 640 - y] }
+  const words = typed(['Freud said', 0.5, 0.02, 0.48, 0.52], ['his discovery', 0.42, 0.02, 0.41, 0.45])
+  const at = (left, top) => ({ old: false, strokes: [], lit: [['yellow', 'Freud', [[(left - 200) * units, top * units, 40 * units, 24 * units]]]] })
+  near(strokesOf(at(200, 288), { ...page, words })[0].pts, [0.5, 0.5, 0.6, 0.5])
+  near(strokesOf(at(230, 248), { ...page, words })[0].pts, [0.5, 0.5, 0.6, 0.5])
+  near(strokesOf(at(200, 288), { ...page, words: null })[0].pts, [0.5, 0.5, 0.6, 0.5])
+  near(strokesOf(at(200, 288), { ...page, words: typed(['nothing alike', 0.1, 0.01, 0.1, 0.2]) })[0].pts, [0.5, 0.5, 0.6, 0.5])
 })
 
 test('a sheet that was cut into two pages gives each page its own part', () => {
@@ -76,13 +91,13 @@ async function open({ answer, id = 'book', kept = {}, every = () => {} } = {}) {
     drawn: [],
     answer: async (_method, _path, body) => { asked.push(body); return answer(body) },
   }
-  const ink = new InkLayer()
+  const ink = Object.assign(new InkLayer(), { layers: new Map() })
   ink.marks = new Map([[1, [own]]])
   const dirty = []
   ink.invalidate = (page) => dirty.push(page)
   const reader = {
     isOpen: true, visit: 1, ink, meta: { id, pages: 9 }, d: { Wp: 2, Hp: 3 }, search: null, pageHere: () => 3, pageName: String, readText() {}, close() {},
-    doc: { getPage: async () => ({ getViewport: () => ({ width: 432, height: 648, rotation: 0, convertToViewportPoint: (x, y) => [x, 648 - y] }) }) },
+    doc: { getPage: async () => ({ getViewport: () => ({ width: 432, height: 648, rotation: 0, viewBox: [0, 0, 432, 648], convertToViewportPoint: (x, y) => [x, 648 - y] }) }) },
   }
   const ui = { panelMode: null, showFinds() {}, fillNotes() { ui.rows = [...ink.marks.keys()].filter((page) => ink.marks.get(page).length) } }
   connect({ reader, ui })
@@ -119,6 +134,16 @@ test('a book without tablet notes, a refused request and a text have no button',
     const { made, ink } = await open(more)
     assert.deepEqual([made.hidden, ink.texture(3)], [true, null])
   }
+})
+
+test('a highlight has straight edges, no dark overlap, and lies under the ink', () => {
+  const said = []
+  const pen = new Proxy({}, { get: (_, name) => (...given) => said.push([name, ...given]), set: (_, name, value) => said.push([name, value]) })
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 })
+  const yellow = { c: [255, 237, 117], a: 0.75 }
+  layUnder(pen, [{ ...yellow, boxes: [box(0.5, 0.1, 0.9, 0.2), box(0.1, 0.19, 0.4, 0.29)] }, { ...yellow, boxes: [box(0.2, 0.5, 0.3, 0.6)] }, { c: [1, 2, 3], a: 0.5, boxes: [box(0, 0, 1, 1)] }], 100, 200)
+  assert.deepEqual(said.filter(([name]) => name === 'rect').map(([, ...at]) => at.map(Math.round)), [[50, 20, 40, 20], [10, 38, 30, 20], [20, 100, 10, 20], [0, 0, 100, 200]])
+  assert.deepEqual([said.filter(([name]) => name === 'fill').length, said[1]], [2, ['globalCompositeOperation', 'destination-over']])
 })
 
 test('a reader without tablet notes asks one time only', async () => {
