@@ -39,6 +39,17 @@ test('marked words follow the origin of the page and ink does not', () => {
   near(page.ink(0, (300 * 227) / 72), [0.5, 0.5])
 })
 
+test('a sheet that was cut into two pages gives each page its own part', () => {
+  const units = 227 / 72
+  const sheet = [10, 20, 810, 620]
+  const layer = { page: 1, old: false, sheet, lit: [], strokes: [[17, '#000000', moves([-200 * units, 300 * units, 4], [-100 * units, 300 * units, 4])], [17, '#4e69c9', moves([100 * units, 150 * units, 4], [200 * units, 150 * units, 4])]] }
+  const half = (from) => ({ width: 400, height: 600, place: 400 / 600, toView: (x, y) => [x - from, 620 - y] })
+  const [left, right] = [strokesOf(layer, half(10)), strokesOf(layer, half(410))]
+  assert.deepEqual([left.length, right.length, right[0].c], [1, 1, [78, 105, 201]])
+  near(left[0].pts, [0.5, 0.5, 0.75, 0.5])
+  near(right[0].pts, [0.25, 0.25, 0.5, 0.25])
+})
+
 test('each pen of the tablet has its own look', () => {
   const layer = {
     old: false, lit: [['yellow', 'two lines', [[-100, 100, 200, 30], [-100, 140, 50, 30]]], ['#ff0000', 'red', [[0, 0, 10, 10]]]],

@@ -905,6 +905,54 @@ class Books(PaperCase):
         self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "marked"}), {"found": [{"page": 3, "text": "marked word"}, {"page": 3, "text": "marked words 3"}, {"page": 7, "text": "marked words 7"}]})
         self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "guessed"}), {"found": [{"page": 7, "text": None}]})
 
+    def pdf_file(self, place: Path, sizes: list[tuple[int, int]], rotation: int = 0) -> str:
+        from pypdf import PdfWriter
+        writer = PdfWriter()
+        for size in sizes:
+            writer.add_blank_page(*size).rotate(rotation)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        writer.write(str(place))
+        return hashlib.sha256(place.read_bytes()).hexdigest()
+
+    def cut_book(self, rotation: int = 0) -> str:
+        import page_cut
+        data = Path(self.server.DATA_DIR)
+        made = self.folder / "first.pdf"
+        before = self.pdf_file(made, [(400, 600), (800, 600), (800, 600), (400, 600)], rotation)
+        kept = data / "uncut-originals" / f"{before}.pdf"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(made, kept)
+        item = str(uuid.uuid4())
+        place = self.server.VAULT / f"uploads/{item}/original.pdf"
+        place.parent.mkdir(parents=True)
+        self.assertEqual(page_cut.write(kept, place, {1: 0.5, 2: 0.48}), 6)
+        now = hashlib.sha256(place.read_bytes()).hexdigest()
+        self.conn.execute("INSERT INTO items(id,owner_id,kind,title,visibility) VALUES(?,1,'book','Cut','private')", (item,))
+        self.conn.execute(
+            "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,page_count) VALUES(?,?,?,'x','pdf','x',1,?,6)", (str(uuid.uuid4()), item, f"uploads/{item}/original.pdf", now))
+        self.conn.execute("DELETE FROM page_cuts")
+        self.conn.execute("INSERT INTO page_cuts(sha256,status,made,available_at,created_at) VALUES(?,'cut',?,?,?)", (before, now, WHEN, WHEN))
+        self.conn.commit()
+        document = self.notes.document("Two pages on each sheet", "pdf")
+        self.original(document, before)
+        pages = [self.notes.page(document, ("highlight", f"on sheet {number}"), source_page=number, ink=True) for number in (1, 3)]
+        self.layers(**{revision: {"old": False, "strokes": [], "lit": []} for revision in pages})
+        return item
+
+    def test_a_book_with_cut_sheets_gets_the_notes_on_both_halves(self):
+        item = self.cut_book()
+        self.assertEqual(list(self.ask("/paper/layer", {"book": item})["pages"]), ["1", "4", "5"])
+        sheet = {"sheet": [0, 0, 800, 600], "old": False, "strokes": [], "lit": []}
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "pages": [2, 4, 5]}), {"layers": [{"page": 4, **sheet}, {"page": 5, **sheet}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "sheet 3"}), {"found": [{"page": 4, "text": "on sheet 3"}]})
+
+    def test_a_turned_or_a_different_file_gets_no_notes_of_an_earlier_one(self):
+        self.assertEqual(self.ask("/paper/layer", {"book": self.cut_book(90)}), {"pages": {}})
+        item = self.cut_book()
+        place = self.server.VAULT / f"uploads/{item}/original.pdf"
+        self.pdf_file(place, [(400, 600)] * 5)
+        self.assertEqual(self.ask("/paper/layer", {"book": item}), {"pages": {}})
+
     def test_nobody_else_gets_a_layer(self):
         item, first, _ = self.drawn_book()
         self.conn.execute("UPDATE items SET visibility='public'")

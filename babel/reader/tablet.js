@@ -21,15 +21,16 @@ const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))
 const round = (value) => Math.round(value * 1e5) / 1e5
 const escaped = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-export function placing({ width, height, place, isOld, toView = (x, y) => [x, height - y] }) {
-  const units = isOld ? Math.min(OLD_SCREEN.wide / width, OLD_SCREEN.high / height) : NEW_UNITS
-  const left = isOld ? OLD_SCREEN.left : (units * width) / 2
+export function placing({ width, height, place, isOld, sheet, toView = (x, y) => [x, height - y] }) {
+  const [wide, high] = sheet ? [sheet[2] - sheet[0], sheet[3] - sheet[1]] : [width, height]
+  const units = isOld ? Math.min(OLD_SCREEN.wide / wide, OLD_SCREEN.high / high) : NEW_UNITS
+  const left = isOld ? OLD_SCREEN.left : (units * wide) / 2
   const own = width / height
   const [across, down] = own > place ? [1, place / own] : [own / place, 1]
   const box = (x, y) => [(1 - across) / 2 + (x / width) * across, (1 - down) / 2 + (y / height) * down]
   return {
-    ink: (x, y) => box((x + left) / units, y / units),
-    words: (x, y) => box(...toView((x + left) / units, height - y / units)),
+    ink: (x, y) => (sheet ? box(...toView(sheet[0] + (x + left) / units, sheet[3] - y / units)) : box((x + left) / units, y / units)),
+    words: (x, y) => box(...toView((x + left) / units, high - y / units)),
     wide: (size) => (size / units / width) * across,
   }
 }
@@ -64,8 +65,9 @@ function lit([colour, text, boxes], { words }, place) {
 }
 
 export function strokesOf(layer, geometry) {
-  const spot = placing({ ...geometry, isOld: layer.old })
-  return [...layer.lit.flatMap((one) => lit(one, spot, geometry.place)), ...layer.strokes.filter(([, , moves]) => moves.length).map((one) => drawn(one, spot))]
+  const spot = placing({ ...geometry, isOld: layer.old, sheet: layer.sheet })
+  const all = [...layer.lit.flatMap((one) => lit(one, spot, geometry.place)), ...layer.strokes.filter(([, , moves]) => moves.length).map((one) => drawn(one, spot))]
+  return layer.sheet ? all.filter(({ pts }) => pts.some((u, k) => k % 2 === 0 && u > 0 && u < 1)) : all
 }
 
 let app = null

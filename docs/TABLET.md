@@ -7,6 +7,7 @@ A reMarkable tablet can show the books of one member in its own search, and can 
 The tablet does not sign in. It has a key that belongs to one account.
 
 - `python babel/admin_cli.py add-tablet --username NAME --name "Paper Pro" --output FILE` makes a key. The key is only in the new file. Move it to the tablet over USB, then delete the file. The command refuses a folder in a Git checkout and in the data of the library, and on Windows only you can open the file.
+- With `--send` the command makes the other kind of key: it can only [send](#what-the-tablet-sends) and reads nothing.
 - `list-tablets` shows the tablets and when each one was last used. It does not show a key.
 - `cancel-tablet --id ID` ends a key at once. Do this if the tablet is lost.
 
@@ -17,7 +18,7 @@ These commands operate only on the computer of the library. There is no page and
 | The library does not know the key | The table `tablet_keys` has only its SHA-256. The key has 256 random bits |
 | The key opens nothing else | Only `/api/v2/tablet/` reads the header `Authorization`. All other routes need a session |
 | A session is not a key | The tablet routes ignore cookies |
-| The key can only read | There are three `GET` routes |
+| One key reads, the other sends | The reading key has three `GET` routes. The sending key has only `POST` under `/api/v2/tablet/inbox/` |
 | Only own books | A public or private book of another member gives `404`, also for an administrator |
 | The key ends with the account | Each request checks the account and its access. A suspension cancels the key for good. A new password does not, because nobody can make a key with a password |
 | The key does not reach GitHub or a log | The sync refuses a file with a key, and the log hides it |
@@ -31,6 +32,22 @@ These commands operate only on the computer of the library. There is no page and
 | `GET /api/v2/tablet/items/<id>/file` | The original PDF or EPUB, byte for byte. `Range` is possible |
 
 The catalogue has no file names, checksums, descriptions or notes.
+
+## What the tablet sends
+
+With a sending key, the tablet brings changed notes and new originals over the encrypted connection. `babel/tablet_inbox.py` puts them in `data/tablet-inbox/<account>/`. This is a waiting place: a file there changes no book, no note and no table.
+
+| Route | Task |
+| --- | --- |
+| `POST /api/v2/tablet/inbox/notes/<name>` | One file of notes. Only the names that a tablet uses are possible |
+| `POST /api/v2/tablet/inbox/originals` | A list: document, `pdf` or `epub`, size, time and SHA-256 of each original. The answer names the files that the library does not have |
+| `POST /api/v2/tablet/inbox/books/<name>/<sha256>/<size>/<place>` | One part of a book, 16 MiB at most. `ask` as the place gives the size that is there, so a lost connection does not start again |
+
+- Each request has the SHA-256 of its body in `X-Sum`. A book is kept only if the whole file has the SHA-256 of its address.
+- The library asks only for files that it does not have. A book that the owner removed, an earlier edition and a file before the [cut](../babel/README.md#two-page-sheets) count as known.
+- There are limits for one file, for one day, for the number of files, for the full inbox, and for the free space of the disk.
+- The answers tell the holder of the sending key one thing: if the library has a file with this SHA-256.
+- babel-paper takes the files from the inbox. The [intake](../babel/README.md#books-from-a-remarkable) then decides about each book, as for the Windows app.
 
 ## No duplicates
 

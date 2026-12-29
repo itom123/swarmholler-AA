@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 
 import beta
 import paper_index
+import paper_sheets
 import paper_words
 import reading_shelf
 from paper_index import Page, Piece
@@ -182,29 +183,41 @@ class Desk:
         file = reading_shelf.file_named(self.conn, self.user, name) if self.is_owner else None
         if not file:
             raise self.nothing()
-        documents = paper_index.documents_with(self.owner["id"], file["sha256"])
         with self.notes() as index:
-            placed = index.placed(documents)
+            placed = self.placed(index, file)
             if query is not None:
                 return {"found": self.found_in(index, placed, query)}
-        chosen = placed if wanted is None else [revision for revision, page in placed.items() if page in wanted]
+        chosen = [revision for revision, spots in placed.items() if wanted is None or any(page in wanted for page, _ in spots)]
         layers = paper_index.layers(self.owner["id"], chosen, wanted is not None)
         if wanted is None:
             drawn = defaultdict(list)
-            for revision, page in placed.items():
-                if revision in layers:
+            for revision in layers:
+                for page, _ in placed[revision]:
                     drawn[page].append(revision)
-            return {"pages": {page: hashlib.sha256(" ".join(revisions).encode()).hexdigest()[:12] for page, revisions in drawn.items()}}
-        return {"layers": [{"page": placed[revision], **layers[revision]} for revision in chosen if revision in layers]}
+            return {"pages": {page: hashlib.sha256(" ".join(sorted(revisions)).encode()).hexdigest()[:12] for page, revisions in sorted(drawn.items())}}
+        return {"layers": [
+            {"page": page, **({"sheet": box} if box else {}), **layers[revision]}
+            for revision in chosen if revision in layers for page, box in placed[revision] if page in wanted]}
 
-    def found_in(self, index: paper_index.Index, placed: dict[str, int], query: str) -> list[dict[str, Any]]:
+    def placed(self, index: paper_index.Index, file: sqlite3.Row) -> dict[str, list[tuple[int, tuple | None]]]:
+        owner = self.owner["id"]
+        found = {revision: [(page, None)] for revision, page in index.placed(paper_index.documents_with(owner, file["sha256"])).items()}
+        if file["extension"] != "pdf":
+            return found
+        for before, (pages, sheets) in paper_sheets.earlier(self.conn, self.context.DATA_DIR, file["sha256"], self.context.resolve_storage_path(file["storage_key"])).items():
+            for revision, page in index.placed(paper_index.documents_with(owner, before)).items():
+                if page in pages and not sheets[page - 1].rotation:
+                    found[revision] = [(now, sheets[page - 1].box) for now in pages[page]]
+        return found
+
+    def found_in(self, index: paper_index.Index, placed: dict[str, list[tuple[int, tuple | None]]], query: str) -> list[dict[str, Any]]:
         wanted = paper_words.terms(query)
         if not wanted:
             return []
         found = [
-            {"page": placed[page.revision], "text": paper_words.snippet(piece.text, wanted)}
+            {"page": placed[page.revision][0][0], "text": paper_words.snippet(piece.text, wanted)}
             for page in index.pages(placed).values() for piece in page.pieces if paper_words.holds(paper_words.runs(piece.text), wanted)]
-        found += [{"page": placed[lead.revision], "text": None} for lead in index.leads(query, FARTHEST) if lead.revision in placed]
+        found += [{"page": placed[lead.revision][0][0], "text": None} for lead in index.leads(query, FARTHEST) if lead.revision in placed]
         return sorted(found, key=lambda one: (one["page"], one["text"] is None, one["text"] or ""))[:FARTHEST]
 
     def share(self) -> dict[str, Any]:
