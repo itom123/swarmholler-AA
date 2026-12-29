@@ -8,14 +8,14 @@ const API = '/api/v2/paper'
 const PAUSE_MS = 250
 
 type Failure = Error & { status?: number; code?: string }
-export type Trouble = { text: string; canRetry: boolean }
-type Known = { query: string; page: number; answer: NotesAnswer }
+export type Trouble = { text: string; canRetry: boolean; isGone?: boolean }
+type Known = { query: string; page: number; tries: number; answer: NotesAnswer }
 
 const isOut = ({ status, code }: Failure) => status === 401 || code === 'other_account'
 const isOff = ({ code }: Failure) => code === 'disabled'
 
 function troubleOf({ message, status }: Failure): Trouble {
-  if (status === 404) return { text: NOTES.gone, canRetry: false }
+  if (status === 404) return { text: NOTES.gone, canRetry: false, isGone: true }
   return { text: message || NOTES.failed, canRetry: status !== 400 }
 }
 
@@ -44,7 +44,7 @@ export function useNotes() {
   shown.current = known
   const query = queryOf(typed)
   const isTooLong = query.length > LONGEST_QUERY
-  const isShown = known?.query === query && known.page === page
+  const isShown = known?.query === query && known.page === page && known.tries === tries
 
   const forget = useCallback(() => {
     setTyped('')
@@ -66,11 +66,11 @@ export function useNotes() {
     setPage((now) => now + by)
   }
 
-  const retry = () => {
+  const again = useCallback(() => {
     pause.current = 0
     setTrouble(null)
     setTries((n) => n + 1)
-  }
+  }, [])
 
   useEffect(() => {
     if (!query || isTooLong || isComposing || isShown) return
@@ -81,7 +81,8 @@ export function useNotes() {
       if (isOff(failure)) setOn(false)
       const before = shown.current
       if (before?.query === query) {
-        toast.error(NOTES.pageFailed, { description: failure.message })
+        toast.error(NOTES.failed, { description: failure.message })
+        setKnown({ ...before, tries })
         return setPage(before.page)
       }
       setKnown(null)
@@ -92,7 +93,8 @@ export function useNotes() {
         if (over) return
         setOn(answer.enabled)
         if (!answer.enabled) void lookNow()
-        setKnown({ query, page, answer })
+        if (page > 1 && !answer.hits.length) return setPage(1)
+        setKnown({ query, page, tries, answer })
       }, fail)
     }, pause.current)
     return () => {
@@ -111,27 +113,29 @@ export function useNotes() {
     isWaiting: !!query && !isTooLong && !trouble && !isShown,
     page,
     go,
-    retry,
+    again,
     forget,
     composing: { onCompositionStart: () => setComposing(true), onCompositionEnd: () => setComposing(false) },
     markShared: (revision: string, shared: boolean) => setKnown((now) => now && { ...now, answer: withShare(now.answer, revision, shared) }),
   }
 }
 
-export function useWholePage(revision: string, onOut: () => void) {
+export function useWholePage(revision: string, onOut: () => void, onGone: () => void) {
   const [whole, setWhole] = useState<WholePage | null>(null)
   const [trouble, setTrouble] = useState<Trouble | null>(null)
   const [tries, setTries] = useState(0)
-  const out = useRef(onOut)
-  out.current = onOut
+  const ends = useRef({ onOut, onGone })
+  ends.current = { onOut, onGone }
   useEffect(() => {
     let over = false
     ask<WholePage>('page', { revision }).then(
       (page) => { if (!over) setWhole(page) },
       (failure: Failure) => {
         if (over) return
-        if (isOut(failure)) return out.current()
-        setTrouble(troubleOf(failure))
+        if (isOut(failure)) return ends.current.onOut()
+        const found = troubleOf(failure)
+        setTrouble(found)
+        if (found.isGone) ends.current.onGone()
       },
     )
     return () => { over = true }
@@ -144,7 +148,9 @@ export function useWholePage(revision: string, onOut: () => void) {
   return { whole, trouble, load }
 }
 
-export async function sharePage(revision: string, digest: string): Promise<'shared' | 'changed'> {
+export type Outcome = 'shared' | 'stopped' | 'changed'
+
+export async function sharePage(revision: string, digest: string): Promise<Outcome> {
   try {
     await ask('share', { revision, shared: true, digest })
     return 'shared'
@@ -154,4 +160,7 @@ export async function sharePage(revision: string, digest: string): Promise<'shar
   }
 }
 
-export const stopSharing = (revision: string) => ask('share', { revision, shared: false })
+export async function stopSharing(revision: string): Promise<Outcome> {
+  await ask('share', { revision, shared: false })
+  return 'stopped'
+}
