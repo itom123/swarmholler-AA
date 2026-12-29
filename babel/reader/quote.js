@@ -67,10 +67,11 @@ export function connect({ reader, ui }) {
   const showPicked = ui.showPicked.bind(ui)
   ui.showPicked = () => {
     const page = prints && host.quote && reader.picked ? pageOf() : ''
-    button.hidden = !page
     button.lastChild.textContent = page
     nameIt(button, `Copy as a quotation from page ${page}`)
     showPicked()
+    button.hidden = !page
+    ui.placePicked()
   }
 
   async function put(text, html) {
