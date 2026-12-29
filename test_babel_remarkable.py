@@ -166,6 +166,32 @@ class Intake(unittest.TestCase):
         self.assertEqual(json.loads(item["extra"])["remarkable_id"], "new")
         self.assertTrue((self.root / "new.epub").is_file())
 
+    def rendering(self, name: str, title: str, data: bytes = b"%PDF-1.7 made by the tablet\n%%EOF") -> None:
+        (self.root / f"{name}.pdf").write_bytes(data)
+        (self.root / f"{name}.content").write_text(json.dumps({"fileType": "epub"}), encoding="utf-8")
+        self.describe(name, title)
+
+    def test_the_pdf_that_the_tablet_makes_from_an_epub_is_never_a_book(self):
+        self.rendering("new", "The Made Book")
+        self.work(self.BOOK)
+        self.assertEqual((len(self.items()), self.conn.execute("SELECT count(*) FROM remarkable_documents WHERE id='new'").fetchone()[0]), (0, 0))
+        epub(self.root / "new.epub", IMPRINT, STORY)
+        self.work(self.BOOK)
+        self.assertEqual((self.status("new"), len(self.items())), ("taken", 1))
+        self.assertEqual([row["extension"] for row in self.conn.execute("SELECT extension FROM item_files")], ["epub"])
+        self.rendering("new", "The Made Book", b"%PDF-1.7 another text size\n%%EOF")
+        self.work(self.BOOK)
+        self.assertEqual((self.status("new"), len(self.items())), ("taken", 1))
+
+    def test_a_pdf_waits_until_its_kind_is_known(self):
+        place = self.root / "paper.pdf"
+        place.write_bytes(b"%PDF-1.7\n%%EOF")
+        self.assertIsNone(remarkable.file_of(self.root, "paper"))
+        for said, found in (("{", None), ("[]", None), ("{}", None), ('{"fileType": "epub"}', None), ('{"fileType": "notebook"}', None), ('{"fileType": "pdf"}', place)):
+            with self.subTest(said):
+                (self.root / "paper.content").write_text(said, encoding="utf-8")
+                self.assertEqual(remarkable.file_of(self.root, "paper"), found)
+
     def test_a_book_waits_for_its_details_before_the_check_and_the_cut(self):
         self.document("new", "The Made Book")
         self.work()
