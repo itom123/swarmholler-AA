@@ -40,7 +40,7 @@ The search page has a Notes section after the local library. It asks the same ro
 
 A PDF shows the notes of the tablet on its pages: handwriting, highlighter and marked words, in their colours. The button with the small tablet switches them on and off, and the browser remembers it. They are a layer of their own. The reader paints them below the marks of the member and never stores them with these marks, so an eraser, undo, the account and a download do not touch them.
 
-- **Only the owner gets the layer,** also for a public book and for a shared page. For all others the answer is `404`.
+- **Only the owner gets the layer,** also for a public book and for a shared page. For all others, and without the setting, the answer is that there are no pages (`enabled` is `false`), whatever the book is. The reader then does not ask again.
 - **Only exactly the same file** has a layer. The SHA-256 decides, as for a [link](#links-to-books). An EPUB has none.
 - **One exception:** the library itself [cut the double pages](../babel/README.md#two-page-sheets) of this file. The two halves have the coordinates of the sheet, so each half gets its own part (`babel/paper_sheets.py`). It needs the kept original, and each page must agree with it. If not, there is no layer.
 - **New notes appear by themselves.** An open book asks once a minute and gets only the pages that changed.

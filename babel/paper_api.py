@@ -179,6 +179,8 @@ class Desk:
             raise self.wrong()
         if query is not None and (wanted is not None or not isinstance(query, str) or not 0 < len(query.strip()) <= MOST_QUERY):
             raise self.wrong()
+        if wanted is None and query is None and not (self.is_owner and paper_index.path()):
+            return {"enabled": False, "pages": {}}
         self.need_index()
         file = reading_shelf.file_named(self.conn, self.user, name) if self.is_owner else None
         if not file:
@@ -194,7 +196,7 @@ class Desk:
             for revision in layers:
                 for page, _ in placed[revision]:
                     drawn[page].append(revision)
-            return {"pages": {page: hashlib.sha256(" ".join(sorted(revisions)).encode()).hexdigest()[:12] for page, revisions in sorted(drawn.items())}}
+            return {"enabled": True, "pages": {page: hashlib.sha256(" ".join(sorted(revisions)).encode()).hexdigest()[:12] for page, revisions in sorted(drawn.items())}}
         return {"layers": [
             {"page": page, **({"sheet": box} if box else {}), **layers[revision]}
             for revision in chosen if revision in layers for page, box in placed[revision] if page in wanted]}

@@ -146,8 +146,9 @@ export function connect(folio) {
     if (mine.isBusy || !isHere(mine)) return
     mine.isBusy = true
     try {
-      const { pages } = await ask({})
-      if (!isHere(mine)) return
+      const { enabled, pages } = await ask({})
+      mine.isOver = !enabled
+      if (!enabled || !isHere(mine)) return
       const now = new Map(Object.entries(pages).map(([page, tag]) => [Number(page), tag]))
       const changed = [...new Set([...now.keys(), ...mine.tags.keys()])].filter((page) => now.get(page) !== mine.tags.get(page))
       if (changed.length) mine.finds.clear()
@@ -159,7 +160,7 @@ export function connect(folio) {
         throw failure
       }
     } catch (failure) {
-      if (failure.status === 404 || failure.code === 'disabled') mine.isOver = true
+      if (failure.status === 404) mine.isOver = true
       else console.warn('tablet', failure.message)
     } finally { mine.isBusy = false }
   }

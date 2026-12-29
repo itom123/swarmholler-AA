@@ -808,8 +808,12 @@ body[data-mode='shelf'] #bar-name {
   text-overflow: ellipsis;
 }
 
-#rb-tablet[aria-pressed='true'] {
-  color: var(--accent);
+#rb-tablet path {
+  transition: opacity 0.2s ease;
+}
+
+#rb-tablet[aria-pressed='false'] path {
+  opacity: 0;
 }
 
 .finds .tablet svg {

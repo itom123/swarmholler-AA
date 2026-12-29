@@ -898,7 +898,7 @@ class Books(PaperCase):
         pages = self.ask("/paper/layer", {"book": item})["pages"]
         self.assertEqual((list(pages), len(set(pages.values()))), (["3", "7"], 2))
         self.assertEqual(self.ask("/paper/layer", {"book": item, "pages": [3, 4]}), {"layers": [{"page": 3, "old": False, "strokes": [[17, "#000000", [1, 2, 3]]], "lit": []}]})
-        self.assertEqual(self.ask("/paper/layer", {"book": self.item("e" * 64)}), {"pages": {}})
+        self.assertEqual(self.ask("/paper/layer", {"book": self.item("e" * 64)}), {"enabled": True, "pages": {}})
 
     def test_the_words_of_the_tablet_are_found_in_their_book(self):
         item, _, _ = self.drawn_book()
@@ -947,11 +947,11 @@ class Books(PaperCase):
         self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "sheet 3"}), {"found": [{"page": 4, "text": "on sheet 3"}]})
 
     def test_a_turned_or_a_different_file_gets_no_notes_of_an_earlier_one(self):
-        self.assertEqual(self.ask("/paper/layer", {"book": self.cut_book(90)}), {"pages": {}})
+        self.assertEqual(self.ask("/paper/layer", {"book": self.cut_book(90)}), {"enabled": True, "pages": {}})
         item = self.cut_book()
         place = self.server.VAULT / f"uploads/{item}/original.pdf"
         self.pdf_file(place, [(400, 600)] * 5)
-        self.assertEqual(self.ask("/paper/layer", {"book": item}), {"pages": {}})
+        self.assertEqual(self.ask("/paper/layer", {"book": item}), {"enabled": True, "pages": {}})
 
     def test_nobody_else_gets_a_layer(self):
         item, first, _ = self.drawn_book()
@@ -959,8 +959,13 @@ class Books(PaperCase):
         self.conn.commit()
         self.share(first)
         for who in (ADMIN, MEMBER):
-            for more in ({}, {"pages": [3]}, {"q": "marked"}):
-                self.refused(404, "not_found", "/paper/layer", {"book": item, **more}, who)
+            for book in (item, str(uuid.uuid4())):
+                self.assertEqual(self.ask("/paper/layer", {"book": book}, who), {"enabled": False, "pages": {}})
+                for more in ({"pages": [3]}, {"q": "marked"}):
+                    self.refused(404, "not_found", "/paper/layer", {"book": book, **more}, who)
+        with self.setting(""):
+            for who in (OWNER, MEMBER):
+                self.assertEqual(self.ask("/paper/layer", {"book": item}, who), {"enabled": False, "pages": {}})
         for who in (None, GUEST):
             self.refused(401, "unauthenticated", "/paper/layer", {"book": item}, who)
 
@@ -974,7 +979,7 @@ class Books(PaperCase):
     def test_without_the_file_of_layers_there_are_no_drawn_pages(self):
         item, _, _ = self.drawn_book()
         (self.folder / "layers.sqlite3").write_bytes(b"something else")
-        self.assertEqual((self.ask("/paper/layer", {"book": item}), self.ask("/paper/layer", {"book": item, "pages": [3]})), ({"pages": {}}, {"layers": []}))
+        self.assertEqual((self.ask("/paper/layer", {"book": item}), self.ask("/paper/layer", {"book": item, "pages": [3]})), ({"enabled": True, "pages": {}}, {"layers": []}))
 
     def test_there_is_no_link_without_a_sure_checksum(self):
         self.item()

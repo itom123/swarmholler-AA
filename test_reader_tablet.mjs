@@ -64,13 +64,13 @@ test('each pen of the tablet has its own look', () => {
 const button = () => ({ hidden: true, attributes: {}, listeners: {}, setAttribute(name, value) { this.attributes[name] = value }, addEventListener(name, job) { this.listeners[name] = job } })
 const turn = () => new Promise((done) => setTimeout(done, 5))
 
-async function open({ answer, id = 'book', kept = {} } = {}) {
+async function open({ answer, id = 'book', kept = {}, every = () => {} } = {}) {
   const [made, own] = [button(), { tool: 'pen', pts: [0, 0, 1, 1] }]
   const box = { from: null, html: '', querySelector: () => ({ remove() { box.html = '' } }), insertAdjacentHTML(_, html) { box.html += html } }
   const parts = { 'rb-bookmark': { before() {} }, 'f-finds': box }
   globalThis.document = { hidden: false, createElement: () => made, getElementById: (name) => parts[name], addEventListener() {} }
   globalThis.localStorage = { getItem: (name) => kept[name] ?? null, setItem(name, value) { kept[name] = value } }
-  globalThis.setInterval = () => 0
+  globalThis.setInterval = (job) => { every(job); return 0 }
   const asked = []
   globalThis.w = {
     drawn: [],
@@ -91,7 +91,7 @@ async function open({ answer, id = 'book', kept = {} } = {}) {
   return { made, ink, reader, ui, asked, dirty, kept, box, own }
 }
 const layer = (page) => ({ page, old: false, lit: [], strokes: [[17, '#000000', moves([0, 0, 4], [9, 9, 4])]] })
-const usual = ({ pages, q }) => (q ? { found: [{ page: 3, text: null }, { page: 3, text: 'a <b>' }] } : pages ? { layers: pages.map(layer) } : { pages: { 1: 'a', 3: 'b' } })
+const usual = ({ pages, q }) => (q ? { found: [{ page: 3, text: null }, { page: 3, text: 'a <b>' }] } : pages ? { layers: pages.map(layer) } : { enabled: true, pages: { 1: 'a', 3: 'b' } })
 lendTheTablet()
 
 test('the notes are drawn under the own marks and are never kept with them', async () => {
@@ -115,10 +115,18 @@ test('the button hides them, and the next book remembers it', async () => {
 })
 
 test('a book without tablet notes, a refused request and a text have no button', async () => {
-  for (const more of [{ answer: () => ({ pages: {} }) }, { answer: () => { throw Object.assign(new Error('Nothing here.'), { status: 404 }) } }, { answer: usual, id: 'book.pages' }]) {
+  for (const more of [{ answer: () => ({ enabled: true, pages: {} }) }, { answer: () => ({ enabled: false, pages: {} }) }, { answer: () => { throw Object.assign(new Error('Nothing here.'), { status: 404 }) } }, { answer: usual, id: 'book.pages' }]) {
     const { made, ink } = await open(more)
     assert.deepEqual([made.hidden, ink.texture(3)], [true, null])
   }
+})
+
+test('a reader without tablet notes asks one time only', async () => {
+  const jobs = []
+  const { asked } = await open({ answer: () => ({ enabled: false, pages: {} }), every: (job) => jobs.push(job) })
+  jobs.forEach((job) => job())
+  await turn()
+  assert.deepEqual([asked.length, jobs.length], [1, 1])
 })
 
 test('the list of notes has them too', async () => {
