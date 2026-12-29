@@ -32,11 +32,25 @@ test('a page of another shape keeps its margins', () => {
   near(narrow.ink((-100 * 227) / 72, 0), [(1 - 200 / 432) / 2, 0])
 })
 
-test('marked words follow the origin of the page and ink does not', () => {
-  const crop = 40
-  const page = placing({ width: 400, height: 600, place: 400 / 600, isOld: false, toView: (x, y) => [x, 600 - (y - crop)] })
-  near(page.words(0, (300 * 227) / 72), [0.5, (300 + crop) / 600])
-  near(page.ink(0, (300 * 227) / 72), [0.5, 0.5])
+const typed = (...lines) => {
+  const words = { str: '', xs: [], xe: [], lines: [] }
+  for (const [text, x0, step, y0, y1] of lines) {
+    const a = words.str.length
+    for (const [k, letter] of [...text].entries()) { words.str += letter; words.xs.push(x0 + k * step); words.xe.push(x0 + (k + 1) * step) }
+    words.lines.push({ a, b: words.str.length, x0, x1: x0 + text.length * step, y0, y1 })
+  }
+  return words
+}
+
+test('marked words of a cropped page lie where their words are, whichever rule the tablet used', () => {
+  const units = 227 / 72
+  const page = { width: 400, height: 600, place: 400 / 600, toView: (x, y) => [x - 30, 640 - y] }
+  const words = typed(['Freud said', 0.5, 0.02, 0.48, 0.52], ['his discovery', 0.42, 0.02, 0.41, 0.45])
+  const at = (left, top) => ({ old: false, strokes: [], lit: [['yellow', 'Freud', [[(left - 200) * units, top * units, 40 * units, 24 * units]]]] })
+  near(strokesOf(at(200, 288), { ...page, words })[0].pts, [0.5, 0.5, 0.6, 0.5])
+  near(strokesOf(at(230, 248), { ...page, words })[0].pts, [0.5, 0.5, 0.6, 0.5])
+  near(strokesOf(at(200, 288), { ...page, words: null })[0].pts, [0.5, 0.5, 0.6, 0.5])
+  near(strokesOf(at(200, 288), { ...page, words: typed(['nothing alike', 0.1, 0.01, 0.1, 0.2]) })[0].pts, [0.5, 0.5, 0.6, 0.5])
 })
 
 test('a sheet that was cut into two pages gives each page its own part', () => {
@@ -82,7 +96,7 @@ async function open({ answer, id = 'book', kept = {}, every = () => {} } = {}) {
   ink.invalidate = (page) => dirty.push(page)
   const reader = {
     isOpen: true, visit: 1, ink, meta: { id, pages: 9 }, d: { Wp: 2, Hp: 3 }, search: null, pageHere: () => 3, pageName: String, readText() {}, close() {},
-    doc: { getPage: async () => ({ getViewport: () => ({ width: 432, height: 648, rotation: 0, convertToViewportPoint: (x, y) => [x, 648 - y] }) }) },
+    doc: { getPage: async () => ({ getViewport: () => ({ width: 432, height: 648, rotation: 0, viewBox: [0, 0, 432, 648], convertToViewportPoint: (x, y) => [x, 648 - y] }) }) },
   }
   const ui = { panelMode: null, showFinds() {}, fillNotes() { ui.rows = [...ink.marks.keys()].filter((page) => ink.marks.get(page).length) } }
   connect({ reader, ui })

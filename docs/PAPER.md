@@ -48,7 +48,7 @@ A PDF shows the notes of the tablet on its pages: handwriting, highlighter and m
 
 `layers.sqlite3` beside the index has the drawn pages. babel-paper writes it, and the library only reads it. Without this file there is no layer, and all other parts operate as before.
 
-The place on the page follows from measurements on 1,067 highlights: the tablet has 227 units for an inch, 0 is the middle of the page, and the top is the top. A page of an older version is made to fit 1404 x 1872 instead, from the upper left corner. Ink follows the page as it shows. Marked words follow the origin of the PDF, which can be a different one (`placing` in `babel/reader/tablet.js`).
+The place on the page follows from measurements: the tablet has 227 units for an inch, 0 is the middle of the page, and the top is the top. A page of an older version is made to fit 1404 x 1872 instead, from the upper left corner. Ink follows the page as it shows. Marked words of a cropped PDF follow either the page as it shows or the origin of the PDF, because the tablet did both. Each mark knows its own words, so the reader compares the letters at both places and takes the better one (`placed` in `babel/reader/tablet.js`). Without a text layer it takes the page as it shows. With this, all of 4,661 real highlights lay on their words, 981 of them in cropped files.
 
 ## Parts
 
