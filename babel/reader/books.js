@@ -81,11 +81,12 @@ async function takeInPieces(item, since, source, fromRead = false) {
     }
     if (fromFor(book) > 1) book.from = fromFor(book)
     if (item.rtl) turnAround(book)
-    await store.receive(arrival, () => store.addBook(book, null, picture))
+    await store.receive({ id: item.id, since, source, blob: null, file: item.file, fromRead, dress: (made) => dress(made, item) }, () => store.addBook(book, null, picture))
   } finally {
     doc.destroy()
   }
 }
+
 function dye(book, item) {
   if (book.look.coverMode === 'image') return
   const dark = luminance(item.cloth) < 0.18
@@ -161,19 +162,19 @@ export function fetchForm(form, step, signal, fromRead = false) {
   return fetched
 }
 
-async function lookedAt(item, step, signal) {
-  const text = fetchForm(item, step, signal)
+async function lookedAt(item, step, signal, fromRead) {
+  const text = fetchForm(item, step, signal, fromRead)
   let late = false
   const looked = want(item.id).then((now) => follow(item.id, now, (state) => late || isLooked(state), { signal }))
   try { return await Promise.race([looked, text.then(() => wait(LOOK_MS), () => looked)]) } finally { late = true }
 }
 
-async function formOf(item, { step, printed, waits = () => {}, signal }) {
+async function formOf(item, { step, printed, waits = () => {}, signal, fromRead }) {
   const inUse = place.formInUse(item.id)
   if (item.ext !== 'epub' || item.asText || (inUse ? !isPages(inUse) : item.designed === false)) return item
   const kept = store.isHere(pagesOf(item.id)) ? { ...item, id: pagesOf(item.id) } : item
   if (kept !== item && store.isCurrent(kept.id, item)) return kept
-  const now = await (inUse || item.designed ? want(item.id) : lookedAt(item, step, signal)).catch((failure) => { signal?.throwIfAborted(); console.warn('book', failure.message) })
+  const now = await (inUse || item.designed ? want(item.id) : lookedAt(item, step, signal, fromRead)).catch((failure) => { signal?.throwIfAborted(); console.warn('book', failure.message) })
   if (!now) return kept
   const print = await follow(item.id, now, isOver, { say: (share) => { printed(share * PRINT); waits(true) }, signal })
   waits(false)
@@ -182,7 +183,7 @@ async function formOf(item, { step, printed, waits = () => {}, signal }) {
 
 async function arrive(item, trip, fromRead = false) {
   let begun = 0
-  const form = await formOf(item, { ...trip, printed: (share) => { begun = PRINT; trip.step(share) } })
+  const form = await formOf(item, { ...trip, fromRead, printed: (share) => { begun = PRINT; trip.step(share) } })
   await fetchForm(form, (share) => trip.step(begun + (1 - begun) * share), trip.signal, fromRead)
   return form.id
 }
@@ -293,7 +294,7 @@ export async function read(item, trip) {
       const entry = await stand(id)
       signal?.throwIfAborted()
       await unfold(entry, { alone: true, at: item.at })
-    }, true)
+    })
   } finally {
     if (coming === here) coming = null
   }
@@ -319,7 +320,7 @@ async function fetchThenOpen(entry, how) {
       const book = await stand(id)
       host.opened(item.id)
       await unfold(book, how)
-    }, true)
+    })
   } catch (failure) {
     app.ui.hideToast()
     if (!signal.aborted && place.bookOf(entry.meta.id)) tell(failure.unreadable && failure.message)

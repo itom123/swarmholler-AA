@@ -404,6 +404,22 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT count(*) FROM jacket_requests").fetchone()[0], 0)
         self.assertIsNone(self.jacket(item))
 
+    def test_import_navigation_vault_ordinary_read_reload_and_sync_never_order_a_jacket(self):
+        jackets, designer = self.commissions()
+        item = self.item(OTHER, "public")
+        self.assertIsNone(self.jacket(item))
+        self.assertEqual(self.req("POST", f"/{item}/keep", body={}, prefix="/api/v2/items")[0], 200)
+        self.assertIsInstance(self.words(item), str)
+        self.assertEqual(self.keep(item, book={"pages": 36, "look": {}, "added": True})[0], 200)
+        self.assertEqual(self.keep(item, 1)[0], 200)
+        self.assertIn(item, self.shelf())
+        self.assertIsNone(self.jacket(item))
+        self.assertEqual(self.add(item)[0], 409)
+        self.assertEqual(self.place(item), 2)
+        self.assertFalse(jackets.run_one(self.conn, designer))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM jacket_requests").fetchone()[0], 0)
+        designer.assert_not_called()
+
     def test_one_design_for_identical_files_only_on_the_requesting_members_shelves(self):
         jackets, designer = self.commissions()
         item = self.item(visibility="public", words="Identical invented edition")
@@ -460,6 +476,7 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual(self.add(item, OTHER)[0], 404)
         self.assertEqual(self.add(item, account=OTHER)[0], 403)
         self.assertEqual(self.req("PUT", f"/{item}?file=" + "f" * 64, body={"adding": True, "book": {"pages": 36, "look": {}}})[0], 409)
+        self.assertEqual(self.req("PUT", f"/{item}", body={"adding": True, "book": {"pages": 36, "look": {}}})[0], 400)
         self.assertEqual(self.add(item, look={"own": 1})[0], 200)
         real = self.item()
         self.art(real)

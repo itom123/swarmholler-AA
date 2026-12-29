@@ -223,6 +223,8 @@ def _marks(sent) -> tuple[str | None, bytes | None]:
 
 def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp: str, read: str | None = None) -> dict:
     added = body.get("adding") is True
+    if added and not read:
+        raise Refused(400, "invalid_request", "Specify the edition to add.")
     kept = body.get("book")
     base = body.get("base", 0)
     by = body.get("by", "")
