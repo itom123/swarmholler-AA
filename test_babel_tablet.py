@@ -146,6 +146,13 @@ class Books(TabletCase):
         self.assertIn("no-store", headers["cache-control"])
         self.assertEqual(self.get(f"/tablet/items/{item}/file", Range="bytes=5-9")[2], data[5:10])
 
+    def test_the_tablet_can_check_a_book(self):
+        item, digest = self.file("Harbour", b"%PDF harbour", extension="PDF")
+        status, headers, data = self.get(f"/tablet/items/{item}/sum")
+        self.assertEqual((status, data, headers["cache-control"]), (200, f"{digest} pdf\n".encode(), "private, no-store"))
+        other, _ = self.file("Private of another", b"%PDF two", MEMBER)
+        self.assertEqual([self.get(f"/tablet/items/{other}/sum")[0], self.get(f"/tablet/items/{item}/sum", "")[0]], [404, 401])
+
     def test_the_same_file_is_listed_one_time(self):
         self.file("Harbour", b"%PDF same")
         self.file("Harbour, second entry", b"%PDF same", MEMBER)

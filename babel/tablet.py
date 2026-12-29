@@ -17,7 +17,7 @@ import paper_index
 VERSION = 1
 KEY = re.compile(r"bt_[A-Za-z0-9_-]{43}")
 BEARER = re.compile(rf"Bearer ({KEY.pattern})")
-ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/file")
+ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum)")
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,60}")
 WORD = re.compile(r"[^\W_]+")
 UNSEEN = dict.fromkeys((0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, *range(0x300, 0x370), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
@@ -112,6 +112,17 @@ def holder(handler, conn: sqlite3.Connection, context):
     return row
 
 
+def send(handler, data: bytes, kind: str, kept: str) -> None:
+    handler.send_response(200)
+    handler.send_header("Content-Type", kind)
+    handler.send_header("Content-Length", str(len(data)))
+    handler.send_header("Cache-Control", kept)
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.end_headers()
+    if handler.command != "HEAD":
+        handler.wfile.write(data)
+
+
 def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -> None:
     user = holder(handler, conn, context)
     wanted = ITEM.fullmatch(path)
@@ -121,6 +132,9 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
         file = conn.execute(f"SELECT f.* {MINE} AND i.id=?", (user["id"], wanted[1])).fetchone()
         if not file:
             raise context.ApiError(404, "not_found", "Nothing here.")
+        if wanted[2] == "sum":
+            send(handler, f"{file['sha256']} {file['extension'].lower()}\n".encode(), "text/plain; charset=utf-8", "private, no-store")
+            return
         handler.send_stored_file(context.resolve_storage_path(file["storage_key"]), file["mime_type"], file["original_filename"], file["extension"], False)
         return
     data = catalogue(conn, user["id"])
