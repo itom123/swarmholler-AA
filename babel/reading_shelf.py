@@ -12,6 +12,8 @@ import zlib
 from collections import defaultdict
 from datetime import datetime
 
+import jackets
+
 BOOK_BYTES = 64 * 1024
 MARKS_BYTES = 6 * 1024 * 1024
 BODY_BYTES = BOOK_BYTES + MARKS_BYTES * 4 // 3 + 4096
@@ -219,7 +221,7 @@ def _marks(sent) -> tuple[str | None, bytes | None]:
     return sent["tag"], data
 
 
-def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp: str, read: str | None = None) -> dict:
+def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp: str, read: str | None = None, *, added: bool = False) -> dict:
     kept = body.get("book")
     base = body.get("base", 0)
     by = body.get("by", "")
@@ -235,6 +237,14 @@ def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp
     try:
         file = _key(conn, user, name, read)
         key = (*file, form)
+        if added:
+            stored = file_named(conn, user, name)
+            if not stored or stored["sha256"] != read or file[1] != read:
+                raise Refused(409, "wrong_edition", "This edition has changed.")
+            if type(kept.get("pages")) is not int or kept["pages"] < 1 or not isinstance(kept.get("look"), dict):
+                raise Refused(400, "invalid_request", "Expected a complete book.")
+            if conn.execute("SELECT 1 FROM reading_shelf WHERE user_id=? AND sha256=? AND removed=0", file).fetchone():
+                raise Refused(409, "on_shelf", "This book is already in Reading.")
         row = conn.execute("SELECT revision, writes FROM reading_shelf WHERE user_id=? AND sha256=? AND form=?", key).fetchone()
         if base != (row["revision"] if row else 0):
             raise Refused(409, "changed", "This book was read elsewhere.", {"record": book(conn, user, name, form, read)})
@@ -251,6 +261,8 @@ def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp
         )
         if with_marks:
             conn.execute("UPDATE reading_shelf SET marks=?, marks_tag=? WHERE user_id=? AND sha256=? AND form=?", (marks, tag, *key))
+        if added:
+            jackets.request(conn, user["id"], stored)
         known_as = conn.execute("SELECT book_id FROM reading_names WHERE user_id=? AND sha256=?", file).fetchone()["book_id"]
         conn.commit()
     except BaseException:
@@ -261,12 +273,14 @@ def save(conn: sqlite3.Connection, user, name: str, form: str, body: dict, stamp
 
 def remove(conn: sqlite3.Connection, user, name: str, decided: str, read: str | None = None) -> bool:
     known = read and _file(conn, user, name, read)
-    files = f"user_id=:user AND removed=0 AND sha256 {'=:known' if known else f'IN ({NAMED})'}"
+    selection = f"user_id=:user AND sha256 {'=:known' if known else f'IN ({NAMED})'}"
+    files = f"removed=0 AND {selection}"
     asked = {**_who(user, name), "decided": decided, "now": _clock(), "known": known}
     conn.execute("BEGIN IMMEDIATE")
     try:
         read_since = conn.execute(f"SELECT 1 FROM reading_shelf WHERE updated_at>:decided AND {files}", asked).fetchone()
         if not read_since:
+            conn.execute(f"DELETE FROM jacket_requests WHERE {selection}", asked)
             conn.execute(f"UPDATE reading_shelf SET revision=max(revision+1,:now), removed=1, book='{{}}', marks=NULL, marks_tag=NULL, updated_at=:decided WHERE {files}", asked)
         conn.commit()
     except BaseException:

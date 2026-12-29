@@ -10,6 +10,7 @@ from operator import itemgetter
 from typing import Callable, NamedTuple
 
 import covers
+import jackets
 import original_pages
 
 OF_ITEMS = (
@@ -81,6 +82,7 @@ class LibraryFeed:
         self._before: list[Shown] = []
         self._files: dict[str, list[Entry]] = {}
         self._twice: set[str] = set()
+        self._jackets: dict[int, dict[str, dict]] = {}
         self._names: dict[int, dict[str, str]] = {}
         self._found: dict[int, dict[str, list[str]]] = {}
         self._led_to: dict[str, list[str]] = {}
@@ -135,6 +137,10 @@ class LibraryFeed:
             for entry in entries:
                 if names.get(sha256, entry.id) != entry.id:
                     extras[entry.id]["readsAs"] = names[sha256]
+        for sha256, design in self._jackets.get(me, {}).items():
+            for entry in self._files.get(sha256, ()):
+                if sees(viewer, entry) and not entry.trashed and entry.item["kind"] == "book" and not entry.item["file"]["cover"]:
+                    extras[entry.id]["jacket"] = design
         for item_id, found in self._found.get(me, {}).items():
             entry = self._entries.get(item_id)
             if entry and entry.owner == me and not entry.trashed:
@@ -161,12 +167,15 @@ class LibraryFeed:
         if not nested:
             connection.execute("BEGIN")
         try:
-            return [connection.execute(query).fetchall() for query in (KEPT, FOUND, NAMES, *OF_ITEMS)]
+            return [connection.execute(query).fetchall() for query in (KEPT, FOUND, NAMES, jackets.SHOWN, *OF_ITEMS)]
         finally:
             if not nested:
                 connection.rollback()
 
-    def _take(self, kept: list, arrived: list, named: list, items: list, *related: list) -> None:
+    def _take(self, kept: list, arrived: list, named: list, designs: list, items: list, *related: list) -> None:
+        self._jackets = defaultdict(dict)
+        for row in designs:
+            self._jackets[row["user_id"]][row["sha256"]] = json.loads(row["design"])
         version = self._version + 1
         by_item = [{row["item_id"]: row for row in rows} for rows in related]
         all_rows, entries, files = {}, {}, defaultdict(list)
