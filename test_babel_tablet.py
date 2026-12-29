@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import http.client
@@ -414,6 +415,23 @@ class Sending(TabletCase):
             time.sleep(0.2)
         self.assertNotIn(self.name, "\n".join(log.output))
         self.assertIn("/tablet/inbox/books/…", "\n".join(log.output))
+
+    def test_a_body_can_come_as_text(self):
+        ink = bytes(range(256)) * 40
+        path, digest = f"/notes/{self.name}/1.rm", hashlib.sha256(ink).hexdigest()
+        self.assertEqual(self.post(path, base64.b64encode(ink), sum_=digest, X_Encoding="base64")[0], 200)
+        self.assertEqual(self.held(), {f"notes/{self.name}/1.rm": ink})
+        for body in (b"not*base64", base64.b64encode(ink)[:-3]):
+            self.assertEqual(self.post(path, body, sum_=digest, X_Encoding="base64")[0], 400)
+        with patch.object(self.inbox, "MOST_BODY", 12):
+            self.assertEqual(self.post(path, base64.b64encode(b"x" * 13), sum_=digest, X_Encoding="base64")[0], 413)
+
+    def test_the_folders_have_the_rights_of_the_data_folder(self):
+        import os
+        with patch.object(os, "mkdir", wraps=os.mkdir) as made:
+            self.assertEqual(self.post(f"/notes/{self.name}/1.rm", b"ink")[0], 200)
+        self.assertTrue(made.call_args_list)
+        self.assertEqual({call.args[1] if len(call.args) > 1 else 0o777 for call in made.call_args_list}, {0o777})
 
     def test_nothing_that_arrives_changes_the_library(self):
         before = [tuple(row) for table in ("items", "item_files", "remarkable_documents") for row in self.conn.execute(f"SELECT * FROM {table}")]

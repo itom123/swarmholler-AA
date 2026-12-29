@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import functools
 import hashlib
@@ -57,8 +59,12 @@ class Inbox:
         said = self.handler.headers.get("X-Sum") or ""
         if self.handler.headers.get("Transfer-Encoding") or not SUM.fullmatch(said):
             raise self.refuse(400, "invalid_request", "This request is not valid.")
+        is_text = self.handler.headers.get("X-Encoding") == "base64"
         try:
-            data = self.handler.read_body(limit)
+            data = self.handler.read_body(4 * -(-limit // 3) if is_text else limit)
+            data = base64.b64decode(data, validate=True) if is_text else data
+        except binascii.Error:
+            raise self.refuse(400, "invalid_request", "This request is not valid.") from None
         except TimeoutError:
             self.handler.close_connection = True
             raise self.refuse(408, "invalid_request", "The file did not arrive in time.") from None
@@ -67,7 +73,7 @@ class Inbox:
         return data
 
     def make_room(self, size: int) -> None:
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.root.mkdir(parents=True, exist_ok=True)
         now = time.monotonic()
         with _guard:
             at, held, files = _held.get(self.root, (0.0, 0, 0))
@@ -85,7 +91,7 @@ class Inbox:
     def put(self, name: str, data: bytes) -> None:
         self.make_room(len(data))
         place = self.root / name
-        place.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        place.parent.mkdir(parents=True, exist_ok=True)
         handle, made = tempfile.mkstemp(dir=place.parent, prefix=".arriving-")
         try:
             with os.fdopen(handle, "wb") as out:
@@ -136,7 +142,7 @@ class Inbox:
             if int(at) != there or not data or there + len(data) > size or len(data) % MEBIBYTE and there + len(data) != size:
                 raise self.refuse(409, "changed", "This part does not continue the file.")
             self.make_room(len(data))
-            part.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            part.parent.mkdir(parents=True, exist_ok=True)
             with part.open("ab") as out:
                 out.write(data)
             there += len(data)
@@ -145,7 +151,7 @@ class Inbox:
         if sum_of(part) != sha256 or not is_whole(part, kind):
             part.unlink(missing_ok=True)
             raise self.refuse(400, "invalid_request", "The file did not arrive whole.")
-        place.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        place.parent.mkdir(parents=True, exist_ok=True)
         os.replace(part, place)
         return "have\n"
 

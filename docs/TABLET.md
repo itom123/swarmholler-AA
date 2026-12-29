@@ -35,7 +35,7 @@ The catalogue has no file names, checksums, descriptions or notes.
 
 ## What the tablet sends
 
-With a sending key, the tablet brings changed notes and new originals over the encrypted connection. `babel/tablet_inbox.py` puts them in `data/tablet-inbox/<account>/`. This is a waiting place: a file there changes no book, no note and no table.
+With a sending key, the tablet brings changed notes and new originals over the encrypted connection. `babel/tablet_inbox.py` puts them in `data/tablet-inbox/<account>/`. This is a waiting place: a file there changes no book, no note and no table. It has the rights of the data folder, so that the scan can read it: the service can run with other rights than the scan.
 
 | Route | Task |
 | --- | --- |
@@ -43,7 +43,7 @@ With a sending key, the tablet brings changed notes and new originals over the e
 | `POST /api/v2/tablet/inbox/originals` | A list: document, `pdf` or `epub`, size, time and SHA-256 of each original. The answer names the files that the library does not have |
 | `POST /api/v2/tablet/inbox/books/<name>/<sha256>/<size>/<place>` | One part of a book, 16 MiB at most. `ask` as the place gives the size that is there, so a lost connection does not start again |
 
-- Each request has the SHA-256 of its body in `X-Sum`. A book is kept only if the whole file has the SHA-256 of its address.
+- Each request has the SHA-256 of its content in `X-Sum`. With `X-Encoding: base64` the body is text, because the `wget` of the tablet cannot send a zero byte. A book is kept only if the whole file has the SHA-256 of its address.
 - The library asks only for files that it does not have. A book that the owner removed, an earlier edition and a file before the [cut](../babel/README.md#two-page-sheets) count as known.
 - There are limits for one file, for one day, for the number of files, for the full inbox, and for the free space of the disk.
 - One account sends one thing at a time. A second request gets `429`, and a body that stops for a minute gets `408`.
