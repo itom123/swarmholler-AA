@@ -21,6 +21,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `babel/ocr_queue.py`, `babel/ocr_engine.py`, `babel/ocr_render.py` — reading of scanned uploads on the local graphics card, with a durable queue. Contract: [babel/README.md](../babel/README.md#scans).
 - `babel/cover_search.py`, `babel/cover_find.py`, `babel/cover_choice.py` — the cover of the same edition for a book whose file has none. Contract: [babel/README.md](../babel/README.md#covers-from-outside).
 - `babel/excerpts.py` — moves an excerpt to the trash if the library has the whole book. Contract: [babel/README.md](../babel/README.md#excerpts-of-a-book-that-is-here).
+- `babel/doubles.py` — decides which of two copies of one edition stays. Contract: [babel/README.md](../babel/README.md#second-copies-of-a-book-that-is-here).
 - `babel/full_text.py`, `babel/text_layer.py` — read every page of a scan and put the words into the file. Contract: [babel/README.md](../babel/README.md#full-text-of-a-scan).
 - `babel/remarkable.py`, `babel/published.py`, `babel/book_text.py` — new books from the folder of the reMarkable desktop app, sorted on this computer and compared with the library by their text. Contract: [babel/README.md](../babel/README.md#books-from-a-remarkable).
 - `babel/cut_lane.py`, `babel/page_cut.py` — two-page scans become single pages without a change to the image, and each original is kept. Contract: [babel/README.md](../babel/README.md#two-page-sheets).
