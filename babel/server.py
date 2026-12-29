@@ -45,6 +45,8 @@ from library_feed import LibraryFeed, as_kept  # noqa: E402
 import jackets
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
+import paper_api  # noqa: E402
+import paper_index  # noqa: E402
 import reading_shelf  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
@@ -1141,7 +1143,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
         "arrivals": arrivals.section(HERE, conn, uid, FOLLOWER.share_of) if user else [],
         "turnstileSiteKey": turnstile_site_key(),
     }
-    if features := beta.features_of(conn, user):
+    if features := [*beta.features_of(conn, user), *([paper_api.FEATURE] if paper_api.is_shown(HERE, conn, user) else [])]:
         state["beta"] = features
     if user:
         live_limits = {}
@@ -2202,6 +2204,10 @@ class Handler(BaseHTTPRequestHandler):
             repository_api.handle(self, conn, u, method, path.removeprefix("/repositories"), query, HERE)
             return
 
+        if path.startswith("/paper/"):
+            paper_api.handle(self, conn, self.require_user(conn), method, path.removeprefix("/paper"), HERE)
+            return
+
         if path.startswith("/admin/"):
             u = self.require_admin(conn)
             self.route_admin(conn, u, method, path, query)
@@ -2705,6 +2711,7 @@ def run_server():
     lock = claim_service("server")
     init_db()
     READER.start(DATA_DIR / "reader")
+    paper_index.start()
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))
     httpd = LibraryServer((host, port), Handler)

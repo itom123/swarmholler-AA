@@ -11,7 +11,7 @@ export type Card = {
   openedAt: number
   addedAt: number
   aspect: number | null
-  cloth: string | null
+  chosenCloth?: string | null
   shelf: string | null
   marks: Mark[]
 }

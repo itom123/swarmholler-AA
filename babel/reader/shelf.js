@@ -34,7 +34,7 @@ export function cardOf(book) {
     openedAt: book.openedAt ?? 0,
     addedAt: book.addedAt ?? 0,
     aspect: book.aspect ?? null,
-    cloth: look.own && look.coverMode !== 'image' ? look.cloth ?? null : null,
+    chosenCloth: look.own && look.coverMode !== 'image' ? look.cloth ?? null : null,
     shelf: book.shelf ?? null,
     marks: flagsOf(book).map(({ page, label, name }) => ({ page, label, name, at: shareOf(page, book) })),
   }

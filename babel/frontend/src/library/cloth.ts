@@ -1,14 +1,14 @@
 import { indexed, isArrival, labelOf, normalizeUploadText, type Book } from './user-library.ts'
 
 const DYES: [string, string, RegExp][] = [
-  ['#263967', '#c6d3e4', /^(?:science|sciences)$|\b(?:natural sciences?|physics|mathematics|astronomy|mathematiques|physique)\b|^(?:科学|科學|과학)$|物理|数学|數學|天文|수학/u],
-  ['#702844', '#e7c9c8', /\b(?:literature|fiction|novels?|poetry|litterature|roman|poesie|poesia|literatura)\b|文学|文學|小说|小說|詩|诗|문학|소설/u],
-  ['#155247', '#c8d9c9', /\b(?:nature|biology|ecology|environment|botany|medicine|biologie|ecologie|medecine)\b|自然|生物|生态|生態|环境|環境|医学|醫學|생물|의학/u],
-  ['#763923', '#e9d3b1', /\b(?:history|biography|archaeology|histoire|historia|geschichte|biographie)\b|历史|歷史|歴史|传记|傳記|考古|역사/u],
-  ['#503366', '#d7cee0', /\b(?:philosophy|religion|ethics|psychology|philosophie|psychologie|philosophical)\b|哲学|哲學|宗教|心理|伦理|倫理|철학|심리/u],
-  ['#344257', '#d1d6d8', /\b(?:politics|political|law|society|sociology|economics|politique|droit|sociologie|economie)\b|政治|经济|經濟|法律|社会|社會|사회|정치/u],
-  ['#90343a', '#ebc4ab', /\b(?:arts?|design|architecture|music|cinema|painting|photography|musique|kunst)\b|艺术|藝術|芸術|设计|設計|音楽|音乐|音樂|美术|美術|建築|建筑|예술|음악/u],
-  ['#10546a', '#bcd9d9', /\b(?:computing|computer|technology|engineering|programming|informatics|informatique|software)\b|技术|技術|計算機|计算机|工程|编程|編程|기술|컴퓨터/u],
+  ['#2444b4', '#b6cdf4', /^(?:science|sciences)$|\b(?:natural sciences?|physics|mathematics|astronomy|mathematiques|physique)\b|^(?:科学|科學|과학)$|物理|数学|數學|天文|수학/u],
+  ['#721e3c', '#f3bcbf', /\b(?:literature|fiction|novels?|poetry|litterature|roman|poesie|poesia|literatura)\b|文学|文學|小说|小說|詩|诗|문학|소설/u],
+  ['#104332', '#d6eb54', /\b(?:nature|biology|ecology|environment|botany|medicine|biologie|ecologie|medecine)\b|自然|生物|生态|生態|环境|環境|医学|醫學|생물|의학/u],
+  ['#6a3826', '#f1f0e9', /\b(?:history|biography|archaeology|histoire|historia|geschichte|biographie)\b|历史|歷史|歴史|传记|傳記|考古|역사/u],
+  ['#412873', '#d2c3ee', /\b(?:philosophy|religion|ethics|psychology|philosophie|psychologie|philosophical)\b|哲学|哲學|宗教|心理|伦理|倫理|철학|심리/u],
+  ['#19191b', '#dedfdc', /\b(?:politics|political|law|society|sociology|economics|politique|droit|sociologie|economie)\b|政治|经济|經濟|法律|社会|社會|사회|정치/u],
+  ['#b21b26', '#ff996e', /\b(?:arts?|design|architecture|music|cinema|painting|photography|musique|kunst)\b|艺术|藝術|芸術|设计|設計|音楽|音乐|音樂|美术|美術|建築|建筑|예술|음악/u],
+  ['#004e58', '#91dbd5', /\b(?:computing|computer|technology|engineering|programming|informatics|informatique|software)\b|技术|技術|計算機|计算机|工程|编程|編程|기술|컴퓨터/u],
 ]
 
 const colourNumber = (word: string) => {
@@ -60,7 +60,10 @@ function design(book: Book) {
 }
 
 function shade(hex: string, change: number) {
-  return '#' + [1, 3, 5].map((at) => (parseInt(hex.slice(at, at + 2), 16) + change).toString(16).padStart(2, '0')).join('')
+  return '#' + [1, 3, 5].map((at) => {
+    const channel = parseInt(hex.slice(at, at + 2), 16) + change
+    return Math.max(0, Math.min(255, channel)).toString(16).padStart(2, '0')
+  }).join('')
 }
 
 type Design = { tone: 'pale' | 'deep'; face: 'serif' | 'grotesk'; weight: 'regular' | 'bold'; align: 'start' | 'end' | 'step'; position: 'high' | 'middle' | 'low'; scale: 'quiet' | 'display' | 'poster' }
