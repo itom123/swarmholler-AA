@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -316,9 +317,19 @@ def fill(payload: dict, records: list[dict], gaps: list[str], exact: bool) -> tu
     return fixed, sources
 
 
+def is_cited(payload: dict) -> bool:
+    if not payload.get("isbn") or not payload.get("year") or int(payload["year"]) >= FIRST_ISBN_YEAR:
+        return False
+    return not any(same_title(payload, entry) for entry in by_isbn(payload["isbn"]))
+
+
 def complete(payload: dict, last_try: bool = True, filename: str = "") -> tuple[dict, dict[str, str]]:
+    if os.environ.get("BABEL_CATALOGUES_ENABLED", "1").lower() in ("0", "false", "no"):
+        return payload, {}
+    with contextlib.suppress(Unreachable, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        payload = {**payload, "isbn": None} if is_cited(payload) else payload
     gaps = missing(payload)
-    if not (gaps or lacks_isbn(payload)) or os.environ.get("BABEL_CATALOGUES_ENABLED", "1").lower() in ("0", "false", "no"):
+    if not (gaps or lacks_isbn(payload)):
         return payload, {}
     fixed, sources = payload, {}
     try:

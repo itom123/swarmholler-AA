@@ -155,6 +155,14 @@ class CompletionTests(unittest.TestCase):
         fixed, _, _ = self.complete(answer(publisher=None), by_isbn=[edition(authors=("Someone Else",))])
         self.assertEqual((fixed["year"], fixed["authors"], fixed["publisher"]), (1968, ["Ada Writer"], "Invented Press"))
 
+    def test_a_book_from_before_the_isbn_does_not_take_the_number_of_a_book_that_it_cites(self):
+        old = answer(year=1889)
+        for records, wanted in (([edition(title="Another Thing Entirely")], None), ([], None), ([edition(year=1999)], "9780306406157")):
+            with self.subTest(wanted=wanted, records=len(records)), mock.patch.object(catalogue, "by_isbn", return_value=records), mock.patch.object(catalogue, "by_title", return_value=[]):
+                self.assertEqual(catalogue.complete(old)[0]["isbn"], wanted)
+        with mock.patch.object(catalogue, "by_isbn", side_effect=catalogue.Unreachable("x")):
+            self.assertEqual(catalogue.complete(old)[0]["isbn"], "9780306406157")
+
     def test_an_isbn_that_belongs_to_another_book_is_ignored(self):
         fixed, sources, _ = self.complete(answer(year=None), by_isbn=[edition(title="Unrelated Handbook of Plumbing")])
         self.assertEqual((fixed["year"], sources), (None, {}))
