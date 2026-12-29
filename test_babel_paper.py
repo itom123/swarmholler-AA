@@ -900,6 +900,19 @@ class Books(PaperCase):
         self.assertEqual(self.ask("/paper/layer", {"book": item, "pages": [3, 4]}), {"layers": [{"page": 3, "old": False, "strokes": [[17, "#000000", [1, 2, 3]]], "lit": []}]})
         self.assertEqual(self.ask("/paper/layer", {"book": self.item("e" * 64)}), {"enabled": True, "pages": {}})
 
+    def test_an_epub_gets_its_notes_with_the_page_of_the_tablet(self):
+        novel, digest = self.notes.document("Novel", "epub"), "7" * 64
+        self.original(novel, digest, kind="epub")
+        item = self.item(digest, extension="epub")
+        self.notes.page(novel)
+        page = self.notes.page(novel, ("highlight", "the harbour was quiet"), ink=True)
+        note = {"notes": [{"k": "lit", "c": "yellow", "t": "the harbour was quiet", "b": "", "a": ""}]}
+        self.layers(**{page: note})
+        self.assertEqual(list(self.ask("/paper/layer", {"book": item})["pages"]), ["2"])
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "pages": [2]}), {"layers": [{"page": 2, **note}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "harbour"}), {"found": [{"page": 2, "text": "the harbour was quiet"}]})
+        self.assertEqual(self.ask("/paper/layer", {"book": self.item("8" * 64, extension="epub")}), {"enabled": True, "pages": {}})
+
     def test_the_words_of_the_tablet_are_found_in_their_book(self):
         item, _, _ = self.drawn_book()
         self.assertEqual(self.ask("/paper/layer", {"book": item, "q": "marked"}), {"found": [{"page": 3, "text": "marked word"}, {"page": 3, "text": "marked words 3"}, {"page": 7, "text": "marked words 7"}]})

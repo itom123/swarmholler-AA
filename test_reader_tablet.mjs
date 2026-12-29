@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
 const FAKES = {
-  '../js/ink.js': 'export class InkLayer { redraw(page) { w.drawn.push([...(this.marks.get(page) ?? [])]) } texture(page) { return (this.marks.get(page) ?? []).length ? "picture" : null } }',
+  '../js/ink.js': 'export class InkLayer { redraw(page) { w.drawn.push([...(this.marks.get(page) ?? [])]) } texture(page) { return (this.marks.get(page) ?? []).length ? "picture" : null } }; export const drawStroke = (...said) => w.strokes?.push(said)',
   '../js/icons.js': 'export const nameIt = (el, name) => { el.name = name }',
   './account.js': 'export const call = (...asked) => w.answer(...asked)',
 }
@@ -77,18 +77,28 @@ test('each pen of the tablet has its own look', () => {
 })
 
 const button = () => ({ hidden: true, attributes: {}, listeners: {}, setAttribute(name, value) { this.attributes[name] = value }, addEventListener(name, job) { this.listeners[name] = job } })
+let shown = null
 const turn = () => new Promise((done) => setTimeout(done, 5))
 
-async function open({ answer, id = 'book', kept = {}, every = () => {} } = {}) {
+async function open({ answer, id = 'book', kept = {}, every = () => {}, before = () => {} } = {}) {
   const [made, own] = [button(), { tool: 'pen', pts: [0, 0, 1, 1] }]
   const box = { from: null, html: '', querySelector: () => ({ remove() { box.html = '' } }), insertAdjacentHTML(_, html) { box.html += html } }
   const parts = { 'rb-bookmark': { before() {} }, 'f-finds': box }
-  globalThis.document = { hidden: false, createElement: () => made, getElementById: (name) => parts[name], addEventListener() {} }
+  const things = []
+  const thing = () => {
+    const one = { ...button(), style: {}, getContext: () => ({}), append(...more) { [one.firstChild] = more } }
+    things.push(one)
+    return one
+  }
+  globalThis.document = { hidden: false, body: { append(one) { shown ??= one } }, createElement: (name) => (name === 'button' ? made : thing()), getElementById: (name) => parts[name], addEventListener() {} }
+  Object.assign(globalThis, { window: globalThis, innerWidth: 1200, innerHeight: 800, devicePixelRatio: 2, addEventListener() {} })
   globalThis.localStorage = { getItem: (name) => kept[name] ?? null, setItem(name, value) { kept[name] = value } }
   globalThis.setInterval = (job) => { every(job); return 0 }
   const asked = []
   globalThis.w = {
     drawn: [],
+    strokes: [],
+    shown: () => shown,
     answer: async (_method, _path, body) => { asked.push(body); return answer(body) },
   }
   const ink = Object.assign(new InkLayer(), { layers: new Map() })
@@ -96,11 +106,12 @@ async function open({ answer, id = 'book', kept = {}, every = () => {} } = {}) {
   const dirty = []
   ink.invalidate = (page) => dirty.push(page)
   const reader = {
-    isOpen: true, visit: 1, ink, meta: { id, pages: 9 }, d: { Wp: 2, Hp: 3 }, search: null, pageHere: () => 3, pageName: String, readText() {}, close() {},
+    isOpen: true, visit: 1, ink, meta: { id, pages: 9 }, d: { Wp: 2, Hp: 3 }, search: null, pageHere: () => 3, pageName: String, readText() {}, close() {}, tool: null, tapped: 0, tap() { this.tapped += 1 }, mouseHover() {}, pickFlag: () => null, sideWith: (page) => page % 2,
     doc: { getPage: async () => ({ getViewport: () => ({ width: 432, height: 648, rotation: 0, viewBox: [0, 0, 432, 648], convertToViewportPoint: (x, y) => [x, 648 - y] }) }) },
   }
   const ui = { panelMode: null, showFinds() {}, fillNotes() { ui.rows = [...ink.marks.keys()].filter((page) => ink.marks.get(page).length) } }
-  connect({ reader, ui })
+  before(reader)
+  connect({ reader, ui, canvas: { style: {} }, clearPeek() {} })
   reader.readText(reader.doc)
   await turn()
   return { made, ink, reader, ui, asked, dirty, kept, box, own }
@@ -130,10 +141,49 @@ test('the button hides them, and the next book remembers it', async () => {
 })
 
 test('a book without tablet notes, a refused request and a text have no button', async () => {
-  for (const more of [{ answer: () => ({ enabled: true, pages: {} }) }, { answer: () => ({ enabled: false, pages: {} }) }, { answer: () => { throw Object.assign(new Error('Nothing here.'), { status: 404 }) } }, { answer: usual, id: 'book.pages' }]) {
+  for (const more of [{ answer: () => ({ enabled: true, pages: {} }) }, { answer: () => ({ enabled: false, pages: {} }) }, { answer: () => { throw Object.assign(new Error('Nothing here.'), { status: 404 }) } }]) {
     const { made, ink } = await open(more)
     assert.deepEqual([made.hidden, ink.texture(3)], [true, null])
   }
+})
+
+const quiet = 'The harbour was quiet when the lamps were lit.'
+const lines = (page) => {
+  const text = [`Head ${page}`, page === 2 ? quiet : 'Nothing is marked on this page of the book.']
+  const words = { str: '', xs: [], xe: [], lines: [] }
+  for (const [n, line] of text.entries()) {
+    const [a, base] = [words.str.length, 0.1 + 0.1 * n]
+    for (const [k, letter] of [...line].entries()) { words.str += letter; words.xs.push(0.12 + 0.015 * k); words.xe.push(0.135 + 0.015 * k) }
+    words.lines.push({ a, b: words.str.length, x0: 0.12, x1: 0.85, y0: base - 0.02, y1: base + 0.005, base, h: 0.025 })
+    words.str += '\n'
+    words.xs.push(0)
+    words.xe.push(0)
+  }
+  return words
+}
+
+test('an EPUB has the notes on its own pages, at their words, and small handwriting opens with one tap', async () => {
+  const notes = [{ k: 'lit', c: 'yellow', t: 'harbour was quiet', b: 'The', a: 'when the lamps' }, { k: 'note', t: quiet, b: '', a: '', w: 300, h: 100, s: [[17, '#000000', moves([0, 0, 4], [300, 100, 4])]] }]
+  const { made, ink, reader, dirty, ui, box } = await open({
+    id: 'book.pages', answer: ({ pages, q }) => (q ? { found: [{ page: 41, text: 'harbour was quiet' }, { page: 41, text: null }] } : pages ? { layers: [{ page: 41, notes }] } : { enabled: true, pages: { 41: 'a' } }),
+    before: (reader) => { reader.text = { pages: [1, 2, 3].map((page) => lines(page).str), ready: true, hurry() {}, words: lines, onRead: () => () => {} } },
+  })
+  await turn()
+  assert.deepEqual([made.hidden, dirty], [false, [2]])
+  const slips = []
+  Object.assign(reader, { hitPage: () => ({ page: 2, u: 0.05, v: 0.19 }), pagePx: (page, u, v) => { slips.push([page, u, v]); return [10, 10] } })
+  reader.tap(1, 1)
+  assert.deepEqual([slips.length, slips[0][0], reader.tapped, w.shown().hidden], [1, 2, 0, false])
+  reader.tap(1, 1)
+  assert.deepEqual([w.shown().hidden, reader.tapped], [true, 0])
+  reader.hitPage = () => ({ page: 2, u: 0.5, v: 0.5 })
+  reader.tap(1, 1)
+  assert.equal(reader.tapped, 1)
+  assert.deepEqual([...ink.marks.keys()], [1])
+  reader.search = { q: 'harbour' }
+  ui.showFinds()
+  await new Promise((done) => setTimeout(done, 260))
+  assert.equal(box.html.match(/data-page="2"/g).length, 2)
 })
 
 test('a highlight has straight edges, no dark overlap, and lies under the ink', () => {

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import base64
 import contextlib
 import hashlib
-import io
 import json
 import os
 import re
@@ -15,19 +13,19 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import covers
 import paper_index
 import tablet_inbox
 
 VERSION = 1
 KEY = re.compile(r"bt_[A-Za-z0-9_-]{43}")
 BEARER = re.compile(rf"Bearer ({KEY.pattern})")
-ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum|cover)")
+ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum)")
 INBOX = "/inbox"
+LISTS = ("/catalogue", "/handwriting")
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,60}")
+WIDE = re.compile(r"[\u2e80-\u2fdf\u3040-\u30fa\u30fc-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0003ffff]{2,}")
 WORD = re.compile(r"[^\W_]+")
 UNSEEN = dict.fromkeys((0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, *range(0x300, 0x370), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
-COVER = (160, 240)
 SEEN_EVERY = timedelta(hours=1)
 HOLDER = (
     "SELECT k.id AS key_id, k.last_used_at, k.can_send, u.* FROM tablet_keys k JOIN users u ON u.id=k.user_id "
@@ -101,17 +99,15 @@ def catalogue(conn: sqlite3.Connection, user_id: int) -> bytes:
     return json.dumps({"version": VERSION, "books": rows}, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def cover(conn: sqlite3.Connection, data: Path, item_id: str) -> bytes | None:
-    found = covers.read(conn, data, item_id, covers.WIDTHS[0])
-    with contextlib.suppress(ImportError, OSError, ValueError):
-        from PIL import Image
-
-        if found:
-            picture, out = Image.open(io.BytesIO(found[0])).convert("RGB"), io.BytesIO()
-            picture.thumbnail(COVER)
-            picture.save(out, "JPEG", quality=82)
-            return b"data:image/jpeg;base64," + base64.b64encode(out.getvalue())
-    return None
+def handwriting(user_id: int) -> bytes:
+    pages: dict[tuple[str, int], tuple[str, list[str]]] = {}
+    with contextlib.suppress(paper_index.Unreadable), paper_index.reading(user_id) as index:
+        for row in index.wide_ink():
+            if runs := WIDE.findall("".join(words(row["text"]))):
+                known = pages.setdefault((row["document"], row["number"]), (row["title"], []))[1]
+                known += [run for run in runs if run not in known]
+    rows = [[document, title, number, " ".join(runs)] for (document, number), (title, runs) in pages.items()]
+    return json.dumps({"version": VERSION, "pages": rows}, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def holder(handler, conn: sqlite3.Connection, context):
@@ -152,24 +148,18 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
         send(handler, said.encode(), "text/plain; charset=utf-8", "private, no-store")
         return
     wanted = ITEM.fullmatch(path)
-    if method != "GET" or path != "/catalogue" and not wanted:
+    if method != "GET" or path not in LISTS and not wanted:
         raise context.ApiError(404, "not_found", "Nothing here.")
     if wanted:
         file = conn.execute(f"SELECT f.* {MINE} AND i.id=?", (user["id"], wanted[1])).fetchone()
         if not file:
             raise context.ApiError(404, "not_found", "Nothing here.")
-        if wanted[2] == "cover":
-            picture = cover(conn, context.DATA_DIR, file["item_id"])
-            if not picture:
-                raise context.ApiError(404, "not_found", "Nothing here.")
-            send(handler, picture, "text/plain; charset=utf-8", "private, max-age=86400")
-            return
         if wanted[2] == "sum":
             send(handler, f"{file['sha256']} {file['extension'].lower()}\n".encode(), "text/plain; charset=utf-8", "private, no-store")
             return
         handler.send_stored_file(context.resolve_storage_path(file["storage_key"]), file["mime_type"], file["original_filename"], file["extension"], False)
         return
-    data = catalogue(conn, user["id"])
+    data = catalogue(conn, user["id"]) if path == "/catalogue" else handwriting(user["id"])
     tag = f'"{hashlib.sha256(data).hexdigest()[:32]}"'
     is_known = tag in (handler.headers.get("If-None-Match") or "")
     handler.send_response(304 if is_known else 200)

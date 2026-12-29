@@ -1256,7 +1256,7 @@ async function phone() {
 }
 
 async function tablet() {
-  const { pdf, txt } = items
+  const { pdf, txt, printed } = items
   const page = await Page.open()
   const inkAt = (n, u, v) => page.inside((_window, { reader }, n, u, v) => {
     const layer = reader.ink.layers.get(n)
@@ -1327,6 +1327,53 @@ async function tablet() {
     await atRest(page)
     const spread = await page.inside((_window, { reader }) => Object.values(reader.spreadPages()))
     return [wrong, is('the notes of the tablet are not in the list', notes.includes('3')), is('the page of the find is not open', spread.includes(3))]
+  })
+  await check('an EPUB has the notes at its own words, and small handwriting in the margin', async () => {
+    await page.visit(`/read/${printed.id}`)
+    await page.reading(printed.id)
+    await isPressed(true)
+    const spot = await page.until('the notes in the EPUB', (_window, { reader }) => {
+      const found = [...reader.tabletPages()]
+      const strokes = found.flatMap(([, { ink }]) => ink)
+      return found.some(([, { films }]) => films.length) && strokes.length > 4 && found.find(([, { slips }]) => slips.length)?.[0]
+    }, { ms: 4 * SLOW_MS, inside: true })
+    await page.inside((_window, { reader }, n) => reader.goToPage(n), spot)
+    await atRest(page)
+    await page.until('the ink of the page', (_window, { reader }, n) => reader.ink.layers.has(n), { ms: SLOW_MS, inside: true, values: [spot] })
+    await wait(400)
+    await page.picture('tablet-epub')
+    const wrong = await page.inside((_window, { reader }) => {
+      const clean = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+      const all = (part) => [...reader.tabletPages()].flatMap(([page, found]) => found[part].map((one) => ({ ...one, page })))
+      const [films, slips] = [all('films'), all('slips')]
+      const bad = []
+      for (const { page, boxes, text } of films) {
+        const words = reader.text.words(page)
+        const said = words && boxes.map(({ x0, x1, y0, y1 }) => words.lines.filter(({ base }) => base > y0 && base < y1).map(({ a, b }) => [...words.str.slice(a, b)].filter((_, k) => (words.xs[a + k] + words.xe[a + k]) / 2 > x0 && (words.xs[a + k] + words.xe[a + k]) / 2 < x1).join('')).join('')).join(' ')
+        if (said && text && !clean(text).startsWith(clean(said).slice(0, 20))) bad.push(`marked: ${said.slice(0, 60)}`)
+      }
+      for (const { page, x, y, wide, high } of slips) {
+        const lines = reader.text.words(page)?.lines ?? []
+        if (x < 0 || y < 0 || x + wide > 1 || y + high > 1) bad.push(`outside the page: ${[x, y, wide, high]}`)
+        if (lines.some(({ x0, x1, y0, y1 }) => x < x1 && x + wide > x0 && y < y1 && y + high > y0)) bad.push('handwriting lies on the print')
+      }
+      return bad
+    })
+    return [same('the faults', wrong, []), same('the own marks', await page.inside((_window, { reader }) => reader.ink.marks.size), 0)]
+  })
+  await check('one tap on small handwriting shows it large, and the next one takes it away', async () => {
+    const at = await page.inside((_window, { reader }) => {
+      const [page, { slips: [{ x, y, wide, high }] }] = [...reader.tabletPages()].find(([, { slips }]) => slips.length)
+      return reader.pagePx(page, x + wide / 2, y + high / 2)
+    })
+    const before = await page.inside((_window, { reader }) => reader.pageHere())
+    await page.inside((_window, { reader }, x, y) => reader.tap(x, y, 'mouse'), ...at)
+    const shown = await page.until('the slip', (window) => { const box = window.document.getElementById('tablet-slip'); if (!box?.checkVisibility()) return null; const { width, height, left, top, right, bottom } = box.getBoundingClientRect(); return { width, height, isInside: left >= 0 && top >= 0 && right <= window.innerWidth && bottom <= window.innerHeight } }, { inside: true })
+    await wait(300)
+    await page.picture('tablet-slip')
+    await page.inside((_window, { reader }, x, y) => reader.tap(x, y, 'mouse'), ...at)
+    const isGone = await page.inside((window) => !window.document.getElementById('tablet-slip').checkVisibility())
+    return [is('the slip is too small', shown.width > 150 && shown.height > 90), is('the slip leaves the screen', shown.isInside), is('the slip stays', isGone), same('the page', await page.inside((_window, { reader }) => reader.pageHere()), before)]
   })
   await check('a book without tablet notes has no button', async () => {
     await page.visit(`/read/${txt.id}`)

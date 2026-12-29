@@ -816,6 +816,33 @@ body[data-mode='shelf'] #bar-name {
   opacity: 0;
 }
 
+#tablet-slip:not([hidden]) {
+  position: fixed;
+  z-index: 12;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  animation: slip-in 0.18s var(--glide);
+}
+
+#tablet-slip canvas {
+  display: block;
+}
+
+@keyframes slip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #tablet-slip:not([hidden]) {
+    animation: none;
+  }
+}
+
 .finds .tablet svg {
   display: inline-block;
   width: 18px;

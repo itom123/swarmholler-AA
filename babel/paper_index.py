@@ -42,14 +42,19 @@ PIECES = (
     f"WHERE p.is_current AND p.revision IN (SELECT value FROM json_each(:keys)) ORDER BY p.revision, {IN_ORDER}"
 )
 PLACED = (
-    f"SELECT r.id AS revision, g.source_page FROM revisions r {ON_TABLET} "
-    "WHERE d.kind = 'pdf' AND g.source_page IS NOT NULL AND d.id IN (SELECT value FROM json_each(:documents)) ORDER BY g.source_page, d.modified_ms, g.number"
+    f"SELECT r.id AS revision, CASE d.kind WHEN 'epub' THEN g.number ELSE g.source_page END AS page FROM revisions r {ON_TABLET} "
+    "WHERE (d.kind = 'epub' OR d.kind = 'pdf' AND g.source_page IS NOT NULL) AND d.id IN (SELECT value FROM json_each(:documents)) ORDER BY page, d.modified_ms, g.number"
 )
 LEADS = (
     "SELECT r.id AS revision, d.title, g.number, d.kind FROM ink_candidates c JOIN inks i ON i.key = c.ink AND i.owner = :owner "
     f"JOIN revisions r ON r.ink = i.key AND r.state = 'read' {ON_TABLET} AND g.newest = r.key WHERE c.status = 'candidate' "
     "AND NOT EXISTS (SELECT 1 FROM json_each(:parts) WHERE instr(c.folded, value) = 0) AND NOT EXISTS (SELECT 1 FROM transcripts t WHERE t.ink = i.key) "
     "GROUP BY g.key ORDER BY d.modified_ms DESC, g.key LIMIT :limit"
+)
+WIDE_INK = (
+    "SELECT d.id AS document, d.title, g.number, c.text FROM ink_candidates c JOIN inks i ON i.key = c.ink AND i.owner = :owner "
+    f"JOIN revisions r ON r.ink = i.key AND r.state = 'read' {ON_TABLET} AND g.newest = r.key WHERE c.status = 'candidate' AND c.language IN ('zh-Hans', 'ja', 'ko') "
+    "ORDER BY d.modified_ms DESC, d.id, g.number, c.language"
 )
 
 
@@ -160,11 +165,17 @@ class Index:
             for row in rows}
 
     def placed(self, documents: Iterable[str]) -> dict[str, int]:
-        return {row["revision"]: row["source_page"] for row in self.rows(PLACED, documents=json.dumps(sorted(documents)))}
+        return {row["revision"]: row["page"] for row in self.rows(PLACED, documents=json.dumps(sorted(documents)))}
+
+    def has_candidates(self) -> bool:
+        return bool(self.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ink_candidates' AND :owner IS NOT NULL"))
+
+    def wide_ink(self) -> list[sqlite3.Row]:
+        return self.rows(WIDE_INK) if self.has_candidates() else []
 
     def leads(self, query: str, limit: int = MOST_LEADS) -> list[Lead]:
         parts = paper_words.folded(query).split()
-        if not parts or not self.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ink_candidates' AND :owner IS NOT NULL"):
+        if not parts or not self.has_candidates():
             return []
         return [Lead(row["revision"], row["title"], row["number"], format_of(row["kind"])) for row in self.rows(LEADS, parts=json.dumps(parts), limit=limit)]
 
@@ -223,7 +234,7 @@ def layers(owner: int | str, revisions: Iterable[str], with_data: bool = True) -
         return found
     with contextlib.suppress(Unreadable), _opened(place.with_name(LAYERS_NAME), LAYERS) as conn:
         for row in conn.execute(
-                f"SELECT revision, {'data' if with_data else 'NULL AS data'} FROM layers WHERE owner = ? AND format = 1 AND revision IN (SELECT value FROM json_each(?))",
+                f"SELECT revision, {'data' if with_data else 'NULL AS data'} FROM layers WHERE owner = ? AND format IN (1, 2, 3) AND revision IN (SELECT value FROM json_each(?))",
                 (str(owner), json.dumps(sorted(set(revisions))))):
             found[row["revision"]] = json.loads(zlib.decompressobj().decompress(row["data"], MOST_LAYER)) if with_data else {}
     return found

@@ -14,6 +14,7 @@ import threading
 import time
 import zipfile
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 NAME = "tablet-inbox"
@@ -21,12 +22,14 @@ UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 PAGE = rf"(?:{UUID}|\d{{1,5}})"
 NOTE = re.compile(rf"/notes/({UUID}(?:\.(?:metadata|content|pagedata)|/{PAGE}(?:\.rm|-metadata\.json)|\.highlights/{PAGE}\.json))")
 BOOK = re.compile(rf"/books/({UUID}\.(pdf|epub))/([0-9a-f]{{64}})/(\d{{1,10}})/(ask|\d{{1,10}})")
+RENDERING = re.compile(rf"/renderings/({UUID}\.pdf)/([0-9a-f]{{64}})/(\d{{1,9}})/(ask|\d{{1,9}})")
 ROW = re.compile(rf"({UUID}) (pdf|epub) (\d{{1,10}}) (\d{{1,12}}) ([0-9a-f]{{64}})")
 SUM = re.compile(r"[0-9a-f]{64}")
 MEBIBYTE = 1024 * 1024
 MOST_BODY = 16 * MEBIBYTE
 MOST_LIST = MEBIBYTE
 MOST_BOOK = 1024 * MEBIBYTE
+MOST_RENDERING = 128 * MEBIBYTE
 MOST_HELD = 20 * 1024 * MEBIBYTE
 MOST_FILES = 200_000
 MOST_A_DAY = 12 * 1024 * MEBIBYTE
@@ -123,11 +126,17 @@ class Inbox:
         return False
 
     def book(self, name: str, kind: str, sha256: str, size: int, at: str) -> str:
+        return self.piece(self.root / "books" / name, kind, sha256, size, at, MOST_BOOK, lambda: self.has(name[:36], sha256))
+
+    def rendering(self, name: str, sha256: str, size: int, at: str) -> str:
+        return self.piece(self.root / "renderings" / name, "pdf", sha256, size, at, MOST_RENDERING, lambda: False)
+
+    def piece(self, place: Path, kind: str, sha256: str, size: int, at: str, most: int, is_known: Callable[[], bool]) -> str:
         data = self.body(MOST_BODY)
-        if not 0 < size <= MOST_BOOK or at == "ask" and data:
+        if not 0 < size <= most or at == "ask" and data:
             raise self.refuse(400, "invalid_request", "This request is not valid.")
-        place, part = self.root / "books" / name, self.root / "parts" / f"{name}.{sha256}"
-        if self.has(name[:36], sha256) or place.is_file() and sum_of(place) == sha256:
+        part = self.root / "parts" / f"{place.name}.{sha256}"
+        if is_known() or place.is_file() and sum_of(place) == sha256:
             part.unlink(missing_ok=True)
             return "have\n"
         there = part.stat().st_size if part.is_file() else 0
@@ -183,6 +192,8 @@ class Inbox:
             return "ok\n"
         if book := BOOK.fullmatch(path):
             return self.book(book[1], book[2], book[3], int(book[4]), book[5])
+        if rendering := RENDERING.fullmatch(path):
+            return self.rendering(rendering[1], rendering[2], int(rendering[3]), rendering[4])
         raise self.refuse(404, "not_found", "Nothing here.")
 
 

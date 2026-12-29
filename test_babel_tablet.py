@@ -160,23 +160,6 @@ class Books(TabletCase):
         self.file("Orchard", b"epub", extension="epub")
         self.assertEqual({row[0]: row[6] for row in self.books()}, {"Harbour": "pdf", "Orchard": "epub"})
 
-    def test_a_cover_comes_in_a_form_that_the_tablet_can_show(self):
-        from PIL import Image
-        item, digest = self.file("Harbour", b"%PDF harbour")
-        other, theirs = self.file("Private of another", b"%PDF two", MEMBER)
-        bare, _ = self.file("No cover", b"%PDF three")
-        for sha256 in (digest, theirs):
-            place = self.tablet.covers.file_of(Path(self.server.DATA_DIR), sha256, 160)
-            place.parent.mkdir(parents=True, exist_ok=True)
-            Image.new("RGB", (160, 240), (200, 30, 40)).save(place, "WEBP")
-            self.conn.execute("INSERT OR REPLACE INTO covers(sha256,status,width,height,tint,recipe,available_at,created_at) VALUES(?,'made',160,240,'aabbcc',1,?,?)", (sha256, made.WHEN, made.WHEN))
-        self.conn.commit()
-        status, _, data = self.get(f"/tablet/items/{item}/cover")
-        kind, _, text = data.decode().partition(",")
-        self.assertEqual((status, kind, Image.open(io.BytesIO(base64.b64decode(text))).format), (200, "data:image/jpeg;base64", "JPEG"))
-        self.assertEqual([self.get(f"/tablet/items/{one}/cover")[0] for one in (other, bare)], [404, 404])
-        self.assertEqual(self.get(f"/tablet/items/{item}/cover", "")[0], 401)
-
     def test_the_same_file_is_listed_one_time(self):
         self.file("Harbour", b"%PDF same")
         self.file("Harbour, second entry", b"%PDF same", MEMBER)
@@ -227,6 +210,20 @@ class Books(TabletCase):
             connection.request(method, "/api/v2/tablet/catalogue", headers={"Authorization": f"Bearer {self.key}"})
             answer = connection.getresponse()
             self.assertEqual((answer.status, bool(answer.read())), (200, method == "GET"))
+
+    def test_the_tablet_gets_the_wide_handwriting_of_its_own_account(self):
+        notes = made.Notes(self.home / "ink.sqlite3")
+        for owner, text in ((OWNER, "港口 笔记, abc"), (MEMBER, "别人的字")):
+            page = notes.page(notes.document("Notes", "notebook", owner), ink=True)
+            notes.guess(page, text, language="zh-Hans")
+            notes.guess(page, "harbour", language="en")
+        notes.conn.commit()
+        self.assertEqual(json.loads(self.get("/tablet/handwriting")[2]), {"version": 1, "pages": []})
+        with patch.object(self.tablet.paper_index, "_place", self.home / "ink.sqlite3"):
+            status, headers, data = self.get("/tablet/handwriting")
+            self.assertEqual((status, [row[1:] for row in json.loads(data)["pages"]]), (200, [["Notes", 1, "港口笔记"]]))
+            self.assertEqual(self.get("/tablet/handwriting", If_None_Match=headers["etag"])[0], 304)
+        self.assertEqual(self.get("/tablet/handwriting", "")[0], 401)
 
     def test_an_unchanged_catalogue_is_not_sent_again(self):
         self.file("Harbour", b"%PDF harbour")
@@ -382,6 +379,15 @@ class Sending(TabletCase):
         self.assertEqual(self.send_book(data), [str(mebibyte), str(2 * mebibyte), "have"])
         self.assertEqual({name: hashlib.sha256(held).hexdigest() for name, held in self.held().items()}, {f"books/{self.name}.pdf": digest})
         self.assertEqual(self.send_book(data), ["have"])
+
+    def test_the_pages_of_an_epub_lie_apart_from_the_books(self):
+        data = b"%PDF " + b"y" * (1024 * 1024) + b"\n%%EOF"
+        address = f"/renderings/{self.name}.pdf/{hashlib.sha256(data).hexdigest()}/{len(data)}"
+        said = [self.post(f"{address}/ask", b""), self.post(f"{address}/0", data[:1024 * 1024]), self.post(f"{address}/{1024 * 1024}", data[1024 * 1024:]), self.post(f"{address}/ask", b"")]
+        self.assertEqual(said, [(200, "0\n"), (200, f"{1024 * 1024}\n"), (200, "have\n"), (200, "have\n")])
+        self.assertEqual(self.held(), {f"renderings/{self.name}.pdf": data})
+        self.assertEqual(self.post(f"/renderings/{self.name}.pdf/{'0' * 64}/{129 * 1024 * 1024}/ask", b"")[0], 400)
+        self.assertEqual(self.post(f"/renderings/{self.name}.epub/{'0' * 64}/9/ask", b"")[0], 404)
 
     def test_a_part_that_was_cut_off_is_taken_back_to_a_whole_step(self):
         data = b"%PDF " + b"x" * (2 * 1024 * 1024) + b"\n%%EOF"

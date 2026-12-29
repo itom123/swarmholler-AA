@@ -2,6 +2,9 @@ import { InkLayer } from '../js/ink.js'
 import { nameIt } from '../js/icons.js'
 import { call } from './account.js'
 import { itemOf, isPages } from './forms.js'
+import { open as openPrint } from './printed.js'
+import * as slip from './slip.js'
+import { bare, besideLines, boxesOf, drawnAt, layInMargin, locateAll, loosened, marginOf, onWords, readBook, spotOf } from './tied.js'
 
 const HIDDEN = 'folio.tablet.hidden'
 const NEW_UNITS = 227 / 72
@@ -15,6 +18,8 @@ const WORDS_MS = 8000
 const PENCILS = new Set([1, 7, 13, 14])
 const MARKERS = new Set([5, 18, 23])
 const COVER = 0.8
+const NUMBER_HIGH = 0.012
+const BAR = { apart: 0.012, wide: 0.004 }
 const LIGHT = { yellow: [255, 240, 130, 0.8], green: [176, 238, 142, 0.62], pink: [255, 150, 200, 0.48], grey: [196, 196, 200, 0.6], blue: [150, 208, 255, 0.55] }
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.8" y="3.4" width="14.4" height="17.2" rx="2.4"/><path d="M8.2 14.4c1.5-4.4 2.8-5.4 3.4-4.7.8 1.1-1.9 4.5-.5 5 1.2.4 1.8-2.1 2.8-2.1.8 0 .6 1.5 1.9 1.5"/></svg>'
 
@@ -49,6 +54,10 @@ function drawn([tool, paint, moves], { ink, wide }) {
     pts.push(pts[0] + 0.0005, pts[1])
     widths.push(widths[0])
   }
+  return looks(tool, paint, pts, widths)
+}
+
+function looks(tool, paint, pts, widths) {
   const w = widths.reduce((sum, one) => sum + one, 0) / widths.length || 0.001
   const look = { c: rgb(paint), w: round(w), wf: widths.map((one) => Math.round((100 * one) / w) / 100 || 1), pts, tip: 'round' }
   if (MARKERS.has(tool)) return { ...look, tool: 'yellow', a: 0.6 }
@@ -56,10 +65,8 @@ function drawn([tool, paint, moves], { ink, wide }) {
   return { ...look, tool: 'pen', a: 0.96 }
 }
 
-const bare = (text) => text.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-
 function likeness(one, other) {
-  const [short, long] = [bare(one), bare(other)].sort((a, b) => a.length - b.length)
+  const [short, long] = [bare(one).str, bare(other).str].sort((a, b) => a.length - b.length)
   if (!short || short === long) return short ? 1 : 0
   const pairs = new Map()
   for (let k = 0; k + 1 < long.length; k += 1) pairs.set(long.slice(k, k + 2), (pairs.get(long.slice(k, k + 2)) ?? 0) + 1)
@@ -93,9 +100,13 @@ function placed(text, boxes, { ink, byOrigin }, words) {
   return there > here ? origin : shown
 }
 
-function lit([colour, text, boxes], spot, { words }) {
+function filmOf(colour) {
   const [r, g, b, a] = LIGHT[colour] ?? (colour[0] === '#' ? [...rgb(colour), 0.75] : LIGHT.yellow)
-  return { c: [r, g, b], a, text, boxes: placed(text, boxes, spot, words) }
+  return { c: [r, g, b], a }
+}
+
+function lit([colour, text, boxes], spot, { words }) {
+  return { ...filmOf(colour), text, boxes: placed(text, boxes, spot, words) }
 }
 
 const marksOf = ({ c, a, text, boxes }, place) => boxes.map(({ x0, y0, x1, y1 }, at) => {
@@ -130,6 +141,43 @@ export function partsOf(layer, geometry) {
     marks: films.flatMap((film) => marksOf(film, geometry.place)),
     ink: layer.strokes.filter(([, , moves]) => moves.length).map((one) => drawn(one, spot)).filter(isHere),
   }
+}
+
+const strokeOf = ({ tool, paint, points }) => {
+  const rows = points.length === 1 ? [points[0], [points[0][0] + 0.0005, ...points[0].slice(1)]] : points
+  return looks(tool, paint, rows.flatMap(([x, y]) => [round(x), round(y)]), rows.map((row) => row[2]))
+}
+
+const slipOf = ({ w, h, s, t }) => ({ w, h, t, strokes: (wide, high) => drawnAt({ s, x: 0, y: 0, scale: 1 }, 1).map(({ points, ...one }) => strokeOf({ ...one, points: points.map(([x, y, width]) => [x / wide, y / high, width / wide]) })) })
+
+export function pageOfNotes(items, { words, place, isRight, taken = [] }) {
+  const found = { films: [], marks: [], ink: [], slips: [] }
+  const beside = []
+  for (const { note, piece, isNear, isFirst } of items) {
+    if (note.k === 'lit' && !isNear) {
+      const film = { ...filmOf(note.c), text: isFirst ? note.t : '', boxes: boxesOf(words, piece) }
+      if (!film.boxes.length) continue
+      found.films.push(film)
+      found.marks.push(...marksOf(film, place))
+    } else if (note.k === 'lit') {
+      const line = spotOf(words, piece)
+      const margin = marginOf(words, isRight)
+      const x = margin.isRight ? margin.left - BAR.apart / 2 : margin.right + BAR.apart / 2
+      if (line) found.ink.push({ ...looks(17, `#${filmOf(note.c).c.map((one) => Math.round(0.86 * one).toString(16).padStart(2, '0')).join('')}`, [x, line.y0, x, line.y1].map(round), [BAR.wide, BAR.wide]), t: note.t })
+    } else if (note.k === 'on' && !isNear) found.ink.push(...onWords(words, piece, note, place).map(strokeOf))
+    else if (note.k === 'by' && !isNear) found.ink.push(...besideLines(words, piece, note, place).map(strokeOf))
+    else if (isFirst) {
+      const line = spotOf(words, piece)
+      beside.push({ ...(note.k === 'note' ? note : loosened(note)), v: line ? line.y0 : 0.1 })
+    }
+  }
+  if (beside.length) {
+    for (const one of layInMargin(beside, marginOf(words, isRight), place, taken)) {
+      found.ink.push(...drawnAt(one, place).map(strokeOf))
+      found.slips.push({ x: one.x, y: one.y, wide: one.wide, high: one.high, ...slipOf(one) })
+    }
+  }
+  return found
 }
 
 let app = null
@@ -206,7 +254,50 @@ export function connect(folio) {
     return { words, width: view.width, height: view.height, place: d.Wp / d.Hp, toView: view.rotation ? undefined : (x, y) => view.convertToViewportPoint(x, y) }
   }
 
+  const wholeText = (mine) => new Promise((done) => {
+    const { text } = reader
+    if (!text) return done(null)
+    text.hurry()
+    const look = () => {
+      if (!isHere(mine) || reader.text !== text) done(null)
+      else if (text.ready) done(text.pages)
+      else return false
+      return true
+    }
+    if (look()) return
+    const stop = text.onRead(() => { if (look()) stop() })
+  })
+
+  async function bringTied(mine, wanted) {
+    for (let at = 0; at < wanted.length; at += AT_ONCE) {
+      const pages = wanted.slice(at, at + AT_ONCE)
+      const { layers } = await ask({ pages })
+      if (!isHere(mine)) return
+      for (const page of pages) mine.notes.delete(page)
+      for (const { page, notes = [] } of layers) mine.notes.set(page, [...(mine.notes.get(page) ?? []), ...notes])
+    }
+    const pages = await wholeText(mine)
+    if (!pages || !isHere(mine)) return
+    const all = [...mine.notes].sort(([a], [b]) => a - b).flatMap(([from, notes]) => notes.map((note) => ({ from, note })))
+    mine.text ??= readBook(pages)
+    mine.placed = locateAll(mine.text, all.map(({ note }) => note)).map((found, k) => ({ ...all[k], ...found }))
+    const items = new Map()
+    for (const { note, pieces = [], isNear } of mine.placed) pieces.forEach((piece, k) => items.set(piece.page, [...(items.get(piece.page) ?? []), { note, piece, isNear, isFirst: k === 0 }]))
+    const here = reader.pageHere()
+    const order = [...new Set([...items.keys(), ...mine.drawn.keys()])].sort((a, b) => Math.abs(a - here) - Math.abs(b - here))
+    const place = reader.d.Wp / reader.d.Hp
+    for (const page of order) {
+      const words = items.has(page) ? await wordsOn(page) : null
+      if (!isHere(mine)) return
+      const taken = (openPrint.prints?.begins ?? []).filter(([n]) => n === page).map(([, v]) => [v - NUMBER_HIGH, v + NUMBER_HIGH])
+      if (words) mine.drawn.set(page, pageOfNotes(items.get(page), { words, place, isRight: !!reader.sideWith(page), taken }))
+      else mine.drawn.delete(page)
+      if (isOn) repaint([page])
+    }
+  }
+
   async function bring(mine, wanted) {
+    if (mine.isTied) return bringTied(mine, wanted)
     const here = reader.pageHere()
     const back = (page) => reader.doc.back?.(page) ?? page
     const order = wanted.sort((a, b) => Math.abs(back(a) - here) - Math.abs(back(b) - here))
@@ -253,9 +344,9 @@ export function connect(folio) {
   function open() {
     book = null
     wear()
+    slip.close()
     const { meta, visit } = reader
-    if (isPages(meta.id) || meta.text) return
-    book = { visit, tags: new Map(), drawn: new Map(), finds: new Map(), isBusy: false, isOver: false }
+    book = { visit, isTied: isPages(meta.id) || !!meta.text, tags: new Map(), notes: new Map(), placed: [], drawn: new Map(), finds: new Map(), isBusy: false, isOver: false }
     void look(book)
   }
 
@@ -265,6 +356,7 @@ export function connect(folio) {
   }
   reader.close = (...how) => {
     book = null
+    slip.close()
     wear()
     return close(...how)
   }
@@ -275,6 +367,7 @@ export function connect(folio) {
   button.addEventListener('click', () => {
     if (!book) return
     isOn = !isOn
+    slip.close()
     try { localStorage.setItem(HIDDEN, isOn ? '0' : '1') } catch { }
     wear()
     repaint(book.drawn.keys())
@@ -283,9 +376,43 @@ export function connect(folio) {
 
   ui.fillNotes = (box) => lend(reader.ink, [...(book?.drawn.keys() ?? [])], all, () => fillNotes(box))
 
-  const rowOf = ({ page, text }) => {
-    const name = escaped(String(reader.pageName(reader.doc.back?.(page) ?? page)))
-    return `<li><button type="button" data-page="${reader.doc.back?.(page) ?? page}"><span class="w tablet">${ICON}${text ? escaped(text) : 'Possible handwriting'}</span><span class="n">${name}</span></button></li>`
+  reader.tabletPages = () => book?.drawn ?? new Map()
+  const slipAt = (x, y) => {
+    const hit = isOn && book?.isTied && !reader.tool ? reader.hitPage(x, y) : null
+    return hit && { note: slip.under(book.drawn.get(hit.page)?.slips, hit.u, hit.v), page: hit.page }
+  }
+  const tap = reader.tap.bind(reader)
+  reader.tap = (x, y, ...more) => {
+    if (slip.close()) return
+    const { note, page } = slipAt(x, y) ?? {}
+    const spot = note && !reader.pickFlag(x, y) && reader.pagePx(page, note.x + note.wide / 2, note.y + note.high / 2)
+    if (!spot) return tap(x, y, ...more)
+    app.clearPeek()
+    slip.open(note, spot, 'Handwriting')
+  }
+  const mouseHover = reader.mouseHover.bind(reader)
+  reader.mouseHover = (x, y) => {
+    mouseHover(x, y)
+    if (slipAt(x, y)?.note) app.canvas.style.cursor = 'pointer'
+  }
+  window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && slip.close()) event.stopImmediatePropagation() }, true)
+  window.addEventListener('wheel', slip.close, { passive: true })
+  window.addEventListener('resize', slip.close)
+
+  function whereIs({ page, text }) {
+    if (!book.isTied) return reader.doc.back?.(page) ?? page
+    const own = book.placed.filter(({ from, pieces }) => from === page && pieces?.length)
+    const said = text && bare(text).str
+    const exact = said && own.find(({ note }) => { const words = bare(note.t).str; return words && (words.includes(said) || said.includes(words)) })
+    return (exact || own.find(({ note }) => text ? note.k === 'lit' : note.k !== 'lit') || own[0])?.pieces[0].page ?? null
+  }
+
+  const rowOf = (found) => {
+    const page = whereIs(found)
+    if (!page) return ''
+    const { text } = found
+    const name = escaped(String(reader.pageName(page)))
+    return `<li><button type="button" data-page="${page}"><span class="w tablet">${ICON}${text ? escaped(text) : 'Possible handwriting'}</span><span class="n">${name}</span></button></li>`
   }
 
   function addFinds() {
