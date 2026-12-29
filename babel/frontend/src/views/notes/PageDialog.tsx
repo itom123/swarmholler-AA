@@ -64,6 +64,7 @@ export function ShareDialog({ leaf, shared, onOut, onGone, onClose, onEnd }: Omi
   const hasEnded = useRef(false)
   const why = useId()
   const digest = whole?.digest ?? null
+  const reviewed = whole?.hits[0] ?? leaf
   const isShared = whole?.shared ?? shared
   const isGone = !!trouble?.isGone
   const canShare = !isShared && digest !== null
@@ -105,10 +106,10 @@ export function ShareDialog({ leaf, shared, onOut, onGone, onClose, onEnd }: Omi
         {!isShared && !cannotShare && <GlassDialogDescription>{NOTES.shareText}</GlassDialogDescription>}
         <div ref={page} className="note-page" role="region" aria-label={NOTES.whole} tabIndex={0}>
           <div className="note-top">
-            <Sheet leaf={leaf} />
+            <Sheet leaf={reviewed} />
             <div>
-              <p className="note-top__title">{leaf.title}</p>
-              <p className="note-top__place">{nameOf(leaf)}</p>
+              <p className="note-top__title">{reviewed.title}</p>
+              <p className="note-top__place">{nameOf(reviewed)}</p>
             </div>
           </div>
           {trouble && !isGone && <Lost trouble={trouble} onRetry={load} />}
