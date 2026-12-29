@@ -153,7 +153,7 @@ The first reading of a scan covers only its front and back pages, because the de
 3. **Place.** The engine gives a box for each paragraph, not for each line. `text_layer.py` looks for the printed lines in the box, also if the page is slightly turned, and shares the words between them by their width. An answer with far more words than the box can hold is a repetition and is not used.
 4. **Write.** The words are invisible text over the page. The page picture does not change.
 5. **Check.** Each page must look exactly the same as before, and at least 90% of the letters must come back from the new file. A page that loses letters, for example calligraphy with characters that touch, stays without text; `reason` names it. If a page looks different, or more than a quarter of the pages lose letters, the file does not change. A damaged page that no program can open becomes an empty page, so the page numbers stay the same; the file from before is kept as always.
-6. **Exchange.** As for [two-page sheets](#two-page-sheets). The file from before goes to `data/uncut-originals/`, but not if the book has a kept original already. Notes stay, because the page pictures are the same.
+6. **Exchange.** As for [two-page sheets](#two-page-sheets). The file from before goes to `data/uncut-originals/`, but not if the book has a kept original already. Notes stay, because the page pictures are the same. The cover stays too, also if a person chose or refused it.
 
 A file that failed waits for a better version: change `RECIPE` in `full_text.py`, and the worker tries all of them again at its next start, with the pages that it has read already.
 

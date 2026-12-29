@@ -277,6 +277,15 @@ async function openWith(item, trip, open) {
   return isDone || openWith(item, trip, open)
 }
 
+export async function add(item) {
+  await place.pull(item.id)
+  await fetchForm(item, () => {}, new AbortController().signal)
+  const added = await place.addToReading(item.id)
+  if (app.reader.isOpen || coming) app.libraryDirty = true
+  else await app.loadLibrary()
+  return !!added
+}
+
 export async function read(item, trip) {
   const { reader } = app
   const { signal } = trip

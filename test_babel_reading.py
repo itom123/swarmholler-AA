@@ -381,6 +381,149 @@ class ShelfTests(unittest.TestCase):
     def saved(self, name, revision):
         return 200, {"ok": True, "id": name, "revision": revision, "file": mock.ANY}
 
+    def commissions(self):
+        jackets = self.mod.jackets
+        self.addCleanup(self.change, "DELETE FROM jacket_requests")
+        self.addCleanup(self.change, "DELETE FROM jacket_designs")
+        self.enterContext(mock.patch.object(jackets, "configured", return_value=True))
+        return jackets, mock.Mock(return_value={name: values[0] for name, values in jackets.CHOICES.items()})
+
+    def add(self, item, uid=MEMBER, look=None, **options):
+        sha = self.conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (item,)).fetchone()[0]
+        return self.req("POST", f"/{item}?file={sha}", uid, {"book": {"pages": 36, "look": look or {}, "shelf": "Private shelf"}}, **options)
+
+    def jacket(self, item, uid=MEMBER):
+        viewer = self.conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        return next((entry.get("jacket") for entry in self.mod.library_feed().changes(viewer).items if entry["id"] == item), None)
+
+    def test_import_navigation_vault_ordinary_read_reload_and_sync_never_order_a_jacket(self):
+        jackets, designer = self.commissions()
+        item = self.item(OTHER, "public")
+        self.assertIsNone(self.jacket(item))
+        self.assertEqual(self.req("POST", f"/{item}/keep", body={}, prefix="/api/v2/items")[0], 200)
+        self.assertIsInstance(self.words(item), str)
+        self.assertEqual(self.keep(item, book={"pages": 36, "look": {}, "added": True})[0], 200)
+        self.assertEqual(self.keep(item, 1)[0], 200)
+        self.assertIn(item, self.shelf())
+        self.assertIsNone(self.jacket(item))
+        self.assertEqual(self.add(item)[0], 409)
+        self.assertEqual(self.place(item), 2)
+        self.assertFalse(jackets.run_one(self.conn, designer))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM jacket_requests").fetchone()[0], 0)
+        designer.assert_not_called()
+
+    def test_one_design_for_identical_files_only_on_the_requesting_members_shelves(self):
+        jackets, designer = self.commissions()
+        item = self.item(visibility="public", words="Identical invented edition")
+        other = self.item(OTHER, words="Identical invented edition")
+        self.assertEqual(self.add(item)[0], 200)
+        self.assertEqual(self.add(item)[0], 409)
+        self.assertIsNone(self.jacket(item))
+        self.assertTrue(jackets.run_one(self.conn, designer))
+        self.assertEqual(self.jacket(item), designer.return_value)
+        self.assertIsNone(self.jacket(item, OTHER))
+        self.assertIsNone(self.jacket(item, ADMIN))
+        self.assertEqual(self.add(other, OTHER)[0], 200)
+        self.assertEqual(self.jacket(other, OTHER), designer.return_value)
+        self.assertFalse(jackets.run_one(self.conn, designer))
+        designer.assert_called_once()
+        shape = designer.call_args.args[0]
+        self.assertEqual(set(shape), {"title", "byline"})
+        self.assertNotRegex(json.dumps(shape), f"Synthetic|Private|{item}|{other}")
+        self.assertEqual(self.keep(item, 1, book={"pages": 36, "look": {"own": 1}})[0], 200)
+        self.assertIsNone(self.jacket(item))
+        self.assertEqual(self.jacket(other, OTHER), designer.return_value)
+        self.assertEqual(self.req("DELETE", f"/{other}", OTHER)[0], 200)
+        self.assertIsNone(self.jacket(other, OTHER))
+
+    def test_two_members_and_two_workers_cannot_buy_two_jackets(self):
+        jackets, designer = self.commissions()
+        item = self.item(visibility="public")
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(2) as pool:
+            sha = self.conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (item,)).fetchone()[0]
+            body = {"book": {"pages": 36, "look": {}}}
+            results = list(pool.map(lambda uid: self.req("POST", f"/{item}?file={sha}", uid, body)[0], [MEMBER, OTHER]))
+            self.assertEqual(results, [200, 200])
+            barrier = threading.Barrier(2)
+
+            def work(_):
+                link = self.mod.db()
+                try:
+                    barrier.wait(timeout=5)
+                    return jackets.run_one(link, designer)
+                finally:
+                    link.close()
+
+            self.assertEqual(sorted(pool.map(work, range(2))), [False, True])
+        designer.assert_called_once()
+        self.assertEqual(self.jacket(item), self.jacket(item, OTHER))
+
+    def art(self, item):
+        self.change("INSERT INTO covers(sha256,status,width,height,tint,available_at,created_at) SELECT sha256,'made',600,900,'112233','now','now' FROM item_files WHERE item_id=?", item)
+
+    def test_only_an_authorised_fresh_add_of_a_bare_book_can_order(self):
+        jackets, designer = self.commissions()
+        item = self.item()
+        self.assertEqual(self.add(item, OTHER)[0], 404)
+        self.assertEqual(self.add(item, account=OTHER)[0], 403)
+        self.assertEqual(self.req("POST", f"/{item}?file=" + "f" * 64, body={"book": {"pages": 36, "look": {}}})[0], 409)
+        self.assertEqual(self.add(item, look={"own": 1})[0], 200)
+        real = self.item()
+        self.art(real)
+        self.assertEqual(self.add(real)[0], 200)
+        hidden = self.item()
+        self.art(hidden)
+        self.change("UPDATE covers SET hidden=1 WHERE sha256=(SELECT sha256 FROM item_files WHERE item_id=?)", hidden)
+        self.assertEqual(self.add(hidden)[0], 200)
+        paper = self.item()
+        self.change("UPDATE items SET kind='journal' WHERE id=?", paper)
+        self.assertEqual(self.add(paper)[0], 200)
+        with mock.patch.object(jackets, "configured", return_value=False):
+            self.assertEqual(self.add(self.item())[0], 200)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM jacket_requests").fetchone()[0], 0)
+        self.assertFalse(jackets.run_one(self.conn, designer))
+        designer.assert_not_called()
+
+    def test_cover_access_and_choice_are_checked_again_before_and_after_the_call(self):
+        jackets, designer = self.commissions()
+        for when in ("waiting", "working"):
+            for what in ("cover", "access", "choice", "removed"):
+                with self.subTest(when=when, what=what):
+                    item = self.item(OTHER, "public")
+                    self.assertEqual(self.add(item)[0], 200)
+
+                    def change(*_):
+                        if what == "cover":
+                            self.art(item)
+                        elif what == "access":
+                            self.show(item, "private")
+                        elif what == "choice":
+                            self.assertEqual(self.keep(item, 1, book={"look": {"own": 1}})[0], 200)
+                        else:
+                            self.assertEqual(self.req("DELETE", f"/{item}")[0], 200)
+                        return designer.return_value
+
+                    if when == "waiting":
+                        change()
+                        self.assertFalse(jackets.run_one(self.conn, designer))
+                        designer.assert_not_called()
+                    else:
+                        self.assertTrue(jackets.run_one(self.conn, change))
+                    self.assertIsNone(self.jacket(item))
+                    self.assertFalse(self.conn.execute("SELECT 1 FROM jacket_designs WHERE design IS NOT NULL").fetchone())
+
+    def test_a_failed_or_invalid_design_is_not_published_or_tried_again(self):
+        jackets, designer = self.commissions()
+        for answer in (ValueError(), [], {}, {**designer.return_value, "html": "not allowed"}, {**designer.return_value, "tone": "red"}):
+            item = self.item()
+            self.assertEqual(self.add(item)[0], 200)
+            designer.side_effect = [answer]
+            self.assertTrue(jackets.run_one(self.conn, designer))
+            self.assertFalse(jackets.run_one(self.conn, designer))
+            self.assertIsNone(self.jacket(item))
+        self.assertEqual(designer.call_count, 5)
+
     def test_a_book_keeps_its_place_and_marks_for_its_reader_alone(self):
         item_id = self.item(visibility="public")
         data = base64.b64encode(b"packed marks").decode()
