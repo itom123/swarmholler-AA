@@ -573,6 +573,22 @@ CREATE TABLE IF NOT EXISTS covers (
 
 CREATE INDEX IF NOT EXISTS covers_claim ON covers(status, available_at);
 
+CREATE TABLE IF NOT EXISTS jacket_requests (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  sha256  TEXT NOT NULL CHECK (length(sha256) = 64),
+  asked   INTEGER NOT NULL,
+  PRIMARY KEY (user_id, sha256)
+);
+
+CREATE INDEX IF NOT EXISTS jacket_requests_file ON jacket_requests(sha256);
+
+CREATE TABLE IF NOT EXISTS jacket_designs (
+  sha256 TEXT PRIMARY KEY CHECK (length(sha256) = 64),
+  started INTEGER NOT NULL,
+  design TEXT CHECK (design IS NULL OR (json_valid(design) AND json_type(design) = 'object'))
+);
+
 CREATE TABLE IF NOT EXISTS arrivals (
   id         TEXT PRIMARY KEY,
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

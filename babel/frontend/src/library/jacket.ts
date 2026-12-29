@@ -1,4 +1,4 @@
-import { jacketOf, type Jacket } from './cloth.ts'
+import { jacketWithDesign, type Jacket } from './cloth.ts'
 import { initialsOf, languageOf, linesOf, typeface, uprightTitle } from './lettering.ts'
 import type { Book } from './user-library.ts'
 
@@ -15,13 +15,13 @@ export function inkOf(hex: string) {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) > 0.18 ? '#182333' : '#fffbee'
 }
 
-function typeset(pen: Pen, text: string, face: string, sizes: number[], height: number, leading: number) {
+function typeset(pen: Pen, text: string, face: string, sizes: number[], height: number, leading: number, bold = false) {
   const measure = (line: string) => pen.measureText(line).width
   const first = text.match(/\p{L}/u)?.[0] ?? ''
   const rtl = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(first)
   pen.direction = rtl ? 'rtl' : 'ltr'
   for (const size of sizes) {
-    pen.font = `${size}px ${face}`
+    pen.font = `${bold ? '700 ' : ''}${size}px ${face}`
     const step = size * leading
     const last = size === sizes.at(-1)
     if (!last && step > height) continue
@@ -46,7 +46,7 @@ function typeset(pen: Pen, text: string, face: string, sizes: number[], height: 
 }
 
 export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number, width: number, small = false) {
-  const { cloth, title, author, language, paper } = jacket
+  const { cloth, title, author, language, paper, design } = jacket
   const height = WIDTH / aspect
   const lang = languageOf(language, title)
   canvas.lang = lang
@@ -59,16 +59,20 @@ export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number,
   pen.fillRect(0, 0, WIDTH, height + 2)
   pen.fillStyle = inkOf(cloth)
   const serif = `Baskerville, "Baskerville Old Face", "Palatino Linotype", Georgia, ${typeface(lang)}`
+  const made = design
+  const face = made?.face === 'grotesk' ? 'system-ui, sans-serif' : serif
+  const bold = made?.weight === 'bold'
+  const align = made?.align === 'end' ? 'end' : made?.align === 'step' ? 'step' : 'start'
   if (small) {
     pen.font = `380px ${serif}`
     pen.textAlign = 'center'
     pen.fillText(initialsOf(title), CENTRE, height * 0.58, MEASURE)
     return
   }
-  const top = height * 0.115
-  const bottom = height * 0.91
+  const top = height * (made?.position === 'low' ? 0.2 : made?.position === 'middle' ? 0.14 : 0.115)
+  const bottom = height * (made?.position === 'high' ? 0.84 : 0.91)
   const scale = Math.min(1, 0.88 / aspect)
-  const by = typeset(pen, author, 'system-ui, sans-serif', AUTHOR.map((n) => n * scale), height * 0.16, 1.25)
+  const by = typeset(pen, author, 'system-ui, sans-serif', AUTHOR.map((n) => n * scale), height * 0.16, 1.25, true)
   const room = bottom - top - by.height - (author ? height * 0.085 : 0)
   const column = !paper && aspect < 0.9 && uprightTitle(title)
   if (column) {
@@ -80,9 +84,9 @@ export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number,
     by.print(bottom - by.height, true)
   } else {
     const east = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(title)
-    const sizes = TITLE.filter((n) => n <= (paper ? 144 : east ? 220 : 288)).map((n) => n * scale)
-    const name = typeset(pen, title, serif, sizes, room, east ? 1.22 : 1.08)
-    name.print(top)
+    const sizes = TITLE.filter((n) => n <= (paper ? 144 : east ? 220 : made?.scale === 'quiet' ? 180 : made?.scale === 'poster' ? 340 : 288)).map((n) => n * scale)
+    const name = typeset(pen, title, face, sizes, room, east ? 1.22 : 1.08, bold)
+    name.print(top, align === 'step')
     by.print(paper ? top + name.height + height * 0.06 : bottom - by.height)
   }
 }
@@ -94,7 +98,7 @@ export function printJacket(book: Book, aspect: number) {
   const recent = printing.get(book)
   if (recent?.shape === shape) return recent.print
   const canvas = document.createElement('canvas')
-  paint(canvas, jacketOf(book), shape, 1024)
+  paint(canvas, jacketWithDesign(book), shape, 1024)
   const print = new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.94)).catch(() => null)
   printing.set(book, { shape, print })
   print.finally(() => { if (printing.get(book)?.print === print) printing.delete(book) })
