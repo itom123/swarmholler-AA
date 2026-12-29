@@ -58,7 +58,7 @@ The tablet and the reader set an EPUB on different pages. Thus the notes go to t
 | Handwriting | In the outer margin beside its sentence, as large as on the tablet if there is room, and smaller if not. A tap shows it large on a slip, and the next tap takes the slip away |
 
 - **Nothing new to learn.** It is the same button, the same search and the same list of notes as in a PDF. There is no sign on the page that tells about the tablet: the ink stands where a reader would write it.
-- **Small notes never lie on the print, on each other or on a printed page number** (`layInMargin` in `babel/reader/tied.js`).
+- **Small notes never lie on the print, on each other or on a printed page number** (`layInMargin` in `babel/reader/tied.js`). The margin is measured from the text of the page, not from a large title. Checked on 29 December 2026 in Chrome with the eight real books that have the most notes, numbers only: 641 highlights lie on their words, and 579 pieces of handwriting touch neither print nor each other.
 - **If the words are not found,** the words around them lead to the place. A highlight then is a line in the margin with its colour, not a guess on other words.
 - A phrase that occurs more than one time gets its place from the 80 letters before and after it, and then from the order of the notes.
 - The reader matches the words in the browser (`locateAll`), because each type and each device has its own pages. The longest real book with 497 notes takes 1.3 seconds, one time for each opening.

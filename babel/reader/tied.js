@@ -9,6 +9,7 @@ const PAPER_MM = 130
 const GAP = 0.012
 const EDGE = 0.012
 const LEAST_ROOM = 0.05
+const FARTHEST = 0.1
 const HEAD_FOOT = 0.03
 const FINE = 100
 const STEP = 8
@@ -255,8 +256,9 @@ export function besideLines(words, piece, { e, s }, place) {
 }
 
 export function marginOf(words, isRight) {
-  const wide = words.lines.length ? Math.max(...words.lines.map(({ h }) => h)) : 0
-  const lines = words.lines.filter(({ h, a, b }) => b - a > 3 && h > 0.5 * wide)
+  const sizes = words.lines.flatMap(({ h, a, b }) => Array(Math.max(0, b - a)).fill(h)).sort((one, other) => one - other)
+  const usual = sizes[sizes.length >> 1] ?? 0
+  const lines = words.lines.filter(({ h, a, b, x0, x1 }) => h > 0.5 * usual && (b - a > 3 || x0 > FARTHEST && x1 < 1 - FARTHEST))
   const [x0, x1] = lines.length ? [Math.min(...lines.map((line) => line.x0)), Math.max(...lines.map((line) => line.x1))] : [0.13, 0.87]
   const own = isRight ? 1 - x1 : x0
   const other = isRight ? x0 : 1 - x1
