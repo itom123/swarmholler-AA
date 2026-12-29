@@ -89,6 +89,14 @@ test('small notes stand in the outer margin beside their sentence and never on e
   assert.ok(many.at(-1).y + many.at(-1).high <= 1 && many[0].y >= 0)
 })
 
+test('a large title or a short last line does not move the margin into the print', () => {
+  const words = typed(['Harbour', 0.3, 0.05, 0.1], ...Array.from({ length: 12 }, (_, k) => ['x'.repeat(37), 0.11, 0.02, 0.3 + k * 0.028]))
+  words.lines[0].h = 0.08
+  assert.ok(marginOf(words, true).left >= 0.85)
+  const verse = typed(['a short verse', 0.11, 0.02, 0.3], ['42', 0.81, 0.02, 0.33])
+  assert.ok(marginOf(verse, true).left >= 0.85)
+})
+
 test('ink keeps its shape in the margin, and ink without its words becomes a note', () => {
   const [one] = drawnAt({ s: [[17, '#b33e39', [0, 0, 16, 800, 400, 16]]], x: 0.9, y: 0.2, scale: 0.001 }, 0.65)
   close(one.points[1], [1, 0.2 + 50 * 0.001 * 0.65, 0.002])
