@@ -280,6 +280,12 @@ class BookRuleTests(unittest.TestCase):
         for name in ("index.html", "requirements.txt", "source.json", "README.md", "docs/notes.txt"):
             self.assertIsNone(self.tool.forbidden_reason(name), name)
 
+    def test_temporary_scratch_files_are_refused(self):
+        for name in (".old_snap_hash_tmp.json", "fallback_tmp.json", "data.tmp.json", ".cache.json", "dir/_tmp.json"):
+            self.assertTrue(self.tool.forbidden_reason(name), name)
+        for name in ("source.json", "upstreams.lock.json", "arxiv_source.json", "zlib3_source.json", "tmp_report.py", "sync_tmp.py"):
+            self.assertIsNone(self.tool.forbidden_reason(name), name)
+
     def test_book_content_is_refused_under_any_name(self):
         for data in (
             EPUB, b"%PDF-1.7\n", b"\xef\xbb\xbf\n%PDF-1.7\n", b"{\\rtf1 text}", b"<?xml version='1.0'?>\n<FictionBook>",
