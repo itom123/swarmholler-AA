@@ -85,8 +85,18 @@ def described(root: Path) -> dict[str, dict]:
     return found
 
 
+def kind_of(root: Path, name: str) -> str | None:
+    with contextlib.suppress(OSError, ValueError):
+        said = json.loads((root / f"{name}.content").read_text(encoding="utf-8"))
+        return said.get("fileType") if isinstance(said, dict) else None
+    return None
+
+
 def file_of(root: Path, name: str) -> Path | None:
-    return next((path for path in (root / f"{name}.epub", root / f"{name}.pdf") if path.is_file()), None)
+    epub, pdf = root / f"{name}.epub", root / f"{name}.pdf"
+    if epub.is_file():
+        return epub
+    return pdf if pdf.is_file() and kind_of(root, name) == "pdf" else None
 
 
 def is_whole(path: Path) -> bool:
