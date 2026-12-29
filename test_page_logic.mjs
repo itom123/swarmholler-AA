@@ -16,8 +16,8 @@ const { journey } = await from('journey')
 const shelf = await from('shelf-list')
 const { isEcho } = await from('echo')
 const { picturesOf } = await from('covers')
-const { jacketOf } = await from('cloth')
-const { initialsOf, languageOf, linesOf, uprightTitle } = await from('lettering')
+const { jacketOf, jacketWithDesign } = await from('cloth')
+const { columnsOf, initialsOf, languageOf, linesOf, titleParts, uprightTitle } = await from('lettering')
 const { inkOf, paint, printJacket } = await from('jacket')
 
 const item = (id, createdAt, title = id) => ({ id, createdAt, title })
@@ -415,6 +415,16 @@ const stockOf = (...books) => ({ books, shelves: [{ id: 's-1', name: 'Thesis' }]
 const LIBRARY = { viewerId: ME, items: [titled('tide', 'The Measure of the Tide', 'Nadia Okafor'), titled('quarry', 'The Quiet Quarry', 'Tobias Achterberg'), titled('orchard', 'Reading the Orchard', 'Priya Raman')] }
 const STOCK = stockOf(card('tide', { openedAt: 3, status: 'finished', marks: [{ page: 4, label: '4', name: '', at: 0.1 }] }), card('quarry', { openedAt: 9, addedAt: 2, shelf: 's-1' }), card('orchard', { openedAt: 5, addedAt: 7, status: 'unread' }), card('gone'))
 
+test('old shelf colours do not override a fresh jacket and a chosen cloth still wins', () => {
+  const saved = stockOf(card('tide', { cloth: '#123456', marks: [{ page: 4 }] }), card('orchard', { chosenCloth: '#547698' }))
+  const [orchard, tide] = shelf.shelvedIn(saved, LIBRARY, new Set()).sort((a, b) => a.id.localeCompare(b.id))
+  assert.equal(tide.chosenCloth, undefined)
+  assert.equal(orchard.chosenCloth, '#547698')
+  assert.deepEqual(tide.marks, [{ page: 4 }])
+  assert.equal(tide.page, '12')
+  assert.equal(jacketOf(tide.item).title, LIBRARY.items[0].meta.title)
+})
+
 test('the shelf has the books that the library still has, the last one first', () => {
   assert.deepEqual(ids(shelf.shelvedIn(STOCK, LIBRARY, new Set())), ['quarry', 'orchard', 'tide'])
   assert.deepEqual(ids(shelf.shelvedIn(STOCK, LIBRARY, new Set(['quarry']))), ['orchard', 'tide'])
@@ -561,15 +571,28 @@ test('the ink on every automatic cloth has enough contrast for small type', () =
     return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
   }
   for (let coverHue = 0; coverHue < 360; coverHue++) {
-    const { cloth } = jacketOf(coming('new', { coverHue }))
-    const [dark, light] = [cloth, inkOf(cloth)].map(luminance).sort((a, b) => a - b)
-    assert.ok((light + 0.05) / (dark + 0.05) > 4.5, cloth)
+    for (const jacket of [undefined, { tone: 'pale' }, { tone: 'deep' }]) {
+      const { cloth } = jacketWithDesign(coming('new', { coverHue, jacket }))
+      assert.match(cloth, /^#[\da-f]{6}$/)
+      const [dark, light] = [cloth, inkOf(cloth)].map(luminance).sort((a, b) => a - b)
+      assert.ok((light + 0.05) / (dark + 0.05) > 4.5, cloth)
+    }
   }
 })
 
 test('jacket lettering keeps native scripts, joined characters and punctuation', () => {
   assert.deepEqual(uprightTitle('夏の雨'), ['夏', 'の', '雨'])
-  for (const line of ['木・火', '青いノート', '春 2020', '한글', '二つの空と二つの街']) assert.equal(uprightTitle(line), null)
+  for (const line of ['木・火', '青いノート', '春 2020', '한글', '一二三四五六七八九十一二三四五六七八九']) assert.equal(uprightTitle(line), null)
+  const japanese = columnsOf('二つの空と二つの街', 'ja')
+  assert.equal(japanese.columns.length, 2)
+  assert.equal(japanese.columns.flat().join(''), '二つの空と二つの街')
+  assert.equal(columnsOf('봄바람', 'ko').style, 'hangul')
+  assert.equal(columnsOf('봄 바람', 'ko'), null)
+  assert.equal(columnsOf('海上白云', 'zh').style, 'han')
+  assert.deepEqual(titleParts('Outer: The Rivers'), ['Outer:', 'The Rivers'])
+  assert.deepEqual(titleParts('短篇：风和雨'), ['短篇：', '风和雨'])
+  assert.deepEqual(titleParts('Silent Maps 静かな地図'), ['Silent Maps', '静かな地図'])
+  assert.equal(titleParts('The 12:30 Train'), null)
   assert.equal(initialsOf('「霞と雨」'), '霞と')
   assert.equal(initialsOf('暮色中的纸'), '暮色')
   assert.equal(initialsOf('A\u0301gua Nova'), 'A\u0301N')
@@ -590,15 +613,20 @@ test('one plain ground, title and author for the shelf and the 3D book', async (
   const pen = {
     scale() {},
     fillRect(...box) { grounds.push([this.fillStyle, ...box]) },
-    measureText(line) { return { width: Array.from(line).length * parseFloat(this.font) * 0.55 } },
-    fillText(line, x, y) { text.push([line, x, y, this.direction]) },
+    measureText(line) {
+      const size = Number(this.font.match(/([\d.]+)px/)[1])
+      const width = Array.from(line).length * size * 0.55
+      return { width, actualBoundingBoxLeft: this.direction === 'rtl' ? width : 0, actualBoundingBoxRight: this.direction === 'rtl' ? 0 : width, actualBoundingBoxAscent: 0.75 * size, actualBoundingBoxDescent: 0.18 * size }
+    },
+    fillText(line, x, y) { text.push([line, x, y, this.direction, this.font]) },
   }
   const canvas = { getContext: () => pen, toBlob(done) { done('printed') } }
   const work = coming('proof', { title: '夏の雨', authors: ['光'] })
   paint(canvas, jacketOf(work), 2 / 3, 200)
   assert.equal(grounds.length, 1)
   assert.deepEqual(text.map(([line]) => line), ['夏', 'の', '雨', '光'])
-  assert.ok(text.every(([, x, y], i) => x === 520 && (!i || y > text[i - 1][2])))
+  assert.ok(text.every(([, x, y], i) => x > 0 && x < 1000 && (!i || y > text[i - 1][2])))
+  assert.ok(text[0][1] === text[1][1] && text[0][1] > text[3][1])
   document.createElement = () => canvas
   const printed = printJacket(work, 2 / 3)
   assert.equal(printJacket(work, 2 / 3), printed)
@@ -607,7 +635,31 @@ test('one plain ground, title and author for the shelf and the 3D book', async (
   assert.deepEqual(grounds[0], grounds[1])
   paint(canvas, jacketOf(coming('rtl', { title: 'نور البحر', authors: [] })), 0.86, 150)
   assert.equal(text.at(-1)[3], 'rtl')
-  assert.equal(text.at(-1)[1], 920)
+  assert.equal(text.at(-1)[1], 938)
+  text.length = 0
+  paint(canvas, jacketOf(coming('pair', { title: 'Quiet Maps 静かな地図', authors: [] })), 2 / 3, 150)
+  assert.deepEqual(text.slice(-5).map(([line]) => line), ['静', 'か', 'な', '地', '図'])
+  assert.ok(text.at(-1)[1] > text[0][1])
+  text.length = 0
+  paint(canvas, jacketOf(coming('columns', { title: '朝の窓辺にて', authors: [] })), 2 / 3, 150)
+  assert.equal(text.map(([line]) => line).join(''), '朝の窓辺にて')
+  assert.ok(text[0][1] > text.at(-1)[1])
+  const designed = (title, jacket) => {
+    text.length = 0
+    paint(canvas, jacketWithDesign(coming('designed', { title, authors: [], jacket })), 2 / 3, 150)
+    return text.map(([line, x, y, , font]) => ({ line, x: Math.round(x), end: Math.round(x + pen.measureText.call({ font }, line).width), y, font }))
+  }
+  const quiet = { tone: 'deep', face: 'serif', weight: 'regular', align: 'end', position: 'low', scale: 'quiet' }
+  const poster = { tone: 'pale', face: 'grotesk', weight: 'bold', align: 'start', position: 'high', scale: 'poster' }
+  const low = designed('Harbour Lights', quiet)
+  assert.deepEqual(low.map(({ line, end }) => [line, end]), [['Harbour', 938], ['Lights', 938]])
+  assert.ok(low.every(({ y, font }) => y > 750 && font.startsWith('400 186px Baskerville')))
+  const high = designed('Harbour Lights', poster)
+  assert.deepEqual(high.map(({ line, x }) => [line, x]), [['Harbour', 102], ['Lights', 102]])
+  assert.ok(high.every(({ y, font }) => y < 750 && font.startsWith('700 208px "Helvetica Neue"')))
+  const [first, second] = designed('Harbour Lights', { ...poster, align: 'step' })
+  assert.deepEqual([first.x, second.end], [102, 938])
+  assert.deepEqual(designed('夏の雨', quiet), designed('夏の雨', undefined))
 })
 
 test('a cover offers each size that it has, with its true width', () => {

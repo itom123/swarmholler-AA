@@ -70,7 +70,7 @@ function Line({ book, open = false }: { book: Shelved; open?: boolean }) {
 }
 
 function Bound({ book, sizes, ...rest }: { book: Shelved; sizes: string; className?: string; tabIndex?: number; eager?: boolean; 'data-row'?: string }) {
-  return <Cover as={ReadLink} item={book.item} book={book.item} sizes={sizes} shape={shapeOf(book)} cloth={book.cloth} aria-label={SHELF.goOn(titleOf(book))} {...rest} />
+  return <Cover as={ReadLink} item={book.item} book={book.item} sizes={sizes} shape={shapeOf(book)} cloth={book.chosenCloth} aria-label={SHELF.goOn(titleOf(book))} {...rest} />
 }
 
 function Now({ book, tools }: { book: Shelved; tools: Tools }) {
