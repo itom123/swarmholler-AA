@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -20,7 +21,9 @@ KEY = re.compile(r"bt_[A-Za-z0-9_-]{43}")
 BEARER = re.compile(rf"Bearer ({KEY.pattern})")
 ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum)")
 INBOX = "/inbox"
+LISTS = ("/catalogue", "/handwriting")
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,60}")
+WIDE = re.compile(r"[\u2e80-\u2fdf\u3040-\u30fa\u30fc-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0003ffff]{2,}")
 WORD = re.compile(r"[^\W_]+")
 UNSEEN = dict.fromkeys((0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, *range(0x300, 0x370), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
 SEEN_EVERY = timedelta(hours=1)
@@ -96,6 +99,17 @@ def catalogue(conn: sqlite3.Connection, user_id: int) -> bytes:
     return json.dumps({"version": VERSION, "books": rows}, ensure_ascii=False, separators=(",", ":")).encode()
 
 
+def handwriting(user_id: int) -> bytes:
+    pages: dict[tuple[str, int], tuple[str, list[str]]] = {}
+    with contextlib.suppress(paper_index.Unreadable), paper_index.reading(user_id) as index:
+        for row in index.wide_ink():
+            if runs := WIDE.findall("".join(words(row["text"]))):
+                known = pages.setdefault((row["document"], row["number"]), (row["title"], []))[1]
+                known += [run for run in runs if run not in known]
+    rows = [[document, title, number, " ".join(runs)] for (document, number), (title, runs) in pages.items()]
+    return json.dumps({"version": VERSION, "pages": rows}, ensure_ascii=False, separators=(",", ":")).encode()
+
+
 def holder(handler, conn: sqlite3.Connection, context):
     given = BEARER.fullmatch(handler.headers.get("Authorization") or "")
     row = conn.execute(HOLDER, (hash_of(given[1]),)).fetchone() if given else None
@@ -134,7 +148,7 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
         send(handler, said.encode(), "text/plain; charset=utf-8", "private, no-store")
         return
     wanted = ITEM.fullmatch(path)
-    if method != "GET" or path != "/catalogue" and not wanted:
+    if method != "GET" or path not in LISTS and not wanted:
         raise context.ApiError(404, "not_found", "Nothing here.")
     if wanted:
         file = conn.execute(f"SELECT f.* {MINE} AND i.id=?", (user["id"], wanted[1])).fetchone()
@@ -145,7 +159,7 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
             return
         handler.send_stored_file(context.resolve_storage_path(file["storage_key"]), file["mime_type"], file["original_filename"], file["extension"], False)
         return
-    data = catalogue(conn, user["id"])
+    data = catalogue(conn, user["id"]) if path == "/catalogue" else handwriting(user["id"])
     tag = f'"{hashlib.sha256(data).hexdigest()[:32]}"'
     is_known = tag in (handler.headers.get("If-None-Match") or "")
     handler.send_response(304 if is_known else 200)

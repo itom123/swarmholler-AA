@@ -51,6 +51,11 @@ LEADS = (
     "AND NOT EXISTS (SELECT 1 FROM json_each(:parts) WHERE instr(c.folded, value) = 0) AND NOT EXISTS (SELECT 1 FROM transcripts t WHERE t.ink = i.key) "
     "GROUP BY g.key ORDER BY d.modified_ms DESC, g.key LIMIT :limit"
 )
+WIDE_INK = (
+    "SELECT d.id AS document, d.title, g.number, c.text FROM ink_candidates c JOIN inks i ON i.key = c.ink AND i.owner = :owner "
+    f"JOIN revisions r ON r.ink = i.key AND r.state = 'read' {ON_TABLET} AND g.newest = r.key WHERE c.status = 'candidate' AND c.language IN ('zh-Hans', 'ja', 'ko') "
+    "ORDER BY d.modified_ms DESC, d.id, g.number, c.language"
+)
 
 
 _place: Path | None = None
@@ -162,9 +167,15 @@ class Index:
     def placed(self, documents: Iterable[str]) -> dict[str, int]:
         return {row["revision"]: row["page"] for row in self.rows(PLACED, documents=json.dumps(sorted(documents)))}
 
+    def has_candidates(self) -> bool:
+        return bool(self.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ink_candidates' AND :owner IS NOT NULL"))
+
+    def wide_ink(self) -> list[sqlite3.Row]:
+        return self.rows(WIDE_INK) if self.has_candidates() else []
+
     def leads(self, query: str, limit: int = MOST_LEADS) -> list[Lead]:
         parts = paper_words.folded(query).split()
-        if not parts or not self.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ink_candidates' AND :owner IS NOT NULL"):
+        if not parts or not self.has_candidates():
             return []
         return [Lead(row["revision"], row["title"], row["number"], format_of(row["kind"])) for row in self.rows(LEADS, parts=json.dumps(parts), limit=limit)]
 

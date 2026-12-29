@@ -211,6 +211,20 @@ class Books(TabletCase):
             answer = connection.getresponse()
             self.assertEqual((answer.status, bool(answer.read())), (200, method == "GET"))
 
+    def test_the_tablet_gets_the_wide_handwriting_of_its_own_account(self):
+        notes = made.Notes(self.home / "ink.sqlite3")
+        for owner, text in ((OWNER, "港口 笔记, abc"), (MEMBER, "别人的字")):
+            page = notes.page(notes.document("Notes", "notebook", owner), ink=True)
+            notes.guess(page, text, language="zh-Hans")
+            notes.guess(page, "harbour", language="en")
+        notes.conn.commit()
+        self.assertEqual(json.loads(self.get("/tablet/handwriting")[2]), {"version": 1, "pages": []})
+        with patch.object(self.tablet.paper_index, "_place", self.home / "ink.sqlite3"):
+            status, headers, data = self.get("/tablet/handwriting")
+            self.assertEqual((status, [row[1:] for row in json.loads(data)["pages"]]), (200, [["Notes", 1, "港口笔记"]]))
+            self.assertEqual(self.get("/tablet/handwriting", If_None_Match=headers["etag"])[0], 304)
+        self.assertEqual(self.get("/tablet/handwriting", "")[0], 401)
+
     def test_an_unchanged_catalogue_is_not_sent_again(self):
         self.file("Harbour", b"%PDF harbour")
         tag = self.get("/tablet/catalogue")[1]["etag"]
