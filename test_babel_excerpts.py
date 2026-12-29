@@ -93,6 +93,7 @@ class SamePages(unittest.TestCase):
 
 class Excerpts(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, LOCALAPPDATA=str(Path(_TMP) / 'local')))
         self.conn = server.db()
         self.addCleanup(self.conn.close)
         for table in ("text_marks", "kept_books", "reading_shelf", "item_files", "items", "audit_log", "users"):

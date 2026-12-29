@@ -103,6 +103,7 @@ class Reader:
 
 class Intake(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, LOCALAPPDATA=str(Path(_TMP) / 'local')))
         self.conn = server.db()
         self.addCleanup(self.conn.close)
         for table in ("remarkable_documents", "item_files", "items", "users"):

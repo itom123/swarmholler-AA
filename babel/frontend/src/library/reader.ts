@@ -139,6 +139,8 @@ export function useCanRead(): (item: Item) => boolean {
   return (item) => !!version && item.deletedAt === null && READABLE.has(item.file.ext)
 }
 
+export const isRightToLeft = (item: Item): boolean => RIGHT_TO_LEFT.test(indexed(item).meta.language.trim())
+
 export function byline(authors: readonly string[]): string {
   return authors.length > 2 ? `${authors[0]} et al.` : authors.join(' and ')
 }
@@ -150,7 +152,7 @@ function guestOf(item: Item): Guest {
   const fallback = item.kind === 'book' ? { cloth, print: (aspect: number) => printJacket(item, aspect) } : null
   return {
     id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth,
-    jacket: item.jacket, cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : fallback, rtl: RIGHT_TO_LEFT.test(meta.language.trim()),
+    jacket: item.jacket, cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : fallback, rtl: isRightToLeft(item),
     designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
   }
 }
