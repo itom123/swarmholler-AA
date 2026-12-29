@@ -235,6 +235,7 @@ FORBIDDEN_SUFFIXES = (
     ".pem", ".key", ".pfx", ".p12", ".torrent", ".part",
 )
 FORBIDDEN_PREFIXES = ("recovery_", "incognito-")
+SCRATCH_SUFFIXES = ("_tmp.json", ".tmp.json")
 BOOK_STORES = {"vault", "vaults", "books"}
 BOOK_SUFFIXES = (
     ".epub", ".kepub", ".pdf", ".mobi", ".azw", ".azw1", ".azw3", ".azw4", ".kfx", ".kpf", ".prc", ".pdb",
@@ -262,6 +263,8 @@ def forbidden_reason(rel: str) -> str | None:
         return "local agent settings"
     if name in FORBIDDEN_NAMES or name.endswith(".env"):
         return "environment/secret file"
+    if name.endswith(SCRATCH_SUFFIXES) or (name.startswith(".") and name.endswith(".json")):
+        return "temporary scratch data"
     if name.endswith(FORBIDDEN_SUFFIXES) or ".db-" in name:
         return "database/log/key file"
     if len(parts) == 1 and name.endswith(LOOSE_SUFFIXES) and name not in TOP_FILES:
