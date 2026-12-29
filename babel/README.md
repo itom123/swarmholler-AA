@@ -213,7 +213,19 @@ The owner decided on 28 December 2026 that an excerpt is not kept if the library
 4. **What stays:** a file with an ISBN, library data, DOI, arXiv number or publisher of its own; a file with more than 60% of the pages of the book; an entry with notes or in the vault of a member; the entries of other members; and an excerpt with page numbers of a book that is here only as EPUB.
 5. **To the trash.** The entry goes to the trash for the usual number of days, a Windows notice names it, and the audit log names the book. If a person restores it, it stays for ever.
 
-`BABEL_EXCERPTS=0` sets it to off.
+### Second copies of a book that is here
+
+The owner decided on 29 December 2026: no duplicates, except true variations of an edition, and the check is automatic for each new book. The same lane does it with `doubles.py`, for each PDF and EPUB of the owner, from each source: an upload, a reMarkable, Google Drive or a tool. The title of the entry is not important.
+
+1. **The same text.** The marks find the books that share words. Then `book_text.py` reads both files. They have the same text if 90% of it is equal, or if 85% of the pages start and end at the same words and the number of pages is the same. Thus two scans that were read differently are found too.
+2. **The same edition.** An ISBN that both files print decides: the entries can be wrong. If the printed ISBNs are different, both stay. Without one, the printed years, ISBN, year, publisher, volume, issue and DOI must agree. An EPUB and a PDF, two volumes, and a preprint and its publication are variations.
+3. **Which copy stays:** the copy with notes, then the copy on the shelf of a reader, the public copy, and the older one. A copy that has more than 3% less text never replaces the fuller one.
+4. **What never goes:** an entry with notes or in the vault of a member, an uploaded PDF with highlights or ink, an entry of another member, and a copy that a person restored. If this applies to both, both stay.
+5. **To the trash.** The second copy goes to the trash for the usual number of days, and a Windows notice names the book. The entry that stays gets the details that it did not have. It becomes public if the other one was public.
+
+On the library of the owner (4,013 entries, 18 second copies that a person had confirmed), the check found 16 of the 18. The other two, a draft with other pages and an essay with two different years, stay for a person. It also found one more second copy, and it called no other book a second copy.
+
+`BABEL_EXCERPTS=0` sets both checks to off.
 
 ### Scans in the Reading Room
 

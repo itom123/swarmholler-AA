@@ -52,8 +52,11 @@ def of(path) -> tuple[list[str], str]:
 
 class Reader:
     child, data = None, server.DATA_DIR
+    drawn: set[str] = set()
 
     def ask(self, task, path, wanted=None):
+        if task == "drawn":
+            return {"drawn": int(Path(path).parent.name in self.drawn)}
         with mock.patch.object(book_text, "of", side_effect=of):
             return book_text.marks(path) if task == "marks" else book_text.same(path, Path(wanted[0]))
 
@@ -122,6 +125,85 @@ class Excerpts(unittest.TestCase):
                 pass
         return [row["title"] for row in self.conn.execute("SELECT title FROM items WHERE deleted_at IS NOT NULL ORDER BY title")]
 
+    def left(self) -> set[str]:
+        return {row["id"] for row in self.conn.execute("SELECT id FROM items WHERE deleted_at IS NULL")}
+
+    def test_a_second_copy_goes_whatever_its_title_is(self):
+        first = self.add("Invented Loam: The Future of Gardens", BOOK, visibility="public", isbn="9780306406157", authors="[]")
+        self.work()
+        upload = self.add("4 InventedLoam Complete Book", BOOK, year=2021, publisher="Made Press")
+        self.assertEqual(self.work(), ["4 InventedLoam Complete Book"])
+        kept = self.conn.execute("SELECT * FROM items WHERE id=?", (first,)).fetchone()
+        self.assertEqual((kept["authors"], kept["year"], kept["publisher"], kept["isbn"], kept["title"]), ('["Ann Writer"]', 2021, "Made Press", "9780306406157", "Invented Loam: The Future of Gardens"))
+        self.assertEqual(self.lane.doubled, ["Invented Loam: The Future of Gardens"])
+        self.conn.execute("UPDATE items SET deleted_at=NULL, purge_after=NULL WHERE id=?", (upload,))
+        self.conn.execute("DELETE FROM text_marks WHERE sha256=(SELECT sha256 FROM item_files WHERE item_id=?)", (upload,))
+        self.assertEqual(self.work(), [])
+
+    def test_the_printed_number_decides_and_not_the_entry(self):
+        first = "All rights reserved. ISBN 978-0-306-40615-7"
+        self.add("The Whole Book", [first, *BOOK], year=1960, publisher="Made Press")
+        self.add("Scan 004", [first, *BOOK], year=1999, publisher="Other House")
+        self.assertEqual(self.work(), ["Scan 004"])
+        self.add("The Whole Book", ["All rights reserved. ISBN 978-1-86197-876-9", *BOOK], year=1960, publisher="Made Press")
+        self.assertEqual(self.work(), ["Scan 004"])
+
+    def test_true_variations_stay(self):
+        revised = [*BOOK[:22], *(page(number) for number in range(400, 408))]
+        plain = {"year": 1960, "publisher": "Made Press"}
+        for title, pages, more in (
+            ("The Revised Book", revised, {}), ("The Book as EPUB", BOOK, {"extension": "epub"}), ("The Whole Book, Volume II", BOOK, {}), ("The Whole Book", BOOK, {"year": 1999}),
+            ("The Whole Book", BOOK, {"publisher": "Other House"}), ("The Whole Book", ["Copyright 1960. All rights reserved. First published 1960, second edition 1972", *BOOK[1:]], {}),
+            ("The Whole Book", ["arXiv:math/0101001v2", *BOOK], {}),
+        ):
+            self.setUp()
+            self.add("The Whole Book, Volume I" if "Volume" in title else "The Whole Book", ["Copyright 1960. All rights reserved. First published 1960", *BOOK[1:]] if "Copyright" in pages[0] else BOOK, **plain)
+            self.add(title, pages, **{**plain, **more})
+            with self.subTest(title=title, **more):
+                self.assertEqual(self.work(), [])
+
+    def test_a_scan_that_was_read_badly_is_a_second_copy(self):
+        bad = [" ".join("xx" if number % 23 == 0 else word for number, word in enumerate(text.split())) for text in BOOK]
+        self.add("The Whole Book", ["All rights reserved. ISBN 978-0-306-40615-7", *BOOK], year=1960)
+        self.add("Scan 005", ["All rights reserved. ISBN 9 78 -0 - 306- 4 06 15-7", *bad], year=1999)
+        self.assertEqual(self.work(), ["Scan 005"])
+
+    def test_the_fuller_copy_stays(self):
+        self.add("The Whole Book", BOOK[:28], visibility="public")
+        new = self.add("The Whole Book", BOOK)
+        self.work()
+        self.assertEqual(self.left(), {new})
+
+    def test_the_copy_that_somebody_uses_stays(self):
+        old = self.add("The Whole Book", BOOK, visibility="public")
+        new = self.add("The Whole Book", BOOK)
+        with mock.patch.object(excerpts.doubles, "on_shelf", side_effect=lambda conn, item: item["id"] == new):
+            self.work()
+        self.assertEqual((self.left(), self.conn.execute("SELECT visibility FROM items WHERE id=?", (new,)).fetchone()[0]), ({new}, "public"))
+        self.setUp()
+        old, new = self.add("The Whole Book", BOOK), self.add("The Whole Book", BOOK)
+        with mock.patch.object(excerpts.doubles, "has_reader", return_value=True):
+            self.work()
+        self.assertEqual(self.left(), {old, new})
+
+    def test_a_file_with_drawings_is_never_deleted(self):
+        self.addCleanup(Reader.drawn.clear)
+        old, new = self.add("The Whole Book", BOOK), self.add("The Whole Book", BOOK)
+        Reader.drawn.add(new)
+        self.work()
+        self.assertEqual(self.left(), {new})
+        self.setUp()
+        old, new = self.add("The Whole Book", BOOK), self.add("The Whole Book", BOOK)
+        Reader.drawn.update((old, new))
+        self.work()
+        self.assertEqual(self.left(), {old, new})
+
+    def test_other_members_and_files_that_wait_are_not_touched(self):
+        self.add("The Whole Book", BOOK)
+        self.add("The Whole Book", BOOK, owner=2)
+        self.add("The Whole Book", BOOK, extra='{"arrival": "waiting"}')
+        self.assertEqual(self.work(), [])
+
     def test_an_excerpt_goes_to_the_trash_in_both_orders(self):
         self.add("The Whole Book", BOOK)
         part = self.add("One Chapter", BOOK[5:12])
@@ -155,10 +237,10 @@ class Excerpts(unittest.TestCase):
 
     def test_a_publication_of_its_own_stays(self):
         self.add("The Whole Book", BOOK, publisher="Large House")
-        for title, first, more in (
+        for start, (title, first, more) in enumerate((
             ("Own Number", "All rights reserved. ISBN 978-0-306-40615-7", {}), ("Preprint", "arXiv:math/0101001v2", {}), ("Own House", "", {"publisher": "Small Press"}), ("Own Address", "", {"doi": "10.1234/x"}),
-        ):
-            self.add(title, [first, *BOOK[5:12]], **more)
+        )):
+            self.add(title, [first, *BOOK[start * 7:start * 7 + 7]], **more)
         self.assertEqual(self.work(), [])
 
     def test_a_fragment_with_the_name_of_the_book_is_an_excerpt_in_any_printing(self):

@@ -18,10 +18,10 @@ import beta
 import book_text
 import catalogue
 import cut_lane
+import doubles
 import full_text
 import notices
 import ocr_engine
-import reading_shelf
 import vault
 from imprint import imprint
 from remarkable import Reader
@@ -46,7 +46,6 @@ SAME_PAGES_OF_THE_NAME = 0.5
 INSIDE_ITS_SOURCE = 0.6
 MOST_TESTED = 6
 CATALOGUED = re.compile(r"(?i)cataloging[- ]in[- ]publication|cataloguing[- ]in[- ]publication|图书在版编目|圖書在版編目")
-PREPRINT = re.compile(r"(?i)\barxiv:\s*[\w./-]+")
 OF_ITEM = "SELECT i.*, f.sha256, f.extension, f.storage_key, f.page_count FROM items i JOIN item_files f ON f.item_id=i.id"
 IS_READY = (
     f"i.deleted_at IS NULL AND {cut_lane.SETTLED} "
@@ -97,10 +96,6 @@ def was_moved(conn: sqlite3.Connection, item_id: str) -> bool:
     return any(json.loads(row["detail_json"] or "{}").get("reason") == REASON for row in rows)
 
 
-def has_reader(conn: sqlite3.Connection, item: sqlite3.Row) -> bool:
-    return bool(reading_shelf.noted(conn, item, item["sha256"]) or conn.execute("SELECT 1 FROM kept_books WHERE item_id=?", (item["id"],)).fetchone())
-
-
 def names(item: sqlite3.Row) -> dict:
     return {"title": item["title"], "subtitle": item["subtitle"], "authors": json.loads(item["authors"] or "[]"), "year": item["year"], "publisher": item["publisher"]}
 
@@ -111,7 +106,7 @@ def is_own_publication(part: sqlite3.Row, whole: sqlite3.Row, said: dict) -> boo
     known = {isbn[-10:-1] for isbn in [*catalogue.printed_isbns(theirs), re.sub(r"[^\dX]", "", str(whole["isbn"] or ""))] if isbn}
     if any(isbn[-10:-1] not in known for isbn in catalogue.printed_isbns(text)):
         return True
-    if CATALOGUED.search(text) and not CATALOGUED.search(theirs) or PREPRINT.search(" ".join(front[:2])) or part["doi"]:
+    if CATALOGUED.search(text) and not CATALOGUED.search(theirs) or doubles.PREPRINT.search(" ".join(front[:2])) or part["doi"]:
         return True
     is_fragment = said["pages"] <= FRAGMENT * said["pages_of_the_whole"] and catalogue.same_work(names(part), names(whole))
     return not is_fragment and bool(part["publisher"] and whole["publisher"]) and not catalogue.same_house(part["publisher"], whole["publisher"])
@@ -149,6 +144,7 @@ class Lane(Watched):
         self.known: dict[str, tuple[int, array]] = {}
         self.fills_at = 0.0
         self.moved: list[str] = []
+        self.doubled: list[str] = []
         self.tells_at = 0.0
 
     def silent_for(self) -> float:
@@ -196,15 +192,34 @@ class Lane(Watched):
                 found.append((shared / small, *((sha256, other) if words < count else (other, sha256))))
         return [(part, whole) for _, part, whole in sorted(found, reverse=True)]
 
+    def has_drawings(self, item: sqlite3.Row) -> bool:
+        return self.reader.ask("drawn", cut_lane.place_of(item["storage_key"]))["drawn"] > 0
+
+    def leave_one(self, conn: sqlite3.Connection, sha256: str, owner: int) -> None:
+        words, ours = self.known.get(sha256, (0, array("I")))
+        near = [(doubles.closeness(ours, theirs), other) for other, (_, theirs) in self.known.items() if other != sha256]
+        for share, other in sorted((one for one in near if one[0] >= doubles.NEAR), reverse=True)[:MOST_TESTED]:
+            self.beat()
+            mine, theirs = ([item for item in item_with(conn, one, owner) if item["owner_id"] == owner] for one in (sha256, other))
+            if not mine or not theirs or mine[0]["extension"] != theirs[0]["extension"]:
+                continue
+            said = self.reader.ask("same", cut_lane.place_of(mine[0]["storage_key"]), [str(cut_lane.place_of(theirs[0]["storage_key"]))])
+            pair = doubles.is_same_text(share, said) and not doubles.is_variation(mine[0], theirs[0], said) and doubles.choose(conn, mine[0], theirs[0], (words, self.known[other][0]), self.has_drawings)
+            if pair and doubles.merge(conn, *pair):
+                print("a second copy of a book in the library went to the trash", flush=True)
+                self.tells_at = self.tells_at if self.moved or self.doubled else time.monotonic() + NOTICE_SECONDS
+                self.doubled.append(pair[0]["title"])
+
     def compare(self, conn: sqlite3.Connection, sha256: str) -> None:
         self.load(conn)
         owner = beta.owner_id(conn)
         if not owner:
             return
+        self.leave_one(conn, sha256, owner)
         tested = 0
         for part_file, whole_file in self.pairs(sha256):
             self.beat()
-            parts = [item for item in item_with(conn, part_file, owner) if item["owner_id"] == owner and not was_moved(conn, item["id"]) and not has_reader(conn, item)]
+            parts = [item for item in item_with(conn, part_file, owner) if item["owner_id"] == owner and not was_moved(conn, item["id"]) and not doubles.has_reader(conn, item)]
             wholes = [item for item in item_with(conn, whole_file, owner) if item["kind"] == "book" and json.loads(item["extra"] or "{}").get("route") != "wifi"]
             if not parts or not wholes or tested >= MOST_TESTED:
                 continue
@@ -214,13 +229,16 @@ class Lane(Watched):
             for part in parts:
                 if is_excerpt(part, wholes[0], said) and not is_own_publication(part, wholes[0], said) and move_to_trash(conn, part, wholes[0]):
                     print("an excerpt of a book in the library went to the trash", flush=True)
-                    self.tells_at = self.tells_at if self.moved else time.monotonic() + NOTICE_SECONDS
+                    self.tells_at = self.tells_at if self.moved or self.doubled else time.monotonic() + NOTICE_SECONDS
                     self.moved.append(part["title"])
 
     def tell(self) -> None:
-        if self.moved and time.monotonic() >= self.tells_at:
-            notices.tell("Moved to the trash: you have the whole book", self.moved, "You can restore each one from the trash. It then stays.")
-            self.moved = []
+        if time.monotonic() < self.tells_at:
+            return
+        for heading, titles in (("Moved to the trash: you have the whole book", self.moved), ("Second copies moved to the trash", self.doubled)):
+            if titles:
+                notices.tell(heading, titles, "You can restore each one from the trash. It then stays.")
+        self.moved, self.doubled = [], []
 
     def interrupt(self) -> None:
         self.reader.interrupt()

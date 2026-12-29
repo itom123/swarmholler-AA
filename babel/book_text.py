@@ -25,6 +25,7 @@ _WORD = re.compile(rf"[{_WIDE}]|[^\W\d_{_WIDE}]+")
 _BROKEN = re.compile(r"-\s*\n\s*")
 _PAGE = re.compile(r"(?i)\.x?html?$")
 _UNSEEN = re.compile(r"(?is)<(script|style|head)\b.*?</\1\s*>")
+DRAWN = (1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 
 
 def letters(text: str) -> str:
@@ -135,11 +136,30 @@ def share(path: Path, wanted: list[str]) -> dict:
     return {"pages": len(pages), "letters": len(whole), "share": sum(passage in whole for passage in wanted) / max(1, len(wanted))}
 
 
+def drawn(path: Path) -> dict:
+    if path.suffix.lower() != ".pdf":
+        return {"drawn": 0}
+    import pypdfium2
+    from pypdfium2 import raw
+
+    count, book = 0, pypdfium2.PdfDocument(path)
+    for number in range(len(book)):
+        try:
+            page = book[number]
+        except pypdfium2.PdfiumError:
+            continue
+        for index in range(raw.FPDFPage_GetAnnotCount(page)):
+            note = raw.FPDFPage_GetAnnot(page, index)
+            count += raw.FPDFAnnot_GetSubtype(note) in DRAWN
+            raw.FPDFPage_CloseAnnot(note)
+    return {"drawn": count}
+
+
 def main(library: str, task: str, path: str) -> None:
     if library:
         sys.path.append(library)
-    if task in ("read", "marks"):
-        answer = {"read": read, "marks": marks}[task](Path(path))
+    if task in ("read", "marks", "drawn"):
+        answer = {"read": read, "marks": marks, "drawn": drawn}[task](Path(path))
     else:
         wanted = json.loads(sys.stdin.buffer.read())
         answer = same(Path(path), Path(wanted[0])) if task == "same" else share(Path(path), wanted)
