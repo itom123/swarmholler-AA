@@ -8,6 +8,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from argparse import Namespace
@@ -96,6 +97,29 @@ class Keys(TabletCase):
         self.assertEqual(self.get("/tablet/catalogue", key)[0], 401)
         self.assertEqual(self.get("/tablet/catalogue", self.add(GUEST)[1])[0], 401)
 
+    def test_a_suspension_cancels_the_key_for_good(self):
+        member_id, key = self.add(MEMBER)
+        for status in ("suspended", "active"):
+            self.ask(f"/admin/users/{MEMBER}/status", {"status": status})
+            self.assertEqual(self.get("/tablet/catalogue", key)[0], 401)
+        self.assertIsNotNone(self.conn.execute("SELECT revoked_at FROM tablet_keys WHERE id=?", (member_id,)).fetchone()[0])
+        self.assertEqual(self.get("/tablet/catalogue")[0], 200)
+
+    def test_the_studio_cannot_make_or_change_a_key(self):
+        import studio_api
+        for action, allowed in ((made.sqlite3.SQLITE_INSERT, False), (made.sqlite3.SQLITE_UPDATE, False), (made.sqlite3.SQLITE_DELETE, True)):
+            said = studio_api._authorizer({"mode": "write"})(action, "tablet_keys", None, "main", None)
+            self.assertEqual(said == made.sqlite3.SQLITE_OK, allowed)
+
+    def test_the_sync_and_the_log_know_a_key(self):
+        spec = importlib.util.spec_from_file_location("tablet_auto_sync", made.ROOT / "tools" / "auto_sync.py")
+        sync = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"tablet_auto_sync": sync}):
+            spec.loader.exec_module(sync)
+        self.assertTrue(any(pattern.search(self.key.encode()) for name, pattern in sync.SECRET_PATTERNS if name == "tablet-key"))
+        import logsetup
+        self.assertNotIn(self.key, logsetup._KEYSHAPE.sub("", f"said {self.key} here"))
+
     def test_only_the_hash_of_the_key_is_kept(self):
         row = self.conn.execute("SELECT * FROM tablet_keys").fetchone()
         self.assertNotIn(self.key, [str(value) for value in tuple(row)])
@@ -150,10 +174,30 @@ class Books(TabletCase):
         for private in ("secret name", digest, "a private remark"):
             self.assertNotIn(private, text)
 
+    def test_a_busy_database_does_not_stop_reading(self):
+        item, _ = self.file("Harbour", b"%PDF harbour")
+        busy = made.sqlite3.connect(self.server.DB_PATH, isolation_level=None)
+        self.addCleanup(busy.close)
+        busy.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        self.assertEqual([self.get(path)[0] for path in ("/tablet/catalogue", f"/tablet/items/{item}/file")], [200, 200])
+        self.assertLess(time.monotonic() - started, 4)
+        busy.execute("ROLLBACK")
+
+    def test_a_head_request_has_no_body(self):
+        self.file("Harbour", b"%PDF harbour")
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        self.addCleanup(connection.close)
+        for method in ("HEAD", "GET"):
+            connection.request(method, "/api/v2/tablet/catalogue", headers={"Authorization": f"Bearer {self.key}"})
+            answer = connection.getresponse()
+            self.assertEqual((answer.status, bool(answer.read())), (200, method == "GET"))
+
     def test_an_unchanged_catalogue_is_not_sent_again(self):
         self.file("Harbour", b"%PDF harbour")
         tag = self.get("/tablet/catalogue")[1]["etag"]
-        self.assertEqual(self.get("/tablet/catalogue", If_None_Match=tag)[::2], (304, b""))
+        for known in (tag, f"W/{tag}"):
+            self.assertEqual(self.get("/tablet/catalogue", If_None_Match=known)[::2], (304, b""))
         self.file("Orchard", b"%PDF orchard")
         self.assertEqual(self.get("/tablet/catalogue", If_None_Match=tag)[0], 200)
 
@@ -176,6 +220,22 @@ class Commands(TabletCase):
         self.assertEqual(output.read_text(), key)
         name = self.conn.execute("SELECT id FROM tablet_keys WHERE key_hash=?", (hashlib.sha256(key.encode()).hexdigest(),)).fetchone()[0]
         self.assertEqual((self.run_command("cancel_tablet", id=name)[0], self.get("/tablet/catalogue", key)[0]), (0, 401))
+
+    def test_a_key_is_not_written_where_it_could_be_published(self):
+        checkout = Path(tempfile.mkdtemp(dir=self.home))
+        (checkout / ".git").mkdir()
+        (checkout / "deep").mkdir()
+        for folder in (made.ROOT, made.ROOT / "babel", self.server.DATA_DIR, checkout, checkout / "deep"):
+            output = folder / f"key-{uuid.uuid4()}"
+            with self.subTest(folder.name):
+                self.assertEqual(self.run_command("add_tablet", username="librarian", name="Paper Pro", output=str(output))[0], 2)
+                self.assertFalse(output.exists())
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM tablet_keys").fetchone()[0], 1)
+
+    def test_a_name_in_any_script_can_be_listed(self):
+        self.add(OWNER, "我的平板")
+        code, said = self.run_command("list_tablets")
+        self.assertEqual((code, said.isascii(), len(said.splitlines())), (0, True, 2))
 
     def test_an_account_without_the_library_gets_no_key(self):
         output = Path(tempfile.mkdtemp(dir=self.home)) / "key"

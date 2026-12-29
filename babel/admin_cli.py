@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import os
+import sqlite3
+import subprocess
 import sys
+from pathlib import Path
 
 import covers
 import original_pages
@@ -95,18 +97,24 @@ def add_tablet(args) -> int:
         user = conn.execute("SELECT * FROM users WHERE username=? AND status='active'", (args.username.strip().lower(),)).fetchone()
         if server.library_access(conn, user) != "granted":
             print("This account cannot use the library.", file=sys.stderr); return 2
-        handle = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(handle, "w", encoding="ascii", newline="") as out:
-            key_id, key = tablet.add_key(conn, user["id"], args.name, server.now_iso())
-            out.write(key)
-        conn.commit()
+        output = Path(args.output)
+        if tablet.is_open_place(output, (server.ROOT, server.DATA_DIR)):
+            print("Choose a private folder outside each Git checkout and outside the data of the library.", file=sys.stderr); return 2
+        key_id, key = tablet.add_key(conn, user["id"], args.name, server.now_iso())
+        tablet.write_alone(output, key)
+        try:
+            conn.commit()
+        except sqlite3.Error:
+            output.unlink(missing_ok=True)
+            raise
         print(f"Tablet {key_id} belongs to @{user['username']}. Its key is only in the output file.")
         return 0
     except FileExistsError:
         print("The output file exists already.", file=sys.stderr); return 2
     except ValueError as trouble:
-        os.unlink(args.output)
         print(trouble, file=sys.stderr); return 2
+    except (OSError, subprocess.SubprocessError):
+        print("The key could not be written to a file that only you can read.", file=sys.stderr); return 2
     finally:
         conn.close()
 
@@ -115,7 +123,7 @@ def list_tablets(_args) -> int:
     server.load_env_file(); server.init_db(); conn = server.db()
     try:
         for r in conn.execute("SELECT k.*, u.username FROM tablet_keys k JOIN users u ON u.id=k.user_id ORDER BY k.created_at, k.id"):
-            print(r["id"], f"@{r['username']}", r["name"], "cancelled" if r["revoked_at"] else "active", "last used", r["last_used_at"] or "never")
+            print(r["id"], f"@{r['username']}", ascii(r["name"]), "cancelled" if r["revoked_at"] else "active", "last used", r["last_used_at"] or "never")
         return 0
     finally:
         conn.close()

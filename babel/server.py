@@ -2425,7 +2425,9 @@ class Handler(BaseHTTPRequestHandler):
                 if st == "suspended" and target["role"] == "admin" and target["status"] == "active" and active_admins <= 1:
                     self.send_json(409, {"error": {"code": "last_admin", "message": "The last active admin cannot be suspended."}, "ok": False, "error": "last_admin"}); return
                 conn.execute("UPDATE users SET status=?, suspended_at=?, suspended_by=? WHERE id=?", (st, now_iso() if st == "suspended" else None, u["id"] if st == "suspended" else None, uid))
-                if st == "suspended": conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), uid))
+                if st == "suspended":
+                    conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), uid))
+                    tablet.revoke_all(conn, uid, now_iso())
                 audit(conn, u["id"], "user.suspend" if st == "suspended" else "user.reactivate", "user", uid); conn.commit(); self.send_json(200, {"ok": True}); return
             if action == "role":
                 role = str(body.get("role", ""))

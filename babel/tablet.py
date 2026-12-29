@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
+import subprocess
 import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import paper_index
 
@@ -40,6 +43,28 @@ def add_key(conn: sqlite3.Connection, user_id: int, name: str, now: str) -> tupl
 
 def revoke(conn: sqlite3.Connection, key_id: str, now: str) -> bool:
     return conn.execute("UPDATE tablet_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now, key_id)).rowcount == 1
+
+
+def revoke_all(conn: sqlite3.Connection, user_id: int, now: str) -> None:
+    conn.execute("UPDATE tablet_keys SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now, user_id))
+
+
+def is_open_place(path: Path, kept_apart: tuple[Path, ...]) -> bool:
+    folder = path.resolve().parent
+    return any(folder.is_relative_to(root.resolve()) for root in kept_apart) or any((place / ".git").exists() for place in (folder, *folder.parents))
+
+
+def write_alone(path: Path, text: str) -> None:
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(handle, "w", encoding="ascii", newline="") as out:
+            if os.name == "nt":
+                owner = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+                subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{owner}:F"], check=True, capture_output=True)
+            out.write(text)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def words(text: str) -> list[str]:
@@ -76,8 +101,14 @@ def holder(handler, conn: sqlite3.Connection, context):
         raise context.ApiError(401, "unauthenticated", "This tablet is not connected to an account.")
     now = datetime.now(timezone.utc)
     if not row["last_used_at"] or datetime.fromisoformat(row["last_used_at"]) < now - SEEN_EVERY:
-        conn.execute("UPDATE tablet_keys SET last_used_at=? WHERE id=?", (now.isoformat(timespec="seconds"), row["key_id"]))
-        conn.commit()
+        try:
+            conn.execute("PRAGMA busy_timeout=250")
+            conn.execute("UPDATE tablet_keys SET last_used_at=? WHERE id=?", (now.isoformat(timespec="seconds"), row["key_id"]))
+            conn.commit()
+        except sqlite3.OperationalError:
+            conn.rollback()
+        finally:
+            conn.execute("PRAGMA busy_timeout=5000")
     return row
 
 
@@ -94,7 +125,7 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
         return
     data = catalogue(conn, user["id"])
     tag = f'"{hashlib.sha256(data).hexdigest()[:32]}"'
-    is_known = handler.headers.get("If-None-Match") == tag
+    is_known = tag in (handler.headers.get("If-None-Match") or "")
     handler.send_response(304 if is_known else 200)
     handler.send_header("ETag", tag)
     handler.send_header("Cache-Control", "private, no-cache")
@@ -103,5 +134,5 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
         handler.send_header("Content-Type", "application/json; charset=utf-8")
         handler.send_header("Content-Length", str(len(data)))
     handler.end_headers()
-    if not is_known:
+    if not is_known and handler.command != "HEAD":
         handler.wfile.write(data)
