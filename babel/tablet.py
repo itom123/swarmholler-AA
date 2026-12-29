@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -12,17 +15,19 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import covers
 import paper_index
 import tablet_inbox
 
 VERSION = 1
 KEY = re.compile(r"bt_[A-Za-z0-9_-]{43}")
 BEARER = re.compile(rf"Bearer ({KEY.pattern})")
-ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum)")
+ITEM = re.compile(r"/items/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(file|sum|cover)")
 INBOX = "/inbox"
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,60}")
 WORD = re.compile(r"[^\W_]+")
 UNSEEN = dict.fromkeys((0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, *range(0x300, 0x370), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
+COVER = (160, 240)
 SEEN_EVERY = timedelta(hours=1)
 HOLDER = (
     "SELECT k.id AS key_id, k.last_used_at, k.can_send, u.* FROM tablet_keys k JOIN users u ON u.id=k.user_id "
@@ -85,15 +90,28 @@ def listed(value: str | None) -> list[str]:
 def catalogue(conn: sqlite3.Connection, user_id: int) -> bytes:
     on_tablet = paper_index.tablet_files(user_id)
     rows, seen = [], set()
-    for row in conn.execute(f"SELECT i.id, i.title, i.subtitle, i.authors, i.year, f.sha256 {MINE} ORDER BY i.created_at, i.id", (user_id,)):
+    for row in conn.execute(f"SELECT i.id, i.title, i.subtitle, i.authors, i.year, f.sha256, lower(f.extension) AS kind {MINE} ORDER BY i.created_at, i.id", (user_id,)):
         if row["sha256"] in seen:
             continue
         seen.add(row["sha256"])
         title, authors = (row["title"] or "").strip() or "Untitled", listed(row["authors"])
         key = " ".join(word for text in (title, row["subtitle"] or "", *authors) for word in words(text))
-        rows.append([title, ", ".join(authors), str(row["year"] or ""), on_tablet.get(row["sha256"], []), f" {key} ", row["id"]])
+        rows.append([title, ", ".join(authors), str(row["year"] or ""), on_tablet.get(row["sha256"], []), f" {key} ", row["id"], row["kind"]])
     rows.sort(key=lambda one: (words(one[0]), one[5]))
     return json.dumps({"version": VERSION, "books": rows}, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def cover(conn: sqlite3.Connection, data: Path, item_id: str) -> bytes | None:
+    found = covers.read(conn, data, item_id, covers.WIDTHS[0])
+    with contextlib.suppress(ImportError, OSError, ValueError):
+        from PIL import Image
+
+        if found:
+            picture, out = Image.open(io.BytesIO(found[0])).convert("RGB"), io.BytesIO()
+            picture.thumbnail(COVER)
+            picture.save(out, "JPEG", quality=82)
+            return b"data:image/jpeg;base64," + base64.b64encode(out.getvalue())
+    return None
 
 
 def holder(handler, conn: sqlite3.Connection, context):
@@ -140,6 +158,12 @@ def handle(handler, conn: sqlite3.Connection, method: str, path: str, context) -
         file = conn.execute(f"SELECT f.* {MINE} AND i.id=?", (user["id"], wanted[1])).fetchone()
         if not file:
             raise context.ApiError(404, "not_found", "Nothing here.")
+        if wanted[2] == "cover":
+            picture = cover(conn, context.DATA_DIR, file["item_id"])
+            if not picture:
+                raise context.ApiError(404, "not_found", "Nothing here.")
+            send(handler, picture, "text/plain; charset=utf-8", "private, max-age=86400")
+            return
         if wanted[2] == "sum":
             send(handler, f"{file['sha256']} {file['extension'].lower()}\n".encode(), "text/plain; charset=utf-8", "private, no-store")
             return
