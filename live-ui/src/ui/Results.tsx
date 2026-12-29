@@ -27,6 +27,7 @@ type Props = {
   onLocal: () => void
   onClear: () => void
   uploadedSlot: ReactNode
+  notesSlot?: ReactNode
   githubSlot?: ReactNode
   hasIndex: boolean
   shelf: ReactNode
@@ -37,7 +38,7 @@ type Props = {
   refreshing: boolean
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, notesSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
   const { view, src } = lib
   const room = useRoom()
   const remote = usePaged(view.remote ? view.items : [], view.shownKey ?? '')
@@ -62,6 +63,7 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
       </header>
 
       <div id="sec-library" data-paged="">{uploadedSlot}</div>
+      {notesSlot !== undefined && <div id="sec-notes" data-paged="">{notesSlot}</div>}
       {githubSlot !== undefined && <div id="sec-github" data-paged="">{githubSlot}</div>}
       <div id="sec-zlib" data-paged="" data-stale={stale || undefined}>{liveSlot}</div>
       <div id="sec-index" data-paged="" data-stale={stale || undefined}>
