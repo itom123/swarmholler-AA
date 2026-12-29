@@ -32,6 +32,10 @@ Two rules protect the notes from a second library:
 
 Keep the index on a local disk, outside each Git checkout and each folder that is synchronised.
 
+## In the main search
+
+The search page has a Notes section after the local library. It asks the same route as the Notes page, so the same rules decide who sees what. It shows five pages of notes, and pages with possible handwriting in a group of their own. A person can switch the section off, like the others. Without the setting it is not there.
+
 ## Parts
 
 | Part | Task |
