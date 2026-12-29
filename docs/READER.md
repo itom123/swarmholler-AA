@@ -29,7 +29,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `babel/frontend/src/library/reader.ts`, `ui/Reader.tsx` | The controller and the view in the library page |
 | `babel/frontend/src/reader-glass/` | [The glass of the controls](#the-glass-of-the-controls) in the reader |
 | `tools/reader_upstream.py`, `tools/issues.py` | Bring [newer versions of Folio](#newer-versions-of-folio) |
-| `tools/reader_check.py`, `reader_check.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
+| `tools/reader_check.py`, `reader_check.mjs`, `reader_answers.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
 
 | Module in `babel/reader/` | Task |
 | --- | --- |
@@ -606,6 +606,8 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 **By hand:** `python tools/issues.py engine` takes the newest version now, without the waiting time. After an agent read the reason and found it harmless, `python tools/issues.py engine --accept <commit>` takes a refused version. To stop a version, convert its pull request to a draft. While the draft is open, no other version comes.
 
 The version is in the address, so browsers take the new files at once. An open tab can finish with the old page if the commit is the same. After a new commit, it must load the page again.
+
+**A page that stalls.** Each command to Chrome has 120 seconds for its answer (`reader_answers.mjs`). If a page does not answer, or does not draw any more after a failed wait, the check names the page's last command and the run stops. The checks after it would only wait for the same page. CI then starts all checks of the job again, once, with a new Chrome. A plain failure does not stop the run. `test_reader_answers.mjs` checks this.
 
 **Limit of the check.** It finds code that asks for too much in plain words. It cannot find code that hides this with care. The reader runs on the address of the library, so such code could act as the member who reads. The day of waiting and the refusal of unreadable code make this less probable. A separate address for the reader would exclude it.
 

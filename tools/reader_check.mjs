@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
+import { report, until, wait, within } from './reader_answers.mjs'
 
 const { base, session, items, chapters, chrome, profile, print, graphics, pictures, parts } = JSON.parse(process.argv[2])
 const SLOW_MS = 120_000
@@ -12,17 +13,18 @@ const LIGHT_MS = 400
 const SENT_MS = 5000
 const SMALL = { width: 640, height: 480 }
 const EXPECTED = /status of 40[149]/
-const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+const { counts, tell, check, run } = report()
 
 const drawing = graphics === 'device' ? ['--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
 const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', ...drawing, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-const address = await new Promise((found, failed) => {
+process.once('exit', () => browser.kill('SIGKILL'))
+const address = await within(SLOW_MS, 'Chrome (start)', new Promise((found, failed) => {
   let said = ''
   browser.stderr.on('data', (part) => { said += part; const match = said.match(/ws:\/\/\S+/); if (match) found(match[0]) })
   browser.once('exit', () => failed(new Error(`Chrome did not start: ${said.slice(-400)}`)))
-})
+}))
 const line = new WebSocket(address)
-await new Promise((open, failed) => { line.onopen = open; line.onerror = failed })
+await within(SLOW_MS, 'Chrome (connection)', new Promise((open, failed) => { line.onopen = open; line.onerror = failed }))
 const asked = new Map()
 const heard = new Map()
 let count = 0
@@ -30,7 +32,7 @@ line.onmessage = ({ data }) => {
   const { id, result, error, method, params, sessionId } = JSON.parse(data)
   if (id) { const [done, failed] = asked.get(id); asked.delete(id); if (error) failed(new Error(error.message)); else done(result) } else heard.get(sessionId)?.(method, params)
 }
-const send = (method, params = {}, sessionId = undefined) => new Promise((done, failed) => { count += 1; asked.set(count, [done, failed]); line.send(JSON.stringify({ id: count, method, params, sessionId })) })
+const send = (method, params = {}, sessionId = undefined) => within(SLOW_MS, `${sessionId ? 'the page' : 'Chrome'} (${method})`, new Promise((done, failed) => { count += 1; asked.set(count, [done, failed]); line.send(JSON.stringify({ id: count, method, params, sessionId })) }))
 
 class Page {
   static async open({ width = 1000, height = 720, phone = false, theme = 'light', still = true } = {}) {
@@ -60,8 +62,7 @@ class Page {
   }
 
   async run(job, ...values) {
-    const answer = this.send('Runtime.evaluate', { expression: `(${job})(${values.map((value) => JSON.stringify(value)).join(',')})`, awaitPromise: true, returnByValue: true })
-    const { result, exceptionDetails } = await Promise.race([answer, wait(SLOW_MS).then(() => { throw new Error('the page does not answer') })])
+    const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression: `(${job})(${values.map((value) => JSON.stringify(value)).join(',')})`, awaitPromise: true, returnByValue: true })
     if (exceptionDetails) throw new Error((exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0])
     return result.value
   }
@@ -70,14 +71,16 @@ class Page {
     return this.run(`(...values) => { const { contentWindow } = document.querySelector('.reader__frame'); return (${job})(contentWindow, contentWindow.folio, ...values) }`, ...values)
   }
 
-  async until(what, job, { ms = STEP_MS, values = [], inside = false } = {}) {
-    const end = Date.now() + ms
-    let last = null
-    while (Date.now() < end) {
-      try { last = await (inside ? this.inside(job, ...values) : this.run(job, ...values)); if (last) return last } catch (failure) { last = failure.message }
-      await wait(LOOK_AGAIN_MS)
-    }
-    throw new Error(`${what} did not happen in ${ms / 1000} s (${JSON.stringify(last)}). The page says: ${await this.run(() => document.body?.innerText.slice(0, 160).replace(/\s+/g, ' '))}. Problems: ${this.problems.slice(-3).join(' | ') || 'none'}`)
+  until(what, job, { ms = STEP_MS, values = [], inside = false } = {}) {
+    return until(what, () => (inside ? this.inside(job, ...values) : this.run(job, ...values)), { ms, every: LOOK_AGAIN_MS, describe: () => this.describe() })
+  }
+
+  async describe() {
+    const says = await this.run(async () => {
+      await new Promise((drawn) => { requestAnimationFrame(drawn) })
+      return document.body?.innerText.slice(0, 160).replace(/\s+/g, ' ')
+    })
+    return `The page says: ${says}. Problems: ${this.problems.slice(-3).join(' | ') || 'none'}`
   }
 
   async none(job, { ms = STEP_MS, values = [] } = {}) {
@@ -242,20 +245,8 @@ class Page {
   close() { return send('Target.disposeBrowserContext', { browserContextId: this.context }) }
 }
 
-let number = 0
-let failures = 0
-function tell(name, wrong) {
-  number += 1
-  if (wrong.length) failures += 1
-  console.log(wrong.length ? `not ok ${number} - ${name}: ${wrong.slice(0, 6).join('; ')}` : `ok ${number} - ${name}`)
-}
 const same = (what, is, wanted) => (JSON.stringify(is) === JSON.stringify(wanted) ? [] : [`${what} is ${JSON.stringify(is)}, not ${JSON.stringify(wanted)}`])
 const is = (what, truth) => (truth ? [] : [what])
-async function check(name, job) {
-  const before = failures
-  try { tell(name, (await job()).flat()) } catch (failure) { tell(name, [failure.message]) }
-  return failures === before
-}
 
 const LOOK = {
   light: { '--accent': 'rgb(10, 108, 255)', '--panel': 'rgb(252, 252, 253)' },
@@ -1387,12 +1378,7 @@ async function tablet() {
 
 const STEPS = { desktop, printedPages, samePage, twoForms, phone, shelfLights, lights, tablet }
 const began = Date.now()
-try {
-  for (const part of parts) await STEPS[part]()
-} catch (failure) {
-  tell('the check', [failure.message])
-} finally {
-  await send('Browser.close').catch(() => {})
-}
-console.log(`# ${number - failures} of ${number} in ${Math.round((Date.now() - began) / 1000)} s`)
-process.exit(failures ? 1 : 0)
+await run(parts.map((part) => STEPS[part]))
+await within(STEP_MS, 'Chrome (end)', send('Browser.close')).catch(() => {})
+console.log(`# ${counts.number - counts.failures} of ${counts.number} in ${Math.round((Date.now() - began) / 1000)} s`)
+process.exit(counts.failures ? 1 : 0)
