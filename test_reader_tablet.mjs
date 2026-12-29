@@ -11,7 +11,8 @@ registerHooks({
   resolve: (specifier, context, next) => (FAKES[specifier] ? { url: `fake:${encodeURIComponent(specifier)}`, shortCircuit: true } : next(specifier, context)),
   load: (url, context, next) => (url.startsWith('fake:') ? { format: 'module', source: FAKES[decodeURIComponent(url.slice(5))], shortCircuit: true } : next(url, context)),
 })
-const { connect, lendTheTablet, placing, strokesOf } = await import('./babel/reader/tablet.js')
+const { connect, layUnder, lendTheTablet, partsOf, placing } = await import('./babel/reader/tablet.js')
+const strokesOf = (...given) => { const { marks, ink } = partsOf(...given); return [...marks, ...ink] }
 const { InkLayer } = await import('../js/ink.js').catch(() => import('fake:' + encodeURIComponent('../js/ink.js')))
 const near = (found, wanted) => found.forEach((value, k) => assert.ok(Math.abs(value - wanted[k]) < 1e-3, `${found} is not ${wanted}`))
 const moves = (...points) => points.flatMap(([x, y, w], k) => [8 * (x - (points[k - 1]?.[0] ?? 0)), 8 * (y - (points[k - 1]?.[1] ?? 0)), 8 * w])
@@ -90,7 +91,7 @@ async function open({ answer, id = 'book', kept = {}, every = () => {} } = {}) {
     drawn: [],
     answer: async (_method, _path, body) => { asked.push(body); return answer(body) },
   }
-  const ink = new InkLayer()
+  const ink = Object.assign(new InkLayer(), { layers: new Map() })
   ink.marks = new Map([[1, [own]]])
   const dirty = []
   ink.invalidate = (page) => dirty.push(page)
@@ -133,6 +134,16 @@ test('a book without tablet notes, a refused request and a text have no button',
     const { made, ink } = await open(more)
     assert.deepEqual([made.hidden, ink.texture(3)], [true, null])
   }
+})
+
+test('a highlight has straight edges, no dark overlap, and lies under the ink', () => {
+  const said = []
+  const pen = new Proxy({}, { get: (_, name) => (...given) => said.push([name, ...given]), set: (_, name, value) => said.push([name, value]) })
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 })
+  const yellow = { c: [255, 237, 117], a: 0.75 }
+  layUnder(pen, [{ ...yellow, boxes: [box(0.5, 0.1, 0.9, 0.2), box(0.1, 0.19, 0.4, 0.29)] }, { ...yellow, boxes: [box(0.2, 0.5, 0.3, 0.6)] }, { c: [1, 2, 3], a: 0.5, boxes: [box(0, 0, 1, 1)] }], 100, 200)
+  assert.deepEqual(said.filter(([name]) => name === 'rect').map(([, ...at]) => at.map(Math.round)), [[50, 20, 40, 20], [10, 38, 30, 20], [20, 100, 10, 20], [0, 0, 100, 200]])
+  assert.deepEqual([said.filter(([name]) => name === 'fill').length, said[1]], [2, ['globalCompositeOperation', 'destination-over']])
 })
 
 test('a reader without tablet notes asks one time only', async () => {

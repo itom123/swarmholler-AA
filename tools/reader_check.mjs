@@ -1280,7 +1280,10 @@ async function tablet() {
     await page.until('the ink of the tablet', (_window, { reader }) => reader.ink.layers.has(3), { ms: SLOW_MS, inside: true })
     await wait(300)
     await page.picture('tablet-notes')
-    return [same('the ink', await seen(), [true, true, false]), same('the own marks', await own(), 0)]
+    const [half, tall] = [(200 * 72) / 227 / 432, (30 * 72) / 227 / 648]
+    const corners = []
+    for (const [side, up] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) for (const share of [0.96, 1.05]) corners.push(await inkAt(3, 0.5 + side * half * share, 0.25 + up * tall * 0.9) > 60)
+    return [same('the ink', await seen(), [true, true, false]), same('the own marks', await own(), 0), same('the four corners of the highlight, inside and outside', corners, [true, false, true, false, true, false, true, false])]
   })
   await check('one tap hides them, a reload remembers it, and one more tap shows them', async () => {
     await press()

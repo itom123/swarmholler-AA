@@ -93,18 +93,43 @@ function placed(text, boxes, { ink, byOrigin }, words) {
   return there > here ? origin : shown
 }
 
-function lit([colour, text, boxes], spot, { place, words }) {
+function lit([colour, text, boxes], spot, { words }) {
   const [r, g, b, a] = LIGHT[colour] ?? (colour[0] === '#' ? [...rgb(colour), 0.75] : LIGHT.yellow)
-  return placed(text, boxes, spot, words).map(({ x0, y0, x1, y1 }, at) => {
-    const middle = round((y0 + y1) / 2)
-    return { tool: 'yellow', c: [r, g, b], a, w: round((y1 - y0) / place / NIB), wf: [1, 1], tip: 'chisel', pts: [round(x0), middle, round(x1), middle], t: at ? '' : text }
-  })
+  return { c: [r, g, b], a, text, boxes: placed(text, boxes, spot, words) }
 }
 
-export function strokesOf(layer, geometry) {
+const marksOf = ({ c, a, text, boxes }, place) => boxes.map(({ x0, y0, x1, y1 }, at) => {
+  const middle = round((y0 + y1) / 2)
+  return { tool: 'yellow', c, a, w: round((y1 - y0) / place / NIB), wf: [1, 1], tip: 'chisel', pts: [round(x0), middle, round(x1), middle], t: at ? '' : text }
+})
+
+export function layUnder(pen, films, wide, high) {
+  const colours = new Map()
+  for (const film of films) {
+    const key = `${film.c} ${film.a}`
+    colours.set(key, { ...film, boxes: [...(colours.get(key)?.boxes ?? []), ...film.boxes] })
+  }
+  pen.save()
+  pen.globalCompositeOperation = 'destination-over'
+  for (const { c, a, boxes } of colours.values()) {
+    pen.globalAlpha = a
+    pen.fillStyle = `rgb(${c})`
+    pen.beginPath()
+    for (const { x0, y0, x1, y1 } of boxes) pen.rect(x0 * wide, y0 * high, (x1 - x0) * wide, (y1 - y0) * high)
+    pen.fill('nonzero')
+  }
+  pen.restore()
+}
+
+export function partsOf(layer, geometry) {
   const spot = placing({ ...geometry, isOld: layer.old, sheet: layer.sheet })
-  const all = [...layer.lit.flatMap((one) => lit(one, spot, geometry)), ...layer.strokes.filter(([, , moves]) => moves.length).map((one) => drawn(one, spot))]
-  return layer.sheet ? all.filter(({ pts }) => pts.some((u, k) => k % 2 === 0 && u > 0 && u < 1)) : all
+  const isHere = layer.sheet ? ({ pts }) => pts.some((u, k) => k % 2 === 0 && u > 0 && u < 1) : () => true
+  const films = layer.lit.map((one) => lit(one, spot, geometry)).filter(({ boxes }) => !layer.sheet || boxes.some(({ x0, x1 }) => x1 > 0 && x0 < 1))
+  return {
+    films,
+    marks: films.flatMap((film) => marksOf(film, geometry.place)),
+    ink: layer.strokes.filter(([, , moves]) => moves.length).map((one) => drawn(one, spot)).filter(isHere),
+  }
 }
 
 let app = null
@@ -113,11 +138,14 @@ let book = null
 
 const of = (ink) => (isOn && book && ink === app?.reader.ink ? book.drawn : null)
 
-function lend(ink, pages, job) {
+const all = ({ marks, ink }) => [...marks, ...ink]
+const justInk = ({ ink }) => ink
+
+function lend(ink, pages, part, job) {
   const more = of(ink)
-  const lent = pages.filter((page) => more?.get(page)?.length)
+  const lent = pages.filter((page) => more?.has(page) && part(more.get(page)).length)
   const own = lent.map((page) => [page, ink.marks.get(page)])
-  for (const [page, strokes] of own) ink.marks.set(page, [...more.get(page), ...(strokes ?? [])])
+  for (const [page, strokes] of own) ink.marks.set(page, [...part(more.get(page)), ...(strokes ?? [])])
   try { return job() } finally {
     for (const [page, strokes] of own) {
       if (strokes) ink.marks.set(page, strokes)
@@ -128,8 +156,17 @@ function lend(ink, pages, job) {
 
 export function lendTheTablet() {
   const { redraw, texture } = InkLayer.prototype
-  InkLayer.prototype.redraw = function (page) { return lend(this, [page], () => redraw.call(this, page)) }
-  InkLayer.prototype.texture = function (page) { return lend(this, [page], () => texture.call(this, page)) }
+  InkLayer.prototype.redraw = function (page) {
+    const picture = this.layers.get(page)
+    const isBaseReady = !!picture?.base && !picture.baseDirty
+    lend(this, [page], justInk, () => redraw.call(this, page))
+    const films = of(this)?.get(page)?.films
+    if (!picture || !films?.length || picture.base && isBaseReady) return
+    const { base, bctx, ctx, canvas } = picture
+    if (base) layUnder(bctx, films, base.width, base.height)
+    layUnder(ctx, films, canvas.width, canvas.height)
+  }
+  InkLayer.prototype.texture = function (page) { return lend(this, [page], all, () => texture.call(this, page)) }
 }
 
 export function connect(folio) {
@@ -176,11 +213,13 @@ export function connect(folio) {
     for (let at = 0; at < order.length; at += AT_ONCE) {
       const pages = order.slice(at, at + AT_ONCE)
       const { layers } = await ask({ pages })
-      const found = new Map(pages.map((page) => [back(page), []]))
+      const found = new Map(pages.map((page) => [back(page), { films: [], marks: [], ink: [] }]))
       for (const layer of layers) {
         const page = back(layer.page)
         if (!isHere(mine)) return
-        if (page > 0 && page <= reader.meta.pages) found.get(page)?.push(...strokesOf(layer, await geometryOf(page, !!layer.sheet)))
+        if (!(page > 0 && page <= reader.meta.pages) || !found.has(page)) continue
+        const parts = partsOf(layer, await geometryOf(page, !!layer.sheet))
+        for (const [name, list] of Object.entries(parts)) found.get(page)[name].push(...list)
       }
       if (!isHere(mine)) return
       for (const [page, strokes] of found) mine.drawn.set(page, strokes)
@@ -242,7 +281,7 @@ export function connect(folio) {
     if (ui.panelMode === 'book' && reader.search) ui.showFinds(true)
   })
 
-  ui.fillNotes = (box) => lend(reader.ink, [...(book?.drawn.keys() ?? [])], () => fillNotes(box))
+  ui.fillNotes = (box) => lend(reader.ink, [...(book?.drawn.keys() ?? [])], all, () => fillNotes(box))
 
   const rowOf = ({ page, text }) => {
     const name = escaped(String(reader.pageName(reader.doc.back?.(page) ?? page)))
