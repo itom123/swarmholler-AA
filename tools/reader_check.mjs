@@ -1157,9 +1157,15 @@ const printHere = (window, { reader }, after = 0, below = Infinity) => {
   return { n, zoom: reader.zoom, type, isInside: left >= 0 && top >= 0 && right <= window.innerWidth && foot <= window.innerHeight, paper: paper.w <= window.innerWidth }
 }
 
+const hasFrame = ({ localStorage }, { reader }) => {
+  const key = Object.keys(localStorage).find((name) => name.startsWith('library.print@'))
+  return !!key && reader.meta.id in JSON.parse(localStorage.getItem(key))
+}
+
 async function fillsThePhone(page) {
   const seen = []
   await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.d.pages * 0.4)))
+  await page.until('the frame of the print', hasFrame, { ms: SLOW_MS, inside: true })
   for (let k = 0; k < PHONE_PAGES; k += 1) {
     seen.push(await page.until('a page at rest', printHere, { ms: SLOW_MS, inside: true, values: [seen.at(-1)?.n ?? 0] }))
     await page.inside((_window, folio) => folio.reader.step(1))
