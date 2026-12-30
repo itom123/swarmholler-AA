@@ -226,8 +226,16 @@ class ContractTests(unittest.TestCase):
         places, controls = upstream.allowed(ours)
         self.assertIn("panel", places)
         self.assertIn("#rb-close", [control.strip() for control in controls])
-        self.assertLessEqual({"rb-close", "setPlank", "openBookById", "this-book", "data-pane", "leaves"}, upstream.needed(ours))
+        self.assertIn("[data-k]", [control.strip() for control in controls])
+        self.assertLessEqual({"rb-close", "setTable", "openBookById", "this-book", "data-pane", "leaves"}, upstream.needed(ours))
         self.assertFalse({"data-forms", "data-held", "data-ours", "pulse", "fff", "55"} & upstream.needed(ours))
+
+    def test_the_dictionaries_and_the_change_of_covers_are_switched_off(self):
+        ours = ROOT / "babel" / "reader"
+        start = upstream.read(ours / "boot.js")
+        self.assertIn("app.lexicon.knows = () => false\n", start)
+        self.assertIn("app.plainCovers = async () => {}\n", start)
+        self.assertLessEqual({"lexicon", "knows", "plainCovers"}, upstream.needed(ours))
 
     def test_each_file_of_the_engine_that_we_name_is_watched(self):
         watched = {}
