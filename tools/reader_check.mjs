@@ -837,7 +837,7 @@ async function links() {
     }
     return false
   }
-  const press = async ([x, y]) => { for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }) }
+  const press = ([x, y]) => Promise.all(['mousePressed', 'mouseReleased'].map((type) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })))
   const box = () => page.until('the box', () => { const el = document.querySelector('[role="alertdialog"]'); return el?.checkVisibility() && el.innerText }, { ms: SLOW_MS })
   const answer = async (name) => {
     await page.tap(`the button ${name}`, (name) => [...document.querySelectorAll('[role="alertdialog"] button')].find((el) => el.innerText.trim() === name), { values: [name] })
