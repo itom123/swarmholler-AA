@@ -24,6 +24,7 @@ MOST_ATTEMPTS = 3
 WAIT_SECONDS = 600
 AWAY_SECONDS = 1800
 LOOK_SECONDS = 10
+NEWER_SECONDS = 2
 MOST_LETTERS = 160
 RECIPE = 1
 VISIBLE = "EXISTS (SELECT 1 FROM covers v WHERE v.sha256=r.sha256 AND v.width IS NOT NULL AND v.hidden=0)"
@@ -31,7 +32,7 @@ BARE = (
     f"SELECT DISTINCT r.user_id, r.sha256 FROM reading_shelf r WHERE r.removed=0 AND NOT {VISIBLE} AND NOT EXISTS "
     "(SELECT 1 FROM reading_shelf o WHERE o.user_id=r.user_id AND o.sha256=r.sha256 AND o.removed=0 AND json_extract(o.book,'$.look.own'))"
 )
-MADE = "SELECT key, width, height, tint FROM jackets WHERE width IS NOT NULL"
+MADE = "SELECT key, width, height, tint, tried_at FROM jackets WHERE width IS NOT NULL"
 WAITING = (
     f"SELECT b.user_id, i.* FROM ({BARE}) b JOIN users u ON u.id=b.user_id JOIN item_files f ON f.sha256=b.sha256 JOIN items i ON i.id=f.item_id "
     "LEFT JOIN covers c ON c.sha256=b.sha256 LEFT JOIN cover_searches s ON s.item_id=i.id "
@@ -47,7 +48,7 @@ CLAIM = (
 
 
 def model() -> str:
-    return os.environ.get("BABEL_JACKET_MODEL", "").strip() or "opus"
+    return os.environ.get("BABEL_JACKET_MODEL", "").strip() or "claude-opus-5-6"
 
 
 def is_on() -> bool:
@@ -83,7 +84,7 @@ def order_for(item: dict) -> dict:
 
 
 def shown(row: sqlite3.Row) -> dict:
-    return {"width": row["width"], "height": row["height"], "tint": row["tint"], "version": row["key"][:16]}
+    return {"width": row["width"], "height": row["height"], "tint": row["tint"], "version": f"{row['key'][:16]}-{row['tried_at']}"}
 
 
 def file_of(data: Path, key: str, width: int) -> Path:
@@ -110,7 +111,7 @@ def drawing_of(data: Path, key: str) -> Path:
 def keep(data: Path, key: str, made: dict) -> None:
     (data / FOLDER).mkdir(parents=True, exist_ok=True)
     pictures = {file_of(data, key, width): base64.b64decode(picture) for width, picture in made["pictures"]}
-    for target, content in {**pictures, drawing_of(data, key): made["drawing"].encode("utf-8")}.items():
+    for target, content in {drawing_of(data, key): made["drawing"].encode("utf-8"), **pictures}.items():
         part = target.with_suffix(".part")
         part.write_bytes(content)
         os.replace(part, target)
@@ -122,6 +123,14 @@ def drawn_before(data: Path, key: str, order: dict) -> dict | None:
     except (OSError, ValueError):
         return None
     return {**jacket_studio.finished(drawing), "drawing": drawing}
+
+
+def take_new_drawings(conn: sqlite3.Connection, data: Path) -> None:
+    for key, in conn.execute("SELECT key FROM jackets WHERE width IS NOT NULL").fetchall():
+        with contextlib.suppress(OSError):
+            if drawing_of(data, key).stat().st_mtime > file_of(data, key, covers.WIDTHS[0]).stat().st_mtime + NEWER_SECONDS:
+                conn.execute("UPDATE jackets SET width=NULL, attempts=0, tried_at=0 WHERE key=?", (key,))
+                conn.commit()
 
 
 def next_order(server, conn: sqlite3.Connection) -> tuple[str, dict] | None:
@@ -141,6 +150,7 @@ def next_order(server, conn: sqlite3.Connection) -> tuple[str, dict] | None:
 
 
 def run_one(server, conn: sqlite3.Connection, designer) -> bool:
+    take_new_drawings(conn, server.DATA_DIR)
     found = next_order(server, conn) if allowed(conn) else None
     if not found:
         return False
@@ -180,6 +190,10 @@ class Lane(Watched):
                 except (jacket_studio.Away, closed_browser.NoBrowser) as reason:
                     print(f"jackets wait {AWAY_SECONDS}s: {reason}", flush=True)
                     self.rest(self.halt, AWAY_SECONDS)
+                except sqlite3.OperationalError as problem:
+                    conn.rollback()
+                    print(f"jackets wait {LOOK_SECONDS}s: {problem}", flush=True)
+                    self.rest(self.halt, LOOK_SECONDS)
 
     def interrupt(self) -> None:
         self.halt.set()

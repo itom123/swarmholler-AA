@@ -289,18 +289,24 @@ The worker designs a jacket for each book and paper that is on the Reading shelf
 |---|---|
 | `jackets.py` | Finds the books, keeps the state in the table `jackets`, and gives the pictures to the pages |
 | `jacket_studio.py` | The rounds of the design, the filter for the drawings, and the pictures |
-| `jacket-brief.md`, `jacket-jury.md` | What the designer and the jury are told |
+| `jacket-brief.md`, `jacket-reader.md`, `jacket-jury.md` | What the designers, the stranger and the art director are told |
 | `press/ink.js` | Measures the true edges of each piece of type |
 
-- **The rounds.** The designer is Claude Code with the login of this PC, as in the [issue pipeline](../docs/AUTO_SYNC.md). It draws up to four jackets as SVG. A jury, which sees only the pictures, chooses one and asks for corrections. The designer gets the picture and the measured edges, and draws it again two times. After each round, the jury compares the new versions with the one before. Thus a correction cannot replace a better draft.
+- **The rounds.** All persons are Claude Opus 5.6 in Claude Code, with the login of this PC, as in the [issue pipeline](../docs/AUTO_SYNC.md). Each has a context of its own.
+  1. Three designers work at the same time. One starts from the argument of the book, one from the words of the title, and one from beauty without a trick. Each draws two jackets as SVG.
+  2. A stranger, who does not know the title, says what the eye meets first and what it can read.
+  3. The art director sees the pictures and the report of the stranger, and says "print", "develop" or "reject" for each jacket. Its brief has the decisions of the owner as its measure.
+  4. The two best go back to a designer with the corrections and the measured edges. The new versions are judged together with the old ones. If necessary, the best one gets one more round.
+  5. If the director rejects all, three new designers start with the reason. After that, the book keeps the jacket that the browser draws. No bad jacket is shown because it is the best of a bad set.
+- **Two rules in code.** The largest letters must belong to the title (`title_leads`). A jacket is printed only if the stranger read the title and the author (`is_read`).
 - **What is sent.** Title, authors, language, year, publisher, subjects and keywords. No member, file name, note or text of the book.
 - **What the designer can do.** It can only read its own empty folder, and it gets no key of the library. `cleaned` keeps only type on one plain ground, and refuses each letter that is not in the title or the author. A Chrome that reaches nothing outside makes the pictures.
 - **The picture** is the same on each device, with the typefaces of this PC. The key is a checksum of the file, the title and the authors. Members with the same edition share one jacket, a new title gets a new one, and nobody else can load it.
-- **A finished drawing** is in `data/jackets/<key>.svg`. If it is there before the design starts, the worker uses it and does not ask the designer.
+- **A finished drawing** is in `data/jackets/<key>.svg`. If it is there before the design starts, the worker uses it and does not ask the designer. If a file there is newer than its pictures, it takes the place of the jacket that is shown.
 - **It is not shown** if the book gets a real cover, or if the member chose a cloth or a cover.
 - **Failures** are in the log and in the column `error`. There are 3 attempts, 10 and 20 minutes apart, and at most 12 books in a day. A missing login or a usage limit costs no attempt: the worker waits 30 minutes.
 
-No setting is necessary. The log of the worker says at its start if the design is on, and with which model. `BABEL_JACKETS=0` sets it to off. `BABEL_JACKET_MODEL` selects another model than `opus`.
+No setting is necessary. The log of the worker says at its start if the design is on, and with which model. `BABEL_JACKETS=0` sets it to off. `BABEL_JACKET_MODEL` selects another model than `claude-opus-5-6`.
 
 ### Covers
 
