@@ -97,6 +97,14 @@ class AuthorityTests(unittest.TestCase):
         self.assertIsNone(self.check(answer(year=1975))["year"])
         self.assertEqual(self.check(answer(year=1968), "Copyright MCMLXVIII")["year"], 1968)
 
+    def test_the_end_of_a_period_is_no_year_of_publication(self):
+        weak = {**answer()["confidence"], "year": 0.6}
+        for text, confidence, wanted in (
+            ("Complete Works 1929–1934", weak, None), ("Complete Works 1929-34, first published 1934", weak, 1934), ("Copyright © 2010–1934 A. Writer", weak, 1934), ("Complete Works 1929–1934", answer()["confidence"], 1934),
+        ):
+            with self.subTest(text=text, sure=confidence["year"]):
+                self.assertEqual(catalogue.check_against_book(answer(year=1934, confidence=confidence), text, "")["year"], wanted)
+
     def test_a_misread_isbn_is_replaced_by_the_printed_one(self):
         self.assertEqual(self.check(answer(isbn="9780306406158"))["isbn"], "9780306406157")
 
