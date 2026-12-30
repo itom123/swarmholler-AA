@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 const SRC = new URL('./babel/frontend/src/library/', import.meta.url)
-const { FOLD_AT, layOut, readingIn, sheetWidth } = await import(new URL('notebook-layout.ts', SRC))
+const { FOLD_AT, layOut, readingIn, sheetWidth, ZOOM_CLOSE, ZOOM_MOST, zoomed } = await import(new URL('notebook-layout.ts', SRC))
 const { draw, drawingOf } = await import(new URL('ink.ts', SRC))
 
 const page = (screens, wide = 1620, screen = 2160) => ({ template: '', left: -wide / 2, top: 0, wide, high: screens * screen, screen })
@@ -37,6 +37,10 @@ test('a phone, a small window and a notebook with one page have room', () => {
     assert.ok(view.width <= room && view.gap > 0)
     assert.ok(sheetWidth(page(1, 820, 1458), view) <= 558)
   }
+})
+
+test('zoom stays between the whole page and its limit, and a small rest goes away', () => {
+  assert.deepEqual([0.2, 1, 1.05, 1.07, ZOOM_CLOSE, 99].map(zoomed), [1, 1, 1, 1.07, ZOOM_CLOSE, ZOOM_MOST])
 })
 
 function paper() {

@@ -83,15 +83,16 @@ The Notes page shows the notebooks of the tablet, and the owner can look through
 
 - **Before a search,** the page shows the notebooks as objects, as thick as their number of pages, with the last changed one first. A search takes their place.
 - **The table.** A notebook opens into all its pages, side by side. They have one width and hang down from one line in their own length, so a page is known by its shape. A page of more than 2.4 screens is folded at its end (`FOLD_AT`), so that it does not push the others away.
-- **Reading.** A click brings one page near. **Down moves in the page, and sideways goes to the next page.** Thus a change of page is the same move for each length. Each page keeps its place. A small copy of a long page stands beside it: a click or a pull on it goes to that part. On a phone, a finger does all of this.
-- **Keys.** The arrows, Page Up, Page Down, Home and End move. Escape goes back one step.
+- **Reading.** A click brings one page near. **Down moves in the page, and sideways goes to the next page.** Thus a change of page is the same move for each length. Each page keeps its place. A small copy of a long page stands beside it: a click or a pull on it goes to that part. Where there is no room beside the page, as on a phone, it lies on the edge while the page moves, and then goes away.
+- **Zoom.** Two fingers, or two quick taps, make a page larger at that spot. With a mouse it is a double click or Ctrl and the wheel. The ink is drawn again at each size, so it stays sharp. A swipe at the edge of a large page still goes to the next page, and the next page has its normal size.
+- **Keys.** The arrows, Page Up, Page Down, Home and End move. Plus, minus and 0 zoom. Escape goes back one step.
 - **A found word leads to its page.** A hit in a notebook opens the real page, not only its text.
 - The address of a page is `/notes/<document>/<page>`. Back in the browser goes from the page to the table and then to the notes.
 - The room has the light and the wall of [the shelf](READER.md#the-light-of-the-room).
 
 **How it stays quick.** The table uses a light drawing of each page that babel-paper made (about a third of the ink data), 24 pages in one request. Only the page that is near gets its full ink, in parts of 720 px. Measured on 30 December 2026 with the real notebooks, numbers only: all 376 pages are drawn, the 71 pages of the largest notebook in 0.4 seconds, and the longest page (19 screens) moves without a lost frame.
 
-**Typed text** is drawn in rows that babel-paper laid out as the tablet does, because the ink beside it hangs from these rows. Our type is not the type of the tablet, so each row is made exactly as wide as there. A see-through copy of the words lies on top, so they can be selected and read aloud.
+**Typed text** is drawn in rows that babel-paper laid out as the tablet does, because the ink beside it hangs from these rows. Our type is not the type of the tablet, so each row is made exactly as wide as there. The breaks of the rows, the sizes, the digits and the marks of lists follow the tablet (see NOTES.md in babel-paper). A see-through copy of the words lies on top, so they can be selected and read aloud.
 
 These pages come from table `sheets` in `layers.sqlite3`. If the file is of an older babel-paper, there are no notebooks and the search works as before.
 

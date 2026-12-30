@@ -109,7 +109,7 @@ function type(pen: CanvasRenderingContext2D, [x, y, size, style, text, wide]: Ro
   pen.restore()
   if (style === 'bullet' || style === 'bullet2') {
     pen.beginPath()
-    pen.arc(x - 27, y - 10, 5, 0, 7)
+    pen.arc(x - 24.5, y - 10.5, 4.6, 0, 7)
     if (style === 'bullet') pen.fill()
     else { pen.lineWidth = 2; pen.strokeStyle = INK; pen.stroke() }
   }
@@ -117,11 +117,11 @@ function type(pen: CanvasRenderingContext2D, [x, y, size, style, text, wide]: Ro
   pen.lineWidth = 2.5
   pen.strokeStyle = INK
   pen.beginPath()
-  pen.roundRect(x - 44, y - 25, 27, 27, 4)
+  pen.roundRect(x - 43, y - 24.5, 27, 27, 4)
   if (style === 'checked') {
-    pen.moveTo(x - 38, y - 11)
-    pen.lineTo(x - 32, y - 5)
-    pen.lineTo(x - 22, y - 18)
+    pen.moveTo(x - 37, y - 10.5)
+    pen.lineTo(x - 31, y - 4.5)
+    pen.lineTo(x - 21, y - 17.5)
   }
   pen.stroke()
 }
