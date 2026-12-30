@@ -25,6 +25,7 @@ WAIT_SECONDS = 600
 AWAY_SECONDS = 1800
 LOOK_SECONDS = 10
 NEWER_SECONDS = 2
+NEIGHBOURS = 12
 MOST_LETTERS = 160
 RECIPE = 1
 VISIBLE = "EXISTS (SELECT 1 FROM covers v WHERE v.sha256=r.sha256 AND v.width IS NOT NULL AND v.hidden=0)"
@@ -133,6 +134,10 @@ def take_new_drawings(conn: sqlite3.Connection, data: Path) -> None:
                 conn.commit()
 
 
+def nearby(conn: sqlite3.Connection) -> list[str]:
+    return [f"#{tint}" for tint, in conn.execute("SELECT tint FROM jackets WHERE width IS NOT NULL ORDER BY tried_at DESC LIMIT ?", (NEIGHBOURS,))]
+
+
 def next_order(server, conn: sqlite3.Connection) -> tuple[str, dict] | None:
     now = int(time.time())
     if conn.execute("SELECT count(*) FROM jackets WHERE tried_at>?", (now - DAY,)).fetchone()[0] >= MOST_A_DAY:
@@ -156,7 +161,7 @@ def run_one(server, conn: sqlite3.Connection, designer) -> bool:
         return False
     key, order = found
     try:
-        made = drawn_before(server.DATA_DIR, key, order) or designer(order)
+        made = drawn_before(server.DATA_DIR, key, order) or designer(order, nearby(conn))
         keep(server.DATA_DIR, key, made)
         conn.execute("UPDATE jackets SET width=?, height=?, tint=?, error=NULL WHERE key=?", (made["width"], made["height"], made["tint"], key))
         said = "is designed"

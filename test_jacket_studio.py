@@ -49,8 +49,16 @@ def version(size):
     return drawing().replace('"200"', f'"{size}"')
 
 
+def colouring(*ways):
+    return json.dumps({"ways": [{"colours": dict(zip(("#0f3b36", "#ffd23f"), way))} for way in ways]})
+
+
+PLAIN = colouring(("#0f3b36", "#ffd23f"))
+
+
 class DesignTests(unittest.TestCase):
-    def work(self, designers, verdicts, strangers=None):
+    def work(self, designers, verdicts, strangers=None, colours=None, choices=None):
+        colours, choices = iter(colours or [PLAIN] * 2), iter(choices or [{1: "print"}] * 2)
         room, self.seen, self.folders, self.judged = studio.Studio("made-up"), [], [], []
         guard, sizes, verdicts, strangers = threading.Lock(), iter(range(201, 299)), iter(verdicts), iter(strangers or [])
 
@@ -61,8 +69,10 @@ class DesignTests(unittest.TestCase):
                 if brief is studio.READER:
                     told = next(strangers, {"title": TITLE, "author": AUTHORS[0]})
                     return json.dumps({"jackets": [{"number": number, "first": "a wall", **told} for number in range(1, count + 1)]})
+                if brief is studio.COLOURS:
+                    return next(colours)
                 if brief is studio.JURY:
-                    said = next(verdicts)
+                    said = next(choices if "Judge only the colour" in text else verdicts)
                     if isinstance(said, str):
                         return said
                     return "I say: " + json.dumps({"jackets": [{"number": number, "verdict": said.get(number, "reject"), "sees": f"number {number}", "fix": f"mend {number}"} for number in range(1, count + 1)], "order": list(said), "missing": "It has no idea."})
@@ -84,7 +94,7 @@ class DesignTests(unittest.TestCase):
     def test_three_designers_start_from_different_places_and_two_jackets_are_worked_on(self):
         made = self.work(2, [{2: "develop", 5: "develop", 1: "develop"}, {4: "print"}])
         self.assertEqual(made, self.judged[1][3])
-        self.assertEqual([len(jackets) for jackets in self.judged], [6, 6])
+        self.assertEqual([len(jackets) for jackets in self.judged], [6, 6, 1, 1, 1])
         first, later = self.requests("jacket-brief")[:3], self.requests("jacket-brief")[3:]
         self.assertTrue(all(any(start in text for text in first) for start in studio.STARTS))
         self.assertEqual(self.judged[1][:2], [self.judged[0][1], self.judged[0][4]])
@@ -94,12 +104,33 @@ class DesignTests(unittest.TestCase):
     def test_the_stranger_does_not_know_the_book_and_the_director_does_not_see_the_drawings(self):
         self.work(2, [{1: "develop"}, {1: "print"}])
         self.assertTrue(all("Salt" not in text and "Varga" not in text for text in self.requests("jacket-reader")))
-        self.assertTrue(all("<svg" not in text and "a wall" in text for text in self.requests("jacket-jury")))
+        verdicts = self.requests("jacket-jury")
+        self.assertFalse(any("<svg" in text for text in verdicts))
+        self.assertEqual(["a wall" in text for text in verdicts], [True, True, False, False])
 
     def test_a_good_jacket_gets_one_more_round_and_an_earlier_version_can_win(self):
         made = self.work(2, [{1: "develop"}, {3: "develop"}, {1: "print"}])
         self.assertEqual(made, self.judged[1][2])
         self.assertEqual(len(self.judged[2]), 3)
+
+    def test_a_colourist_changes_only_the_colours_of_the_approved_form(self):
+        first, second = colouring(("#DAC9A6", "#563F2E"), ("#fcfaf2", "#cb1b45")), colouring(("#69b0ac", "#1c1c1c"), ("#dac9a6", "#eeeeee"))
+        made = self.work(2, [{1: "develop"}, {1: "print"}], colours=[first, second], choices=[{2: "develop"}, {2: "print"}])
+        form = self.judged[1][0]
+        self.assertEqual(made, form.replace("#0f3b36", "#69b0ac").replace("#ffd23f", "#1c1c1c"))
+        self.assertEqual([len(jackets) for jackets in self.judged[3:]], [2, 2])
+        self.assertEqual(self.judged[4][0], self.judged[3][1])
+        asked = self.requests("jacket-colour")
+        self.assertIn("#0f3b36, #ffd23f", asked[0])
+        self.assertTrue("mend 2" in asked[1] and "#fcfaf2, #cb1b45" in asked[1] and "mend 2" not in asked[0])
+
+    def test_the_first_colours_stay_if_the_second_turn_is_not_better(self):
+        made = self.work(2, [{1: "develop"}, {1: "print"}], colours=[colouring(("#dac9a6", "#563f2e")), "No idea."], choices=[{1: "develop"}])
+        self.assertIn("#dac9a6", made)
+
+    def test_colours_that_the_director_rejects_are_not_printed(self):
+        with self.assertRaisesRegex(studio.Unusable, "all colours"):
+            self.work(2, [{1: "develop"}, {1: "print"}], choices=[{}, {}])
 
     def test_nothing_is_printed_if_the_director_rejects_everything(self):
         with self.assertRaisesRegex(studio.Unusable, "sent back all"):
@@ -127,6 +158,22 @@ class DesignTests(unittest.TestCase):
         for answer in ("All are fine.", '{"jackets": []}', '{"jackets": [{"number": 1, "verdict": "print"}]}', json.dumps({"jackets": [{"number": number, "verdict": "good"} for number in range(1, 7)]})):
             with self.subTest(answer=answer), self.assertRaises(studio.Unusable):
                 self.work(2, [answer])
+
+
+class ColourTests(unittest.TestCase):
+    def test_a_colouring_needs_a_new_colour_for_each_task_and_enough_contrast(self):
+        form = drawing('<text fill="#FFD23F">Salt</text><text fill="#0f3b36">Harbour</text><text stroke="#ffffff">1981 Ines Varga</text>')
+        self.assertEqual(studio.colours_of(form), ["#0f3b36", "#ffd23f", "#ffffff"])
+        good = {"#0F3B36": "#DAC9A6", "#ffd23f": "#563f2e", "#ffffff": "#006284"}
+        made = studio.coloured(form, {"colours": good})
+        self.assertEqual(studio.colours_of(made), ["#dac9a6", "#563f2e", "#006284"])
+        self.assertIn('<text fill="#dac9a6">Harbour', made)
+        for change in ({"#ffffff": "#563f2e"}, {"#ffffff": "#c0a880"}, {"#ffffff": "red"}, {"#ffffff": 'url("x")'}):
+            with self.subTest(change=change):
+                self.assertIsNone(studio.coloured(form, {"colours": {**good, **change}}))
+        for way in ({"colours": {"#0f3b36": "#dac9a6"}}, {"colours": []}, {}, None):
+            with self.subTest(way=way):
+                self.assertIsNone(studio.coloured(form, way))
 
 
 class ReadingTests(unittest.TestCase):

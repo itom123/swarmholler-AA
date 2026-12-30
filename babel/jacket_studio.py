@@ -22,7 +22,7 @@ import cover_make
 from closed_browser import Answer, Browser
 from ocr_engine import hidden
 
-BRIEF, JURY, READER = (Path(__file__).resolve().parent / name for name in ("jacket-brief.md", "jacket-jury.md", "jacket-reader.md"))
+BRIEF, JURY, READER, COLOURS = (Path(__file__).resolve().parent / name for name in ("jacket-brief.md", "jacket-jury.md", "jacket-reader.md", "jacket-colour.md"))
 MEASURE = Path(__file__).resolve().parent / "press/ink.js"
 DESK = "https://jacket.invalid/"
 RULES = "default-src 'none'; style-src 'unsafe-inline'; img-src blob:"
@@ -35,6 +35,10 @@ CYCLES = 2
 IN_A_ROW = 3
 LIKE = 0.8
 LEAD = 1.15
+MOST_WAYS = 6
+COLOUR_TURNS = 2
+SEEN = 2.5
+HEX = re.compile(r"#[0-9a-f]{6}")
 LOAD_SECONDS = 20
 ASK_SECONDS = 900
 BUDGET_USD = "3"
@@ -67,6 +71,19 @@ REDRAW = (
     "The second is as brave as the idea allows: simpler, with less on the jacket. Never add an effect. Use the measured edges to calculate the exact coordinates."
 )
 READ = "Read the picture {picture} in this folder. It shows {count} jackets, numbered row by row from the top left. The small ones at the bottom are the same jackets as they stand on a shelf."
+COLOUR = (
+    "The book:\n{book}\n\nThe approved drawing:\n\n{jacket}\n\nRead the picture {picture} in this folder. It shows the drawing as number 1. The colours in it now are only a working state.\n"
+    "The colours of the drawing: {colours}. The first one is the cloth.\nThe cloths that stand near this book on the shelf: {nearby}.{notes}"
+)
+MORE = (
+    "\n\nThis is the second turn. The best colouring until now is {best}, in the same order. The art director sees: {sees} The art director asks: {fix} What is still missing: {missing}\n"
+    "Make six new ones that answer this. Two can be finer versions of the best one."
+)
+CHOOSE = (
+    "The book:\n{book}\n\nThe form of this jacket is approved. Judge only the colour now. Read the picture {picture} in this folder. It shows {count} colourings of the same jacket, numbered row by row from the top left. "
+    "The small ones at the bottom are the same jackets as they stand on a shelf.\nThe cloths that stand near this book on the shelf: {nearby}.\n"
+    "Which colouring makes the idea clearest, belongs most to this book, and has the most beautiful interval between its colours? \"print\" is for a colouring that could not be better chosen."
+)
 JUDGE = "The book:\n{book}\n\n" + READ + "\n\nThe stranger, who did not know the title, says:\n{strangers}"
 
 
@@ -190,6 +207,46 @@ def verdict_of(answer: str, count: int) -> dict:
     return {"ranked": ranked, "jackets": entries, "missing": str(said.get("missing") or "")[:1000]}
 
 
+def colours_of(drawing: str) -> list[str]:
+    root = etree.fromstring(drawing.encode("utf-8"))
+    found = [part.get(way) for part in root.iter() for way in ("fill", "stroke") if part.get(way)]
+    return list(dict.fromkeys(colour.lower() for colour in found if HEX.fullmatch(colour.lower())))
+
+
+def contrast(one: str, other: str) -> float:
+    def light(colour: str) -> float:
+        parts = [int(colour[at:at + 2], 16) / 255 for at in (1, 3, 5)]
+        red, green, blue = (part / 12.92 if part < 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in parts)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    dark, bright = sorted((light(one), light(other)))
+    return (bright + 0.05) / (dark + 0.05)
+
+
+def coloured(drawing: str, way: dict) -> str | None:
+    old = colours_of(drawing)
+    try:
+        new = {str(key).lower(): str(value).lower() for key, value in way["colours"].items()}
+    except (KeyError, TypeError, AttributeError):
+        return None
+    if not old or not set(old) <= set(new) or not all(HEX.fullmatch(new[colour]) for colour in old) or len({new[colour] for colour in old}) != len(old):
+        return None
+    if any(contrast(new[old[0]], new[colour]) < min(SEEN, contrast(old[0], colour)) for colour in old[1:]):
+        return None
+    return re.sub(r"#[0-9a-fA-F]{6}", lambda found: new.get(found[0].lower(), found[0]), drawing)
+
+
+def ways_of(answer: str, drawing: str) -> list[str]:
+    try:
+        ways = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])["ways"]
+    except (ValueError, KeyError, TypeError):
+        raise Unusable(f"the colourist gave no colours: {answer[:200]}") from None
+    made = [one for way in ways if (one := coloured(drawing, way))]
+    if not made:
+        raise Unusable(f"no colouring can be used: {answer[:200]}")
+    return list(dict.fromkeys(made))[:MOST_WAYS]
+
+
 def is_read(seen: dict, title: str, authors: list[str]) -> bool:
     def plain(text: str) -> str:
         return "".join(letter for letter in unicodedata.normalize("NFKD", text).casefold() if letter.isalnum())
@@ -249,8 +306,9 @@ class Studio:
             raise (Away if AWAY.search(answer) else Unusable)(f"the designer stopped: {answer[:250]}")
         return answer
 
-    def design(self, order: dict) -> dict:
+    def design(self, order: dict, nearby: list[str] | None = None) -> dict:
         book = json.dumps(order, ensure_ascii=False)
+        neighbours = ", ".join(nearby or []) or "not known"
         title, authors = order["title"], order.get("authors", [])
         folder = Path(tempfile.mkdtemp(prefix="jacket-"))
         shown = 0
@@ -310,6 +368,28 @@ class Studio:
             made = together([REDRAW.format(book=book, ink=ink_of(one["jacket"]), **{name: one[name] for name in names}) for one in finalists])
             return judged([*(one["jacket"] for one in finalists), *(jacket for some in made for jacket in some)])
 
+        def in_colour(jacket: str) -> str:
+            notes, best, form = "", [], f"form-{shown}.png"
+            (folder / form).write_bytes(sheet([jacket]))
+            for turn in range(1, COLOUR_TURNS + 1):
+                try:
+                    made = ways_of(self.ask(folder, COLOUR.format(book=book, jacket=jacket, picture=form, colours=", ".join(colours_of(jacket)), nearby=neighbours, notes=notes), COLOURS), jacket)
+                except Unusable as problem:
+                    if not best:
+                        raise
+                    print(f"jacket: a colourist is left out: {problem}", flush=True)
+                    break
+                ways, picture = list(dict.fromkeys([*best, *made])), f"colours-{turn}.png"
+                (folder / picture).write_bytes(sheet(ways))
+                said = verdict_of(self.ask(folder, CHOOSE.format(book=book, picture=picture, count=len(ways), nearby=neighbours), JURY), len(ways))
+                first = said["jackets"][said["ranked"][0]]
+                best = [ways[said["ranked"][0] - 1]]
+                print(f"jacket: colour {turn}: {' '.join(said['jackets'][number]['verdict'] for number in said['ranked'])}", flush=True)
+                notes = MORE.format(best=", ".join(colours_of(best[0])), sees=first.get("sees"), fix=first.get("fix"), missing=said["missing"])
+            if first["verdict"] == "reject":
+                raise Unusable(f"the art director sent back all colours: {said['missing']}")
+            return best[0]
+
         try:
             notes = ""
             for _ in range(CYCLES):
@@ -320,7 +400,8 @@ class Studio:
                         break
                     ranked = improved(chosen)
                 if ranked[0]["verdict"] == "print":
-                    return {**finished(ranked[0]["jacket"]), "drawing": ranked[0]["jacket"]}
+                    jacket = in_colour(ranked[0]["jacket"])
+                    return {**finished(jacket), "drawing": jacket}
                 notes = NOTES.format(notes=f"{ranked[0]['missing']} The best one was this: {ranked[0]['sees']} It failed because of this: {ranked[0]['fix']}")
             raise Unusable(f"the art director sent back all jackets: {ranked[0]['missing']}")
         finally:

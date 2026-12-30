@@ -386,7 +386,7 @@ class ShelfTests(unittest.TestCase):
         for table in ("jackets", "covers", "reading_shelf"):
             self.change(f"DELETE FROM {table}")
             self.addCleanup(self.change, f"DELETE FROM {table}")
-        return jackets, mock.Mock(side_effect=lambda order: self.made(order["title"]))
+        return jackets, mock.Mock(side_effect=lambda order, nearby: self.made(order["title"]))
 
     def made(self, title):
         return {"width": 1067, "height": 1600, "tint": "0f3b36", "pictures": [[width, base64.b64encode(f"{title} at {width}".encode()).decode()] for width in (160, 320, 640, 1200)], "drawing": f"<svg>{title}</svg>"}

@@ -9,11 +9,14 @@ The taste of the house. These four decisions were made by the publisher, and you
 - REJECT: a big word above a small word, the author in the corner, on a dark colour. Correct, legible, and dead.
 So a title that opens with a click in two seconds is a merit. Boldness is a merit. A plain, complete, quiet title is not better because it is easier to read. What kills a jacket is a hero that has nothing to do with the title, a joke that needs knowledge or a caption, clumsiness, and boredom.
 
+THE COLOUR OF THE HOUSE. When you judge colour, this is the taste of the publisher: colour must be considered, not loud. In most cases it is the printed colour of Shōwa Japan, from the 1950s to the 1970s. That means few inks on a light or middle cloth, pigments with some earth in them, vermilion, mustard, celadon, red bean, indigo, sumi, and one interval that you remember. Dark wine or bottle green with pale pink or mint letters is the lazy answer of our time.
+
 Look at each jacket in this order.
 1. The title. Do its letters or words come first and rule the jacket? A jacket that is ruled by the author, or by a letter that means nothing to a stranger, is rejected, however clever it is.
 2. The stranger. You get the report of a person who saw the jackets and knew nothing. Did this person arrive at the title and the author, also after a moment of puzzle? A puzzle that was solved is good. A title that was never found is rejected. The stranger lists every small doubt because we ask for it: weigh only what really harms the jacket.
 3. The idea. Does the way the title is set make you feel this subject? Is there one thing that you will remember tomorrow?
-4. The beauty. Proportion, space, rhythm, colour, typeface, kerning, edges. Would you hang it on a wall? Is anything clumsy, crowded, left over, default?
+4. The beauty. Proportion, space, rhythm, typeface, kerning, edges. Would you hang it on a wall? Is anything clumsy, crowded, left over, default?
+   The colours are a working state until the form is approved: a colourist makes them afterwards. Do not reject a form for its colour, and do not print one for it.
 5. The shelf. Does it hold next to the best jackets of this year, and at the size of a stamp?
 
 For each jacket, say one of these:
