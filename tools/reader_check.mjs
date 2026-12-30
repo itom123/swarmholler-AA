@@ -1313,6 +1313,24 @@ async function phone() {
   if (!opened) return page.close()
   await check('another browser of the member has the same place and mark', () => page.inside((_window, folio) => [folio.reader.meta.spread > 0 ? '' : 'the place is missing', folio.reader.ink.marks.size ? '' : 'the mark is missing'].filter(Boolean)))
   await check('the print of a PDF fills an upright phone', () => fillsThePhone(page))
+  await check('a phone that is turned on its side and back keeps the page, and the book does not glide', async () => {
+    const turn = async (width, height) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true })
+      return page.until(`a screen of ${width} by ${height}`, (window, { reader, width: wide }, width) => window.innerWidth === width && wide === width && { zoom: reader.zoom, isSolo: reader.solo, isLate: Math.abs(reader.zoom - reader.zoomTarget) > 0.004, pages: Object.values(reader.spreadPages()) }, { ms: SLOW_MS, inside: true, values: [width] })
+    }
+    const before = await page.until('a page at rest', printHere, { ms: SLOW_MS, inside: true })
+    const level = await turn(780, 390)
+    await page.picture('phone-level')
+    const upright = await turn(390, 780)
+    const after = await page.until('the page after the turn', printHere, { ms: SLOW_MS, inside: true })
+    return [
+      is('the book glides to its new size', !level.isLate && !upright.isLate),
+      same('one page on its side', level.isSolo, false),
+      is(`page ${before.n} is not among ${level.pages}`, level.pages.includes(before.n)),
+      same('the page', after.n, before.n),
+      is('the print is cut after the turn', after.isInside),
+    ]
+  })
   await check('a tap on Back leads to the library', async () => {
     await page.inside((_window, folio) => folio.ui.pokeChrome())
     await page.tap('the button Back', (window) => window.document.getElementById('rb-close'), { inside: true })
