@@ -566,6 +566,7 @@ def reconcile_enrichment_status(conn: sqlite3.Connection, item_id: str | None = 
           AND j.status IN ('succeeded','needs_review')
           AND i.metadata_state IN ('ready','review')
           AND s.source='model'
+          AND json_extract(i.extra,'$.gaps') IS NULL
     """
     params: tuple = ()
     if item_id is not None:
