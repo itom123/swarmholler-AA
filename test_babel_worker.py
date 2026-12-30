@@ -251,6 +251,18 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(item["metadata_state"], "ready")
         self.assertIn("missing_journal_masthead", self.suggestion(item_id)["warnings"])
 
+    def test_the_date_of_the_file_is_not_the_year_of_an_e_book(self):
+        import zipfile
+        for dates, wanted in (('<dc:date opf:event="modification">2013-01-28</dc:date>', None), ('<dc:date opf:event="modification">2013-01-28</dc:date><dc:date>1996</dc:date>', 1996)):
+            place = Path(_TMP) / f"{uuid.uuid4()}.epub"
+            with zipfile.ZipFile(place, "w") as book:
+                book.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="a.opf"/></rootfiles></container>')
+                book.writestr("a.opf", f'<package xmlns="http://www.idpf.org/2007/opf" xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Made Up</dc:title>{dates}</metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
+                book.writestr("a.xhtml", "<html><body><p>Made up words.</p></body></html>")
+            with self.subTest(wanted=wanted):
+                found = worker.extract_epub(place)
+                self.assertEqual((found["year"], "2013" in found["imprint"]), (wanted, False))
+
     def test_a_doubt_about_the_kind_stops_nothing(self):
         item_id, job_id = self.add_job("article.txt", b"A journal article with a clear title and author line.\n", kind="journal")
         answer = model_answer("journal", warnings=["Kind Conflict"])

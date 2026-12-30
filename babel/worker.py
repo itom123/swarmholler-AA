@@ -175,8 +175,8 @@ def extract_epub(path: Path):
     with Epub(path) as book:
         def meta(name):
             return [mark.text.strip() for mark in book.find(name) if mark.text]
-        titles = meta("title"); creators = meta("creator"); langs = meta("language"); dates = meta("date")
-        packed = [f"{label}: {value}" for label, name in (("Publisher", "publisher"), ("Identifier", "identifier"), ("Date", "date")) for value in meta(name)]
+        titles = meta("title"); creators = meta("creator"); langs = meta("language"); dates = [mark.text.strip() for mark in book.find("date") if mark.text and "modification" not in mark.attrib.values()]
+        packed = [f"{label}: {value}" for label, name in (("Publisher", "publisher"), ("Identifier", "identifier"), ("Date", "date")) for value in (dates if name == "date" else meta(name))]
         with contextlib.suppress(Unreadable):
             parts = [words for name in book.documents if (words := book.plain_text(name))]
     for t in parts[:EPUB_TEXT_PARTS]:

@@ -89,6 +89,8 @@ def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str
     if "isbn" in sources and volume and volume != catalogue.volumes(catalogue.full_title(payload)):
         payload = {**payload, "isbn": None}
     listed = of_the_listing(conn, item, payload, sources)
+    if asked_for_gaps(item) and not catalogue.words(catalogue.full_title(dict(item))) <= catalogue.words(catalogue.full_title(payload)):
+        is_unnamed = False
     fresh_title = is_unnamed or "title" in listed or is_cut_off(item["title"], payload.get("title"))
     title, is_part = plain_title.plain(payload.get("title"), payload.get("authors"))
     words = [*(payload.get("keywords") or [])]

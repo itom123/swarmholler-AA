@@ -201,6 +201,8 @@ class Intake(unittest.TestCase):
         for title, payload, wanted in (
             ("A Bare Tale of Gardens", found, ("A Bare Tale of Gardens", '["Ada Maker"]', 2021, "Known House")),
             ("A Bare Tale of Gardens", {**found, "title": "Quite Different Matters"}, ("A Bare Tale of Gardens", "[]", None, "Known House")),
+            ("Scan 12", {**found, "title": "Scan 12 of Gardens"}, ("Scan 12 of Gardens", '["Ada Maker"]', 2021, "Known House")),
+            ("Scan 12", {**found, "title": "Scan"}, ("Scan 12", '["Ada Maker"]', 2021, "Known House")),
             ("A Bare Tale of Garde", found, ("A Bare Tale of Gardens", '["Ada Maker"]', 2021, "Known House")),
         ):
             item_id = self.add(title, publisher="Known House", extra={"gaps": "asked"})

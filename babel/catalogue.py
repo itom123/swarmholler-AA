@@ -35,6 +35,8 @@ _PRINTED_ISBN = re.compile(r"(?<![\dA-Z])(?:97[89][\s‐-―-]?)?\d(?:[\s‐-―
 _LABEL = re.compile(r"(?:SBN|BOOK NUMBER)[^\d]{0,12}(?:1[03]\b[^\d]{0,6})?$")
 _PUBLISHER_LINK = re.compile(r"[A-Z]\.[A-Z]{2,}/$")
 _GAP = re.compile(r"[\s‐-―-]")
+_PERIOD = re.compile(r"(?i)((?:©|\(c\)|copyright)\s*)?(?<!\d)\d{4}\s*[-‐-―]\s*(?:\d{4}|\d{2})(?!\d)")
+SURE_OF_THE_YEAR = 0.7
 _ROMAN = {"m": 1000, "d": 500, "c": 100, "l": 50, "x": 10, "v": 5, "i": 1}
 
 
@@ -116,6 +118,10 @@ def year_is_printed(year: int, text: str) -> bool:
     return bool(re.search(rf"(?<!\d){year}(?!\d)", text)) or year in roman_years(text)
 
 
+def without_periods(text: str) -> str:
+    return _PERIOD.sub(lambda found: found[0] if found[1] else " ", text)
+
+
 def check_against_book(payload: dict, text: str, imprint_text: str) -> dict:
     fixed, confidence = dict(payload), dict(payload.get("confidence") or {})
     on_paper = printed_isbns(text)
@@ -127,7 +133,8 @@ def check_against_book(payload: dict, text: str, imprint_text: str) -> dict:
         if fixed["isbn"]:
             confidence["identifiers"] = max(FOUND_CONFIDENCE, confidence.get("identifiers") or 0)
     fixed["isbn"] = isbn_of_volume(full_title(fixed), imprint_text) or fixed["isbn"]
-    if fixed.get("year") and not year_is_printed(int(fixed["year"]), text):
+    pages = text if (confidence.get("year") or 0) >= SURE_OF_THE_YEAR else without_periods(text)
+    if fixed.get("year") and not year_is_printed(int(fixed["year"]), pages):
         fixed["year"] = None
         confidence["year"] = 0.2
     fixed["confidence"] = confidence
