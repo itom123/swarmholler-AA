@@ -97,6 +97,40 @@ class FileActionTests(unittest.TestCase):
             self.assertTrue(response.read(), path)
             connection.close()
 
+    def test_the_backlog_says_what_is_missing_and_can_be_worked_off_at_once(self):
+        ids = [self.make_item()[0] for _ in range(3)]
+        self.conn.executemany("UPDATE items SET metadata_state='ready' WHERE id=?", [(one,) for one in ids])
+        self.conn.execute("UPDATE items SET year=2001, publisher='Made Press' WHERE id=?", (ids[0],))
+        self.conn.execute("UPDATE items SET kind='journal', title='Made Studies, Issue 4', journal_name='Made Studies', year=2001 WHERE id=?", (ids[1],))
+        self.conn.execute("INSERT INTO enrichment_jobs(item_id,status) VALUES(?,'needs_review')", (ids[2],))
+        self.conn.commit()
+
+        def seen(one):
+            item = self.req("GET", f"/items/{one}")[1]["item"]
+            return item["job"]["state"], item["attention"] and (item["attention"]["why"], item["attention"]["missing"])
+
+        self.assertEqual([seen(one) for one in ids], [("succeeded", ("missing", ["authors"])), ("succeeded", None), ("succeeded", ("missing", ["authors", "year", "publisher"]))])
+        send = lambda action, chosen, uid=ADMIN: self.req("POST", "/admin/worker/entries", uid=uid, body={"action": action, "ids": chosen})
+        self.assertEqual(send("retry", ids, MEMBER)[0], 403)
+        for bad in (("forget", ids), ("retry", []), ("retry", "all"), ("retry", [1])):
+            self.assertEqual(send(*bad)[0], 400, bad)
+        self.assertEqual(send("complete", [ids[0], "nothing"])[1]["done"], [ids[0]])
+        self.assertIsNone(seen(ids[0])[1])
+        self.assertEqual(send("reopen", [ids[0]])[1]["done"], [ids[0]])
+        self.assertEqual(seen(ids[0])[1], ("missing", ["authors"]))
+        self.assertEqual(send("retry", [ids[0], ids[2], ids[2]])[1]["done"], [ids[0], ids[2]])
+        self.assertEqual([seen(ids[0]), seen(ids[2])], [("queued", None)] * 2)
+        self.assertEqual((send("retry", ids[:1])[1]["done"], send("complete", ids[:1])[1]["done"]), ([], []))
+
+    def test_a_title_from_a_person_settles_the_review(self):
+        item_id, _ = self.make_item()
+        self.conn.execute("UPDATE items SET metadata_state='review' WHERE id=?", (item_id,))
+        self.conn.execute("INSERT INTO enrichment_jobs(item_id,status) VALUES(?,'needs_review')", (item_id,))
+        self.conn.commit()
+        before = self.req("GET", f"/items/{item_id}")[1]["item"]
+        after = self.req("PATCH", f"/items/{item_id}", body={"title": "My Garden", "authors": ["Ada Maker"], "year": 2020, "publisher": "Made Press"})[1]["item"]
+        self.assertEqual((before["job"]["state"], before["attention"]["why"], after["job"]["state"], after["attention"]), ("needs_review", "title", "succeeded", None))
+
     def test_rename_changes_the_download_name_only(self):
         item_id, path = self.make_item()
         status, payload, _ = self.req("PATCH", f"/items/{item_id}", body={"fileName": "field notes.txt"})

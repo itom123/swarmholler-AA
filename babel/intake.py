@@ -12,6 +12,7 @@ import traceback
 from pathlib import Path
 
 import server  # isort: skip
+import backlog
 import excerpts
 import notices
 import original_pages
@@ -28,6 +29,8 @@ READABLE = ("pdf", "epub", "txt", "fb2", "mobi", "azw3", "djvu")
 LEAST_SHARED = 0.3
 MOST_COMPARED = 4
 RETRY_SECONDS = 60
+TROUBLE_SECONDS, TROUBLE_DAYS = 6 * 3600, 14
+ASKED_IN_A_ROW, REST_SECONDS = 15, 150
 NOTICE_SECONDS = 600
 OF_THE_FILE = "i.*, f.storage_key, f.extension, f.sha256, f.page_count"
 IS_EMPTY = "(COALESCE(i.{0},'') IN ('','[]'))"
@@ -106,19 +109,30 @@ def leave_out(conn: sqlite3.Connection, item: sqlite3.Row, twin: sqlite3.Row) ->
 def ask_for_gaps(conn: sqlite3.Connection) -> bool:
     for item in conn.execute(f"SELECT * FROM items WHERE json_extract(extra,'$.{GAPS}')=? AND metadata_state IN ('ready','review','failed')", (ASKED,)).fetchall():
         with vault.writing(conn):
-            mark(conn, item, GAPS, LOOKED, metadata_state="ready")
+            mark(conn, item, GAPS, LOOKED, **({} if item["metadata_state"] == "failed" else {"metadata_state": "ready"}))
+            conn.execute("UPDATE enrichment_jobs SET status='succeeded' WHERE item_id=? AND status='needs_review'", (item["id"],))
     if conn.execute("SELECT 1 FROM enrichment_jobs WHERE status IN ('queued','running') LIMIT 1").fetchone():
         return False
     item = conn.execute(
-        f"SELECT i.* FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.deleted_at IS NULL AND i.metadata_state='ready' AND i.kind IN ('book','journal') AND {LACKS_DETAILS} "
-        f"AND f.extension IN ({','.join('?' * len(READABLE))}) AND json_extract(i.extra,'$.{GAPS}') IS NULL AND NOT EXISTS (SELECT 1 FROM enrichment_jobs j WHERE j.item_id=i.id) "
+        f"SELECT i.* FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.deleted_at IS NULL AND i.metadata_state='ready' AND i.kind IN ('book','journal') AND {LACKS_DETAILS} AND json_extract(i.extra,'$.{ARRIVAL}') IS NOT '{WAITING}' "
+        f"AND f.extension IN ({','.join('?' * len(READABLE))}) AND COALESCE(json_extract(i.extra,'$.{backlog.RECIPE_KEY}'),0)<{backlog.RECIPE} AND json_extract(i.extra,'$.{backlog.COMPLETE}') IS NULL "
         f"ORDER BY {IS_EMPTY.format('authors')}+{IS_EMPTY.format('year')} DESC, i.created_at DESC, i.id LIMIT 1", READABLE).fetchone()
     if not item:
         return False
     with vault.writing(conn):
         mark(conn, item, GAPS, ASKED, metadata_state="queued")
+        mark(conn, item, backlog.RECIPE_KEY, backlog.RECIPE)
         queue_details(conn, item["id"])
     return True
+
+
+def ask_again_after_trouble(conn: sqlite3.Connection) -> bool:
+    now = server.now_iso()
+    waiting = backlog.with_old_trouble(conn, server.iso_after(seconds=-TROUBLE_SECONDS), server.iso_after(days=-TROUBLE_DAYS))
+    for item_id in waiting:
+        backlog.queue(conn, item_id, now)
+    conn.commit()
+    return bool(waiting)
 
 
 class Lane(Watched):
@@ -129,6 +143,8 @@ class Lane(Watched):
         self.waits: dict[str, float] = {}
         self.left_out: list[str] = []
         self.tells_at = 0.0
+        self.asked = 0
+        self.rests_until = 0.0
 
     def silent_for(self) -> float:
         return 0.0 if self.reader.child else super().silent_for()
@@ -136,7 +152,7 @@ class Lane(Watched):
     def step(self, conn: sqlite3.Connection) -> bool:
         item = next((row for row in arrived(conn) if self.waits.get(row["id"], 0.0) <= time.monotonic()), None)
         if not item:
-            return ask_for_gaps(conn)
+            return self.look_for_gaps(conn)
         try:
             twin = the_same_book(conn, self.reader, item, self.beat)
         except (Unread, ValueError, OSError, subprocess.SubprocessError, RuntimeError) as problem:
@@ -155,6 +171,16 @@ class Lane(Watched):
             mark(conn, item, ARRIVAL, CHECKED, visibility="public", published_at=server.now_iso())
             server.audit(conn, None, "item.publish", "item", item["id"], {"by": "intake"})
         print("a book from Google Drive is in the library", flush=True)
+        return True
+
+    def look_for_gaps(self, conn: sqlite3.Connection) -> bool:
+        if time.monotonic() < self.rests_until:
+            return False
+        if not ask_for_gaps(conn):
+            return ask_again_after_trouble(conn)
+        self.asked += 1
+        if self.asked % ASKED_IN_A_ROW == 0:
+            self.rests_until = time.monotonic() + REST_SECONDS
         return True
 
     def tell(self) -> None:

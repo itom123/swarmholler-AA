@@ -251,6 +251,8 @@ The [Apple Human Interface Guidelines](https://developer.apple.com/design/human-
 - **Keep a warning only if the reader can lose something or must agree to something.** Examples: write mode, stored passwords, permanent deletion.
 - **Order.** Put the most important content first. Hide a section that has nothing in it, for example Downloads without jobs.
 - **Rows.** The label is at the left and the value or control is at the right. Do not write a label for a value that explains itself.
+- **Spacing of rows and buttons.** The buttons in one column have one width and one right edge, also if their words differ. Keep 8 px between two buttons of a row and 12 px between two rows of controls. Rows of a list have one height; reasons and chips stand on one line, and only on a phone below the title. Measure this in the browser at 1440, 820 and 390 px before you send a page.
+- **A list of open work shows only open work.** Each row says in two or three words what is wrong. Its button does the thing that helps: "Edit" if a person must add something, "Retry" only if another try can change the result. Select all takes all results, not only the page.
 - **More actions.** Show one main button. Put all other actions behind three dots (`ui/MoreMenu.tsx`), on each page. Do not write "More actions".
 - **Fields.** Use `GlassField`, `SearchField` or `InlineField` from `ui/GlassField.tsx`. They have one shared, soft shadow. Do not import `GlassInput` elsewhere. A search field has one clear button. A form field has none, so all fields of a form have the same width.
 - **Lists.** A list filters while the reader types. It has no Search button.

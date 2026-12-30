@@ -251,13 +251,52 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(item["metadata_state"], "ready")
         self.assertIn("missing_journal_masthead", self.suggestion(item_id)["warnings"])
 
-    def test_conflicting_kind_warning_keeps_the_job_in_review(self):
+    def test_a_doubt_about_the_kind_stops_nothing(self):
         item_id, job_id = self.add_job("article.txt", b"A journal article with a clear title and author line.\n", kind="journal")
         answer = model_answer("journal", warnings=["Kind Conflict"])
         with mock.patch.object(worker, "llm_enabled", return_value=True), mock.patch.object(worker, "call_model", return_value=answer):
             self.run_job(job_id)
-        self.assertEqual(self.job(job_id)["status"], "needs_review")
-        self.assertEqual(self.suggestion(item_id)["warnings"], ["kind_conflict"])
+        self.assertEqual((self.job(job_id)["status"], self.suggestion(item_id)["warnings"]), ("succeeded", []))
+
+    def answered(self, answers, *, title, pages=17, text="Made up words of 1990. " * 90, printed="", kind="book", scan=None, extra=None):
+        item_id, job_id = self.add_job("scan 1.pdf", pdf_pages=1, kind=kind)
+        self.conn.execute("UPDATE items SET title=?, extra=? WHERE id=?", (title, json.dumps(extra or {}), item_id))
+        if scan is not None:
+            self.conn.execute("INSERT INTO ocr_jobs(item_id,status,text,available_at,created_at) VALUES(?,'done',?,?,?)", (item_id, scan, server.now_iso(), server.now_iso()))
+        extracted = {"title": None, "authors": [], "page_count": pages, "imprint": printed, "text": text, "language": None, "year": None}
+        with mock.patch.object(worker, "OCR", True), mock.patch.object(worker, "llm_enabled", return_value=True), mock.patch.object(worker, "extract_isolated", return_value=extracted), \
+                mock.patch.object(worker, "call_model", side_effect=[answers]) as call, mock.patch.object(worker.catalogue, "ask", return_value=None):
+            self.run_job(job_id)
+        return self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone(), self.job(job_id), call.call_args
+
+    def test_a_short_essay_that_was_added_as_a_book_moves_to_the_articles(self):
+        said = model_answer("journal", title="Made-Up Archive", confidence={**model_answer("journal")["confidence"], "kind": 0.7}, warnings=["kind_conflict"])
+        for title, pages, wanted in (("Made-Up Archive: 1980–2013", 17, "journal"), ("Made-Up Archive: 1980–2013", 300, "book"), ("Quite Other Matters", 17, "book")):
+            item, job, _ = self.answered(said, title=title, pages=pages, printed="imprint", extra={"gaps": "asked"})
+            with self.subTest(title=title, pages=pages):
+                self.assertEqual((item["kind"], item["metadata_state"], job["status"]), (wanted, "ready", "succeeded"))
+
+    def test_a_chapter_stays_an_article(self):
+        item, _, _ = self.answered(model_answer("book", title="Made-Up Archive"), title="Made-Up Archive", kind="journal")
+        self.assertEqual((item["kind"], item["metadata_state"]), ("journal", "ready"))
+
+    def test_a_named_entry_that_cannot_be_read_well_stays_as_it_is(self):
+        said = model_answer("book", title="Garbage", year=1900, publisher="Garbage", confidence={**model_answer("book")["confidence"], "title": 0.3})
+        item, job, _ = self.answered(said, title="A Known Title", printed="known imprint")
+        self.assertEqual((item["title"], item["year"], item["metadata_state"], job["status"]), ("A Known Title", None, "ready", "succeeded"))
+
+    def test_pages_are_read_as_pictures_if_the_text_is_no_help(self):
+        doubtful, sure = model_answer("book", title="A Known Title", warnings=["text_unreadable_encoding"]), model_answer("book", title="A Known Title", year=1990, publisher="Made Press")
+        for said, printed, waits in ((doubtful, "imprint", True), (model_answer("book", title="A Known Title"), "", True), (sure, "", False), (model_answer("book", title="A Known Title"), "imprint", False)):
+            item, job, _ = self.answered(said, title="A Known Title", printed=printed)
+            with self.subTest(printed=printed, year=said["year"]):
+                self.assertEqual((item["metadata_state"] == "queued", self.conn.execute("SELECT 1 FROM ocr_jobs WHERE item_id=?", (item["id"],)).fetchone() is not None), (waits, waits))
+                self.conn.execute("DELETE FROM items WHERE id=?", (item["id"],))
+        page = "First published 1990 by Made Press. All rights reserved. ISBN 978-0-306-40615-7"
+        item, job, call = self.answered(sure, title="A Known Title", scan=page)
+        self.assertEqual((item["year"], item["publisher"], job["status"]), (1990, "Made Press", "succeeded"))
+        self.assertIn("Made Press", call.args[3]["imprint"])
+        self.assertIn("Made up words", call.args[3]["text"])
 
     def test_changed_item_kind_reconciles_a_finished_job(self):
         item_id, job_id = self.add_job("article.txt", b"enough text for a journal article", kind="journal", status="needs_review")

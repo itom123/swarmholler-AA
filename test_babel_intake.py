@@ -159,14 +159,41 @@ class Intake(unittest.TestCase):
 
     def test_an_entry_that_was_looked_at_does_not_go_back_to_review(self):
         said = {"detected_kind": "journal", "title": "A Paper", "confidence": {"title": 0.9, "kind": 0.9}}
-        for gaps, changed in (("looked", 0), (None, 1)):
+        for gaps in ("looked", None):
             item_id = self.add("A Paper", extra={"gaps": gaps})
             self.conn.execute("INSERT INTO enrichment_jobs(item_id,status,created_at,available_at) VALUES(?,'succeeded',?,?)", (item_id, server.now_iso(), server.now_iso()))
             self.conn.execute(
                 "INSERT INTO enrichment_suggestions(item_id,job_id,payload,confidence,source,model,prompt_version,generated_at) VALUES(?,last_insert_rowid(),?,'{}','model','m','v',?)", (item_id, json.dumps(said), server.now_iso()))
             self.conn.commit()
             with self.subTest(gaps=gaps):
-                self.assertEqual(server.reconcile_enrichment_status(self.conn, item_id), changed)
+                self.assertEqual((server.reconcile_enrichment_status(self.conn, item_id), self.item(item_id)["metadata_state"]), (0, "ready"))
+
+    def test_the_lane_rests_so_that_a_new_version_can_go_live(self):
+        for number in range(intake.ASKED_IN_A_ROW + 1):
+            self.add(f"A Tale of {number} Gardens")
+        for _ in range(intake.ASKED_IN_A_ROW):
+            self.assertTrue(self.lane.step(self.conn))
+            self.conn.execute("UPDATE enrichment_jobs SET status='succeeded'")
+            self.conn.execute("UPDATE items SET metadata_state='ready'")
+            self.conn.commit()
+        self.assertFalse(self.lane.step(self.conn))
+        self.lane.rests_until = 0.0
+        self.assertTrue(self.lane.step(self.conn))
+
+    def test_a_job_that_failed_because_a_service_was_away_is_asked_again(self):
+        long_ago, now = server.iso_after(hours=-7), server.now_iso()
+        for state, code, finished, warnings, wanted in (
+            ("failed", "timeout", long_ago, [], True), ("failed", "file_missing", long_ago, [], True), ("failed", "timeout", now, [], False), ("failed", "no_text_layer", long_ago, [], False),
+            ("review", None, long_ago, ["llm_unavailable"], True), ("review", None, long_ago, ["multiple_candidates"], False),
+        ):
+            item_id = self.add("Tale", state=state, authors='["Ada Maker"]', year=2020, publisher="Made")
+            job = self.conn.execute("INSERT INTO enrichment_jobs(item_id,status,last_error_code,finished_at,created_at,available_at) VALUES(?,?,?,?,?,?)", (item_id, "failed" if state == "failed" else "needs_review", code, finished, finished, finished)).lastrowid
+            self.conn.execute("INSERT INTO enrichment_suggestions(item_id,job_id,payload,confidence,source,model,prompt_version,generated_at) VALUES(?,?,?,'{}','local','m','v',?)", (item_id, job, json.dumps({"warnings": warnings}), now))
+            self.conn.commit()
+            with self.subTest(state=state, code=code, finished=finished == now, warnings=warnings):
+                self.assertEqual((self.lane.step(self.conn), self.item(item_id)["metadata_state"]), (wanted, "queued" if wanted else state))
+            self.conn.execute("DELETE FROM items WHERE id=?", (item_id,))
+            self.conn.commit()
 
     def test_gaps_are_filled_and_known_details_stay(self):
         found = {"title": "A Bare Tale of Gardens", "authors": ["Ada Maker"], "year": 2021, "publisher": "Made", "confidence": {}}

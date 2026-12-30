@@ -1,4 +1,5 @@
 import type { Arrival, Item, Kind, Visibility, WorkerState } from '@/proto/store'
+import { reasonsOf, type Reason } from './backlog.ts'
 import { haystack, indexed, textTest, type Haystack } from './user-library.ts'
 
 export type ItemSort = 'newest' | 'oldest' | 'title' | 'largest'
@@ -9,10 +10,11 @@ export type ItemFilter = {
   format: string
   visibility: 'all' | Visibility
   state: 'all' | WorkerState
+  reason: 'all' | Reason
   sort: ItemSort
 }
 
-export const NO_FILTER: ItemFilter = { q: '', kind: 'all', format: 'all', visibility: 'all', state: 'all', sort: 'newest' }
+export const NO_FILTER: ItemFilter = { q: '', kind: 'all', format: 'all', visibility: 'all', state: 'all', reason: 'all', sort: 'newest' }
 
 const ORDER: Record<ItemSort, (a: Item, b: Item) => number> = {
   newest: (a, b) => b.createdAt - a.createdAt,
@@ -35,6 +37,7 @@ export function filterItems(items: readonly Item[], filter: ItemFilter, ownerNam
       && (filter.format === 'all' || item.file.ext.toLowerCase() === filter.format)
       && (filter.visibility === 'all' || item.visibility === filter.visibility)
       && (filter.state === 'all' || item.job.state === filter.state)
+      && (filter.reason === 'all' || reasonsOf(item).includes(filter.reason))
       && (!filter.q || matches(indexed(item).all, ownerOf(item))))
     .sort(ORDER[filter.sort])
 }

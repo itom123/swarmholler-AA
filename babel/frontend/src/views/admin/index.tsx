@@ -7,9 +7,10 @@ import { toast } from '@/app/toast'
 import { AD } from '@/copy/admin'
 import { FILES } from '@/copy/files'
 import { copyWithToast } from '@/library/clipboard'
-import { restoreItems, retryItem, runEach, useSelection, type Selection } from '@/library/file-actions'
+import { restoreItems, runEach, useSelection, type Selection } from '@/library/file-actions'
 import { usePaged } from '@/library/paging'
 import { dayStamp, monthStamp, stamp } from '@/library/time'
+import { needsPerson } from '@/library/backlog'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, formatSize, send, useStore, type Item, type Mail, type MailTemplate, type Settings, type User, type WaitlistRequest, type WorkerState } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
@@ -26,6 +27,7 @@ import { INK } from '@/ui/tones'
 import { DatabaseStudio } from '@/views/studio'
 import { LiveAdminPage } from './LiveAdmin'
 import { Repositories } from './repositories'
+import { OnlineChip, Reasons, WorkerPage } from './worker'
 import './admin.css'
 
 const NAV = [
@@ -56,6 +58,7 @@ const PAGE: Record<Exclude<Section, 'repositories'>, () => React.ReactNode> = {
 const ASIDE: Partial<Record<Section, () => React.ReactNode>> = {
   waitlist: () => <Invite />,
   items: () => <ItemsView />,
+  worker: () => <OnlineChip />,
 }
 
 const isPending = (request: WaitlistRequest) => request.status === 'pending'
@@ -104,12 +107,12 @@ function Overview() {
   const users = useStore((s) => s.users)
   const items = useStore((s) => s.items)
   const quota = useStore((s) => s.settings.quotaGiB)
-  const online = useStore((s) => s.worker.online)
   const audit = useStore((s) => s.audit)
   const pending = useMemo(() => waitlist.filter(isPending), [waitlist])
   const live = useMemo(() => items.filter(isLive), [items])
   const inState = (...states: WorkerState[]) => live.filter((item) => states.includes(item.job.state))
-  const failed = inState('failed')
+  const stuck = live.filter(needsPerson)
+  const backlog = live.filter((item) => item.attention).length
   const publicCount = live.filter((item) => item.visibility === 'public').length
   const used = live.reduce((sum, item) => sum + item.file.size, 0)
   const total = users.length * quota * 1024 ** 3
@@ -142,13 +145,13 @@ function Overview() {
           )}
         </Panel>
         <Panel title={AD.overview.failedJobs} to="/admin/worker">
-          {failed.length === 0 ? <Empty title={AD.overview.noFailedJobs} /> : (
+          {stuck.length === 0 ? <Empty title={AD.overview.noFailedJobs} /> : (
             <div className="librarian-list">
-              {failed.slice(0, 3).map((item) => (
+              {stuck.slice(0, 3).map((item) => (
                 <div className="librarian-list__row" key={item.id}>
                   <Thumb book={item} size={28} />
                   <strong>{item.meta.title}</strong>
-                  <span className="mono">{item.job.errorCode}</span>
+                  <Reasons item={item} />
                 </div>
               ))}
             </div>
@@ -156,12 +159,11 @@ function Overview() {
         </Panel>
       </div>
       <div className="pair">
-        <Panel title={AD.nav.worker} to="/admin/worker" actions={<OnlineChip online={online} />}>
+        <Panel title={AD.nav.worker} to="/admin/worker" actions={<OnlineChip />}>
           <Facts rows={[
             [WORKER_LOOK.queued.label, inState('queued').length],
             [AD.worker.running, inState('extracting', 'enriching').length],
-            [WORKER_LOOK.needs_review.label, inState('needs_review').length],
-            [WORKER_LOOK.succeeded.label, inState('succeeded').length],
+            [AD.worker.backlog, backlog],
           ]} />
         </Panel>
         <Panel title={AD.overview.activity}>
@@ -180,10 +182,6 @@ function Overview() {
       </div>
     </>
   )
-}
-
-function OnlineChip({ online }: { online: boolean }) {
-  return <Chip tone={online ? 'good' : 'crit'} dot>{online ? AD.common.online : AD.common.offline}</Chip>
 }
 
 type RequestFilter = 'pending' | 'approved' | 'rejected' | 'all'
@@ -508,65 +506,6 @@ function ItemRow({ item, owner, selection, onModerate }: { item: Item; owner: st
       <td><Stamp at={item.deletedAt ?? item.createdAt} /></td>
       <td>{files.menu}{files.dialogs}</td>
     </tr>
-  )
-}
-
-function WorkerPage() {
-  const items = useStore((s) => s.items)
-  const worker = useStore((s) => s.worker)
-  const settings = useStore((s) => s.settings)
-  const live = useMemo(() => items.filter(isLive), [items])
-  const finder = useItemFinder(live)
-  const { paged } = finder
-  const count = (...states: WorkerState[]) => live.filter((item) => states.includes(item.job.state)).length
-  return (
-    <>
-      <div className="stats">
-        <Stat label={WORKER_LOOK.queued.label} value={count('queued')} />
-        <Stat label={AD.worker.running} value={count('extracting', 'enriching')} />
-        <Stat label={WORKER_LOOK.succeeded.label} value={count('succeeded')} />
-        <Stat label={WORKER_LOOK.needs_review.label} value={count('needs_review')} tone={count('needs_review') ? 'warn' : undefined} />
-        <Stat label={WORKER_LOOK.failed.label} value={count('failed')} tone={count('failed') ? 'crit' : undefined} />
-      </div>
-      <Panel title={AD.nav.worker} actions={<OnlineChip online={worker.online} />}>
-        <Facts rows={[
-          [AD.worker.model, worker.model],
-          [AD.worker.version, worker.version],
-          [AD.worker.mode, settings.llmEnabled ? AD.worker.modeModel : AD.worker.modeLocal],
-          [AD.worker.concurrency, settings.workerConcurrency],
-          ...(worker.online ? [] : [[AD.worker.heartbeat, <Stamp at={worker.lastHeartbeat} />] as const]),
-        ]} />
-      </Panel>
-      <Panel title={AD.worker.jobs}>
-        <ItemFinder finder={finder} label="Search jobs" state />
-        {paged.total === 0 ? <NothingFound finder={finder} empty={AD.worker.noJobs} /> : (
-          <div data-paged="">
-            <div className="file-bar"><FinderRange finder={finder} /></div>
-            <div className="librarian-table-scroll">
-              <table className="librarian-table">
-                <thead><tr><th scope="col">{AD.items.item}</th><th scope="col">{AD.worker.state}</th><th scope="col">{AD.worker.attempts}</th><th scope="col" className="librarian-wide">{AD.worker.started}</th><th scope="col">{AD.worker.finished}</th><th /></tr></thead>
-                <tbody>
-                  {paged.items.map((item) => {
-                    const { state, errorCode, attempts, maxAttempts, startedAt, finishedAt } = item.job
-                    return (
-                      <tr key={item.id}>
-                        <td><ItemCell item={item} /></td>
-                        <td><Chip tone={WORKER_LOOK[state].tone} title={errorCode ?? undefined}>{WORKER_LOOK[state].label}</Chip>{errorCode && <span className="librarian-error mono">{errorCode}</span>}</td>
-                        <td data-label={AD.worker.attempts}>{maxAttempts ? `${attempts} of ${maxAttempts}` : ''}</td>
-                        <td className="librarian-wide">{startedAt ? <Stamp at={startedAt} /> : null}</td>
-                        <td data-label={AD.worker.finished}>{finishedAt ? <Stamp at={finishedAt} /> : null}</td>
-                        <td>{!isBusy(state) && state !== 'succeeded' && <GlassButton size="md" onClick={() => void retryItem(item)}>{AD.worker.retry}</GlassButton>}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <ListPager page={paged.page} pages={paged.pages} step={paged.step} label="Job pages" />
-          </div>
-        )}
-      </Panel>
-    </>
   )
 }
 

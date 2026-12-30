@@ -5,6 +5,7 @@ import re
 import sqlite3
 
 import catalogue
+import page_range
 import plain_title
 import reading_room
 import reading_room_scans
@@ -13,6 +14,8 @@ import server
 FIELDS = ("title", "subtitle", "authors", "language", "year", "publisher", "isbn", "journal_name", "issn", "volume", "issue", "pages", "doi", "abstract", "description", "keywords", "subjects")
 LISTS = ("authors", "keywords", "subjects")
 SURE_OF_KIND = 0.85
+MOST_PAGES_OF_A_TEXT = 40
+FIRST_PAGE_OF_A_PART = 10
 LEAST_CUT = 20
 SURE_OF_THE_BOOK = 0.85
 JUDGED_BY = {"title": "title", "authors": "authors", "year": "year", "publisher": "title", "isbn": "identifiers"}
@@ -46,11 +49,20 @@ def may_change_kind(item: sqlite3.Row, kind: str, payload: dict) -> bool:
     return not asked_for_gaps(item) or kind == "journal" and bool(payload.get("journal_name")) and is_of_the_file(item, payload)
 
 
-def right_kind(item: sqlite3.Row, extension: str, payload: dict) -> str:
-    found = payload.get("detected_kind")
+def right_kind(item: sqlite3.Row, extension: str, payload: dict, file: dict | None = None) -> str:
+    pages, first = (file or {}).get("page_count"), page_range.first_number((file or {}).get("page_count"), (file or {}).get("last_pages") or [])
+    known, found = item["kind"], payload.get("detected_kind")
+    is_short = bool(pages) and pages <= MOST_PAGES_OF_A_TEXT and not payload.get("isbn")
+    if known == "book" and is_short and (first or 0) >= FIRST_PAGE_OF_A_PART and not catalogue.volumes(catalogue.full_title(dict(item))) and extension in server.ALLOWED_EXT["journal"]:
+        return "journal"
+    if found == known or known not in server.ALLOWED_EXT or extension not in server.ALLOWED_EXT.get(found, ()):
+        return known
     sure = (payload.get("confidence") or {}).get("kind") or 0
-    allowed = server.ALLOWED_EXT.get(found, ())
-    return found if found != item["kind"] and sure >= SURE_OF_KIND and extension in allowed and item["kind"] in server.ALLOWED_EXT else item["kind"]
+    if found == "journal" and is_short and is_of_the_file(item, payload):
+        return found
+    if found == "book" and is_short:
+        return known
+    return found if sure >= SURE_OF_KIND and may_change_kind(item, found, payload) else known
 
 
 def of_the_listing(conn: sqlite3.Connection, item: sqlite3.Row, payload: dict, sources: dict[str, str]) -> set[str]:

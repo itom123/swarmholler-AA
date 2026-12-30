@@ -37,6 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
 import arrivals  # noqa: E402
+import backlog  # noqa: E402
 import beta  # noqa: E402
 import covers  # noqa: E402
 import instance_lock  # noqa: E402
@@ -572,7 +573,8 @@ def reconcile_enrichment_status(conn: sqlite3.Connection, item_id: str | None = 
     if item_id is not None:
         sql += " AND j.item_id=?"
         params = (item_id,)
-    changed = 0
+    changed = conn.execute(
+        "UPDATE enrichment_jobs SET status='succeeded' WHERE status='needs_review' AND item_id IN (SELECT id FROM items WHERE metadata_state='ready')" + (" AND item_id=?" if item_id else ""), params).rowcount
     for row in conn.execute(sql, params).fetchall():
         try:
             payload = json.loads(row["payload"])
@@ -580,8 +582,8 @@ def reconcile_enrichment_status(conn: sqlite3.Connection, item_id: str | None = 
             continue
         if not isinstance(payload, dict):
             continue
-        status = metadata_quality.job_status(payload, row["kind"], row["source"])
-        if status == row["status"]:
+        status = metadata_quality.job_status(payload, row["source"])
+        if status == row["status"] or status != "succeeded":
             continue
         state = "ready" if status == "succeeded" else "review"
         now = now_iso()
@@ -1040,8 +1042,7 @@ def meta_of(row) -> dict:
 def item_object(row, frow, jobrow, srow, prow, crow) -> dict:
     file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None, "designed": original_pages.designed(frow["extension"] if frow else "", prow), "cover": covers.shown(crow), "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
     if jobrow:
-        st = jobrow["status"]
-        state = st if st in ("queued", "succeeded", "needs_review", "failed") else ("extracting" if jobrow["phase"] == "extract" else "enriching") if st == "running" else "queued"
+        state = backlog.state_of(row, jobrow)
         job = {"id": jobrow["id"], "state": state, "progress": int(jobrow["progress"] or 0), "attempts": int(jobrow["attempts"] or 0), "maxAttempts": int(jobrow["max_attempts"] or 3), "errorCode": jobrow["last_error_code"], "startedAt": ms(jobrow["started_at"]), "finishedAt": ms(jobrow["finished_at"])}
     elif row["metadata_state"] == "ready":
         job = {"id": 0, "state": "succeeded", "progress": 100, "attempts": 0, "maxAttempts": 0, "errorCode": None, "startedAt": None, "finishedAt": ms(row["updated_at"])}
@@ -1078,7 +1079,7 @@ def item_object(row, frow, jobrow, srow, prow, crow) -> dict:
     if not isinstance(extra, dict):
         extra = {}
     hue = vault.cover_hue(extra, frow["sha256"] if frow else "aa")
-    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta_of(row), "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "deletedBy": row["deleted_by"], "purgeAfter": ms(row["purge_after"]), "moderatedAt": ms(row["moderated_at"])}
+    return {"id": row["id"], "ownerId": row["owner_id"], "kind": row["kind"], "meta": meta_of(row), "visibility": row["visibility"], "file": file_obj, "coverHue": hue, "job": job, "attention": backlog.attention(row, job["state"], job["errorCode"], srow), "suggestion": suggestion, "extra": extra, "createdAt": ms(row["created_at"]) or 0, "updatedAt": ms(row["updated_at"]) or 0, "publishedAt": ms(row["published_at"]), "deletedAt": ms(row["deleted_at"]), "deletedBy": row["deleted_by"], "purgeAfter": ms(row["purge_after"]), "moderatedAt": ms(row["moderated_at"])}
 
 
 def invitation_obj(row) -> dict | None:
@@ -2138,6 +2139,8 @@ class Handler(BaseHTTPRequestHandler):
                     audit(conn, u["id"], "item.publish" if vis == "public" else "item.unpublish", "item", row["id"])
             if not sets and new_name is None:
                 self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
+            if changed.get("title") and row["metadata_state"] in ("review", "failed"):
+                sets.append("metadata_state='ready'")
             if new_name is not None:
                 conn.execute("UPDATE item_files SET original_filename=? WHERE item_id=?", (new_name, row["id"]))
                 audit(conn, u["id"], "item.update", "item", row["id"], {"renamed": True})
@@ -2192,13 +2195,7 @@ class Handler(BaseHTTPRequestHandler):
             active = conn.execute("SELECT 1 FROM enrichment_jobs WHERE item_id=? AND status IN ('queued','running')", (item_id,)).fetchone()
             if active:
                 raise ApiError(409, "job_unavailable", "The worker is already reading this item.")
-            latest = conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()
-            stamp = now_iso()
-            if latest:
-                conn.execute("UPDATE enrichment_jobs SET status='queued', phase='extract', progress=0, attempts=0, worker_id=NULL, lease_expires_at=NULL, last_heartbeat_at=NULL, available_at=?, last_error_code=NULL, last_error_text=NULL, started_at=NULL, finished_at=NULL WHERE id=?", (stamp, latest["id"]))
-            else:
-                conn.execute("INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,available_at,created_at) VALUES(?, 'queued','extract',0,0,3,?,?)", (item_id, stamp, stamp))
-            conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (stamp, item_id))
+            backlog.queue(conn, item_id, now_iso())
             audit(conn, u["id"], "worker.retry", "item", item_id); conn.commit()
             self.send_json(202, {"ok": True}); return
 
@@ -2470,6 +2467,17 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE enrichment_jobs SET status='queued', phase='extract', progress=0, attempts=0, worker_id=NULL, lease_expires_at=NULL, available_at=?, last_error_code=NULL, last_error_text=NULL, started_at=NULL, finished_at=NULL WHERE id=?", (now_iso(), jid))
             conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (now_iso(), j["item_id"]))
             audit(conn, u["id"], "worker.retry", "item", j["item_id"]); conn.commit(); self.send_json(202, {"ok": True}); return
+        if method == "POST" and path == "/admin/worker/entries":
+            body = self.read_json(); action = body.get("action"); ids = body.get("ids")
+            if action not in ("retry", "complete", "reopen") or not isinstance(ids, list) or not 1 <= len(ids) <= backlog.MOST_AT_ONCE or not all(isinstance(one, str) for one in ids):
+                raise ApiError(400, "invalid_request", "Choose the items and what to do with them.")
+            stamp, done = now_iso(), []
+            for item_id in dict.fromkeys(ids):
+                known = conn.execute("SELECT 1 FROM items WHERE id=? AND deleted_at IS NULL", (item_id,)).fetchone()
+                if known and (backlog.queue(conn, item_id, stamp) if action == "retry" else backlog.set_complete(conn, item_id, action == "complete", stamp)):
+                    done.append(item_id)
+                    audit(conn, u["id"], "worker.retry" if action == "retry" else "item.update", "item", item_id, None if action == "retry" else {"complete": action == "complete"})
+            conn.commit(); self.send_json(202, {"ok": True, "done": done}); return
         if method == "PUT" and path == "/admin/settings":
             body = self.read_json(); mapping = {"maxFileMiB": ("upload_max_bytes", lambda v: int(float(v) * MiB)), "quotaGiB": ("user_quota_bytes", lambda v: int(float(v) * GiB)), "coverMaxMiB": ("cover_max_bytes", lambda v: int(float(v) * MiB)), "inviteDays": ("invite_ttl_hours", lambda v: int(float(v) * 24)), "resetMinutes": ("reset_ttl_minutes", int), "softDeleteDays": ("delete_grace_days", int), "rejectCooldownDays": ("reject_cooldown_days", int), "registrationOpen": ("registration_open", bool), "emailVerification": ("email_verification", bool), "mailTransport": ("mail_transport", str), "llmEnabled": ("llm_enabled", bool), "workerConcurrency": ("worker_concurrency", int)}
             changed = []

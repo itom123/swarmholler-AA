@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 
 BLOCKING_WARNINGS = {
-    "kind_conflict",
     "conflicting_metadata",
     "multiple_candidates",
 }
@@ -43,24 +42,21 @@ def normalise_kind_fields(payload: dict, item_kind: str) -> dict:
     return fixed
 
 
-def model_is_ready(payload: dict, item_kind: str) -> bool:
+def model_is_ready(payload: dict) -> bool:
     confidence = payload.get("confidence") if isinstance(payload.get("confidence"), dict) else {}
-    if payload.get("detected_kind") != item_kind:
-        return False
     if not str(payload.get("title") or "").strip():
         return False
     try:
         title_confidence = float(confidence.get("title", 0))
-        kind_confidence = float(confidence.get("kind", 0))
     except (TypeError, ValueError):
         return False
-    if title_confidence < 0.55 or kind_confidence < 0.6:
+    if title_confidence < 0.55:
         return False
     blocking = {str(code).lower() for code in clean_warnings(payload.get("warnings"))}
     return not bool(blocking & BLOCKING_WARNINGS)
 
 
-def job_status(payload: dict, item_kind: str, source: str) -> str:
+def job_status(payload: dict, source: str) -> str:
     if source != "model":
         return "needs_review"
-    return "succeeded" if model_is_ready(payload, item_kind) else "needs_review"
+    return "succeeded" if model_is_ready(payload) else "needs_review"

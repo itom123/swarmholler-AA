@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 import jsonschema
 
+import backlog
 import catalogue
 import chicago_style
 import cover_lane
@@ -68,7 +69,9 @@ CONVERT_TIMEOUT = 240.0
 TEXT_CHARS = 60000
 MOST_LANES = 4
 RETRY_SECONDS = (60, 300)
-PASSING_TROUBLE = ("llm_timeout", "llm_rate_limited", "llm_unavailable")
+MOST_PAGES_OF_AN_ARTICLE = 80
+PASSING_TROUBLE = backlog.PASSING_TROUBLE
+ILLEGIBLE = re.compile(r"illegible|unreadable|garbled|encoding")
 UNOPENED = {"title": None, "authors": [], "page_count": PDF_SCAN_PAGES, "unopened": True, "text": "", "text_chars": 0, "language": None, "year": None}
 OCR = False
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
@@ -500,7 +503,7 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     cut = result.get("pages") if page_range.is_cut_short(result.get("pages"), extracted.get("page_count"), full_text) else None
     if cut:
         result["pages"] = None
-    result = scholarly_lookup.enrich_with_crossref(result, result.get("detected_kind") or kind)
+    result = scholarly_lookup.enrich_with_crossref(result, result.get("detected_kind") or kind, extracted)
     if cut and not result.get("pages"):
         result["pages"] = page_range.from_last_page(page_range.ends(cut)[0], extracted["page_count"], extracted.get("last_pages") or [])
     jsonschema.validate(result, SCHEMA)
@@ -558,7 +561,22 @@ def retry_later(conn, job, item_id: str) -> bool:
     return True
 
 
-def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, model: str | None, status: str, page_count=None, sources: dict | None = None):
+def wants_pictures(conn, item_id: str, extension: str, extracted: dict, payload: dict) -> bool:
+    if not OCR or extension != "pdf" or ocr_queue.entry(conn, item_id):
+        return False
+    is_illegible = any(ILLEGIBLE.search(code) for code in metadata_quality.clean_warnings(payload.get("warnings")))
+    has_no_imprint = payload.get("detected_kind") == "book" and not (extracted.get("imprint") or "").strip() and not (payload.get("year") and payload.get("publisher"))
+    return is_illegible or has_no_imprint
+
+
+def with_pictures(extracted: dict, read: str, is_unread: bool) -> dict:
+    pages, printed = clean_document_text(read), imprint(read.split("\f"))
+    if is_unread:
+        return {**extracted, "imprint": printed, "text": pages} if len(read) > len(extracted["text"]) else extracted
+    return {**extracted, "imprint": printed or extracted.get("imprint"), "text": f"{pages}\n\n{extracted['text']}"}
+
+
+def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, model: str | None, status: str, page_count=None, sources: dict | None = None, is_sure: bool = True):
     payload = chicago_style.apply(payload)
     payload = metadata_quality.normalise_kind_fields(payload, payload.get("detected_kind") or "book")
     conf = payload.get("confidence") or {}
@@ -567,7 +585,7 @@ def finish_job(conn, item_id: str, job_id: int, payload: dict, source: str, mode
     state = "ready" if status == "succeeded" else ("review" if status == "needs_review" else "failed")
     conn.execute("UPDATE enrichment_jobs SET status=?, progress=100, phase='extract', finished_at=?, last_heartbeat_at=?, last_error_code=NULL, last_error_text=NULL, model=?, prompt_version=? WHERE id=?", (status, now, now, model, PROMPT_VERSION, job_id))
     conn.execute("UPDATE items SET metadata_state=?, updated_at=? WHERE id=?", (state, now, item_id))
-    if status == "succeeded":
+    if status == "succeeded" and is_sure:
         details.use(conn, item_id, payload, sources or {})
     ocr_queue.clear(conn, item_id)
     if page_count is not None:
@@ -586,11 +604,12 @@ def process_job(conn, job):
         heartbeat(conn, "running", job_id); conn.commit()
         with Pulse(job_id):
             _run_job(conn, job, item, f, path)
-    except Exception:
+    except Exception as problem:
         sys.stderr.write(traceback.format_exc())
+        code = "file_missing" if str(problem) == "file_missing" else "timeout"
         try:
             now = server.now_iso()
-            conn.execute("UPDATE enrichment_jobs SET status='failed', progress=100, finished_at=?, last_error_code='timeout', last_error_text='Details could not be fetched automatically.' WHERE id=?", (now, job_id))
+            conn.execute("UPDATE enrichment_jobs SET status='failed', progress=100, finished_at=?, last_error_code=?, last_error_text='Details could not be fetched automatically.' WHERE id=?", (now, code, job_id))
             ocr_queue.clear(conn, item_id)
             conn.execute("UPDATE items SET metadata_state='failed', updated_at=? WHERE id=?", (now, item_id)); conn.commit()
         except Exception:
@@ -618,13 +637,14 @@ def _run_job(conn, job, item, f, path: Path):
         now = server.now_iso()
         conn.execute("UPDATE enrichment_jobs SET status='failed', progress=100, finished_at=?, last_error_code=?, last_error_text=? WHERE id=?", (now, code, {"no_text_layer": "This file has no readable text. You can add details manually.", "unsupported_format": "This file type could not be read automatically."}.get(code, "This file has no readable text."), job_id))
         conn.execute("UPDATE items SET metadata_state='failed', updated_at=? WHERE id=?", (now, item_id)); conn.commit(); return
-    if not warnings and ocr_queue.needs_reading(f["extension"], extracted, PDF_SCAN_PAGES):
-        scan = ocr_queue.entry(conn, item_id)
+    scan = ocr_queue.entry(conn, item_id)
+    is_unread = ocr_queue.needs_reading(f["extension"], extracted, PDF_SCAN_PAGES)
+    if not warnings and (scan or is_unread):
         if OCR and (not scan or scan["status"] in ("queued", "running")):
             ocr_queue.park(conn, job_id, item_id)
             return
-        if scan and len(scan["text"]) > len(extracted["text"]):
-            extracted = {**extracted, "imprint": imprint(scan["text"].split("\f")), "text": clean_document_text(scan["text"])}
+        if scan and scan["text"].strip():
+            extracted = with_pictures(extracted, scan["text"], is_unread)
             warnings.append("text_from_scan")
         elif scan and scan["status"] == "failed":
             warnings.append("scan_not_read")
@@ -667,10 +687,12 @@ def _run_job(conn, job, item, f, path: Path):
         status = "needs_review"
     if warnings:
         payload["warnings"] = metadata_quality.clean_warnings([*(payload.get("warnings") or []), *warnings])
+    is_sure = True
     if source == "model" or sources:
-        kind = details.right_kind(item, f["extension"], payload)
-        if kind != item["kind"]:
-            payload["warnings"] = [code for code in payload.get("warnings") or [] if code != "kind_conflict"]
+        kind, found = details.right_kind(item, f["extension"], payload, extracted), payload.get("detected_kind")
+        payload = {**payload, "detected_kind": kind, "warnings": [code for code in metadata_quality.clean_warnings(payload.get("warnings")) if code != "kind_conflict"]}
+        if kind == "journal" and found != kind:
+            payload = scholarly_lookup.enrich_with_crossref(payload, kind, extracted)
         if kind == "book":
             _progress(conn, job_id, 85, "enrich")
             on_paper = clean_document_text(extracted.get("imprint") or "")
@@ -681,10 +703,26 @@ def _run_job(conn, job, item, f, path: Path):
             except catalogue.Unreachable:
                 if retry_later(conn, job, item_id):
                     return
-        status = metadata_quality.job_status(payload, kind, "model")
-        if kind != item["kind"] and status == "succeeded" and details.may_change_kind(item, kind, payload):
+            if not (payload.get("isbn") or payload.get("publisher")) and (extracted.get("page_count") or 0) <= MOST_PAGES_OF_AN_ARTICLE and details.is_of_the_file(item, payload):
+                try:
+                    article = scholarly_lookup.article_with_the_pages(payload, extracted)
+                except catalogue.Unreachable:
+                    article = None
+                    if retry_later(conn, job, item_id):
+                        return
+                if article:
+                    kind, payload = "journal", article
+        if scholarly_lookup.AWAY in payload["warnings"] and not (payload.get("year") and payload.get("journal_name")) and retry_later(conn, job, item_id):
+            return
+        if wants_pictures(conn, item_id, f["extension"], extracted, payload):
+            ocr_queue.park(conn, job_id, item_id)
+            return
+        status = metadata_quality.job_status(payload, "model")
+        if status == "needs_review" and not details.is_placeholder(item["title"], f["original_filename"]):
+            status, is_sure = "succeeded", False
+        if kind != item["kind"] and status == "succeeded" and is_sure:
             conn.execute("UPDATE items SET kind=? WHERE id=? AND kind=?", (kind, item_id, item["kind"]))
-    finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"), sources)
+    finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"), sources, is_sure)
     conn.commit()
 
 

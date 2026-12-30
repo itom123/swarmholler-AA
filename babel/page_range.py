@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 SPARE_PAGES = 3
 EDGE_WORDS = 8
@@ -27,6 +28,14 @@ def edge(page: str) -> dict:
     words = page.split()
     numbers = [int(number) for number in re.findall(r"(?<!\d)\d{1,5}(?!\d)", " ".join([*words[:EDGE_WORDS], "|", *words[-EDGE_WORDS:]]))]
     return {"numbers": numbers, "full": len(words) >= FULL_PAGE_WORDS}
+
+
+def first_number(page_count: int | None, last_pages: list[dict]) -> int | None:
+    for numbers_on_a_page in (2, 1):
+        starts = Counter(number + numbers_on_a_page * (back - (page_count or 0) + 1) for back, page in enumerate(reversed(last_pages)) for number in set(page["numbers"]))
+        if agreed := [start for start, times in starts.items() if times >= 2 and start > 0]:
+            return min(agreed)
+    return None
 
 
 def is_cut_short(pages, page_count: int | None, text: str) -> bool:

@@ -97,6 +97,7 @@
 
 .file-bar {
   display: flex;
+  margin-top: 4px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
