@@ -780,13 +780,14 @@ async function covers() {
   const page = await Page.open()
   const { txt } = items
   const settled = async (what, isSo) => {
-    const end = Date.now() + STEP_MS
+    const end = Date.now() + SLOW_MS
     let dress = await dressOf(page, txt.id)
     while (!isSo(dress) && Date.now() < end) { await wait(LOOK_AGAIN_MS); dress = await dressOf(page, txt.id) }
     await page.picture(`covers-${what}`)
     return dress
   }
-  const isDressed = ({ wanted, cover, cloth, top }) => cover === 'image' && cloth === wanted && isNear(top, wanted, 24)
+  const isBound = ({ cloth, spine }) => !!cloth && isNear(spine, cloth, 60)
+  const isDressed = (dress) => dress.cover === 'image' && !inDress(dress, dress.wanted).length
   const pick = async (selector) => {
     await page.tap(selector, (window, _folio, selector) => { const el = window.document.querySelector(`#panel ${selector}`); el?.scrollIntoView({ block: 'center' }); return el }, { inside: true, values: [selector] })
     await wait(LIGHT_MS)
@@ -795,8 +796,10 @@ async function covers() {
   const opened = await check('the panel of a book without a design has the cover of the shelf', async () => {
     await page.visit(`/read/${txt.id}`)
     await page.reading(txt.id)
+    await page.until('the reader that takes a click', () => !document.querySelector('.reader__frame').inert, { ms: SLOW_MS })
     await page.tap('the details', (window) => window.document.getElementById('details-btn'), { inside: true })
-    const dress = await settled('before', ({ cover, cloth, wanted }) => cover === 'image' && cloth === wanted)
+    await page.until('the panel', (window) => !!window.document.querySelector('#panel [data-spine] canvas'), { ms: SLOW_MS, inside: true })
+    const dress = await settled('before', (dress) => dress.cover === 'image' && dress.cloth === dress.wanted && isBound(dress))
     stored = dress.record
     return [same('the cover', dress.cover, 'image'), same('the cloth', dress.cloth, dress.wanted), is(`the spine is ${dress.spine}, not ${dress.wanted}`, isNear(dress.spine, dress.wanted, 60))]
   })
@@ -813,9 +816,9 @@ async function covers() {
   await check('the stamped cover and a cloth stay when a member selects them', async () => {
     const { wanted } = await dressOf(page, txt.id)
     await pick('[data-cover="cloth"]')
-    const stamped = await settled('stamped', ({ cover }) => cover === 'cloth')
+    const stamped = await settled('stamped', (dress) => dress.cover === 'cloth' && !inDress(dress, wanted).length)
     await pick('[data-cloth="#1f3a5f"], #panel [data-cloth]:not([aria-checked="true"])')
-    const dyed = await settled('dyed', ({ cloth }) => cloth !== wanted)
+    const dyed = await settled('dyed', (dress) => dress.cloth !== wanted && !inDress(dress, dress.cloth).length)
     return [same('the cover', [stamped.cover, stamped.mode, dyed.cover], ['cloth', 'cloth', 'cloth']), inDress(stamped, wanted), is('the cloth did not change', dyed.cloth !== wanted), inDress(dyed, dyed.cloth)]
   })
   await check('the cover of the library comes back with its spine', async () => {
@@ -826,7 +829,7 @@ async function covers() {
   await check('a cloth on the cover of the library changes only the spine', async () => {
     const { wanted, top } = await dressOf(page, txt.id)
     await pick('[data-cloth]:not([aria-checked="true"])')
-    const dress = await settled('spine', ({ cloth }) => cloth !== wanted)
+    const dress = await settled('spine', (dress) => dress.cloth !== wanted && isBound(dress))
     return [same('the cover', dress.cover, 'image'), same('the top cover', dress.top, top), is('the cloth did not change', dress.cloth !== wanted), is(`the spine is ${dress.spine}, not ${dress.cloth}`, isNear(dress.spine, dress.cloth, 60))]
   })
   tell('no errors with new covers', page.problems.filter((text) => !EXPECTED.test(text)))
