@@ -45,6 +45,10 @@
 }
 
 @media (min-width: 768px) {
+  .finder__row {
+    align-items: flex-end;
+  }
+
   .finder__tabs {
     display: block;
   }
@@ -76,11 +80,11 @@
 }
 
 @media (min-width: 768px) and (max-width: 899px) {
-  .finder:has(.finder__row--full) .finder__tabs {
+  .finder .finder__tabs {
     display: none;
   }
 
-  .finder__row--full .finder__select.finder__type {
+  .finder__row .finder__select.finder__type.finder__type {
     display: flex;
   }
 }

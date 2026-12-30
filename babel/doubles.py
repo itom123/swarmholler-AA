@@ -12,7 +12,7 @@ import reading_shelf
 import vault
 from imprint import imprint
 
-REASON = "the library has this edition in another file"
+REASON = vault.SECOND_COPY
 LEAST_MARKS = 8
 NEAR = 0.5
 SAME_TEXT = 0.9
@@ -110,5 +110,7 @@ def merge(conn: sqlite3.Connection, kept: sqlite3.Row, spare: sqlite3.Row) -> bo
             taken = {**taken, "visibility": "public", "published_at": now}
         if taken:
             conn.execute(f"UPDATE items SET {', '.join(f'{field}=?' for field in taken)}, updated_at=? WHERE id=?", (*taken.values(), now, kept["id"]))
+        if spare["owner_id"] == kept["owner_id"]:
+            conn.execute("UPDATE arrivals SET item_id=? WHERE item_id=? AND user_id=? AND state='ready'", (kept["id"], spare["id"], kept["owner_id"]))
         server.audit(conn, None, "item.delete", "item", spare["id"], {"reason": REASON, "kept": kept["id"], "was": spare["visibility"], "filled": sorted(taken)})
     return True

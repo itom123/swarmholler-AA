@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { GlassLayer } from '@/components/liquid-glass'
 import { currentSection, lensAt, pickSection, railStart, releasePick, seeSection, type SectionId } from '@/library/section-spy'
 import { LensTabs } from './LensTabs'
 import { SECTION_LOOK } from './section-look'
+import { SourceOrb } from './SourceOrb'
 import { useMedia } from './use-wide'
 
 export type RailSection = { id: SectionId; count: string; ready: boolean }
@@ -12,10 +14,9 @@ const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matc
 const barHeight = () => document.querySelector<HTMLElement>('.bar')?.offsetHeight ?? 0
 const reveal = (id: SectionId) => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' })
 
-export function SectionRail({ sections, children }: { sections: RailSection[]; children?: ReactNode }) {
+export function SectionRail({ sections, isHeaderHeld, children }: { sections: RailSection[]; isHeaderHeld: boolean; children?: ReactNode }) {
   const vertical = useMedia('(min-width: 1024px)')
   const [state, setState] = useState(() => railStart(sections[0].id))
-  const [top, setTop] = useState(0)
   const { picked } = state
   const readyKey = sections.filter((section) => section.ready).map((section) => section.id).join(' ')
   const pickedReady = !!picked && readyKey.includes(picked)
@@ -24,10 +25,7 @@ export function SectionRail({ sections, children }: { sections: RailSection[]; c
   useEffect(() => {
     const bar = document.querySelector<HTMLElement>('.bar')
     if (!bar) return
-    const measure = () => {
-      setTop(bar.offsetHeight)
-      document.documentElement.style.setProperty('--bar-h', `${bar.offsetHeight}px`)
-    }
+    const measure = () => document.documentElement.style.setProperty('--bar-h', `${bar.offsetHeight}px`)
     const observer = new ResizeObserver(measure)
     observer.observe(bar)
     measure()
@@ -93,8 +91,9 @@ export function SectionRail({ sections, children }: { sections: RailSection[]; c
 
   return (
     <div className="rail-slot">
-      <div className="rail" style={{ top: top + 12 }}>
-        <nav className="rail__glass" aria-label="Result sections" data-idle={readyKey ? undefined : ''}>
+      <div className="rail" data-shown={vertical || (isHeaderHeld && !!readyKey)}>
+        <nav className="rail__glass" aria-label="Result sections" data-glass-host={vertical ? undefined : ''}>
+          {!vertical && <GlassLayer swell={false} />}
           <LensTabs
             label="Result sections"
             vertical={vertical}
@@ -103,7 +102,7 @@ export function SectionRail({ sections, children }: { sections: RailSection[]; c
             className="lens-tabs--orbs"
             tabs={sections.map((section) => {
               const look = SECTION_LOOK[section.id]
-              return { value: section.id, label: look.label, icon: look.icon, tone: look.tone, count: section.count, controls: section.id, name: `${look.name}: ${section.count}` }
+              return { value: section.id, label: look.label, icon: <SourceOrb tone={look.tone} icon={look.icon} />, tone: look.tone, count: section.count, controls: section.id, name: `${look.name}: ${section.count}` }
             })}
           />
         </nav>

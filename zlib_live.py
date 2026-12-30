@@ -1126,8 +1126,7 @@ class ZlibLive:
         book_id = book["id"]
         fetched = self.cache.get_fetch(book_id)
         if fetched and fetched.get("verified"):
-            path = Path(fetched.get("path") or "")
-            if path.is_file() and not path.is_symlink():
+            if is_the_fetched_file(fetched):
                 return {"state": "verified", "md5": fetched.get("md5"), "source_id": None, "job_id": fetched.get("job_id")}
         if self.held(book_id):
             return {"state": "verified", "md5": None, "source_id": None, "job_id": None}
@@ -1307,7 +1306,7 @@ class ZlibLive:
         if book is None:
             raise LiveError("unknown_book")
         fetch = self.cache.get_fetch(book_id)
-        if fetch and fetch.get("verified") and Path(fetch.get("path") or "").is_file():
+        if fetch and fetch.get("verified") and is_the_fetched_file(fetch):
             return {"book": book, "reused": True, "fetch": fetch}
         now = time.time()
         calls = self._client_downloads[client or "anonymous"]
@@ -1432,6 +1431,11 @@ class ZlibLive:
             self.release_download_slot(owner)
 
 
+def is_the_fetched_file(fetched: Mapping[str, Any]) -> bool:
+    path = Path(fetched.get("path") or "")
+    return path.is_file() and not path.is_symlink() and fetched.get("size_bytes") in (None, path.stat().st_size)
+
+
 def valid_magic(path: Path, extension: str) -> bool:
     try:
         with path.open("rb") as stream:
@@ -1451,6 +1455,12 @@ def valid_magic(path: Path, extension: str) -> bool:
             return False
     if extension == "djvu":
         return prefix.startswith(b"AT&TFORM")
+    if extension == "fb2":
+        try:
+            with path.open("rb") as stream:
+                return b"<FictionBook" in stream.read(4096)
+        except OSError:
+            return False
     if extension == "txt":
         return True
     return False

@@ -1,0 +1,30 @@
+import { useId, type ComponentType, type SVGProps } from 'react'
+
+export type SourceTone = 'local' | 'notes' | 'github' | 'zlib' | 'copies' | 'index'
+export type SourceIcon = ComponentType<SVGProps<SVGSVGElement>>
+
+const PAINT: Record<SourceTone, readonly [string, string, string]> = {
+  local: ['#4fd887', '#1e9e4a', '#157a38'],
+  notes: ['#ffd166', '#f59e0b', '#c26a00'],
+  github: ['#b79bff', '#7d4df0', '#5b2fc4'],
+  zlib: ['#5cc2ff', '#0a84ff', '#0866e0'],
+  copies: ['#ff94c2', '#db3a86', '#a3195c'],
+  index: ['#9a9aa1', '#6b6b72', '#4c4c52'],
+}
+
+export function SourceOrb({ tone, icon: Icon }: { tone: SourceTone; icon: SourceIcon }) {
+  const paint = `orb-${useId().replace(/\W/g, '')}`
+  const [light, body, shade] = PAINT[tone]
+  return (
+    <svg className="orb" viewBox="0 0 24 24" fill="none" aria-hidden focusable={false}>
+      <linearGradient id={paint} x1="0.2" y1="0" x2="0.8" y2="1">
+        <stop stopColor={light} />
+        <stop offset="0.55" stopColor={body} />
+        <stop offset="1" stopColor={shade} />
+      </linearGradient>
+      <circle cx="12" cy="12" r="12" fill={`url(#${paint})`} />
+      <circle cx="12" cy="12" r="11.5" stroke="#fff" strokeOpacity="0.5" />
+      <Icon x={5} y={5} width={14} height={14} stroke="#fff" strokeWidth={2.1} />
+    </svg>
+  )
+}

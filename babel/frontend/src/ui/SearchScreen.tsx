@@ -31,6 +31,9 @@ const NOWHERE = '/'
 const OFFER_MS = 8000
 
 export type LocalMatches = { count: number; list: ReactNode; files?: ReadonlySet<string> }
+const RAIL_HEIGHT = 56
+const isRailInHeader = () => window.matchMedia('(max-width: 1023px)').matches
+
 export type RepositoryLane = { count: number; more: boolean; list: ReactNode; onTerms: (terms: SearchTerms | null) => void }
 
 type Props = {
@@ -159,7 +162,7 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
 
   const scrollTo = useCallback((el: HTMLElement | null) => {
     if (!el) return
-    const y = el.getBoundingClientRect().top + window.scrollY - (bar.current?.offsetHeight ?? 0) - 16
+    const y = el.getBoundingClientRect().top + window.scrollY - (bar.current?.offsetHeight ?? 0) - (isRailInHeader() ? RAIL_HEIGHT : 0) - 16
     window.scrollTo({ top: Math.max(0, y), behavior: reduced() ? 'auto' : 'smooth' })
   }, [])
   const showDownloads = useCallback(() => scrollTo(downloads.current), [scrollTo])
@@ -358,10 +361,10 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
       <div className="page-band">
         {hasJobs && <Downloads ref={downloads} jobs={lib.jobs} vault={vault} open={jobsOpen} onToggle={() => setJobsOpen((open) => !open)} onClearJobs={onClearJobs} onCancelJob={onCancelJob} />}
         <div className="railed col">
-          <SectionRail sections={sections}>
+          <SectionRail sections={sections} isHeaderHeld={stuck}>
             {hasJobs && (
-              <GlassButton size="md" className="rail__chip" icon={active.length ? <DownloadIcon /> : <CheckIcon />} iconPosition="start" onClick={showDownloads} aria-label={fill(T.chipA11y, { a: active.length, r: lib.jobs.length - active.length })}>
-                {progress}
+              <GlassButton size="md" className="rail__chip" data-active={active.length > 0} icon={active.length ? <DownloadIcon /> : <CheckIcon />} iconPosition="start" onClick={showDownloads} aria-label={fill(T.chipA11y, { a: active.length, r: lib.jobs.length - active.length })}>
+                <span className="rail__chip-word">{progress}</span>
               </GlassButton>
             )}
           </SectionRail>

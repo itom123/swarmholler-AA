@@ -5,7 +5,7 @@ import { actions, current, FORMATS, lookNow, useStore, type Arrival, type Item }
 import { ReadLink } from '@/ui/ReadLink'
 import { T } from './copy'
 import { downloadPath } from './file-actions'
-import { keepsFile, spotOfJob, spotOfNames, stockOf, zlibWaiting, type Place, type Spot, type Vault } from './found'
+import { isHere, keepsFile, spotOfJob, spotOfNames, stockOf, zlibWaiting, type Place, type Spot, type Vault } from './found'
 import { foundAs, type FoundDetails, type FoundResult } from './found-name'
 import { openArrival, openBook, READABLE, startReader, useReaderVersion } from './reader'
 
@@ -23,7 +23,8 @@ export function useVault(): Vault {
   const items = useStore((s) => s.items)
   const arrivals = useStore((s) => s.arrivals)
   const version = useReaderVersion()
-  const stock = useMemo(() => stockOf(items, arrivals), [items, arrivals])
+  const viewerId = useStore((s) => s.viewerId)
+  const stock = useMemo(() => stockOf(items, arrivals, viewerId), [items, arrivals, viewerId])
   const [asked, setAsked] = useState<Asked>({})
   const [mine] = useState(() => new Map<string, string>())
   const [doing] = useState(() => ({ read: 0, movedAt: 0 }))
@@ -96,6 +97,7 @@ export function useVault(): Vault {
       reads,
       takes: (format, kind) => FORMATS[kind].includes(format),
       place: (names) => placeOf(spotOfNames(names, stock), names.own),
+      here: (names, details) => isHere(names, details, stock),
       placeOfJob: (jobId) => placeOf(spotOfJob(jobId, stock), [jobName(jobId)]),
       waiting: (jobs) => zlibWaiting(jobs, arrivals),
       read: (result, details) => {

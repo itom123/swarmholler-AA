@@ -3,6 +3,7 @@ import { csrfHeader } from './csrf.ts'
 import { deedsFor, type Deed, type Names, type Vault } from './found.ts'
 import { foundAs, type FoundDetails, type FoundResult } from './found-name.ts'
 import { languageCode, languageName, plainTitle, shortAuthors } from './names.ts'
+import { joinedAccents, peopleIn } from './people.ts'
 import type { QueueResult } from './types'
 
 export type CopiesGroup = 'books' | 'gutenberg' | 'articles'
@@ -14,7 +15,9 @@ export type CopiesRow = {
   key: string
   title: string
   authors: string[]
+  credit: string
   journal: string
+  md5: string
   year: string
   language: string
   format: string
@@ -41,15 +44,19 @@ const YEAR = /\b(?:1[5-9]|20)\d{2}\b/
 const WAIT_MS = 35_000
 
 const text = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\s+/g, ' ').trim() : '')
-const namesIn = (line: string) => line.split(';').map((name) => name.replace(/\s*\(auth\.\)$/i, '').trim()).filter(Boolean)
 
-export function creditsOf(kind: CopiesRow['kind'], line: string): { authors: string[]; journal: string; year: string } {
-  if (kind !== 'article') return { authors: namesIn(line), journal: '', year: '' }
+export function creditsOf(kind: CopiesRow['kind'], said: string): Pick<CopiesRow, 'authors' | 'credit' | 'journal' | 'year'> {
+  const line = joinedAccents(said)
+  if (kind !== 'article') {
+    const { all, editors } = peopleIn(line)
+    return { authors: editors.length ? editors : all, credit: all.join('; ') || line, journal: '', year: '' }
+  }
   const parts = line.replace(/\s*\bdoi:\s*\S+\s*$/i, '').split(' · ').map((part) => part.trim()).filter(Boolean)
   const date = parts.length > 1 && DATE.test(parts[parts.length - 1]) ? parts.pop()! : ''
-  const authors = parts.length > 1 ? namesIn(parts.shift()!) : []
+  const credit = parts.length > 1 ? parts.shift()! : ''
+  const authors = peopleIn(credit).all
   const journal = parts.join(' · ')
-  return { authors, journal, year: YEAR.exec(date || (authors.length ? '' : journal))?.[0] ?? '' }
+  return { authors, credit, journal, year: YEAR.exec(date || (authors.length ? '' : journal))?.[0] ?? '' }
 }
 
 export function rowOf(raw: unknown): CopiesRow | null {
@@ -57,21 +64,22 @@ export function rowOf(raw: unknown): CopiesRow | null {
   const kind = text(said.kind) as CopiesRow['kind']
   const key = text(said.key)
   if (!KINDS.has(kind) || !key) return null
-  const { authors, journal, year } = creditsOf(kind, text(said.author))
+  const { authors, credit, journal, year } = creditsOf(kind, text(said.author))
   const local = said.local as { state?: unknown } | undefined
   return {
-    id: `${kind}:${key}`, kind, key, authors, journal,
+    id: `${kind}:${key}`, kind, key, authors, credit, journal,
     title: plainTitle(text(said.title)) || key,
     year: text(said.year) || year,
     language: languageName(text(said.lang)),
     format: text(said.format).toUpperCase(),
     bytes: Math.max(0, Number(said.bytes) || 0),
     doi: text(said.doi),
+    md5: text(said.md5),
     isListed: local?.state === 'catalogue',
   }
 }
 
-export const bylineOf = ({ authors, journal }: CopiesRow, words: readonly string[]) => [shortAuthors(authors.join('; '), words), journal].filter(Boolean).join(' · ')
+export const bylineOf = ({ credit, journal }: CopiesRow, words: readonly string[]) => [shortAuthors(credit, words), journal].filter(Boolean).join(' · ')
 
 export const sizeOf = ({ bytes }: CopiesRow) => (!bytes ? '' : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
 
@@ -82,14 +90,17 @@ export const addressOfCopy = ({ kind, key, title }: CopiesRow) => (kind === 'pg'
 export const resultOfCopy = ({ kind, key }: CopiesRow): FoundResult => ({ mode: 'manycopies', kind: kind === 'article' ? 'article' : 'book', key })
 
 export function namesOfCopy(row: CopiesRow): Names {
-  return { own: [foundAs(resultOfCopy(row))], also: row.doi ? [foundAs({ mode: 'open', doi: row.doi })] : [] }
+  return {
+    own: [foundAs(resultOfCopy(row))],
+    also: [...(row.md5 ? [foundAs({ mode: 'file', md5: row.md5, id: '' })] : []), ...(row.doi ? [foundAs({ mode: 'open', doi: row.doi })] : [])],
+  }
 }
 
 const vaultKind = ({ kind }: CopiesRow) => (kind === 'article' ? 'journal' : 'book')
 
 export function detailsOfCopy(row: CopiesRow): FoundDetails {
-  const { title, authors, year, language, doi, bytes } = row
-  return { title, authors, year: /^\d{4}$/.test(year) ? Number(year) : null, language: languageCode(language), doi, size: bytes || null, kind: vaultKind(row) }
+  const { key, title, authors, journal, year, language, doi, bytes } = row
+  return { title: title === key ? '' : title, authors, year: /^\d{4}$/.test(year) ? Number(year) : null, language: languageCode(language), doi, journal, size: bytes || null, kind: vaultKind(row) }
 }
 
 export const deedsOfCopy = (row: CopiesRow, vault: Pick<Vault, 'reads' | 'takes'>): Deed[] => deedsFor(row.format, vaultKind(row), vault)

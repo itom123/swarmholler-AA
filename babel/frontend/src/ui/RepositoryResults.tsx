@@ -15,7 +15,7 @@ export function RepositoryResults({ matches, words }: { matches: RepositoryMatch
   const width = Math.max(2, String(matches.length).length)
   return (
     <section className="lane" aria-labelledby="github-title">
-      <SectionHead tone="github" icon={<RepositoryIcon />} title={T.sections.github} id="github-title" from={shown.from} count={shown.items.length} />
+      <SectionHead tone="github" icon={RepositoryIcon} title={T.sections.github} id="github-title" from={shown.from} count={shown.items.length} />
       <ol className="recs">
         {shown.items.map((match, index) => <Match key={match.key} match={match} words={words} n={pad(shown.from + index + 1, width)} />)}
       </ol>

@@ -1,13 +1,15 @@
 import { forwardRef, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
+import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { T, fill } from '@/library/copy'
 import type { SpellSuggestion } from '@/library/types'
 import type { Library } from '@/library/useLibrary'
+import { ActionButton } from './ActionButton'
 import { PageHead } from './parts'
 import { InlineField, SearchField } from './GlassField'
 import { GlobeIcon, OfflineIcon, SearchIcon, SlidersIcon } from './icons'
 import { SEARCHED, SOFT } from './tones'
+import { useWide } from './use-wide'
 
 type TopProps = { lib: Library; filter: ReactNode; fieldsOpen: boolean; onToggleFields: () => void; onLocal: () => void }
 
@@ -52,6 +54,7 @@ export function SearchTop({ lib, filter, fieldsOpen, onToggleFields, onLocal }: 
 type BarProps = { lib: Library; fieldsOpen: boolean; stuck: boolean; status: ReactNode; onSearch: () => Promise<void>; onSuggest: (s: SpellSuggestion) => void }
 
 export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBar({ lib, fieldsOpen, stuck, status, onSearch, onSuggest }, ref) {
+  const wide = useWide()
   const set = (k: 'q' | 'title' | 'author') => (v: string) => lib.setForm((f) => ({ ...f, [k]: v }))
   return (
     <form
@@ -70,7 +73,7 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
           <div className="bar__row">
             <SearchField label={`${lib.src.label}: ${lib.src.queryLabel}`} name="q" value={lib.form.q} onChange={set('q')} placeholder={lib.src.placeholder ?? lib.src.queryLabel} short="Title or author" />
             <div className="bar__go">
-              <GlassActionButton
+              <ActionButton
                 type="submit"
                 size="lg"
                 resetKey={lib.formKey}
@@ -80,11 +83,12 @@ export const SearchBar = forwardRef<HTMLFormElement, BarProps>(function SearchBa
                 pendingLabel={T.search.pending}
                 successLabel={T.search.success}
                 errorLabel={T.search.error}
-                icon={<SearchIcon />}
+                icon={wide && <SearchIcon />}
+                brief={!wide}
                 onAction={onSearch}
               >
                 {T.search.idle}
-              </GlassActionButton>
+              </ActionButton>
             </div>
             <div id="lib-fields" className="bar__fields" data-open={fieldsOpen ? 'true' : 'false'}>
               <InlineField label={T.title} name="title" value={lib.form.title} onChange={set('title')} />

@@ -8,8 +8,9 @@ import { shortAuthors } from '@/library/names'
 import type { Action, LibraryRecord, Source } from '@/library/types'
 import type { ActState, Library } from '@/library/useLibrary'
 import { usePaged } from '@/library/paging'
-import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, GlobeIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
+import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, GlobeIcon, IndexIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
 import { FoundActions, useRoom } from './FoundActions'
+import { HereChip } from './HereChip'
 import { Hit, wordsOf } from './Hit'
 import { ListPager } from './ListPager'
 import { MoreMenu, type MenuEntry } from './MoreMenu'
@@ -76,7 +77,7 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
         {view.phase === 'none' && (hasIndex || !othersShown) && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onLocal={onLocal} onRemote={onRemote} onClear={onClear} />}
         {view.phase === 'results' && (
           <section className="lane" aria-labelledby="index-title">
-            <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index} id="index-title" from={from} count={items.length}>
+            <SectionHead tone="index" icon={IndexIcon} title={T.sections.index} id="index-title" from={from} count={items.length}>
               {onRemote && <GlassButton size="sm" material="tinted" className={SOFT} icon={<GlobeIcon />} iconPosition="start" onClick={onRemote}>{T.useRemote}</GlassButton>}
             </SectionHead>
             <ol className="recs" data-paging={view.paging && !view.early ? 'true' : 'false'} aria-busy={view.paging}>
@@ -131,7 +132,7 @@ function NoMatches({ lib, compact, onTry, onLocal, onRemote, onClear }: { lib: L
   if (compact) {
     return (
       <section className="lane lane--empty" role="status" aria-label={T.sections.index}>
-        <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index}><span className="lane-head__none">{T.none}</span></SectionHead>
+        <SectionHead tone="index" icon={IndexIcon} title={T.sections.index}><span className="lane-head__none">{T.none}</span></SectionHead>
         {(prefix || onRemote || src.code !== 'D0') && actions}
       </section>
     )
@@ -237,6 +238,7 @@ export function RecordCard({
           {rec.type && <li className="chip">{rec.type}</li>}
           {rec.year && <li className="chip">{rec.year}</li>}
           {rec.language && <li className="chip">{rec.language}</li>}
+          {first && <HereChip vault={found?.vault} names={namesOfRecord(rec)} details={detailsOfRecord(rec, first)} />}
           {rec.seeders === 0 && <li className="chip chip--warn">{T.noSeeds}</li>}
         </ul>
         {note?.note && (

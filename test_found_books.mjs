@@ -2,11 +2,12 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 
 const from = (name) => import(new URL(`./babel/frontend/src/library/${name}.ts`, import.meta.url))
-const { arrivesAs, asksFirst, deedsFor, detailsOfRecord, detailsOfRow, hasFile, isTaken, keepsFile, kindOf, namesOfRecord, namesOfRow, noticeAtEnd, offersVault, resultOfRow, spotOfJob, spotOfNames, stockOf, zlibWaiting } = await from('found')
+const { arrivesAs, asksFirst, deedsFor, detailsOfRecord, detailsOfRow, hasFile, isHere, isTaken, keepsFile, kindOf, namesOfRecord, namesOfRow, noticeAtEnd, offersVault, resultOfRow, spotOfJob, spotOfNames, stockOf, zlibWaiting } = await from('found')
 const { createLiveAdapter } = await from('live-adapter')
 const { createLiveApi } = await from('live-api')
 const { languageCode, languageName } = await from('names')
 const { addressOfCopy, bylineOf, copiesApi, creditsOf, deedsOfCopy, detailsOfCopy, hasCopy, namesOfCopy, rowOf } = await from('copies')
+const { peopleIn } = await from('people')
 
 const MD5 = 'AB'.repeat(16)
 const FILE = `md5:${MD5.toLowerCase()}`
@@ -266,17 +267,20 @@ const copy = (said = {}) => rowOf({ kind: 'book', key: 'libgenrs:nonfiction:77',
 const article = (author, said = {}) => copy({ kind: 'article', key: 'PMC100', author, year: '', lang: '', format: 'PDF', doi: '10.5555/Made.Up', ...said })
 
 test('an article of Many Copies gives its authors, journal and year, and nothing is invented', () => {
-  assert.deepEqual(creditsOf('article', 'One A; Two B · Made-up Journal · 2023 Feb 15'), { authors: ['One A', 'Two B'], journal: 'Made-up Journal', year: '2023' })
-  assert.deepEqual(creditsOf('article', 'Made-up J. 2022 Mar 10;22:91. doi: 10.5555/x'), { authors: [], journal: 'Made-up J. 2022 Mar 10;22:91.', year: '2022' })
-  assert.deepEqual(creditsOf('article', 'Made-up Journal · 2021 May'), { authors: [], journal: 'Made-up Journal', year: '2021' })
-  assert.deepEqual(creditsOf('article', ''), { authors: [], journal: '', year: '' })
+  assert.deepEqual(creditsOf('article', 'One A; Two B · Made-up Journal · 2023 Feb 15'), { authors: ['One A', 'Two B'], credit: 'One A; Two B', journal: 'Made-up Journal', year: '2023' })
+  assert.deepEqual(creditsOf('article', 'Made-up J. 2022 Mar 10;22:91. doi: 10.5555/x'), { authors: [], credit: '', journal: 'Made-up J. 2022 Mar 10;22:91.', year: '2022' })
+  assert.deepEqual(creditsOf('article', 'Made-up Journal · 2021 May'), { authors: [], credit: '', journal: 'Made-up Journal', year: '2021' })
+  assert.deepEqual(creditsOf('article', ''), { authors: [], credit: '', journal: '', year: '' })
   assert.equal(bylineOf(article('A; B; C; D; E · Made-up Journal · 2023'), []), 'A; B; C; et al. · Made-up Journal')
 })
 
-test('a copy has one name for the vault, and an article is also known by its DOI', () => {
+test('a copy has one name for the vault, a book is also known by its checksum and an article by its DOI', () => {
   assert.deepEqual(namesOfCopy(copy()), { own: ['manycopies:book:libgenrs:nonfiction:77'], also: [] })
   assert.deepEqual(namesOfCopy(article('')), { own: ['manycopies:article:PMC100'], also: ['doi:10.5555/made.up'] })
-  assert.deepEqual(detailsOfCopy(copy()), { title: 'On Tides', authors: ['Cy Three', 'Dee Four'], year: 1987, language: 'en', doi: '', size: 2097152, kind: 'book' })
+  assert.deepEqual(namesOfCopy(copy({ md5: MD5 })).also, [FILE])
+  assert.deepEqual(detailsOfCopy(copy()), { title: 'On Tides', authors: ['Cy Three', 'Dee Four'], year: 1987, language: 'en', doi: '', journal: '', size: 2097152, kind: 'book' })
+  assert.equal(detailsOfCopy(article('One A · Made-up Journal · 2023')).journal, 'Made-up Journal')
+  assert.deepEqual([copy({ title: '' }).title, detailsOfCopy(copy({ title: '' })).title], ['libgenrs:nonfiction:77', ''])
   assert.deepEqual([deedsOfCopy(copy(), withReader), deedsOfCopy(article('', { format: 'djvu' }), withReader)], [['read', 'add', 'download'], ['download']])
 })
 
@@ -293,4 +297,34 @@ test('a refusal of Many Copies keeps its code, and an old page says when it was 
   await assert.rejects(() => copiesApi.queue(copy()), { code: 'busy' })
   const page = await copiesApi.search({ q: 'tides', group: 'books', offset: 0 })
   assert.deepEqual([page.rows.length, page.next, page.savedAt], [1, 20, Date.parse('2026-12-30T10:00:00Z')])
+})
+
+test('the people of a line are told apart, and a line that is not clear gives nobody', () => {
+  const all = (line) => peopleIn(line).all
+  assert.deepEqual(all('Gerda Stern, Peter Hollis'), ['Gerda Stern', 'Peter Hollis'])
+  assert.deepEqual(all('Smith, John'), ['Smith, John'])
+  assert.deepEqual(all('Smith, John; Doe, Jane'), ['Smith, John', 'Doe, Jane'])
+  assert.deepEqual(all('Ada One, Ben Two, Jr., ada one'), ['Ada One', 'Ben Two, Jr.'])
+  assert.deepEqual(all('Prof. Dr. Uta Muster (auth.)'), ['Uta Muster'])
+  assert.deepEqual(all('O\u00a8dön Gru\u00a8n'), ['Ödön Grün'])
+  assert.deepEqual(all('Ada One and Ben Two, et al.'), ['Ada One', 'Ben Two'])
+  assert.deepEqual(all('Stern, Hollis, Marsh, Quill'), [])
+  assert.deepEqual(all(''), [])
+})
+
+test('the editors of a collection are its people for the record', () => {
+  assert.deepEqual(peopleIn('Ada One, Ben Two (auth.), Cy Three (eds.)'), { all: ['Ada One', 'Ben Two', 'Cy Three'], editors: ['Cy Three'] })
+  assert.deepEqual(copy({ author: 'Ada One, Ben Two (auth.), Cy Three (eds.)' }).authors, ['Cy Three'])
+})
+
+test('a row says that its file or its title is in the library, and a removed book says nothing', () => {
+  const meta = { title: 'On Tides', authors: ['Three, Cy'], year: 1987 }
+  const book = { id: 'a', ownerId: 2, deletedAt: null, found: [], file: { ext: 'pdf', md5: MD5 }, meta }
+  const said = (item, row = copy({ md5: MD5 }), viewer = 1) => isHere(namesOfCopy(row), detailsOfCopy(row), stockOf([item], [], viewer))
+  assert.equal(said(book), 'file')
+  assert.equal(said(book, copy({ md5: 'CD'.repeat(16) })), 'title')
+  assert.equal(said(book, copy({ year: '1990' })), null)
+  assert.equal(said({ ...book, deletedAt: 5 }), null)
+  assert.equal(spotOfNames(namesOfCopy(copy({ md5: MD5 })), stockOf([book], [], 1)).at, 'nowhere')
+  assert.equal(spotOfNames(namesOfCopy(copy({ md5: MD5 })), stockOf([book], [], 2)).at, 'here')
 })

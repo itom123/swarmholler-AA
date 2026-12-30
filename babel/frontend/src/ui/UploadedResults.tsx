@@ -8,7 +8,7 @@ import type { UploadMatch } from '@/library/user-library'
 import { usePaged } from '@/library/paging'
 import { pad, T } from '@/library/copy'
 import { KIND_LABEL } from '@/proto/store'
-import { BookIcon, CheckIcon, DownloadIcon } from './icons'
+import { BookIcon, DownloadIcon, LocalIcon } from './icons'
 import { ListPager } from './ListPager'
 import { Cover } from './Cover'
 import { Hit } from './Hit'
@@ -22,7 +22,7 @@ export function UploadedResults({ matches, words }: { matches: UploadMatch[]; wo
   const width = Math.max(2, String(matches.length).length)
   return (
     <section className="lane" aria-labelledby="mylib-title">
-      <SectionHead tone="local" icon={<CheckIcon />} title={T.sections.local} id="mylib-title" from={shown.from} count={shown.items.length} />
+      <SectionHead tone="local" icon={LocalIcon} title={T.sections.local} id="mylib-title" from={shown.from} count={shown.items.length} />
       <ol className="recs">
         {shown.items.map(({ item, meta }, index) => (
           <li className="rec rec--mylib" key={item.id} data-source="UPLOAD">

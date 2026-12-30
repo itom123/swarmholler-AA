@@ -12,6 +12,7 @@ import { SECTION_PAGE_SIZE } from '@/library/paging'
 import { ageStamp } from '@/library/time'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FoundActions, comingLabel, useKeptFocus, useRoom } from './FoundActions'
+import { HereChip } from './HereChip'
 import { AlertIcon, DownloadIcon, ExternalIcon, GlobeIcon } from './icons'
 import { Chip, Facts, Meter } from './parts'
 import { revealSection } from './ListPager'
@@ -135,14 +136,14 @@ export function LiveZ({ lookup, alone, vault, jobs, onQueued }: Props) {
           <GlassButton size="md" material="tinted" className={SOFT} onClick={lookup.dismissPrivacy}>{LZ.gotIt}</GlassButton>
         </aside>
       )}
-      {lookup.started && <LivePanel lookup={lookup} alone={alone} desk={desk} onWarm={vault?.warm} />}
+      {lookup.started && <LivePanel vault={vault} lookup={lookup} alone={alone} desk={desk} onWarm={vault?.warm} />}
       {lookup.selected && <DetailDialog lookup={lookup} row={lookup.selected} desk={desk?.(lookup.selected)} />}
       {lookup.confirming && <ConfirmFetch lookup={lookup} {...lookup.confirming} desk={desk?.(lookup.confirming.row)} />}
     </>
   )
 }
 
-function LivePanel({ lookup, alone, desk, onWarm = () => {} }: { lookup: LiveLookup; alone: boolean; desk?: (row: LiveRow) => Desk; onWarm?: () => void }) {
+function LivePanel({ lookup, alone, vault, desk, onWarm = () => {} }: { lookup: LiveLookup; alone: boolean; vault?: Vault; desk?: (row: LiveRow) => Desk; onWarm?: () => void }) {
   const { result, rows } = lookup
   const room = useRoom()
   const message = statusMessage(lookup)
@@ -164,7 +165,7 @@ function LivePanel({ lookup, alone, desk, onWarm = () => {} }: { lookup: LiveLoo
   if (empty && alone) return null
   return (
     <section ref={lane} className={`lane${empty ? ' lane--empty' : ''}`} aria-labelledby="sz-live-title" aria-live="polite" data-state={lookup.loading && !result ? 'loading' : count ? 'results' : 'empty'}>
-      <SectionHead tone="zlib" icon={<GlobeIcon />} title={LZ.title} id="sz-live-title" from={from} count={count}>
+      <SectionHead tone="zlib" icon={GlobeIcon} title={LZ.title} id="sz-live-title" from={from} count={count}>
         {empty && <span className="lane-head__none">{LZ.empty}</span>}
         {result?.state === 'stale' && <Chip tone="warn">{savedAge(result.cached_at)}</Chip>}
         {left && <Chip title={allowance ? LZ.allowanceLeft(allowance) : undefined}>{left}</Chip>}
@@ -188,7 +189,7 @@ function LivePanel({ lookup, alone, desk, onWarm = () => {} }: { lookup: LiveLoo
             const own = desk?.(row)
             const reason = !own || own.place.at === 'nowhere' ? rowGate(row) : null
             return (
-              <LiveRowCard key={row.id} row={row} n={from + i + 1} width={width} lookup={lookup}>
+              <LiveRowCard key={row.id} row={row} n={from + i + 1} width={width} lookup={lookup} vault={vault}>
                 {reason ? <span className="rec__reason">{reason}</span>
                   : own ? <FoundActions {...own} title={row.title} tone={ZLIB_BTN} room={room} onDeed={own.press} onAgain={own.again} onWarm={onWarm} />
                   : <LiveAction row={row} lookup={lookup} gate={gate} />}
@@ -223,7 +224,7 @@ function LiveAction({ row, lookup, gate }: { row: LiveRow; lookup: LiveLookup; g
   )
 }
 
-function LiveRowCard({ row, n, width, lookup, children }: { row: LiveRow; n: number; width: number; lookup: LiveLookup; children: ReactNode }) {
+function LiveRowCard({ row, n, width, lookup, vault, children }: { row: LiveRow; n: number; width: number; lookup: LiveLookup; vault?: Vault; children: ReactNode }) {
   const size = sizeOf(row)
   return (
     <li className="rec rec--zlib" data-source="ZLIB" data-live={row.id}>
@@ -239,6 +240,7 @@ function LiveRowCard({ row, n, width, lookup, children }: { row: LiveRow; n: num
           {row.language && <li className="chip">{row.language}</li>}
           {size && <li className="chip">{size}</li>}
           {row.publisher && <li className="chip chip--long">{row.publisher}</li>}
+          <HereChip vault={vault} names={namesOfRow(row)} details={detailsOfRow(row)} />
           {LZ.localLabel[row.local.state] && <li className="chip chip--file">{LZ.localLabel[row.local.state]}</li>}
         </ul>
       </div>

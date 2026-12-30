@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent
 ADMIN, MEMBER, OTHER = 1, 2, 3
 TOKEN = "vault-csrf-token-1234567890"
 QUICK = {
-    "LOOK_SECONDS": 0.02, "QUEUE_SECONDS": 0.02, "PAUSE_SECONDS": 0.05, "ERROR_SECONDS": 0.02,
+    "LOOK_SECONDS": 0.02, "QUEUE_SECONDS": 0.02, "PAUSE_SECONDS": 0.05, "ERROR_SECONDS": 0.02, "AGAIN_SECONDS": 0.02,
     "CALL_SECONDS": 5, "ASK_SECONDS": 5, "FILE_SECONDS": 5,
 }
 ACTIVE = ("queued", "downloading")
@@ -788,6 +788,71 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(arrival["found"], "manycopies:book:libgenrs:nonfiction:77")
         self.arrived(arrival)
         self.assertIs(self.jobs.posts[-1]["confirm"], True)
+
+    def index(self, **known):
+        folder = Path(tempfile.mkdtemp(dir=self.tmp))
+        with contextlib.closing(sqlite3.connect(folder / "libgen.db")) as index:
+            index.execute("CREATE TABLE books(family text,id integer,md5 blob)")
+            index.executemany("INSERT INTO books VALUES('nonfiction',?,?)", [(int(number.strip("n")), hashlib.md5(data).digest()) for number, data in known.items()])
+            index.commit()
+        self.enterContext(patch.dict(os.environ, {"SWARMHOLLER_DATA_ROOT": str(folder)}))
+
+    def test_a_file_that_the_library_has_is_known_before_the_download(self):
+        data = epub("known before")
+        self.index(n501=data)
+        first = self.zlive(data, "0123.epub")
+        mine = self.arrived(self.ask(first))
+        asked = len(self.jobs.posts)
+        copy = {"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:501"}
+        again = self.arrived(self.ask(copy))
+        self.assertEqual(again["id"], mine["id"])
+        other = self.arrived(self.ask(copy, uid=OTHER))
+        self.assertEqual((other["sha256"], len(self.jobs.posts)), (mine["sha256"], asked))
+        self.assertEqual(len(self.rows("SELECT id FROM items WHERE owner_id=?", MEMBER)), 1)
+        self.assertEqual(next(item for item in self.state()["items"] if item["id"] == mine["id"])["file"]["md5"], hashlib.md5(data).hexdigest())
+
+    def test_two_members_who_ask_at_once_make_one_download(self):
+        result = {"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:502"}
+        self.jobs.has(result, epub("at once"), "made-up.epub", held=True)
+        both = [self.ask(result, uid=uid) for uid in (MEMBER, OTHER)]
+        for arrival in both:
+            self.job_of(arrival)
+        self.jobs.let_go(result)
+        self.assertEqual(len({self.arrived(arrival)["sha256"] for arrival in both}), 1)
+        self.assertEqual(len(self.jobs.jobs_for(result)), 1)
+
+    def test_an_article_brings_its_journal(self):
+        result = {"mode": "manycopies", "kind": "article", "key": "PMC5031"}
+        self.jobs.has(result, pdf("article"), "made-up.pdf")
+        item = self.arrived(self.ask(result, title="A Made-up Article", kind="journal", journal="Made-up Letters", authors=["One A"], year=2021))
+        self.assertEqual((item["kind"], item["journal_name"]), ("journal", "Made-up Letters"))
+        import backlog
+        self.assertEqual(backlog.missing(item), [])
+
+    def test_a_short_trouble_of_many_copies_is_tried_again_and_then_ends(self):
+        result = {"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:504"}
+        self.jobs.has(result, epub("later"), "made-up.epub", error="Many Copies could not be reached. Try again later.")
+        arrival = self.ask(result)
+        self.wait(lambda: len(self.jobs.jobs_for(result)) > 1)
+        self.jobs.files[self.jobs.key(result)]["error"] = None
+        self.arrived(arrival)
+        lost = {**result, "key": "libgenrs:nonfiction:505"}
+        self.jobs.has(lost, epub("never"), "made-up.epub", error="Many Copies could not be reached. Try again later.")
+        self.assertEqual(self.end(self.ask(lost)), ("failed", "unavailable"))
+        self.assertEqual(len(self.jobs.jobs_for(lost)), self.arrivals.MOST_TRIES)
+        self.assertEqual(self.rows("SELECT id FROM enrichment_jobs WHERE item_id=(SELECT item_id FROM arrivals WHERE found LIKE '%:505')"), [])
+
+    def test_a_second_copy_that_went_does_not_come_back_with_a_click(self):
+        kept, spare = (self.arrived(self.ask(self.zlive(epub(name), "0123.epub"))) for name in ("kept", "spare"))
+        found = self.rows("SELECT found, result FROM arrivals WHERE item_id=?", spare["id"])[0]
+        self.change("UPDATE items SET deleted_at='2026-12-30T00:00:00Z', deleted_by=owner_id, purge_after='2099-01-01T00:00:00Z' WHERE id=?", spare["id"])
+        self.mod.audit(self.conn, None, "item.delete", "item", spare["id"], {"reason": self.vault.SECOND_COPY, "kept": kept["id"]})
+        self.conn.commit()
+        self.assertEqual(self.arrived(self.ask(json.loads(found["result"])))["id"], kept["id"])
+        same = {"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:506"}
+        self.jobs.has(same, epub("spare"), "made-up.epub")
+        self.assertEqual(self.arrived(self.ask(same))["id"], kept["id"])
+        self.assertIsNotNone(self.item(spare["id"])["deleted_at"])
 
     def test_a_book_that_many_copies_does_not_have_is_not_asked_for_again(self):
         for status, code, error in ((404, "not_found", "not_found"), (413, "too_large", "too_large"), (403, "disabled", "off")):

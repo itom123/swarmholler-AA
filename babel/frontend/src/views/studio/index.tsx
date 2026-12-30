@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton, GlassSlideToConfirm } from '@/components/liquid-glass'
+import { GlassButton, GlassSlideToConfirm } from '@/components/liquid-glass'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
@@ -8,6 +8,7 @@ import { DB } from '@/copy/studio'
 import { copyWithToast } from '@/library/clipboard'
 import { createStudioApi, StudioApiError, type Backup, type QueryResponse, type RowFilterOperator, type RowsResponse, type SchemaObject, type SchemaResponse } from '@/library/studio-api'
 import { formatSize } from '@/proto/store'
+import { ActionButton } from '@/ui/ActionButton'
 import { InlineField } from '@/ui/GlassField'
 import { GlassStrip } from '@/ui/GlassStrip'
 import { Chip, Empty, Facts, Notice, Panel, Stamp } from '@/ui/kit'
@@ -299,7 +300,7 @@ function Sql({ reveal }: { reveal: boolean }) {
           }}
         />
         <div className="db-actions" ref={buttons}>
-          <GlassActionButton size="lg" material="tinted" className={INK} onAction={run} pendingLabel={DB.running} successLabel={DB.ran} errorLabel={DB.notRun} resetKey={source} disabled={!source.trim()}>{picked.trim() ? DB.runSelection : DB.run}</GlassActionButton>
+          <ActionButton size="lg" material="tinted" className={INK} onAction={run} pendingLabel={DB.running} successLabel={DB.ran} errorLabel={DB.notRun} resetKey={source} disabled={!source.trim()}>{picked.trim() ? DB.runSelection : DB.run}</ActionButton>
           <MoreMenu label={DB.moreSql} entries={[{ label: DB.format, onSelect: () => setSql(tidySql(sql)) }]} />
         </div>
         {error && <Notice tone="crit">{error}</Notice>}
@@ -338,7 +339,7 @@ function Backups() {
     await load()
   }
   return (
-    <Panel title={DB.backups} actions={<GlassActionButton size="md" material="tinted" className={INK} onAction={backUp} pendingLabel={DB.backingUp} successLabel={DB.backedUp} errorLabel={DB.notBackedUp}>{DB.backUp}</GlassActionButton>}>
+    <Panel title={DB.backups} actions={<ActionButton size="md" material="tinted" className={INK} onAction={backUp} pendingLabel={DB.backingUp} successLabel={DB.backedUp} errorLabel={DB.notBackedUp}>{DB.backUp}</ActionButton>}>
       {failed ? <Empty title={DB.failed} action={<GlassButton size="md" onClick={() => void load()}>{DB.retry}</GlassButton>} /> : !backups ? <Empty title={DB.loading} /> : backups.length === 0 ? <Empty title={DB.noBackups} /> : (
         <div className="librarian-table-scroll">
           <table className="librarian-table">

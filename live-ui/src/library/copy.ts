@@ -55,6 +55,7 @@ export const T = {
     again: 'Try again',
     cancel: 'Cancel download',
     cancelA11y: 'Cancel {title}',
+    here: { file: 'In the library', title: 'Other file in the library' },
   },
 
   results: 'Results',
