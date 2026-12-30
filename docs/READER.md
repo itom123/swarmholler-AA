@@ -47,6 +47,8 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `prints.js` | Finds the [page numbers of the print](#the-page-numbers-of-the-print) in it |
 | `setter.js` | Our rules for the page, in the worker of the engine |
 | `numbers.js`, `labels.js`, `printed.js`, `quote.js` | Name the pages, find a printed page, and copy a quotation with its page |
+| `links.js`, `anchors.js` | [Links in a book](#links-in-a-book): what a tap does, and where the links are on a page |
+| `tracer.js`, `trail.js` | Find the links of an EPUB, in a worker of their own |
 | `passage.js` | Finds the words of a page in the other form |
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
@@ -215,6 +217,42 @@ A PDF can name its pages. The reader uses these names, but not if a program made
 | `A` to `Z`, then `AA` to `ZZ`, and so on, up to four letters or more | The same |
 
 The record of the book keeps the names of the PDF, so books that are open on other devices need no change. The Shelf counts to the last page that has a number: `9 of 520`, not `9 of Back Cover`. A long name ends with dots before the menu button.
+
+## Links in a book
+
+A link that the publisher put into a book works: an entry of the contents, a number in the index, a cross-reference, an address on the web.
+
+**What the member sees:**
+
+- **The page keeps its print.** A link has no mark of its own at rest. Under a pointer, or below a finger that stays, it gets a soft wash in our accent colour.
+- **A link in the book goes there at once.** The bars then show, with the button **Back** to the page with the link. After several links, Back goes back one at a time.
+- **An address outside asks first.** The box is the library's own dialog (`ui/Leaving.tsx`). It shows the true address, with the name of the site in bold, because the words of a link can say something else. **Open** uses a new tab, and the site does not learn which page it came from.
+- **The box is glass over the book.** The kit pictures only the library page, and the book is in a frame. Thus the reader gives its last picture along (`outside`), and `Leaving.tsx` lays it on the page below the reader while the box is open. Each button lights the glass where it is pressed, and the blue of the main button takes the [light of the room](#the-light-of-the-room), as in all dialogs of the reader and the shelf.
+- **On a phone,** a finger may miss a link by 16 px. In the parts of the screen where a tap turns the page it is only 3 px, so that a turn stays a turn. A finger that moves does not follow the link.
+- **A tool in the hand draws,** also on top of a link. A ribbon, a strip and a tablet note come before a link.
+
+**Where the links come from:**
+
+| Book | Source |
+| --- | --- |
+| PDF, [original pages](#original-pages) | The link areas of the file, read only for the pages that are open |
+| A contents page of a PDF without links | The list of contents of the file. At least 3 of its titles must stand on the page, in its order |
+| The contents page that the engine sets | The same list |
+| The text of an EPUB | `tracer.js` |
+
+**How the links of an EPUB are found.** The engine sets an EPUB again and drops its links. `tracer.js` reads the file a second time. In this copy, each element has a made-up language, because the engine keeps the language of each word. Thus `trail.js` knows where each word of the file went: the number of its paragraph, and how many letters stand before it. The engine keeps the same two numbers for each line of the set book (`map.lines`). `anchors.js` puts the two together and looks for the letters of the link on the page.
+
+- **The set book does not change.** The copy is only for the search, so no page, place or note moves, and there is no new [edition](#how-an-epub-is-set).
+- **Nothing is stored.** The search runs each time that a book opens, in the background.
+- **Rather no link than a false one.** If the copy and the book differ in more than 1% of the paragraphs, or if the lines do not fit, the book has no such links. In a table, only words that stand there once are a link.
+
+**What is not a link:** an address that is not `http`, `https` or `mailto`, a script, a file on a disk, an area that covers half of the page or more, and a target that is not in the book. The page then takes the tap as usual. The library page checks each address again.
+
+On 30 December 2026, 659 PDF and 378 EPUB files of the library had links inside the book. In a test of 392 EPUB files with 353,848 such links, 98.9% were found on the page. Of the 300,612 that lead to a page number of the print, 98.6% led to the page with that number. The others that were examined mostly lead to a note, which the engine prints on the page of its call. In 3 files the search found no links, or the lines did not fit.
+
+**Limits:** Links that are only a script of the PDF do not work (51 files). A heading that links back to the contents is no link. A note number in an EPUB is no link, because the note stands on the same page.
+
+`test_reader_links.mjs` checks the rules. The Chrome check `links` follows links in an EPUB and a PDF.
 
 ## The last page
 

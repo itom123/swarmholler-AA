@@ -23,7 +23,7 @@ export function ConfirmDialog({ title, text, confirm, onConfirm, onClose, disabl
         {children}
         <GlassDialogFooter>
           <GlassDialogClose>{T.cancel}</GlassDialogClose>
-          <GlassDialogClose variant="solid" disabled={disabled} action={async () => { await onConfirm() }}>{confirm}</GlassDialogClose>
+          <GlassDialogClose variant="solid" className="dialog-main" disabled={disabled} action={async () => { await onConfirm() }}>{confirm}</GlassDialogClose>
         </GlassDialogFooter>
       </GlassDialogContent>
     </GlassDialog>

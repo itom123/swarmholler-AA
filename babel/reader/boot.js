@@ -11,6 +11,7 @@ import { keepKeys } from './keys.js'
 import { connect as lookAtEdges } from './glance.js'
 import { connect as keepStacksLevel } from './level.js'
 import { followLight } from './light.js'
+import { connect as followLinks } from './links.js'
 import { markInOurs } from './marks.js'
 import { putOnJackets } from './jacket.js'
 import { holdTheNib } from './nib.js'
@@ -142,6 +143,7 @@ async function start() {
   ours.connect(app)
   markOnce(app.reader)
   lookAtEdges(app)
+  followLinks(app)
   const awake = stayAwake(app)
   let desk = null
   const light = followLight(app, { DAY, roomLight, isResting: () => !isShown(), isDesk: () => !!desk?.isOpen() }, host)

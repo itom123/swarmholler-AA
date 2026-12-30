@@ -36,7 +36,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "printedPages", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook")
+PARTS = ("desktop", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
@@ -56,14 +56,18 @@ BOOKS = {
     "txt": Book("The Quiet Quarry", "Tobias Achterberg", "txt"),
     "designed": Book("The Measure of the Tide", "Nadia Okafor", "epub"),
     "printed": Book("A Ledger of Rain", "Lucia Ferrand", "epub"),
+    "linked": Book("The Way to the Lantern", "Omar Lindqvist", "epub"),
+    "linkedPdf": Book("Signs on the Causeway", "Greta Mbeki", "pdf"),
 }
+OUTSIDE = "https://example.org/tide?day=1"
+LINKED_PAGES = (3, 20)
 
 
 def paragraphs(chance: random.Random, count: int) -> list[str]:
     return [" ".join(" ".join(chance.choices(WORDS, k=11)).capitalize() + "." for _ in range(5)) for _ in range(count)]
 
 
-def made_up_pdf(title: str, author: str, chance: random.Random) -> bytes:
+def made_up_pdf(title: str, author: str, chance: random.Random, links: bool = False) -> bytes:
     pages = CHAPTERS * 8
     first = 5
     contents, chapters = [], range(CHAPTERS)
@@ -78,8 +82,12 @@ def made_up_pdf(title: str, author: str, chance: random.Random) -> bytes:
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
         f"<< /Type /Outlines /First {marks} 0 R /Last {marks + CHAPTERS - 1} 0 R /Count {CHAPTERS} >>".encode(),
     ]
+    linked, target = LINKED_PAGES
+    signs = "".join(f" << /Type /Annot /Subtype /Link /Rect [{left} 340 {left + 100} 380] {leads} >>" for left, leads in (
+        (60, f"/Dest [{first + 2 * (target - 1)} 0 R /Fit]"), (180, f"/A << /S /URI /URI ({OUTSIDE}) >>"), (300, "/A << /S /URI /URI (file:///C:/gone.htm) >>")))
     for n, data in enumerate(contents):
-        parts.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 432 648] /Resources << /Font << /F1 3 0 R >> >> /Contents {first + 2 * n + 1} 0 R >>".encode())
+        notes = f" /Annots [{signs} ]" if links and n + 1 == linked else ""
+        parts.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 432 648] /Resources << /Font << /F1 3 0 R >> >> /Contents {first + 2 * n + 1} 0 R{notes} >>".encode())
         parts.append(f"<< /Filter /FlateDecode /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream")
     for n in chapters:
         beside = (f" /Prev {marks + n - 1} 0 R" if n else "") + (f" /Next {marks + n + 1} 0 R" if n + 1 < CHAPTERS else "")
@@ -124,6 +132,22 @@ def made_up_printed(title: str, author: str, chance: random.Random) -> bytes:
     return made_up_books.epub(files, title=title, author=author)
 
 
+def made_up_linked(title: str, author: str, chance: random.Random) -> bytes:
+    files = {}
+    for n in range(1, CHAPTERS + 1):
+        parts = [f"<p>{part}</p>" for part in paragraphs(chance, 24)]
+        if n == 1:
+            parts[0] = f'<p>Go to <a href="c4.xhtml#far">the far lantern</a> or look at <a href="{OUTSIDE}">the tide of today</a>.</p>'
+        if n == 4:
+            parts[12] = f'<p id="far">Here stands it. {parts[12][3:]}'
+        files[f"c{n}.xhtml"] = made_up_books.page(f"<h1>Chapter {n}</h1>" + "".join(parts), f"Chapter {n}")
+    return made_up_books.epub(files, title=title, author=author)
+
+
+def made_up_linked_pdf(title: str, author: str, chance: random.Random) -> bytes:
+    return made_up_pdf(title, author, chance, links=True)
+
+
 def made_up_text(title: str, author: str, chance: random.Random) -> bytes:
     chapters = [f"CHAPTER {n + 1}\n\n" + "\n\n".join(paragraphs(chance, 16)) for n in range(CHAPTERS)]
     return "\n\n".join([title, f"by {author}", *chapters]).encode()
@@ -142,7 +166,7 @@ def open_library(home: Path, page: Path, chrome: str):
 
 def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
     chance, items = random.Random(7), {}
-    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text, "designed": made_up_formulas, "printed": made_up_printed}
+    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text, "designed": made_up_formulas, "printed": made_up_printed, "linked": made_up_linked, "linkedPdf": made_up_linked_pdf}
     with server.db() as conn:
         conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'reader','reader@example.invalid','Mira Solberg','-','member','active')")
         for kind, (title, author, ext) in BOOKS.items():

@@ -431,6 +431,14 @@ class UploadTests(unittest.TestCase):
         row = self.row(self.upload(model=model))
         self.assertEqual((row["kind"], row["journal_name"], row["metadata_state"]), ("journal", "Invented Journal", "ready"))
 
+    def test_an_author_from_a_catalogue_must_stand_in_the_file(self):
+        for author, wanted in (("Ada Writer", ["Ada Writer"]), ("Ben Stranger", [])):
+            found = answer(authors=[author])
+            with self.subTest(author=author), mock.patch.object(catalogue, "complete", return_value=(found, {"authors": "open library"})):
+                row = self.row(self.upload(model=answer(authors=[])))
+                self.assertEqual((json.loads(row["authors"] or "[]"), "authors" in json.loads(row["extra"]).get("details_from", {})), (wanted, bool(wanted)))
+        self.assertTrue(catalogue.are_named(["王沪宁"], "美国反对美国 王沪宁著"))
+
     def test_a_gap_waits_while_the_catalogues_do_not_answer(self):
         with mock.patch.object(catalogue, "complete", side_effect=catalogue.Unreachable("offline")):
             item = self.upload(model=answer(year=None))
