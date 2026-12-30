@@ -20,6 +20,14 @@ function pageOf(book) {
   return (book.side === 1 ? right || left : left || right) || book.pages
 }
 
+const COUNTED = /^\d/
+
+function lastOf(names, { pages, rtl }) {
+  const inward = (k) => (rtl ? k + 1 : pages - k)
+  for (let k = 0; k < pages; k++) if (COUNTED.test(names.name(inward(k)))) return names.name(inward(k))
+  return names.name(inward(0))
+}
+
 const shareOf = (page, { pages, rtl }) => Math.min(1, Math.max(0, (rtl ? pages - page + 1 : page) / pages))
 
 export function cardOf(book) {
@@ -28,7 +36,7 @@ export function cardOf(book) {
   return {
     id: itemOf(book.id),
     page: names.name(pageOf(book)),
-    last: names.name(book.rtl ? 1 : book.pages),
+    last: lastOf(names, book),
     share: Math.min(1, readTo(book) / book.pages),
     status: status(book),
     openedAt: book.openedAt ?? 0,

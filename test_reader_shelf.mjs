@@ -33,6 +33,13 @@ test('a card names the page that the reader shows', () => {
   assert.equal(ours.cardOf(book({ id: 'a.pages' })).id, 'a')
 })
 
+test('the last page of a card is the last one with a number', () => {
+  const names = { 98: '96', 99: '(99)', 100: 'Back Cover' }
+  assert.equal(ours.cardOf(book({ roman: names })).last, '96')
+  assert.equal(ours.cardOf(book({ rtl: true, roman: { 1: 'Back Cover', 2: '240' } })).last, '240')
+  assert.equal(ours.cardOf(book({ pages: 3, spread: 0, roman: { 1: 'i', 2: 'ii', 3: 'iii' } })).last, 'iii')
+})
+
 test('a card has the progress, the bookmarks and the cloth', () => {
   const { share, last, marks, chosenCloth, shelf } = ours.cardOf(book({ bookmarks: [10, 45] }))
   assert.deepEqual([share, last, chosenCloth, shelf], [0.4, '100', null, null])
