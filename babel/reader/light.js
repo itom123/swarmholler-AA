@@ -20,9 +20,9 @@ const EARLY = { dark: 0.3, light: 0.18 }
 const INKS = { light: '#1a1917', dark: '#f3e8d3' }
 const TURN_MS = 480
 const REST_MS = 80
-const [FINE, CALM] = [1000, 12]
+const [FINE, CALM] = [1000, 8]
 const STEP_MS = 80
-const CALM_MS = 260
+const CALM_MS = 320
 const LOOK_MS = 240
 const ROWS = 4
 const COLUMNS = 24
@@ -193,7 +193,7 @@ export function followLight(app, room, host) {
     const fine = isDesk() ? CALM : FINE
     const key = `${tone} ${next.shines} ${JSON.stringify(lampsNow())} ${[...next.light, ...next.white, next.lit].map((value) => Math.round(value * fine))}`
     const turns = !!now && tone !== now.tone && !isDesk()
-    if (!turns && (key === shown || time - shownAt < STEP_MS)) return
+    if (!turns && (key === shown || time - shownAt < (isDesk() ? CALM_MS : STEP_MS))) return
     if (turns) [before, turnedAt, isTurning] = [now.tint, time, true]
     shown = key
     shownAt = time

@@ -436,7 +436,7 @@ Rules:
 
 - **Only the light is in sight, never the lamp.** A book stays in its place, but the pages of a notebook move. A lamp on the table would lie on each page that goes by. So it stands just outside the table (`standOf` in `table.js`), as in a book, where the owner does not see it either. The arrows and the small copy of the page go away while a page moves.
 - **The engine draws only when the light changes.** A candle draws 30 frames in a second, and 20 on a phone. By day and by a desk lamp it draws nothing.
-- **The hidden reader rests.** While a notebook is open (`app.isElsewhere`), the reader does not colour or measure its own glass. It had done this for each flicker of a candle: a slow phone then showed 6 frames in a second.
+- **The hidden reader rests.** While a notebook is open (`app.isElsewhere`), the reader does not colour or measure its own glass. It had done this for each flicker of a candle: a slow phone then showed 6 frames in a second. Its controls are out of the layout too (`body[data-elsewhere]`), because the engine changes the colour of its page while a lamp comes on.
 - **The colour of the table is set on the table itself, not as a variable.** A variable goes down to each element, so the browser calculates the style of all pages again. For the same reason `light.js` changes the colours of the buttons in larger steps here (`CALM`).
 - **The veil starts and ends without a step** (`shareOf`). By full day it is not there at all.
 - **`close` gives everything back:** the size of the picture, `lighting.app` and `lighting.at`. A book that opens next must not see a difference.
