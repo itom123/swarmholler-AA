@@ -248,6 +248,23 @@ class Excerpts(unittest.TestCase):
         self.add("The Whole Book", BOOK[5:12], publisher="Paper Imprint")
         self.assertEqual(self.work(), ["The Whole Book"])
 
+    def test_a_loose_cover_page_goes_when_the_whole_book_is_here(self):
+        long = [page(number) for number in range(300, 345)]
+        cover, poster, numbered, kept = (self.add("The Long Book", ["Ann Writer The Long Book"], **more) for more in ({}, {"authors": '["Bea Painter"]'}, {"isbn": "9780306406157"}, {}))
+        alone = self.add("Another Leaf", ["Ann Writer Another Leaf"])
+        self.conn.execute("INSERT INTO kept_books(user_id,item_id,kept_at) VALUES(2,?,'2026')", (kept,))
+        self.work()
+        self.lane.leave_no_leaf(self.conn)
+        self.assertEqual(self.left(), {cover, poster, numbered, kept, alone})
+        whole = self.add("The Long Book", long)
+        self.work()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.lane.leave_no_leaf(self.conn)
+        self.assertEqual((self.left(), self.lane.moved), ({poster, numbered, kept, alone, whole}, ["The Long Book"]))
+        self.conn.execute("UPDATE items SET deleted_at=NULL, purge_after=NULL WHERE id=?", (cover,))
+        self.lane.leave_no_leaf(self.conn)
+        self.assertIn(cover, self.left())
+
     def test_most_of_a_book_is_no_excerpt_and_an_epub_has_no_pages(self):
         self.add("The Whole Book", BOOK)
         self.add("Nearly All", BOOK[:22])

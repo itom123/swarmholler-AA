@@ -210,6 +210,7 @@ The owner decided on 28 December 2026 that an excerpt is not kept if the library
 1. **Marks.** `book_text.py` reads each file once and keeps one of 64 word sequences as a number (`data/text-marks/`). Two files that share enough of them are compared.
 2. **The same pages.** An excerpt has the pages of the book: each page starts and ends at the same words. At least 80% of its words and 70% of its pages must be the same (50% if it has the name of the book). The same text in another print, for example the journal version of a chapter, breaks its pages at other places and stays. On 33 real pairs, true excerpts had 71% to 100% equal pages, and other prints 0% to 27%.
 3. **Named source.** An entry with the keyword `excerpt` that names the book as its source needs 60% of the words only.
+   A loose cover or title page (one or two pages, 120 words at most, no ISBN) goes too, if it has the title and the author of a whole book here.
 4. **What stays:** a file with an ISBN, library data, DOI, arXiv number or publisher of its own; a file with more than 60% of the pages of the book; an entry with notes or in the vault of a member; the entries of other members; and an excerpt with page numbers of a book that is here only as EPUB.
 5. **To the trash.** The entry goes to the trash for the usual number of days, a Windows notice names it, and the audit log names the book. If a person restores it, it stays for ever.
 
