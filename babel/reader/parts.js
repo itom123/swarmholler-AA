@@ -106,7 +106,6 @@ export const CONTROLS = list(`
   [data-page]
   [data-ptype]
   [data-reset]
-  [data-sec]
   [data-shelf]
   [data-side]
   [data-spine]

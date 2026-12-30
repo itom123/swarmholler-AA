@@ -55,7 +55,7 @@ function follow(app, theme) {
   if (ownWall()) return
   app.theme = theme
   app.setTheme(app.currentMeta()?.look)
-  app.shelf.setPlank(app.plank, theme === 'dark')
+  app.setTable()
 }
 
 function markOnce(reader) {
@@ -117,7 +117,9 @@ async function start() {
   })
   app.loadLibrary = (...how) => books.reload(arrange, how)
   for (const name of NOT_HERE) app[name] = () => {}
+  app.plainCovers = async () => {}
   app.ui.openCatalogue = () => {}
+  app.lexicon.knows = () => false
   app.reader.tapLit = () => false
   app.reader.noteSpot = () => null
   nameIt(document.getElementById('rb-close'), 'Back')
