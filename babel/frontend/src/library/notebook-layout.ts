@@ -44,3 +44,11 @@ export function readingIn(room: number, tall: number): Reading {
 }
 
 export const sheetWidth = ({ wide }: SheetSize, { width }: Reading) => Math.round(Math.min(width, wide * LARGEST))
+
+export const [ZOOM_LEAST, ZOOM_MOST, ZOOM_CLOSE] = [1, 4, 2.2]
+const SNAP = 1.06
+
+export const zoomed = (zoom: number): number => {
+  const held = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, zoom))
+  return held < SNAP ? ZOOM_LEAST : held
+}

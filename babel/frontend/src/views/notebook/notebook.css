@@ -214,9 +214,10 @@
   height: 100%;
   margin: 0 -20px;
   padding: 0 20px;
-  overflow: hidden auto;
-  overscroll-behavior: contain auto;
+  overflow: auto;
+  overscroll-behavior: auto contain;
   outline: none;
+  touch-action: pan-x pan-y;
   scroll-snap-align: center;
   scroll-snap-stop: always;
   scrollbar-width: none;
@@ -311,10 +312,27 @@
   from { opacity: 0; }
 }
 
+.mini[data-floating] {
+  right: calc(env(safe-area-inset-right, 0px) + 8px);
+  left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+.mini[data-floating][data-shown] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .mini::before {
   position: absolute;
   inset: -12px -18px;
   content: '';
+}
+
+.mini[data-floating]::before {
+  inset: -8px -8px -8px -3px;
 }
 
 .mini canvas {
@@ -353,10 +371,6 @@
 @media (max-width: 639px) {
   .desk__room {
     padding-inline: 16px;
-  }
-
-  .mini {
-    display: none;
   }
 
   .read__leaf {
