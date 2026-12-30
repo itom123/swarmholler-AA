@@ -45,8 +45,9 @@ class Reader:
 
 class Intake(unittest.TestCase):
     def setUp(self):
-        shutil.rmtree(_TMP, ignore_errors=True)
-        for name, value in (("DATA_DIR", Path(_TMP, "data")), ("DB_PATH", Path(_TMP, "data", "user-library.sqlite3")), ("VAULT", Path(_TMP, "data", "vault")), ("UPLOADS", Path(_TMP, "data", "vault", "uploads")), ("READING_ROOM_ROOT", Path(_TMP, "room"))):
+        folder = tempfile.mkdtemp(dir=_TMP)
+        self.enterContext(mock.patch.dict(os.environ, BABEL_DATA_DIR=str(Path(folder, "data")), BABEL_READING_ROOM_ROOT=str(Path(folder, "room"))))
+        for name, value in (("DATA_DIR", Path(folder, "data")), ("DB_PATH", Path(folder, "data", "user-library.sqlite3")), ("VAULT", Path(folder, "data", "vault")), ("UPLOADS", Path(folder, "data", "vault", "uploads")), ("READING_ROOM_ROOT", Path(folder, "room"))):
             patch = mock.patch.object(server, name, value)
             patch.start()
             self.addCleanup(patch.stop)
