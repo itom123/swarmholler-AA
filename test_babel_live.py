@@ -188,7 +188,7 @@ class BabelLiveIntegration(unittest.TestCase):
         return self.req(method, path, uid=uid, body=body, headers={"Cookie": f"babel_session={self.tokens[uid]}; babel_csrf={csrf}", "X-CSRF-Token": csrf})
 
     def audit_rows(self, action):
-        return self.conn.execute("SELECT actor_user_id,target_id,detail_json FROM audit_log WHERE action=?", (action,)).fetchall()
+        return self.conn.execute("SELECT actor_user_id,target_id,detail_json FROM audit_log WHERE action=? ORDER BY id", (action,)).fetchall()
 
     def wait_active(self, wanted):
         deadline = time.monotonic() + 10
