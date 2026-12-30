@@ -181,6 +181,7 @@ export function connect(app, host) {
     },
     open(next) {
       lend(true)
+      document.body.toggleAttribute('data-elsewhere', true)
       view = next
       shown = ''
       lighting.app = stood
@@ -195,6 +196,7 @@ export function connect(app, host) {
     close() {
       if (!view) return
       lend(false)
+      document.body.removeAttribute('data-elsewhere')
       view = null
       clearInterval(clock)
       lighting.app = app
