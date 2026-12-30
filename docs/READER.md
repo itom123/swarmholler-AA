@@ -63,6 +63,8 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large |
 | `level.js` | [The stacks below a page that turns](#the-stacks-below-a-page-that-turns) |
 | `glance.js` | [A look at the edges](#a-look-at-the-edges) of the book on a phone |
+| `rotate.js` | [A screen that turns](#a-screen-that-turns): the book, the edges of the screen and the pages |
+| `pace.js` | Fewer pixels for a page that moves, if a [phone or a tablet is slow](#a-slow-phone-or-tablet) |
 | `whole.js` | [Full screen](#full-screen), and a display that stays on while a member reads |
 | `stay.js` | [The last page](#the-last-page): what counts as the place of the member |
 | `relay.js` | Finds the same page after a change of type |
@@ -623,6 +625,22 @@ With one page on the screen, the strips and the ribbons are beside it. `glance.j
 - With a tool in hand, close to the text, or with both pages on the screen, the finger does what it did before.
 
 `test_reader_glance.mjs` checks the movements. The Chrome check does them with real touches on a phone.
+
+### A screen that turns
+
+Folio moves the book to its new size and place slowly, and asks for the pages again at each size. A phone can report more than one size while it turns.
+
+- **The book is at rest at once.** `rotate.js` puts the view and the book in their new place before the next picture.
+- **The pages are asked for once,** 0.25 seconds after the last size. The pages that are there stay in sight.
+- **Close to the text,** the same words stay in the middle, in the same size.
+- **The edges come first.** The room for the camera and the home bar is read before the book is measured, on all four sides. It is read again after 0.25 seconds.
+
+`test_reader_rotate.mjs` checks this. The Chrome check turns a phone on its side and back.
+
+### A slow phone or tablet
+
+- **A page that moves can have fewer pixels.** If more than half of the last pictures took more than 25 ms, `pace.js` draws a moving page with 0.7 of the usual sharpness, thus half of the pixels. A page at rest is always sharp. A page is also sharp while a tool is in the hand. The next book starts with full sharpness.
+- **The glass copies the book only when it looks at it.** `stage.ts` made a copy for each bar and each picture, but the glass looks at most every 150 ms. It now copies at that rate, one time at the end of a movement, and at once when the screen turns.
 
 ### Full screen
 

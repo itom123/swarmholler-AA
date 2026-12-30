@@ -23,6 +23,7 @@ const { shade } = await import(new URL('reader-glass/setting.ts', SRC))
 const { arrangeWindows } = await import(new URL('reader-glass/windows.ts', SRC))
 const { lightRoom, paintWall, recallRoom } = await import(new URL('library/room.ts', SRC))
 const { followPress } = await import(new URL('reader-glass/press.ts', SRC))
+const { pictureStage } = await import(new URL('reader-glass/stage.ts', SRC))
 
 let copies = 0
 const start = () => import(new URL(`ui/glass-start.ts?copy=${copies += 1}`, SRC))
@@ -317,4 +318,36 @@ test('the room of the last visit is there before the reader, unless the look has
   assert.deepEqual(['wall', 'wall-ink', 'ground', 'ground-ink', 'room-lit'].map((name) => style.get(`--${name}`)), ['#a08060', '#111111', '#eeeeee', '#222222', '0.80'])
   paintWall('#000000', '#ffffff')
   assert.deepEqual([style.get('--ground'), style.get('--ground-ink')], ['#000000', '#ffffff'])
+})
+
+test('the glass copies the book only when it looks at it, at the end of a movement, and when the screen turns', (t) => {
+  t.after(() => { delete globalThis.window })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 1000
+  t.mock.method(performance, 'now', () => now)
+  const pass = (ms) => { now += ms; t.mock.timers.tick(ms) }
+  const book = { width: 780, height: 1688 }
+  let copies = 0
+  Object.assign(globalThis, { window: globalThis, innerWidth: 390, innerHeight: 844, matchMedia: () => ({ matches: false }) })
+  const pen = { drawImage: (from) => { if (from === book) copies += 1 }, getImageData: (_x, _y, width, height) => ({ data: new Uint8ClampedArray(4 * width * height) }) }
+  globalThis.document = { hidden: false, getAnimations: () => [], createElement: () => ({ style: {}, getContext: () => pen, remove() {} }) }
+  const bar = { offsetWidth: 100, isConnected: true, checkVisibility: () => true, dispatchEvent() {}, getBoundingClientRect: () => ({ left: 40, top: 40, right: 140, bottom: 86, width: 100, height: 46 }) }
+  const app = { canvas: book, draw() {}, invalidate() {} }
+  const stage = pictureStage(app, { append() {} }, () => [bar])
+  app.draw()
+  const before = copies
+  for (let k = 0; k < 6; k += 1) { pass(16); app.draw() }
+  assert.equal(copies, before)
+  pass(150)
+  assert.equal(copies, before + 1)
+  pass(1000)
+  assert.equal(copies, before + 1)
+  app.draw()
+  pass(16)
+  app.draw()
+  assert.equal(copies, before + 2)
+  Object.assign(globalThis, { innerWidth: 844, innerHeight: 390 })
+  app.draw()
+  assert.equal(copies, before + 3)
+  stage.end()
 })

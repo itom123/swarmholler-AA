@@ -35,6 +35,8 @@ export function pictureStage(app: Engine, room: HTMLElement, hosts: () => HTMLEl
   let looked = -Infinity
   let timer = 0
   let arrival = 0
+  let screen = ''
+  let isBehind = false
 
   const pictureFor = (host: HTMLElement) => {
     const known = pictures.get(host)
@@ -66,11 +68,22 @@ export function pictureStage(app: Engine, room: HTMLElement, hosts: () => HTMLEl
   }
 
   const settle = () => {
+    if (isBehind && !document.hidden && !app.isElsewhere?.()) {
+      draw()
+      copy()
+      clearTimeout(timer)
+    }
     look()
     tell()
   }
 
+  const settleSoon = () => {
+    clearTimeout(timer)
+    timer = window.setTimeout(settle, SETTLED_MS)
+  }
+
   const copy = (arriving: HTMLElement[] = []) => {
+    isBehind = false
     const ratio = stage.width / innerWidth
     pictured.clear()
     for (const host of hosts()) {
@@ -90,8 +103,7 @@ export function pictureStage(app: Engine, room: HTMLElement, hosts: () => HTMLEl
     const now = performance.now()
     if (now - looked > LOOK_MS) look()
     if (now - told > SETTLED_MS) tell()
-    clearTimeout(timer)
-    timer = window.setTimeout(settle, SETTLED_MS)
+    settleSoon()
   }
 
   const refresh = () => {
@@ -111,7 +123,13 @@ export function pictureStage(app: Engine, room: HTMLElement, hosts: () => HTMLEl
 
   app.draw = () => {
     draw()
-    if (!app.isElsewhere?.()) copy()
+    if (app.isElsewhere?.()) return
+    const now = `${innerWidth} ${innerHeight}`
+    if (now !== screen) looked = told = -Infinity
+    screen = now
+    isBehind = pictured.size > 0 && performance.now() - told <= SETTLED_MS
+    if (isBehind) settleSoon()
+    else copy()
   }
   refresh()
   return {

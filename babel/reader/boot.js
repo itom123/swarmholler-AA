@@ -15,10 +15,12 @@ import { connect as followLinks } from './links.js'
 import { markInOurs } from './marks.js'
 import { putOnJackets } from './jacket.js'
 import { holdTheNib } from './nib.js'
+import { connect as keepPace } from './pace.js'
 import { keepToOurs } from './parts.js'
 import { steadyThePen } from './pen.js'
 import * as place from './place.js'
 import { connect as offerQuotes } from './quote.js'
+import { connect as followTheScreen, keepClear } from './rotate.js'
 import * as ours from './shelf.js'
 import { bindInSilk } from './silk.js'
 import { connect as stayOnThePage } from './stay.js'
@@ -54,11 +56,6 @@ function follow(app, theme) {
   app.theme = theme
   app.setTheme(app.currentMeta()?.look)
   app.shelf.setPlank(app.plank, theme === 'dark')
-}
-
-function keepClear() {
-  const edge = getComputedStyle(window.parent.document.documentElement)
-  for (const side of ['top', 'bottom']) document.documentElement.style.setProperty(`--safe-${side}`, edge.getPropertyValue(`--safe-${side}`) || '0px')
 }
 
 function markOnce(reader) {
@@ -144,6 +141,8 @@ async function start() {
   markOnce(app.reader)
   lookAtEdges(app)
   followLinks(app)
+  followTheScreen(app)
+  keepPace(app)
   const awake = stayAwake(app)
   let desk = null
   const light = followLight(app, { DAY, roomLight, isResting: () => !isShown(), isDesk: () => !!desk?.isOpen() }, host)
@@ -157,7 +156,6 @@ async function start() {
 
   document.addEventListener('visibilitychange', () => void (document.hidden ? place.flush() : books.catchUp()))
   window.addEventListener('pagehide', place.lastWords)
-  window.addEventListener('resize', keepClear)
   if (late) void pulled.then((changed) => { if (changed && app.reader.isOpen) app.libraryDirty = true; else if (changed) void app.loadLibrary() })
   return {
     read: books.read,
