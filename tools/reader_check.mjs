@@ -494,6 +494,12 @@ async function desktop() {
       await label('Remove beside the strip', true)
     }
     const remove = async () => {
+      await page.until('the label at rest', async (window) => {
+        const place = () => { const el = window.document.getElementById('flag-tip'); const { left, top, width } = el.getBoundingClientRect(); return el.checkVisibility() && width ? `${left} ${top} ${width}` : null }
+        const before = place()
+        await new Promise((done) => { setTimeout(done, 250) })
+        return before !== null && place() === before
+      }, { ms: SLOW_MS, inside: true })
       await page.tap('Remove', (window) => window.document.getElementById('flag-tip'), { inside: true })
       await label('the label closes after Remove', false)
     }
@@ -1379,11 +1385,11 @@ async function tablet() {
 async function notebook() {
   const page = await Page.open()
   const lit = () => page.run(() => {
-    const [light, lamps] = ['.desk__light', '.desk__lamps'].map((name) => document.querySelector(name))
+    const light = document.querySelector('.desk__light')
     const shrunk = (from, wide, high) => { const pen = Object.assign(document.createElement('canvas'), { width: wide, height: high }).getContext('2d'); pen.drawImage(from, 0, 0, wide, high); return [...pen.getImageData(0, 0, wide, high).data] }
     const [left, right] = [0, 4].map((at) => { const all = shrunk(light, 2, 1); return all.slice(at, at + 3) })
     const mean = (light.dataset.lit === undefined ? [255, 255, 255] : left.map((value, k) => (value + right[k]) / 2))
-    return { mean, lean: right[1] - left[1], standing: shrunk(lamps, 60, 40).filter((value, k) => k % 4 === 3 && value > 200).length }
+    return { mean, lean: right[1] - left[1] }
   })
   const button = (name) => page.tap(name, (name) => [...document.querySelectorAll('.light-panel button')].find((el) => el.ariaLabel === name), { values: [name] })
   const settled = () => page.until('the end of the change', (_window, { lighting }) => !lighting.active.some(({ settling }) => settling), { ms: SLOW_MS, inside: true })
@@ -1391,8 +1397,7 @@ async function notebook() {
     await page.visit(`/notes/${garden}`)
     await page.until('the light on the table', () => !!document.querySelector('.desk[data-live]') && document.querySelectorAll('.leaf canvas[data-drawn]').length === 3, { ms: SLOW_MS })
     await wait(LIGHT_MS)
-    const { mean, standing } = await lit()
-    return [same('the light of the day', mean, [255, 255, 255]), same('the lamps on the table', standing, 0)]
+    return same('the light of the day', (await lit()).mean, [255, 255, 255])
   })
   const pictured = () => page.run(() => { const { left, top, width, height } = document.querySelector('.leaf').getBoundingClientRect(); return [-200, 200].map((x) => window.seenAt(left + (width * (x + 810)) / 1620, top + (height * 1700) / 2160)) })
   const isPictured = ([[red, , less], [low, , blue]]) => red > less + 60 && blue > low + 60
@@ -1416,7 +1421,7 @@ async function notebook() {
         await settled()
         await wait(400)
         await page.picture(`notebook-${lamp}`)
-        const { mean, lean, standing } = await lit()
+        const { mean, lean } = await lit()
         const [red, , blue] = mean
         const isNear = lamp === 'candle' || lamp === 'oil'
         await press()
@@ -1424,13 +1429,41 @@ async function notebook() {
           is(`the table has ${mean.map(Math.round)}`, Math.max(...mean) < 250 && Math.max(...mean) > 60),
           is('the light has the wrong colour', lamp === 'rain' ? red <= blue : red > blue),
           is(`the light leans by ${Math.round(lean)}`, isNear ? lean > 12 : lamp !== 'fire' || lean < -12),
-          is(`the lamp covers ${standing} of 2400 places`, !isNear || standing >= 10),
         ]
       })
     }
     await check('after the last lamp it is day again', async () => {
       await page.until('the day', () => document.querySelector('.desk__light').dataset.lit === undefined, { ms: SLOW_MS })
       return []
+    })
+    await check('nothing covers a page that goes by, and the reader behind it rests', async () => {
+      await page.tap('Candle', () => document.querySelectorAll('.light-lamp')[0])
+      await wait(LIGHT_MS)
+      await page.key('Escape', 'Escape', 27)
+      await page.tap('a page', () => document.querySelector('.leaf'))
+      await page.until('the page', () => !document.querySelector('.read')?.hasAttribute('data-flying') && !!document.querySelector('.read__leaf[data-here] .sheet__tile'), { ms: SLOW_MS })
+      const over = await page.run(async () => {
+        const strip = document.querySelector('.read__strip')
+        strip.style.scrollSnapType = 'none'
+        strip.scrollLeft = strip.children[1].offsetLeft / 2
+        await new Promise((done) => { setTimeout(done, 500) })
+        const seen = [...document.querySelectorAll('.read > :not(.read__veil, .read__strip, .read__number, .read__flyer)')].filter((el) => el.checkVisibility({ opacityProperty: true })).map((el) => el.className)
+        strip.style.scrollSnapType = ''
+        return seen
+      })
+      const work = await page.inside(async (window) => {
+        let count = 0
+        const watch = new window.MutationObserver((list) => { count += list.length })
+        watch.observe(window.document.getElementById('library'), { subtree: true, attributes: true, childList: true })
+        await new Promise((done) => { setTimeout(done, 1500) })
+        watch.disconnect()
+        return count
+      })
+      await page.key('Escape', 'Escape', 27)
+      await page.until('the table', () => !document.querySelector('.read'), { ms: SLOW_MS })
+      await page.tap('the light', () => document.querySelector('.desk .light-menu'))
+      await page.tap('Candle', () => document.querySelectorAll('.light-lamp')[0])
+      return [same('what lies over the page', over, []), is(`the hidden reader changed its glass ${work} times`, work < 5)]
     })
     await check('dark pages keep a highlight and a picture in sight', async () => {
       await button('Dark pages')

@@ -164,7 +164,7 @@ async function start() {
       show(on)
       if (!on) void Promise.resolve().then(light.rest).catch((failure) => console.warn('light', failure.message))
     },
-    desk: { open: desk.open, close: desk.close, turn: desk.turn, moved: desk.moved },
+    desk: { open: desk.open, close: () => { desk.close(); light.comeBack() }, turn: desk.turn },
     lights: desk.lights,
     lamp: light.choose,
     wall: light.paint,

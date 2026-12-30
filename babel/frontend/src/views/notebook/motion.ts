@@ -9,6 +9,3 @@ export function cameFrom(id: string): DOMRect | null {
   origins.clear()
   return place
 }
-
-export type Gaps = { left: number; right: number; top: number }
-export const NO_GAPS: Gaps = { left: 0, right: 0, top: 78 }

@@ -1,6 +1,6 @@
 import { findPrint, type Region } from './print'
 
-export type Engine = { canvas: HTMLCanvasElement; draw(): void; invalidate(): void }
+export type Engine = { canvas: HTMLCanvasElement; draw(): void; invalidate(): void; isElsewhere?(): boolean }
 type Picture = { canvas: HTMLCanvasElement; print: HTMLElement }
 
 const REACH = 28
@@ -95,7 +95,7 @@ export function pictureStage(app: Engine, room: HTMLElement, hosts: () => HTMLEl
   }
 
   const refresh = () => {
-    if (document.hidden) return
+    if (document.hidden || app.isElsewhere?.()) return
     const parts = movingParts()
     const arriving = hosts().filter((host) => {
       const region = regionAround(host, NEAR)
@@ -111,7 +111,7 @@ export function pictureStage(app: Engine, room: HTMLElement, hosts: () => HTMLEl
 
   app.draw = () => {
     draw()
-    copy()
+    if (!app.isElsewhere?.()) copy()
   }
   refresh()
   return {

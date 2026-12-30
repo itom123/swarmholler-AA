@@ -120,6 +120,14 @@ class Inbox:
             wanted.append(f"{row[1]}.{row[2]}")
         return "".join(f"{name}\n" for name in wanted)
 
+    def documents(self) -> str:
+        data = self.body(MOST_LIST)
+        lines = data.decode("ascii", "replace").splitlines()
+        if not lines or not all(re.fullmatch(UUID, line) for line in lines):
+            raise self.refuse(400, "invalid_request", "This request is not valid.")
+        self.put("documents.txt", data)
+        return "ok\n"
+
     def is_here(self, name: str, size: int) -> bool:
         with contextlib.suppress(FileNotFoundError):
             return (self.root / "books" / name).stat().st_size == size
@@ -187,6 +195,8 @@ class Inbox:
     def take(self, path: str) -> str:
         if path == "/originals":
             return self.originals()
+        if path == "/documents":
+            return self.documents()
         if note := NOTE.fullmatch(path):
             self.put(f"notes/{note[1]}", self.body(MOST_BODY))
             return "ok\n"

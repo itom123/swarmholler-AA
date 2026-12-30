@@ -48,7 +48,10 @@ export function dress(app: Engine, light?: Light): () => void {
   let stage: ReturnType<typeof pictureStage> | null = null
   let unlisten = () => {}
 
+  let isStale = false
   const put = () => {
+    isStale = !!app.isElsewhere?.()
+    if (isStale) return void changes.takeRecords()
     keep()
     shade()
     arrangeWindows()
@@ -60,7 +63,7 @@ export function dress(app: Engine, light?: Light): () => void {
   const changes = new MutationObserver(put)
   const start = () => {
     if (light) {
-      unlisten = light.listen(relight)
+      unlisten = light.listen(() => { relight(); if (isStale) put() })
       relight()
     }
     put()

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { NOTEBOOK } from '@/copy/notebook'
 import { draw, drawingOf } from '@/library/ink'
 import { layOut, type Laid } from '@/library/notebook-layout'
@@ -49,7 +49,7 @@ function Page({ page, box, isDark, isAway, onOpen }: { page: SheetPage; box: Lai
 
 const STEP: Record<string, [across: number, down: number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }
 
-export function Table({ pages, isDark, away, from, onOpen }: { pages: readonly SheetPage[]; isDark: boolean; away: string | null; from: DOMRect | null; onOpen: (page: SheetPage) => void }) {
+export const Table = memo(function Table({ pages, isDark, away, from, onOpen }: { pages: readonly SheetPage[]; isDark: boolean; away: string | null; from: DOMRect | null; onOpen: (page: SheetPage) => void }) {
   const table = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState(0)
   useLayoutEffect(() => {
@@ -93,8 +93,8 @@ export function Table({ pages, isDark, away, from, onOpen }: { pages: readonly S
   return (
     <div className="desk__room">
       <div ref={table} className="desk__table" role="group" aria-label={NOTEBOOK.pages} style={{ height }} onKeyDown={onKeyDown}>
-        {isLaid && pages.map((page, k) => <Page key={page.revision} page={page} box={boxes[k]!} isDark={isDark} isAway={away === page.revision} onOpen={() => onOpen(page)} />)}
+        {isLaid && pages.map((page, k) => <Page key={page.number} page={page} box={boxes[k]!} isDark={isDark} isAway={away === page.revision} onOpen={() => onOpen(page)} />)}
       </div>
     </div>
   )
-}
+})

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { groundOf, near, PICTURE, shareOf, standOf, toneOn } from './babel/reader/table.js'
+import { groundOf, near, shareOf, standOf, toneOn } from './babel/reader/table.js'
 
 const SRC = new URL('./babel/frontend/src/library/', import.meta.url)
 const { clockOf, glowOf: glowAt, minutesOf, skyAt } = await import(new URL('light-colours.ts', SRC))
@@ -17,23 +17,19 @@ test('a table has the size of the window, on a phone and on a large screen', () 
   }
 })
 
-test('a lamp stands beside the page, and never on its middle', () => {
-  const room = near(1440, 900)
-  const free = 320
-  const [left, right] = [-1, 1].map((side) => standOf(CANDLE, side, { ...room, left: free, right: free }))
-  assert.equal(left.x, -right.x)
-  assert.ok((right.x - CANDLE.foot * PICTURE) * room.cm >= 720 - free)
-  assert.ok(right.x < room.half.x)
-  const tight = standOf(CANDLE, 1, room)
-  assert.ok(tight.x >= room.half.x && tight.x - CANDLE.foot < room.half.x)
-  assert.ok(standOf(CANDLE, 1, { ...room, top: 60 }).y < standOf(CANDLE, 1, room).y)
+test('a lamp stands just outside the table, on its side, on each screen', () => {
+  for (const [width, height] of [[390, 844], [1180, 820], [1440, 900], [3840, 2160]]) {
+    const room = near(width, height)
+    const [left, right] = [-1, 1].map((side) => standOf(CANDLE, side, room))
+    assert.equal(left.x, -right.x)
+    assert.ok(right.x > room.half.x && right.x < room.half.x + CANDLE.foot)
+    assert.ok(right.y > 0 && right.y < room.half.y)
+  }
 })
 
-test('a lamp with a shade hangs above the page, whatever room is beside it', () => {
+test('a lamp with a shade hangs above the table', () => {
   const room = near(1440, 900)
-  const lamp = { cone: {}, foot: 9 }
-  assert.deepEqual(standOf(lamp, 1, { ...room, right: 0 }), standOf(lamp, 1, { ...room, right: 300 }))
-  assert.ok(Math.abs(standOf(lamp, 1, room).x) < room.half.x)
+  assert.ok(Math.abs(standOf({ cone: {}, foot: 9 }, 1, room).x) < room.half.x)
 })
 
 test('the veil starts and ends without a step', () => {
