@@ -94,7 +94,7 @@ type Host = {
   light(room: Room): void
   shelf(stock: Stock): void
   tooMuch(): void
-  outside(address: string | null): void
+  outside(address: string | null, stage?: HTMLCanvasElement): void
   say(text: string): void
   lights(state: LightState): void
   glass(page: Window): ReturnType<typeof lend>
@@ -103,6 +103,8 @@ type Host = {
 declare global {
   interface Window { libraryReader?: Host }
 }
+
+export type Leaving = { address: URL; behind: HTMLCanvasElement | null }
 
 export type ReaderView = {
   address: string | null
@@ -116,7 +118,7 @@ export type ReaderView = {
   room: Room | null
   settled: Theme | null
   lights: LightState | null
-  leaving: URL | null
+  leaving: Leaving | null
 }
 
 export const READABLE: ReadonlySet<string> = new Set(['pdf', 'epub', 'txt'])
@@ -262,16 +264,23 @@ function hostFor(account: number): Host {
     },
     shelf: (stock) => takeStock(account, stock),
     tooMuch: () => { toast.error(READER.tooMuch) },
-    outside: (address) => askToLeave(address),
+    outside: askToLeave,
     say: (text) => { toast(text) },
     lights: (lights) => set({ lights }),
     glass: lend,
   }
 }
 
-function askToLeave(address: string | null) {
-  const leaving = address && URL.canParse(address) ? new URL(address) : null
-  if (leaving && OUTSIDE.has(leaving.protocol) && place.shown && view.open) set({ leaving })
+function pictureOf(stage: HTMLCanvasElement | undefined): HTMLCanvasElement | null {
+  if (!stage?.width) return null
+  const picture = Object.assign(document.createElement('canvas'), { width: stage.width, height: stage.height })
+  picture.getContext('2d')?.drawImage(stage, 0, 0)
+  return picture
+}
+
+function askToLeave(text: string | null, stage?: HTMLCanvasElement) {
+  const address = text && URL.canParse(text) ? new URL(text) : null
+  if (address && OUTSIDE.has(address.protocol) && place.shown && view.open) set({ leaving: { address, behind: pictureOf(stage) } })
 }
 
 export const stay = () => set({ leaving: null })

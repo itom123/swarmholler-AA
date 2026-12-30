@@ -255,7 +255,8 @@ export function connect(app) {
     show(found)
     if (!found.link.url) return void take(found, () => tap(x, y, type, at))
     setTimeout(hide, SEEN_MS)
-    host.outside?.(webAddress(found.link.url))
+    app.draw()
+    host.outside?.(webAddress(found.link.url), app.canvas)
   }
 
   reader.pointerDown = (event) => {

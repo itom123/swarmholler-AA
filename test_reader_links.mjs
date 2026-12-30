@@ -192,7 +192,7 @@ async function reading({ notes = [], tool = null, turnAt = () => 0, s = 5 } = {}
     syncFinger() {}, lookAt() {}, readText() {}, close() {}, onSpreadChanged() {}, mouseHover() {}, pointerMove() {}, pointerUp() {},
     pointerDown() { said.push(reader.startDrag() ? 'the edge is taken' : 'down') }, tap: () => said.push('tap as before'),
   }
-  const app = { reader, ui: { pokeChrome() {} }, clearPeek() {}, canvas: { style: {}, addEventListener() {} } }
+  const app = { reader, draw() {}, ui: { pokeChrome() {} }, clearPeek() {}, canvas: { style: {}, addEventListener() {} } }
   connect(app)
   reader.readText()
   await wait(20)

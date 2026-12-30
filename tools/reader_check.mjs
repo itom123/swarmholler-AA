@@ -875,14 +875,22 @@ async function links() {
     const said = await box()
     await wait(400)
     await page.picture('link-outside')
+    const behind = await page.run(() => {
+      const picture = document.querySelector('body > .reader__behind canvas')
+      if (!picture) return 'no picture of the book lies behind the box'
+      const { data } = picture.getContext('2d').getImageData(0, 0, picture.width, picture.height)
+      return new Set(Array.from({ length: 400 }, (_, k) => data[4 * Math.floor((k * data.length) / 1600)])).size > 8 ? [] : 'the picture behind the box is empty'
+    })
+    const plain = await page.run(() => [...document.querySelectorAll('[role="alertdialog"] button')].filter((el) => !el.hasAttribute('data-glass-pick')).map((el) => `${el.innerText || el.ariaLabel} does not light the glass`))
     await answer('Cancel')
+    const left = await page.run(() => document.querySelectorAll('.reader__behind').length)
     const kept = await page.run(() => window.opened)
     await wait(500)
     await lit(at)
     await press(at)
     await box()
     await answer('Open')
-    return [is('the link is not lit', isLit), is(`the box says ${said}`, said.replace(/\s/g, '').includes(outside)), same('after Cancel', kept, []), same('after Open', await page.run(() => window.opened), [`${outside} noopener noreferrer`]), same('the pages', await hereNow(), from)]
+    return [behind, plain, same('pictures that stay', left, 0), is('the link is not lit', isLit), is(`the box says ${said}`, said.replace(/\s/g, '').includes(outside)), same('after Cancel', kept, []), same('after Open', await page.run(() => window.opened), [`${outside} noopener noreferrer`]), same('the pages', await hereNow(), from)]
   })
   tell('no errors with links', page.problems.filter((text) => !EXPECTED.test(text)))
   await page.close()

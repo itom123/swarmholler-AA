@@ -226,6 +226,7 @@ A link that the publisher put into a book works: an entry of the contents, a num
 - **The page keeps its print.** A link has no mark of its own at rest. Under a pointer, or below a finger that stays, it gets a soft wash in our accent colour.
 - **A link in the book goes there at once.** The bars then show, with the button **Back** to the page with the link. After several links, Back goes back one at a time.
 - **An address outside asks first.** The box is the library's own dialog (`ui/Leaving.tsx`). It shows the true address, with the name of the site in bold, because the words of a link can say something else. **Open** uses a new tab, and the site does not learn which page it came from.
+- **The box is glass over the book.** The kit pictures only the library page, and the book is in a frame. Thus the reader gives its last picture along (`outside`), and `Leaving.tsx` lays it on the page below the reader while the box is open. Each button lights the glass where it is pressed, and the blue of the main button takes the [light of the room](#the-light-of-the-room), as in all dialogs of the reader and the shelf.
 - **On a phone,** a finger may miss a link by 16 px. In the parts of the screen where a tap turns the page it is only 3 px, so that a turn stays a turn. A finger that moves does not follow the link.
 - **A tool in the hand draws,** also on top of a link. A ribbon, a strip and a tablet note come before a link.
 

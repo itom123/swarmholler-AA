@@ -267,8 +267,8 @@
   align-items: flex-start;
   gap: 4px;
   margin-inline: -8px;
-  padding: 4px 4px 4px 14px;
-  border-radius: 18px;
+  padding: 2px 2px 2px 14px;
+  border-radius: 24px;
   background: color-mix(in srgb, currentColor 7%, transparent);
 }
 
@@ -280,7 +280,7 @@
   padding: 12px 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  color: color-mix(in srgb, currentColor 66%, transparent);
+  color: color-mix(in srgb, currentColor 84%, transparent);
   font-size: 15px;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -308,17 +308,43 @@
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 14px;
+  border-radius: 50%;
   background: none;
   color: inherit;
   font-size: 20px;
   cursor: pointer;
-  opacity: 0.7;
+  outline: none;
+  transition: background-color 0.15s, scale 0.15s;
 }
 
 .leaving__copy:hover {
-  background: color-mix(in srgb, currentColor 9%, transparent);
-  opacity: 1;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.leaving__copy:active {
+  scale: 0.97;
+}
+
+.leaving__copy:focus-visible {
+  outline: 2px solid #3291ff;
+  outline-offset: 2px;
+}
+
+:root[data-reading][data-lit] .dialog-main {
+  background-color: rgb(0 calc(136 * var(--room-g, 1)) calc(255 * var(--room-b, 1)));
+  color: rgb(calc(255 * var(--room-r, 1)) calc(255 * var(--room-g, 1)) calc(255 * var(--room-b, 1)));
+}
+
+.reader__behind {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.reader__behind canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 @media (max-height: 480px) {

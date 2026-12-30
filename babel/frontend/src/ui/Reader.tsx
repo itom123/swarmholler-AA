@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import { GlassButton } from '@/components/liquid-glass'
 import { navigate } from '@/app/router'
 import { ARRIVAL } from '@/copy/arrival'
@@ -58,7 +59,7 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
     <section className="reader" data-shown={shown || undefined} data-room="" data-theme={view.room?.tone} inert={!shown}>
       {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!open} />}
       {shown && book && <Opening book={book} view={view} open={open} />}
-      {shown && view.leaving && <Leaving address={view.leaving} onClose={() => { stay(); frame.current?.contentWindow?.focus() }} />}
+      {shown && view.leaving && createPortal(<Leaving {...view.leaving} onClose={() => { stay(); frame.current?.contentWindow?.focus() }} />, document.body)}
     </section>
   )
 }
