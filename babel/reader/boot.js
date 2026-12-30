@@ -9,6 +9,7 @@ import { connect as offerForms } from './change.js'
 import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
 import { connect as lookAtEdges } from './glance.js'
+import { connect as keepStacksLevel } from './level.js'
 import { followLight } from './light.js'
 import { markInOurs } from './marks.js'
 import { putOnJackets } from './jacket.js'
@@ -133,6 +134,7 @@ async function start() {
   offerForms(app)
   offerBookmarks(app)
   bindInSilk(app)
+  keepStacksLevel(app)
   showTabs(app)
   stayOnThePage(app)
   offerQuotes(app)

@@ -116,6 +116,37 @@ test('without a program from before, the kit makes its own', async () => {
   }
 })
 
+test('each glass looks at the page again when the page changes its colour', async () => {
+  const watched = []
+  const [canvases, woken, drawn] = [browser(), [], []]
+  const page = (name) => ({ name, dataset: {} })
+  Object.assign(document, { documentElement: page('root'), body: page('body') })
+  globalThis.MutationObserver = class { constructor(tell) { this.tell = tell } observe(place, options) { watched.push({ place, options, tell: this.tell }) } }
+  globalThis.kitStarts = () => (globalThis.kitStarts.engine ??= { add: (view) => drawn.push(view), remove: (view) => drawn.splice(drawn.indexOf(view), 1), wake: () => woken.push(1) })
+  const { followThePage, getGlassEngine, glassStarted } = await start()
+  followThePage()
+  canvases[0].graphics.isLost = true
+  canvases[0].graphics.isDone = true
+  await glassStarted
+  const [stays, goes] = [{ lens: () => null }, { lens: () => null }]
+  getGlassEngine().add(stays)
+  getGlassEngine().add(goes)
+  getGlassEngine().remove(goes)
+  assert.deepEqual(drawn, [stays])
+  for (const { tell } of watched) {
+    const { near } = stays
+    stays.dirty = false
+    tell()
+    assert.equal(stays.dirty, true)
+    assert.deepEqual(stays.near, [])
+    assert.notEqual(stays.near, near)
+  }
+  assert.equal(goes.near, undefined)
+  assert.equal(woken.length, watched.length)
+  assert.deepEqual(watched.map(({ place, options }) => [place.name, options.attributeFilter]), [['root', ['data-theme', 'data-reading']], ['body', ['data-theme', 'data-away']]])
+  delete globalThis.MutationObserver
+})
+
 test('the colours of a slider come from its gradient', () => {
   assert.deepEqual(stopsOf('linear-gradient(90deg, #111, rgb(1, 2, 3) 40%, hsl(4 5% 6%))'), [[0, '#111'], [0.4, 'rgb(1, 2, 3)'], [1, 'hsl(4 5% 6%)']])
   assert.deepEqual(stopsOf('linear-gradient(to right, red 10%, blue 90%)'), [[0.1, 'red'], [0.9, 'blue']])

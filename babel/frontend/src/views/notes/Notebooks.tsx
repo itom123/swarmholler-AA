@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef } from 'react'
 import { NOTEBOOK } from '@/copy/notebook'
 import { A } from '@/app/router'
 import { draw, drawingOf } from '@/library/ink'
@@ -7,8 +7,9 @@ import { paintSoon } from '@/library/paint-soon'
 import { leaveFrom } from '@/views/notebook/motion'
 import './notebooks.css'
 
-const WIDTH = 150
-const [THIN, THICK, EACH] = [3, 30, 0.42]
+const SHARPEST = 3
+const STACKS = [2, 6, 24]
+const stackOf = (pages: number) => STACKS.filter((least) => pages >= least).length
 
 function First({ page }: { page: Notebook['first'] }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -20,9 +21,9 @@ function First({ page }: { page: Notebook['first'] }) {
       stop = paintSoon(() => {
         const { current: sheet } = canvas
         if (!sheet) return
-        const sharp = Math.min(2, window.devicePixelRatio || 1)
-        sheet.width = WIDTH * sharp
-        sheet.height = (WIDTH * sharp * 4) / 3
+        const sharp = Math.min(SHARPEST, window.devicePixelRatio || 1)
+        sheet.width = Math.round(sheet.clientWidth * sharp)
+        sheet.height = Math.round(sheet.clientHeight * sharp)
         draw(sheet, page, drawingOf(said), page.top, page.top + (page.wide * 4) / 3)
         sheet.dataset.drawn = ''
       })
@@ -44,14 +45,7 @@ export function NotebookShelf({ notebooks }: { notebooks: readonly Notebook[] })
             aria-label={NOTEBOOK.open(one.title, one.pages)}
             onClick={({ currentTarget }) => leaveFrom(one.id, currentTarget.querySelector('.nb__body')!.getBoundingClientRect())}
           >
-            <span className="nb__stand">
-              <span className="nb__body" style={{ '--thick': `${Math.min(THICK, THIN + one.pages * EACH).toFixed(1)}px` } as CSSProperties}>
-                <span className="nb__back" />
-                <span className="nb__side" />
-                <span className="nb__foot" />
-                <span className="nb__face"><First page={one.first} /></span>
-              </span>
-            </span>
+            <span className="nb__body" data-stack={stackOf(one.pages)}><First page={one.first} /></span>
             <span className="caption__title">{one.title}</span>
           </A>
         </li>

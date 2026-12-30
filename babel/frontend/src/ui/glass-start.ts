@@ -16,7 +16,7 @@ let compiled: Compiled | null = null
 
 export const glassReady = () => ready
 
-const opened = new WeakSet<kit.GlassEngine>()
+const opened = new Map<kit.GlassEngine, Set<kit.GlassView>>()
 
 function engineOfKit() {
   const made = compiled
@@ -39,14 +39,36 @@ function engineOfKit() {
 export function getGlassEngine() {
   const engine = ready ? engineOfKit() : null
   if (!engine || opened.has(engine)) return engine
-  opened.add(engine)
-  const { add } = engine
+  const views = new Set<kit.GlassView>()
+  opened.set(engine, views)
+  const { add, remove } = engine
   engine.add = (view) => {
     const { lens } = view
     view.lens = (refresh) => frameToLine(lens(refresh))
+    views.add(view)
     add(view)
   }
+  engine.remove = (view) => {
+    views.delete(view)
+    remove(view)
+  }
   return engine
+}
+
+export function lookAgain() {
+  for (const [engine, views] of opened) {
+    for (const view of views) {
+      view.near = []
+      view.dirty = true
+    }
+    engine.wake()
+  }
+}
+
+export function followThePage() {
+  const watch = new MutationObserver(lookAgain)
+  watch.observe(document.documentElement, { attributeFilter: ['data-theme', 'data-reading'] })
+  watch.observe(document.body, { attributeFilter: ['data-theme', 'data-away'], subtree: true })
 }
 
 function compileAhead(): Promise<Compiled | null> {

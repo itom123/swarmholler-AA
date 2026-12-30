@@ -11,7 +11,7 @@ import { Shell } from './app/Shell'
 import { installDropGuard } from './library/file-drop'
 import { createLiveAdapter } from './library/live-adapter'
 import { GlassStart } from './ui/GlassStart'
-import { glassStarted } from './ui/glass-start'
+import { followThePage, glassStarted } from './ui/glass-start'
 
 const GLASS_WAIT_MS = 300
 
@@ -22,6 +22,7 @@ const applyTheme = () =>
 applyTheme()
 media.addEventListener('change', applyTheme)
 
+followThePage()
 installDropGuard()
 void Promise.race([glassStarted, new Promise((late) => setTimeout(late, GLASS_WAIT_MS))]).then(() => {
   createRoot(document.getElementById('root')!).render(

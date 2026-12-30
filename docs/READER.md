@@ -59,6 +59,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `tablet.js` | The [notes of the tablet](PAPER.md#in-the-reader) as a layer of the pages |
 | `lights.js` | The colours of highlighters, for the reader and for [notebooks](PAPER.md#notebooks) |
 | `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large |
+| `level.js` | [The stacks below a page that turns](#the-stacks-below-a-page-that-turns) |
 | `glance.js` | [A look at the edges](#a-look-at-the-edges) of the book on a phone |
 | `whole.js` | [Full screen](#full-screen), and a display that stays on while a member reads |
 | `stay.js` | [The last page](#the-last-page): what counts as the place of the member |
@@ -227,6 +228,15 @@ The record of the book keeps the names of the PDF, so books that are open on oth
 - **When it is saved:** in the browser 0.6 seconds after the page came to rest, and in the account at most 3 seconds later. A tab that is hidden or closed saves at once. If a tab or a device dies, the other devices are thus at most 4 seconds behind.
 
 `test_reader_stay.mjs` checks the rule. The Chrome check goes to a page in four ways, leaves the book, opens it again and compares the page. It also does this with a reload, a tab that dies, and a phone. The first tab leaves its book before the last two, because each open book draws all the time and makes a computer without a graphics chip slow. A tap sends both its events at once: if the second one waits for a slow page, Chrome takes the tap for a long press.
+
+## The stacks below a page that turns
+
+An open book has a stack of leaves on the left and one on the right. Folio counts a leaf on its new stack only when it lands. The two stacks then change their height in one picture, and both pages jump by up to 2 pixels. Only books with very stiff leaves did not do this.
+
+`level.js` counts a leaf in the air by its share of the way, so the stacks change while it moves. At the moment when it lands, nothing changes.
+
+- **The stacks move in steps of 0.04 mm or less.** Nobody sees such a step, and a phone does not have to calculate the book again for each picture.
+- **Measure this after a new version of Folio:** follow a point of a page that lies still, picture by picture. It must not move by more than a quarter of a pixel when a leaf lands. `test_reader_level.mjs` checks the count.
 
 ## Bookmarks
 
@@ -418,6 +428,8 @@ Folio has lamps, a window with sun or rain, a time of day, walls and dark pages.
 - **New names** that only our files use, for example `data-lit`, belong in `OUR_OWN` in `tools/reader_upstream.py`.
 
 **The change between light and dark** takes 0.48 seconds. `body` has `data-turning` during this time, and only then the colours have a transition. `light.js` removes `data-turning` first and tells the glass after that. In the other order, the glass keeps the colours of the look before. A lens starts again after the change, and waits until its window is at rest.
+
+**A page that changes its colour tells the glass.** The kit takes a new picture of the page at most every 120 milliseconds, and does not try again later. If a member left a dark book just after such a picture, the light bar showed the black page behind it and stayed grey. `followThePage` in `ui/glass-start.ts` watches the attributes that change the page (`data-theme`, `data-reading`, `data-away`), and each glass then takes a new picture at once. A new attribute that colours the page belongs in this list.
 
 **Kinds of lamp.** `SHINES` in `light.js` tells how much of a lamp falls on the wall behind the bar: a lamp with a shade, a near one, or a far one. `WINDOWS` tells it for the sun and the rain. Folio's own data gives the kind (`cone`, `far`, `day`).
 
