@@ -100,6 +100,19 @@ class AuthorityTests(unittest.TestCase):
     def test_a_misread_isbn_is_replaced_by_the_printed_one(self):
         self.assertEqual(self.check(answer(isbn="9780306406158"))["isbn"], "9780306406157")
 
+    def test_other_numbers_are_no_isbn(self):
+        for text, wanted in (
+            ("Phone & Fax: 7 18-963-2603 www.example.org", []), ("Max Bill 90 1936-1937 Plan", []), ("III. Title. 2002017387 CIP", []), ("in China, 1951-1965 46 2.10 The", []), ("P99.B287B 1985 410 84-16821", []),
+            ("http://apps.example.int/bitstream/10665/ 70914/1/9780306406157_eng.pdf", []), ("Information on this title: www.example.org/9780306406157", ["9780306406157"]), ("0-306-40615-2 Jacket", ["0306406152"]),
+            ("SBN 306-40615-2 ISBN 0306406152", ["0306406152"]), ("ISBN-10: 0306406152", ["0306406152"]), ("International Standard Book Number-13: 978-0-306-40615-7", ["9780306406157"]), ("0 306 40615 2 £14.95", ["0306406152"]),
+        ):
+            with self.subTest(text):
+                self.assertEqual(catalogue.printed_isbns(text), wanted)
+
+    def test_the_imprint_decides_between_two_printed_numbers(self):
+        text = f"9781861978769-text1.qxd\n{IMPRINT}"
+        self.assertEqual(catalogue.check_against_book(answer(isbn="9781861978769"), text, IMPRINT)["isbn"], "9780306406157")
+
     def test_an_isbn_from_an_advertisement_is_not_used(self):
         advertisement = "Also available: One ISBN 0-306-40615-2. Two ISBN 0-8044-2957-X."
         self.assertIsNone(self.check(answer(isbn=None), advertisement, "")["isbn"])
