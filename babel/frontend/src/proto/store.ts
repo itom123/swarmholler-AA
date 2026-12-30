@@ -228,8 +228,8 @@ const POLL_BUSY_MS = 2500
 const POLL_IDLE_MS = 10_000
 
 export const FORMATS: Record<Kind, string[]> = {
-  book: ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'djvu', 'txt'],
-  journal: ['pdf', 'epub'],
+  book: ['pdf', 'epub', 'mobi', 'azw', 'azw3', 'fb2', 'djvu', 'txt'],
+  journal: ['pdf', 'epub', 'djvu'],
   document: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'txt', 'odt', 'rtf'],
   media: ['mp4', 'mov', 'm4a', 'mp3', 'wav', 'webm'],
   image: ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'gif', 'webp'],

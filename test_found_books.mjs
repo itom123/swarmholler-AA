@@ -35,25 +35,25 @@ const item = (id, found, overrides = {}) => ({ id, found, deletedAt: null, ...ov
 const job = (status, overrides = {}) => ({ id: 'job', title: 'The Harbour Papers', status, file_url: status === 'ready' ? '/api/jobs/job/file' : undefined, filename: status === 'ready' ? 'harbour.epub' : undefined, ...overrides })
 
 test('the main button reads what the reader can open, and else adds', () => {
-  for (const format of ['PDF', 'epub', '.txt', 'MOBI', 'azw', 'AZW3', 'lit', 'fb2', 'fb2.zip']) assert.deepEqual(deedsFor(format, 'book', withReader), ['read', 'add', 'download'], format)
-  assert.deepEqual(deedsFor('DJVU', 'book', withReader), ['add', 'download'])
+  for (const format of ['PDF', 'epub', '.txt', 'MOBI', 'azw', 'AZW3', 'lit', 'fb2', 'fb2.zip', 'DJVU', '.djv']) assert.deepEqual(deedsFor(format, 'book', withReader), ['read', 'add', 'download'], format)
   for (const unknown of [undefined, null, '']) assert.deepEqual(deedsFor(unknown, 'book', withReader), ['add', 'download'])
 })
 
 test('a format that the vault cannot keep can only be downloaded', () => {
   for (const format of ['RTF', 'doc', 'cbr', 'chm', 'zip']) assert.deepEqual(deedsFor(format, 'book', withReader), ['download'], format)
-  assert.deepEqual(deedsFor('djvu', 'journal', withReader), ['download'])
+  assert.deepEqual(deedsFor('mobi', 'journal', withReader), ['read', 'add', 'download'])
 })
 
 test('without the reader there is no Read', () => {
   assert.deepEqual(deedsFor('epub', 'book', withoutReader), ['add', 'download'])
   assert.deepEqual(deedsFor('djvu', 'book', withoutReader), ['add', 'download'])
+  assert.deepEqual(deedsFor('djvu', 'book', withReader), ['read', 'add', 'download'])
   assert.deepEqual(deedsFor('cbr', 'book', withoutReader), ['download'])
 })
 
-test('older book formats arrive as EPUB', () => {
+test('older book formats arrive as EPUB, and scans in DjVu as PDF', () => {
   for (const format of ['mobi', 'AZW', 'azw3', '.lit', 'FB2', 'fb2.zip']) assert.equal(arrivesAs(format), 'epub', format)
-  for (const [format, arrives] of [['PDF', 'pdf'], ['.DjVu', 'djvu'], ['txt', 'txt'], [null, ''], ['', '']]) assert.equal(arrivesAs(format), arrives)
+  for (const [format, arrives] of [['PDF', 'pdf'], ['.DjVu', 'pdf'], ['djv', 'pdf'], ['txt', 'txt'], [null, ''], ['', '']]) assert.equal(arrivesAs(format), arrives)
 })
 
 const allowance = (overrides) => ({ remaining: 6, limit: 10, own_remaining: 6, used: 4, pool_remaining: 40, pool_limit: 50, pool_known: true, pool_limited: true, unlimited: false, reset_at: null, ...overrides })
@@ -119,7 +119,8 @@ test('an article is an article only in a format that articles have', () => {
   assert.equal(article('PDF'), 'journal')
   assert.equal(article('mobi'), 'journal')
   assert.equal(article(undefined), 'journal')
-  assert.equal(article('DJVU'), 'book')
+  assert.equal(article('DJVU'), 'journal')
+  assert.equal(article('ZIP'), 'book')
   assert.equal(article('DJVU', open), 'journal')
   assert.equal(kindOf(record(), file), 'book')
   assert.equal(kindOf(record(), open), 'journal')
@@ -281,7 +282,7 @@ test('a copy has one name for the vault, a book is also known by its checksum an
   assert.deepEqual(detailsOfCopy(copy()), { title: 'On Tides', authors: ['Cy Three', 'Dee Four'], year: 1987, language: 'en', doi: '', journal: '', size: 2097152, kind: 'book' })
   assert.equal(detailsOfCopy(article('One A · Made-up Journal · 2023')).journal, 'Made-up Journal')
   assert.deepEqual([copy({ title: '' }).title, detailsOfCopy(copy({ title: '' })).title], ['libgenrs:nonfiction:77', ''])
-  assert.deepEqual([deedsOfCopy(copy(), withReader), deedsOfCopy(article('', { format: 'djvu' }), withReader)], [['read', 'add', 'download'], ['download']])
+  assert.deepEqual([deedsOfCopy(copy(), withReader), deedsOfCopy(article('', { format: 'djvu' }), withReader), deedsOfCopy(article('', { format: 'zip' }), withReader)], [['read', 'add', 'download'], ['read', 'add', 'download'], ['download']])
 })
 
 test('a Gutenberg text has no file and opens at its own address', () => {

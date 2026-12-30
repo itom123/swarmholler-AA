@@ -23,7 +23,6 @@ LOG = logging.getLogger(__name__)
 ROOT = data_root()
 
 ALLOWED_EXTENSIONS = {"epub", "pdf", "mobi", "azw3", "azw", "fb2", "djvu", "txt"}
-LEGACY_EXTENSIONS = {"mobi", "azw", "azw3", "azw", "fb2"}
 MAX_QUERY_LENGTH = 180
 MAX_ROWS = 20
 MOST_DOWNLOADS = 2
@@ -41,8 +40,8 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 class Config:
     DEFAULTS = {
-        "search_enabled": False,
-        "downloads_enabled": False,
+        "search_enabled": True,
+        "downloads_enabled": True,
         "max_rows": 20,
         "cache_fresh_seconds": 300,
         "summary_fresh_seconds": 600,
@@ -89,8 +88,8 @@ class Config:
                         elif isinstance(default, int):
                             values[key] = max(0, int(raw[key]))
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
-            LOG.warning("manycopies flags invalid; feature remains disabled: %s", type(exc).__name__)
-            values = dict(self.DEFAULTS)
+            LOG.warning("manycopies flags invalid; feature is off: %s", type(exc).__name__)
+            values = {**self.DEFAULTS, "search_enabled": False, "downloads_enabled": False}
         if values["downloads_enabled"] and not values["search_enabled"]:
             values["downloads_enabled"] = False
         self._flags = values
@@ -783,7 +782,6 @@ __all__ = [
     "ALLOWED_EXTENSIONS",
     "Config",
     "GROUPS",
-    "LEGACY_EXTENSIONS",
     "ManyCopiesAPI",
     "ManyCopiesCache",
     "ManyCopiesError",

@@ -13,11 +13,12 @@ import { filterArrivals } from '@/library/item-filter'
 import { languageName } from '@/library/names'
 import { usePaged } from '@/library/paging'
 import { openBook, useCanRead, useReaderVersion } from '@/library/reader'
+import { isConverted } from '@/library/found'
 import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
 import { canAdd, isKept, isMine, onTheWay } from '@/library/user-library'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Arrival, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
-import { ActionButton } from '@/ui/ActionButton'
+import { ActionButton, SPINNER } from '@/ui/ActionButton'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions } from '@/ui/FileActions'
 import { useKeptFocus } from '@/ui/FoundActions'
@@ -564,6 +565,7 @@ function ItemView({ item }: { item: Item }) {
   const owner = useStore((s) => s.users.find((user) => user.id === item.ownerId))
   const files = useFileActions(item, { onTrashed: () => navigate('/me') })
   const readable = useCanRead()(item)
+  const coming = useReaderVersion() !== null && isConverted(item.file.ext) && isBusy(item.job.state)
   const opens = readable || canPreview(item)
   const { meta } = item
   const journal = item.kind === 'journal'
@@ -595,7 +597,8 @@ function ItemView({ item }: { item: Item }) {
             <Facts rows={known(facts)} />
             <div className="mb-hero__acts">
               {opens && <GlassButton asChild size="lg" material="tinted" className={INK} icon={<BookIcon />} iconPosition="start">{readable ? <ReadLink item={item}>{MB.item.read}</ReadLink> : <a href={previewPath(item)} target="_blank" rel="noopener">{MB.item.open}</a>}</GlassButton>}
-              <GlassButton asChild size="lg" {...(!opens && { material: 'tinted', className: INK })} icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)} onClick={() => offerVault([item])}>{MB.item.download}</a></GlassButton>
+              {coming && <GlassButton size="lg" material="tinted" className={INK} icon={SPINNER} iconPosition="start" aria-disabled="true" aria-busy="true">{MB.item.read}</GlassButton>}
+              <GlassButton asChild size="lg" {...(!opens && !coming && { material: 'tinted', className: INK })} icon={<DownloadIcon />} iconPosition="start"><a href={downloadPath(item)} onClick={() => offerVault([item])}>{MB.item.download}</a></GlassButton>
               {free && <GlassButton size="lg" icon={<PlusIcon />} iconPosition="start" onClick={() => void addToVault([item])}>{FILES.addToVault}</GlassButton>}
               {files.menu}
             </div>

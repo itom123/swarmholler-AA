@@ -52,7 +52,7 @@ def fill(conn: sqlite3.Connection) -> None:
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     row = conn.execute(
         "SELECT c.sha256 FROM page_cuts c WHERE c.status='queued' AND c.available_at<=? "
-        f"AND EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=c.sha256 AND i.deleted_at IS NULL) "
+        "AND EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=c.sha256 AND f.extension='pdf' AND i.deleted_at IS NULL) "
         f"AND NOT EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=c.sha256 AND NOT ({SETTLED})) "
         "AND NOT EXISTS (SELECT 1 FROM item_files f JOIN remarkable_documents r ON r.item_id=f.item_id WHERE f.sha256=c.sha256 AND r.status='added') "
         "ORDER BY c.created_at LIMIT 1", (server.now_iso(),)).fetchone()
@@ -76,7 +76,7 @@ def try_later(conn: sqlite3.Connection, row: sqlite3.Row, reason: str) -> None:
 
 
 def recover(conn: sqlite3.Connection) -> None:
-    for row in conn.execute("SELECT * FROM page_cuts WHERE status='running'").fetchall():
+    for row in conn.execute("SELECT * FROM page_cuts c WHERE status='running' AND NOT EXISTS (SELECT 1 FROM item_files f WHERE f.sha256=c.sha256 AND f.extension<>'pdf')").fetchall():
         try_later(conn, row, "the work was broken off")
 
 
@@ -218,6 +218,7 @@ class Lane(Watched):
         made_sha256 = digest(made)
         for held in holders:
             exchange(conn, self.cutter.data, held, made, made_sha256, answer["pages"])
+        conn.execute("UPDATE page_cuts SET made=? WHERE made=?", (made_sha256, sha256))
         kept = answer["whole_sheets"]
         settle(conn, sha256, "cut", f"kept whole: {kept}" if kept else None, made_sha256)
         conn.commit()

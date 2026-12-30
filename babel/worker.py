@@ -30,6 +30,7 @@ import covers
 import cut_lane
 import details
 import excerpts
+import format_lane
 import full_text
 import intake
 import jackets
@@ -735,9 +736,10 @@ def _run_job(conn, job, item, f, path: Path):
 
 def claim_job(conn):
     now = server.now_iso()
+    can_begin = f"AND NOT {format_lane.WAITS_FOR_A_FORM} " if format_lane.is_on() else ""
     row = conn.execute(
         f"{server.LAST_SERVED} SELECT j.* FROM enrichment_jobs j JOIN items i ON i.id=j.item_id LEFT JOIN served ON served.owner_id=i.owner_id "
-        "WHERE j.status='queued' AND j.available_at<=? ORDER BY served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
+        f"WHERE j.status='queued' AND j.available_at<=? {can_begin}ORDER BY served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
     if not row:
         return None
     lease = server.iso_after(seconds=int(os.environ.get("BABEL_WORKER_LEASE_SECONDS", "300")))
@@ -787,6 +789,8 @@ def main():
         lanes = {"scan reading": lambda: ocr_queue.make_lane(full_text.Reading(cover_search.Words(remarkable.Scans(background)))), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
     if original_pages.is_on():
         lanes["original pages"] = pages_lane.make_lane
+    if format_lane.is_on():
+        lanes["formats"] = format_lane.make_lane
     if cut_lane.is_on():
         lanes["page cutting"] = cut_lane.make_lane
     if full_text.is_on():

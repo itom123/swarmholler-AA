@@ -39,7 +39,6 @@ SEARCH_PAGE_SIZE = 25
 MAX_STDERR = 128 * 1024
 MAX_DOWNLOAD_SIZE = 2 * 1024 * 1024 * 1024
 ALLOWED_EXTENSIONS = {"epub", "pdf", "mobi", "azw3", "azw", "fb2", "fb2.zip", "djvu", "txt"}
-LEGACY_EXTENSIONS = {"mobi", "azw", "azw3", "azw", "fb2", "fb2.zip"}
 
 
 class LiveError(RuntimeError):

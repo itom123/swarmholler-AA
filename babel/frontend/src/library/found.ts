@@ -37,7 +37,7 @@ type Refused = { error: string | null; jobId: string | null; createdAt: number }
 export type Stock<I, A> = { items: ReadonlyMap<string, I>; named: ReadonlyMap<string, I>; arrivals: ReadonlyMap<string, A>; jobs: ReadonlyMap<string, A>; sums: ReadonlySet<string>; titles: ReadonlySet<string> }
 export type Spot<I, A> = { at: 'here'; item: I } | { at: 'coming' | 'failed' | 'offered'; arrival: A } | { at: 'nowhere' }
 
-const BECOMES_EPUB = new Set(['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'])
+const BECOMES = new Map([...['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'].map((format) => [format, 'epub'] as const), ['djvu', 'pdf'], ['djv', 'pdf']])
 const ARTICLE = 'Journal article'
 const ARTICLE_FORMATS = new Set(['pdf', 'epub'])
 const REFUSED_WITH_ITS_FILE = new Set(['no_space', 'too_large', 'unreadable'])
@@ -45,8 +45,8 @@ const FILE_MS = 24 * 3_600_000
 const NOWHERE = { at: 'nowhere' } as const
 
 const extension = (format: string | null | undefined) => (format ?? '').trim().replace(/^\./, '').toLowerCase()
-export const becomesEpub = (format: string) => BECOMES_EPUB.has(extension(format))
-export const arrivesAs = (format: string | null | undefined) => (BECOMES_EPUB.has(extension(format)) ? 'epub' : extension(format))
+export const isConverted = (format: string | null | undefined) => BECOMES.has(extension(format))
+export const arrivesAs = (format: string | null | undefined) => BECOMES.get(extension(format)) ?? extension(format)
 
 export function deedsFor(format: string | null | undefined, kind: Kind, { reads, takes }: Pick<Vault, 'reads' | 'takes'>): Deed[] {
   const arrives = arrivesAs(format)

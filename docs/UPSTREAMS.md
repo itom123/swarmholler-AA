@@ -72,6 +72,14 @@ What changed in the 2026-12-21 upgrade `v0.0.17` → `v0.0.18`: optional Kindle 
 
 Do not install an unreleased `main` build on the live host. If `tools/check_upstreams.py` reports `main moved` but `release current`, the change is unreleased: read the commit list and wait for the tagged release, or test a build from a temporary directory first.
 
+## DjVuLibre
+
+`djvu_tools.py` downloads the DjVu decoder to the library PC. The files are not in this repository.
+
+- **Source:** the `ucrt64` packages of MSYS2: DjVuLibre 3.5.30 (GPL-2.0-or-later), libjpeg-turbo, and three runtime libraries of GCC. Their licences go into the folder `licences` beside the DLL files.
+- **Pin:** `PARTS` has the name and SHA-256 of each package. A file with another checksum is refused.
+- **To change a version:** change the names and checksums in `PARTS`. Then run `python -m unittest test_book_conversion` with `BABEL_DATA_DIR` on a folder that has the new decoder, because the tests with a real page are skipped without it. MSYS2 removes old packages after some time. A PC that has the decoder does not need them.
+
 ## bilalgursen/liquid-glass — sync runbook
 
 Both frontends embed the kit. `live-ui/src/components/liquid-glass/` serves the direct page at `http://127.0.0.1:8743/` and `babel/frontend/src/components/liquid-glass/` serves The Library of Babel at `https://library.a-v-a-n-t-g-a-r-d-e.com/`. They must stay identical. The kit directory is a copy of upstream with the local change below. Local styling lives outside it.
