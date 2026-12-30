@@ -132,6 +132,11 @@ class DesignTests(unittest.TestCase):
         with self.assertRaisesRegex(studio.Unusable, "all colours"):
             self.work(2, [{1: "develop"}, {1: "print"}], choices=[{}, {}])
 
+    def test_an_approved_jacket_is_not_lost_in_a_later_round(self):
+        made = self.work(2, [{5: "print", 1: "develop"}, {2: "develop"}, {1: "develop"}])
+        self.assertEqual(made, self.judged[0][4])
+        self.assertEqual(len(self.requests("jacket-brief")), 6)
+
     def test_nothing_is_printed_if_the_director_rejects_everything(self):
         with self.assertRaisesRegex(studio.Unusable, "sent back all"):
             self.work(2, [{}, {}])
@@ -178,9 +183,11 @@ class ColourTests(unittest.TestCase):
 
 class ReadingTests(unittest.TestCase):
     def test_a_stranger_reads_the_title_and_the_author(self):
-        for title, author, expected in (("SALT HARBOUR 1981", "Ines Varga", True), ("Salt Harbour, 1981. At first I saw SALT", "INES VARGA (in pink)", True), ("Salt", "Ines Varga", False), ("Salt Harbour 1981", "", False), (None, None, False)):
+        for title, author, expected in (("SALT HARBOUR 1981", "Ines Varga", True), ("Salt Harbour, 1981. At first I saw SALT", "INES VARGA (in pink)", True), ("Salt", "Ines Varga", False), ("1981", "Ines Varga", False), ("Salt Harbour 1981", "", False), (None, None, False)):
             with self.subTest(title=title, author=author):
                 self.assertEqual(studio.is_read({"title": title, "author": author}, TITLE, AUTHORS), expected)
+        self.assertTrue(studio.is_read({"title": "Salt Harbour", "author": "Ines Varga"}, TITLE, AUTHORS))
+        self.assertFalse(studio.is_read({"title": "Salt Harbour", "author": "Ines Varga"}, "1984", AUTHORS))
         self.assertTrue(studio.is_read({"title": "The Harbour"}, "The Harbour: Salt and Silence", ["Ines Varga", "Oskar Lindahl"]))
 
 
