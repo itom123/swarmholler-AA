@@ -162,3 +162,14 @@ These files are not in this repository. The worker downloads them when it reads 
 | [baidu/Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) | MIT | GGUF files from [sabafallah/Unlimited-OCR-GGUF](https://huggingface.co/sabafallah/Unlimited-OCR-GGUF), revision `af78953` |
 | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT | `b13710`, with the NVIDIA CUDA runtime libraries under the NVIDIA CUDA Toolkit EULA |
 | [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | BSD-3-Clause or Apache-2.0 | `5.16.0`, with PDFium |
+
+## Books in other forms in The Library of Babel
+
+These files are not in this repository. The worker downloads them when it reads its first DjVu file. Calibre is a program that the owner installs.
+
+| Component | Licence | Version |
+|---|---|---|
+| [DjVuLibre](https://djvu.sourceforge.net/) | GPL-2.0-or-later | 3.5.30, from the packages of [MSYS2](https://packages.msys2.org/) |
+| [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo) | IJG, BSD-3-Clause and Zlib | 3.2.2 |
+| libgcc, libstdc++ and winpthreads | GPL-3.0-or-later with the GCC Runtime Library Exception; MIT and BSD for winpthreads | 16.2.0 and 14.0.0 |
+| [calibre](https://calibre-ebook.com/) | GPL-3.0 | the installed one |

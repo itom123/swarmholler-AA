@@ -100,8 +100,8 @@ ARGON = QueuedHasher(time_cost=2, memory_cost=65536, parallelism=1, hash_len=32,
 MiB = 1024 * 1024
 GiB = 1024 * MiB
 RESERVED_USERNAMES = {"admin", "administrator", "api", "me", "login", "logout", "register", "waitlist", "library", "root", "support", "u", "item", "items", "static", "assets", "favicon.ico"}
-ALLOWED_EXT = {"book": {"pdf", "epub", "mobi", "azw3", "fb2", "djvu", "txt"}, "journal": {"pdf", "epub"}}
-MIME_BY_EXT = {"pdf": "application/pdf", "epub": "application/epub+zip", "mobi": "application/x-mobipocket-ebook", "azw3": "application/vnd.amazon.ebook", "fb2": "application/x-fictionbook+xml", "djvu": "image/vnd.djvu", "txt": "text/plain; charset=utf-8"}
+ALLOWED_EXT = {"book": {"pdf", "epub", "mobi", "azw", "azw3", "fb2", "djvu", "txt"}, "journal": {"pdf", "epub", "djvu"}}
+MIME_BY_EXT = {"pdf": "application/pdf", "epub": "application/epub+zip", "mobi": "application/x-mobipocket-ebook", "azw": "application/vnd.amazon.ebook", "azw3": "application/vnd.amazon.ebook", "fb2": "application/x-fictionbook+xml", "djvu": "image/vnd.djvu", "txt": "text/plain; charset=utf-8"}
 INLINE_TYPES = frozenset(("application/pdf", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp", "audio/mpeg", "audio/mp4", "audio/wav", "video/mp4", "video/webm", "video/quicktime"))
 ALL_ITEM_KINDS = ("book", "journal", "document", "media", "image")
 MAX_JSON = 2 * MiB
@@ -933,7 +933,7 @@ def sniff_file(path: Path, ext: str) -> bool:
         return False
     if ext == "pdf":
         return head.lstrip().startswith(b"%PDF-")
-    if ext in ("epub", "mobi", "azw3"):
+    if ext in ("epub", "mobi", "azw", "azw3"):
         if head[:2] != b"PK" and b"BOOKMOBI" not in head[:200]:
             return False
         if ext == "epub":

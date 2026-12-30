@@ -306,7 +306,7 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(authors, "Freud, Sigmund")
             self.assertEqual(timeout, 10)
             job_progress.emit(
-                "converting", 0, 0, "Converting LIT to EPUB for iPhone/iPad"
+                "converting", 0, 0, "Converting LIT to EPUB"
             )
             time.sleep(0.3)
             converted.write_bytes(epub_bytes)
@@ -318,7 +318,7 @@ class WebAppTests(unittest.TestCase):
                 side_effect=AssertionError("raw LIT already exists"),
             ),
             patch.object(
-                ebook_convert, "convert_to_epub", side_effect=fake_convert
+                ebook_convert, "convert_for_reading", side_effect=fake_convert
             ) as converter,
         ):
             status, _, raw_response = self.request(
@@ -357,6 +357,7 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(delivered, epub_bytes)
         self.assertEqual(headers["content-type"], "application/epub+zip")
         self.assertIn(f'filename="{digest}.epub"', headers["content-disposition"])
+        self.assertEqual(headers["x-made-from"], f"{hashlib.sha256(raw_bytes).hexdigest()} {digest}")
 
     def test_legacy_ready_lit_job_is_retired_for_epub(self):
         db_path = self.root / "legacy-jobs.db"

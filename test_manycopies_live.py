@@ -240,6 +240,16 @@ class ManyCopiesServiceTests(unittest.TestCase):
         self.assertEqual(seen, [(24, 24)])
         self.assertEqual(Path(result["path"]).name, "A Test Book - A Writer.epub")
 
+    def test_the_source_is_on_until_it_is_switched_off(self):
+        config = mc.Config(root=self.root, flags_path=self.flags, cache_path=self.cache_path, stage_path=self.stage)
+        self.assertEqual((config.flags["search_enabled"], config.flags["downloads_enabled"]), (True, True))
+        self.write_flags(search_enabled=False, downloads_enabled=False)
+        config = mc.Config(root=self.root, flags_path=self.flags, cache_path=self.cache_path, stage_path=self.stage)
+        self.assertEqual((config.flags["search_enabled"], config.flags["downloads_enabled"]), (False, False))
+        self.flags.write_text("damaged", encoding="utf-8")
+        config = mc.Config(root=self.root, flags_path=self.flags, cache_path=self.cache_path, stage_path=self.stage)
+        self.assertEqual((config.flags["search_enabled"], config.flags["downloads_enabled"]), (False, False))
+
     def test_missing_download_is_not_found(self):
         live = self.service()
         live.search("test", "books", 0)

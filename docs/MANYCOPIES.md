@@ -45,12 +45,12 @@ The source is off by default. Search and downloads are separate flags.
 
 ## Flags: `manycopies_live.json`
 
-Defaults are all off where a flag is a switch. `search_enabled` and `downloads_enabled` default to `false`.
+The source is on without this file. A file that cannot be read switches the source off.
 
 | Key | Default |
 |---|---|
-| `search_enabled` | `false` |
-| `downloads_enabled` | `false` |
+| `search_enabled` | `true` |
+| `downloads_enabled` | `true` |
 | `max_rows` | `20` |
 | `cache_fresh_seconds` | `300` |
 | `summary_fresh_seconds` | `600` |
@@ -61,7 +61,7 @@ Defaults are all off where a flag is a switch. `search_enabled` and `downloads_e
 
 Environment overrides: `SWARMHOLLER_MANYCOPIES_FLAGS`, `SWARMHOLLER_MANYCOPIES_CACHE`, `SWARMHOLLER_MANYCOPIES_STAGE`, `SWARMHOLLER_MANYCOPIES_URL`.
 
-The librarian switches the source on in **Admin → Source Z**, or on the direct page behind the gear. The same from a terminal of the library PC:
+The librarian switches the source off and on in **Admin → Source Z**, or on the direct page behind the gear. The same from a terminal of the library PC:
 
 ```powershell
 $headers = @{ 'X-Swarmholler-Admin' = '1' }
@@ -84,7 +84,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8743/api/admin/manycopies -
 
 1. **Before the download.** `library_files.holders()` asks `libgen.db` for the MD5 of the key. If the library has that file, the file is used: no download and no second record.
 2. **In the row.** The mark "In the library" means the same file. "Other file in the library" means the same title, one same author and the same year in a different file. This mark blocks nothing, because a true variation of an edition stays. The page compares only with the books that the member can see.
-3. **After the download.** `babel/doubles.py` compares the text of PDF and EPUB files of one owner. The better file stays. An arrival that pointed to the removed copy then points to the one that stays, and a new request does not bring the removed copy back. DjVu, MOBI, AZW3 and FB2 are not compared by text: they have only the check of the MD5 and the mark in the row.
+3. **After the download.** `babel/doubles.py` compares the text of the files of one owner. DjVu, MOBI, AZW3 and FB2 files are PDF or EPUB files by then ([Books in other forms](../babel/README.md#books-in-other-forms)). The better file stays. An arrival that pointed to the removed copy then points to the one that stays, and a new request does not bring the removed copy back.
 4. **Details.** `library/people.ts` tells the people of a line apart, removes roles and ranks, and joins loose accents. An unclear line gives nobody: a gap that the worker fills is better than a wrong name. An article keeps the name of its journal, so it does not become open work. A scan without text, but with title and people from the source, is complete and does not wait for a review.
 
 ## The section
@@ -110,5 +110,4 @@ cd ..\babel\frontend; npm run typecheck
 
 ## Current limits
 
-- A MOBI, AZW3 or FB2 file becomes an EPUB in the vault. The MD5 of the first file is then lost, so another source can bring the same book again. The mark in the row still shows it.
 - No `/chapters` or `/scan` support. The UI links to Many Copies for Gutenberg texts and does not embed them.

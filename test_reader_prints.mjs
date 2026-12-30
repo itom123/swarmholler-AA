@@ -20,7 +20,7 @@ globalThis.location = { href: 'https://library.example/reader/' }
 globalThis.window = globalThis
 globalThis.Worker = class { constructor(address) { this.address = String(address) } postMessage(message) { sent.push(message) } }
 
-const { DROP, SPLIT, signsIn, valueOf, SIGNS } = await import('./babel/reader/prints.js')
+const { DROP, highest, SPLIT, signsIn, valueOf, SIGNS } = await import('./babel/reader/prints.js')
 const { manuscript } = await import('./babel/reader/manuscript.js')
 const { repack } = await import('./babel/reader/repack.js')
 const { inEdition } = await import('./babel/reader/numbers.js')
@@ -52,6 +52,10 @@ const wordAfter = (prints, label) => {
 
 test('Roman and Arabic numbers are read, and words are not', () => {
   assert.deepEqual(['xiv', '14', 'IX', 'mild', 'iiii', ''].map((text) => valueOf(text)?.value ?? null), [14, 14, 9, null, null, null])
+})
+
+test('a table without printed numbers has no page', () => {
+  assert.deepEqual([highest([null, null]), highest([]), highest([null, 0]), highest([4, null, 9, 7])], [null, null, 0, 9])
 })
 
 test('each usual sign of a printed page is found', async () => {

@@ -349,6 +349,7 @@ export function rewrite({ source }, signs, gone, swaps = []) {
 }
 
 export const signsIn = (text) => [...text].flatMap((letter) => (letter.codePointAt(0) >= FIRST && letter.codePointAt(0) < LAST ? [letter.codePointAt(0) - FIRST] : []))
+export const highest = (signs) => signs.reduce((most, sign) => (sign === null || most !== null && most >= sign ? most : sign), null)
 export const SIGNS = /[\u{100000}-\u{10fffd}]+/gu
 export const ROOM = 0xfff0 - MOST
 

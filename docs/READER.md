@@ -696,7 +696,7 @@ The version is in the address, so browsers take the new files at once. An open t
 
 ## Limits
 
-- MOBI, AZW3, FB2 and DjVu files have no **Read** button.
+- MOBI, AZW, AZW3, FB2 and DjVu files open after they [became an EPUB or a PDF](../babel/README.md#books-in-other-forms). Until then, **Read** shows a wheel.
 - Original pages have the type of their publisher. The "Aa" window cannot make it larger.
 - The server looks at each EPUB file once. A newer Folio or another limit does not change the answer for a file that it knows. A member can still change the form of the book.
 - The reader needs WebGL 2 and import maps (Chrome, Edge and Firefox of 2023 or later, Safari 16.4 or later). Other browsers keep the old behaviour.

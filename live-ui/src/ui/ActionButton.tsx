@@ -16,7 +16,7 @@ type Props = {
 
 const STATES: readonly State[] = ['idle', 'pending', 'success', 'failed']
 const line = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const
-const SPINNER = <svg {...line} data-glass-spin=""><path d="M20.5 12a8.5 8.5 0 1 1-5.87-8.08" /></svg>
+export const SPINNER = <svg {...line} data-glass-spin=""><path d="M20.5 12a8.5 8.5 0 1 1-5.87-8.08" /></svg>
 const CHECK = <svg {...line}><path data-glass-draw="" d="m4.5 12.5 5 5 10-11" /></svg>
 
 export function ActionButton({ children, onAction, pendingLabel, successLabel, errorLabel, icon, brief = false, resetKey, size = 'lg', className = '', ...rest }: Props) {

@@ -20,6 +20,7 @@ import reading_shelf
 LOG = logging.getLogger("vault")
 
 SECOND_COPY = "the library has this edition in another file"
+MADE_ELSEWHERE = "made into a file for reading"
 INCOMING = ".incoming-"
 STORED = "original"
 BLOCK_BYTES = 1024 * 1024
@@ -203,6 +204,17 @@ def _shared(api, conn: sqlite3.Connection, user_id: int, sha256: str, *, first: 
 def after_the_cut(conn: sqlite3.Connection, sha256: str) -> str:
     row = conn.execute("SELECT made FROM page_cuts WHERE sha256=? AND made IS NOT NULL AND EXISTS (SELECT 1 FROM item_files WHERE sha256=made)", (sha256,)).fetchone()
     return row["made"] if row else sha256
+
+
+def note_origin(conn: sqlite3.Connection, sha256: str, md5: str, item_id: str) -> None:
+    stored = conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (item_id,)).fetchone()
+    if not stored or stored["sha256"] == sha256:
+        return
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    conn.execute(
+        "INSERT INTO page_cuts(sha256,status,made,reason,available_at,created_at,finished_at) VALUES(?1,'cut',?2,?3,?4,?4,?4) "
+        "ON CONFLICT(sha256) DO UPDATE SET status='cut', made=excluded.made, reason=excluded.reason, finished_at=excluded.finished_at", (sha256, stored["sha256"], MADE_ELSEWHERE, stamp))
+    conn.execute("INSERT OR IGNORE INTO file_sums(sha256,md5) VALUES(?,?)", (sha256, md5))
 
 
 def _in_the_vault(api, conn: sqlite3.Connection, user, sha256: str, from_trash: bool, *, first: str = "", leaving: str = "") -> Kept | None:

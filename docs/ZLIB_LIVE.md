@@ -62,7 +62,7 @@ Creates or reuses a job. A download already running is not an error: the job is 
 
 ## 4. Job mode `zlive` (in `download_jobs.py`)
 
-`queued → resolving (checks: flags, quota via profile, disk space, single slot) → downloading (CLI, progress from stderr when parseable) → verifying (path inside unique stage dir, size > 0 and ≤ max 2 GiB, extension allowlist epub/pdf/mobi/azw3/fb2/djvu/txt with magic-byte check, SHA-256) → converting (legacy formats via existing ebook_convert, as other modes) → ready (atomic publish via fsutil)`. Failures: `failed` with `fail_stage`; an interrupted download (timeout, crash, service restart mid-flight) ends as `failed` with error `"Outcome uncertain — not retried automatically"` and the stage dir is quarantined for inspection, never retried. Startup reconciliation applies the same rule to `zlive` jobs found running.
+`queued → resolving (checks: flags, quota via profile, disk space, single slot) → downloading (CLI, progress from stderr when parseable) → verifying (path inside unique stage dir, size > 0 and ≤ max 2 GiB, extension allowlist epub/pdf/mobi/azw3/fb2/djvu/txt with magic-byte check, SHA-256) → converting (MOBI, AZW, AZW3 and FB2 to EPUB, DjVu to PDF, with `ebook_convert`, as other modes) → ready (atomic publish via fsutil)`. Failures: `failed` with `fail_stage`; an interrupted download (timeout, crash, service restart mid-flight) ends as `failed` with error `"Outcome uncertain — not retried automatically"` and the stage dir is quarantined for inspection, never retried. Startup reconciliation applies the same rule to `zlive` jobs found running.
 
 ## 5. UI (`live-ui`)
 

@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+import library_files
+
 ROOT = Path(__file__).resolve().parent
 ADMIN, MEMBER, OTHER = 1, 2, 3
 TOKEN = "vault-csrf-token-1234567890"
@@ -159,6 +161,8 @@ class Answers(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
+        if jobs.origin:
+            self.send_header("X-Made-From", jobs.origin)
         self.end_headers()
         self.wfile.write(sent)
         self.close_connection = len(sent) < len(data)
@@ -175,6 +179,7 @@ class MadeUpJobs:
         self.made, self.files, self.refusals = {}, {}, []
         self.posts, self.calls = [], []
         self.downloads = self.lose = self.cut = 0
+        self.origin = ""
         self.most_active = 1000
         self.answering, self.sending = threading.Event(), threading.Event()
         self.answering.set()
@@ -810,6 +815,15 @@ class VaultTests(unittest.TestCase):
         self.assertEqual((other["sha256"], len(self.jobs.posts)), (mine["sha256"], asked))
         self.assertEqual(len(self.rows("SELECT id FROM items WHERE owner_id=?", MEMBER)), 1)
         self.assertEqual(next(item for item in self.state()["items"] if item["id"] == mine["id"])["file"]["md5"], hashlib.md5(data).hexdigest())
+
+    def test_a_book_that_was_made_on_its_way_in_is_known_by_its_original(self):
+        original = b"made-up kindle book"
+        sha256, md5 = hashlib.sha256(original).hexdigest(), hashlib.md5(original).hexdigest()
+        self.jobs.origin = f"{sha256} {md5}"
+        item = self.arrived(self.ask(self.zlive(epub("made"), "tides.epub")))
+        self.assertEqual(self.vault.after_the_cut(self.conn, sha256), item["sha256"])
+        self.assertEqual([row["id"] for row in library_files.holders(self.conn, md5s=[md5])], [item["id"]])
+        self.change("DELETE FROM page_cuts")
 
     def test_two_members_who_ask_at_once_make_one_download(self):
         result = {"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:502"}
