@@ -17,9 +17,10 @@ export type NoteHit = {
   shared: boolean
   format: NoteFormat
   itemId: string | null
+  notebook?: string | null
 }
 
-export type InkPage = Pick<NoteHit, 'revision' | 'title' | 'page' | 'format'>
+export type InkPage = Pick<NoteHit, 'revision' | 'title' | 'page' | 'format' | 'notebook'>
 export type NotesAnswer = { enabled: boolean; total: number; hits: NoteHit[]; possibleInk: InkPage[] }
 export type WholePage = { hits: NoteHit[]; shared: boolean; owner: boolean; digest: string | null; unread: number }
 export type NotePage = Omit<NoteHit, 'id' | 'kind' | 'origin' | 'text' | 'snippet'> & { passages: NoteHit[] }

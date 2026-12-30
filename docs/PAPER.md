@@ -46,7 +46,7 @@ A PDF shows the notes of the tablet on its pages: handwriting, highlighter and m
 - **New notes appear by themselves.** An open book asks once a minute and gets only the pages that changed.
 - The search in the book also finds the words of the tablet, and pages with possible handwriting. The list of notes has them too.
 
-**Colours.** `lightOf` in `babel/reader/tablet.js` is the one rule for all highlighters, words and strokes, in a PDF and in an EPUB:
+**Colours.** `lightOf` in `babel/reader/lights.js` (with an equal copy in `babel/frontend/src/library/`, because the release builds the page from its own folder) is the one rule for all highlighters, words and strokes, in a PDF, in an EPUB and in a notebook:
 
 - A named colour has our light version of it (`LIGHT`).
 - **Grey and black highlighters are one soft grey, and so is each colour without a hue.** The print below stays easy to read, as on the tablet. The owner asked for this on 29 December 2026: they had been so dark that the words were lost.
@@ -77,12 +77,31 @@ The tablet and the reader set an EPUB on different pages. Thus the notes go to t
 
 The place on the page follows from measurements: the tablet has 227 units for an inch, 0 is the middle of the page, and the top is the top. A page of an older version is made to fit 1404 x 1872 instead, from the upper left corner. Ink follows the page as it shows. Marked words of a cropped PDF follow either the page as it shows or the origin of the PDF, because the tablet did both. Each mark knows its own words, so the reader compares the letters at both places and takes the better one (`placed` in `babel/reader/tablet.js`). Without a text layer it takes the page as it shows. This was measured with the letters below each line of 4,797 real highlights: all lines lie on their words. A highlight is drawn as the tablet draws it: straight ends, one even colour also where two lines meet, and below the ink (`layUnder`).
 
+## Notebooks
+
+The Notes page shows the notebooks of the tablet, and the owner can look through them. It is for looking only. Pages that were put into a PDF on the tablet are there too, under the title of the PDF. **Only the owner sees them,** also when a page is shared.
+
+- **Before a search,** the page shows the notebooks as objects, as thick as their number of pages, with the last changed one first. A search takes their place.
+- **The table.** A notebook opens into all its pages, side by side. They have one width and hang down from one line in their own length, so a page is known by its shape. A page of more than 2.4 screens is folded at its end (`FOLD_AT`), so that it does not push the others away.
+- **Reading.** A click brings one page near. **Down moves in the page, and sideways goes to the next page.** Thus a change of page is the same move for each length. Each page keeps its place. A small copy of a long page stands beside it: a click or a pull on it goes to that part. On a phone, a finger does all of this.
+- **Keys.** The arrows, Page Up, Page Down, Home and End move. Escape goes back one step.
+- **A found word leads to its page.** A hit in a notebook opens the real page, not only its text.
+- The address of a page is `/notes/<document>/<page>`. Back in the browser goes from the page to the table and then to the notes.
+- The room has the light and the wall of [the shelf](READER.md#the-light-of-the-room).
+
+**How it stays quick.** The table uses a light drawing of each page that babel-paper made (about a third of the ink data), 24 pages in one request. Only the page that is near gets its full ink, in parts of 720 px. Measured on 30 December 2026 with the real notebooks, numbers only: all 376 pages are drawn, the 71 pages of the largest notebook in 0.4 seconds, and the longest page (19 screens) moves without a lost frame.
+
+**Typed text** is drawn in rows that babel-paper laid out as the tablet does, because the ink beside it hangs from these rows. Our type is not the type of the tablet, so each row is made exactly as wide as there. A see-through copy of the words lies on top, so they can be selected and read aloud.
+
+These pages come from table `sheets` in `layers.sqlite3`. If the file is of an older babel-paper, there are no notebooks and the search works as before.
+
 ## Parts
 
 | Part | Task |
 | --- | --- |
 | `babel/paper_index.py` | Opens the index with `mode=ro`, finds words, and gives the pages |
 | `babel/paper_sheets.py` | Finds the pages of a cut file in its original |
+| `babel/frontend/src/views/notebook/`, `library/ink.ts` | The table, the reading of a page, and the drawing of ink |
 | `babel/paper_words.py` | Folds words exactly as babel-paper does. `FOLDING` must be equal in both |
 | `babel/paper_api.py` | The routes, the rules for access, and the shares |
 | Table `paper_shares` | One row for each shared page |
@@ -98,6 +117,9 @@ All routes are `POST` in `/api/v2`, with the CSRF token and `X-Library-Account`.
 | `/paper/search` | `q` (1 to 160 characters), `offset`, `limit` (1 to 50) | `enabled`, `total`, `hits`, `possibleInk` |
 | `/paper/page` | `revision` | `revision`, `hits`, `shared`, `owner`, `digest`, `unread` |
 | `/paper/share` | `revision`, `shared`, and `digest` to share | `revision`, `shared` |
+| `/paper/notebooks` | nothing | `notebooks`, each with its first page |
+| `/paper/notebook` | `id` | `title` and `pages`, each with its size |
+| `/paper/sheets` | `revisions` (1 to 24), or 1 to 2 with `whole` | `sheets`: the light or the full drawing of each page |
 | `/paper/layer` | `book`, and `pages` (1 to 8) or `q` | `pages` with a sign for each version, or `layers`, or `found` |
 
 A hit has these fields:
@@ -112,6 +134,7 @@ A hit has these fields:
 | `owner`, `ownerName` | If the signed-in person owns it. The name only if the owner shows it |
 | `shared` | Members see this piece now |
 | `itemId` | [The same book in the library](#links-to-books) |
+| `notebook` | The document, if its page can be opened as a [notebook](#notebooks). Only for the owner |
 
 - The hits of one page are together.
 - `possibleInk` has pages where a program guesses the word in the handwriting. It never has the guess, and `total` does not count these pages. Only the owner gets them, only with `offset` 0, and 50 at most.

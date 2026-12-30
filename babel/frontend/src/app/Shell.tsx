@@ -4,6 +4,7 @@ import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, Gla
 import { GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { App } from '@/App'
 import { T } from '@/library/copy'
+import { forgetNotebooks } from '@/library/notebooks'
 import { endReading, leaveBook, readerBelongsTo, themeNow, useReader, useReaderVersion } from '@/library/reader'
 import { hangLamp } from '@/library/room'
 import type { Adapter } from '@/library/types'
@@ -16,6 +17,7 @@ import { Reader } from '@/ui/Reader'
 import { AdminOnly, ForgotPassword, Membership, Login, NotFound, Register, ResetPassword, VisitorHome, Waitlist, WaitlistStatus } from '@/views/access'
 import { AdminArea } from '@/views/admin'
 import { ItemEditPage, ItemPage, ProfileHome, PublicShelf, UploadPage } from '@/views/member'
+import { NotebookPage } from '@/views/notebook'
 import { NotesPage } from '@/views/notes'
 import { ReadingPage } from '@/views/reading'
 import { S } from './copy'
@@ -31,7 +33,7 @@ const PUBLIC = new Set(['', 'waitlist', 'login', 'forgot-password', 'reset-passw
 
 function placeOf({ path, parts: [first, second] }: Route): Place | null {
   if (path === '/') return 'search'
-  if (path === '/notes') return 'notes'
+  if (first === 'notes') return 'notes'
   if (first === 'admin') return 'admin'
   if (first === 'read') return 'reading'
   return first === 'me' && second !== 'items' ? 'profile' : null
@@ -71,7 +73,8 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   const profile = route.path === '/me' && role !== 'visitor'
   const admin = place === 'admin' && role === 'admin'
   const hasNotes = useHasNotes() && role !== 'visitor'
-  const notes = place === 'notes' && hasNotes
+  const notebook = place === 'notes' && hasNotes ? route.parts[1] ?? null : null
+  const notes = place === 'notes' && hasNotes && notebook === null
   const [goodbyes, setGoodbyes] = useState(0)
   const canRead = useReaderVersion() !== null
   const bookId = place === 'reading' ? route.parts[1] ?? null : null
@@ -92,7 +95,10 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   const from = useRef<Place>(route.parts[0] === 'me' ? 'profile' : 'search')
   if (place) from.current = place
 
-  useEffect(() => readerBelongsTo(viewer?.id ?? null), [viewer?.id])
+  useEffect(() => {
+    readerBelongsTo(viewer?.id ?? null)
+    return forgetNotebooks
+  }, [viewer?.id])
   useEffect(() => (viewer ? () => { for (const { id } of toast.toasts()) if (id !== GOODBYE) toast.dismiss(id) } : undefined), [viewer?.id])
 
   useEffect(() => { if (takenAway) leaveBook('/me?focus=vault') }, [takenAway])
@@ -125,7 +131,7 @@ export function Shell({ adapter }: { adapter: Adapter }) {
   return (
     <>
       <a className="skip" href="#main">{T.skip}</a>
-      <div className="page-band" data-away={(reading && !shelf) || undefined} {...lit}>
+      <div className="page-band" data-away={(reading && !shelf) || notebook !== null || undefined} {...lit}>
         <div className="lamp" ref={hangLamp} aria-hidden />
         <Header route={route} place={from.current} addresses={last.current} tone={(reading && settled) || themeNow()} onLeave={() => setGoodbyes((n) => n + 1)} />
       </div>
@@ -134,11 +140,12 @@ export function Shell({ adapter }: { adapter: Adapter }) {
           <Fragment key={viewer?.id ?? 'visitor'}>
             <Kept show={search}><App adapter={adapter} /></Kept>
             <Kept show={shelf}><Page><ReadingPage /></Page></Kept>
-            {hasNotes && <Kept key={`notes-${goodbyes}`} show={notes}><Page><NotesPage /></Page></Kept>}
+            {hasNotes && <Kept key={`notes-${goodbyes}`} show={notes}><Page><NotesPage shown={notes} /></Page></Kept>}
+            {notebook !== null && <NotebookPage key={notebook} id={notebook} revision={route.parts[2] ?? null} />}
             <Kept show={profile}><Page><ProfileHome /></Page></Kept>
             <Kept show={admin}><Page><AdminArea section={section.current} /></Page></Kept>
             {viewer && <Reader shown={reading && !shelf} id={bookId} />}
-            {!search && !notes && !profile && !admin && !reading && !takenAway && !needsSignIn && <Page><View route={route} role={role} /></Page>}
+            {!search && !notes && notebook === null && !profile && !admin && !reading && !takenAway && !needsSignIn && <Page><View route={route} role={role} /></Page>}
           </Fragment>
         )}
       </div>
