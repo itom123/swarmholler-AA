@@ -14,7 +14,7 @@ export type Source = {
   examples: string[]
 }
 
-export type JobMode = 'File' | 'Alternate' | 'Open file' | 'Source Z live'
+export type JobMode = 'File' | 'Alternate' | 'Open file' | 'Source Z live' | 'Many Copies'
 
 export type Action = {
   id: string

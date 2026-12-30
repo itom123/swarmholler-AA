@@ -100,6 +100,15 @@ def identity(said: Any) -> tuple[str, dict]:
     md5 = md5.lower()
     if mode == "zlive" and ZLIVE_ID.fullmatch(name):
         return f"zlive:{name}", {"mode": mode, "id": name}
+    if mode == "manycopies":
+        kind = str(said.get("kind") or "")
+        key = str(said.get("key") or "").strip()
+        patterns = {
+            "book": re.compile(r"^libgenrs:[a-z0-9_-]{1,32}:[0-9]{1,12}$"),
+            "article": re.compile(r"^PMC[0-9]{4,12}$"),
+        }
+        if kind in patterns and patterns[kind].fullmatch(key):
+            return f"manycopies:{kind}:{key}", {"mode": mode, "kind": kind, "key": key}
     if mode == "file" and MD5.fullmatch(md5) and 0 < len(name) <= 256:
         return f"md5:{md5}", {"mode": mode, "md5": md5, "id": name}
     if mode == "scimag" and MD5.fullmatch(md5):

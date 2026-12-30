@@ -253,6 +253,7 @@ class JobManager:
         retention_seconds=DEFAULT_RETENTION_SECONDS,
         cleanup_interval=DEFAULT_SWEEP_INTERVAL,
         live=None,
+        manycopies=None,
         library=None,
     ):
         self.search = search
@@ -265,6 +266,7 @@ class JobManager:
         self.retention_seconds = max(0.0, float(retention_seconds))
         self.cleanup_interval = max(0.01, float(cleanup_interval))
         self.live = live
+        self.manycopies = manycopies
         self._live_slot_jobs = set()
         self._lock = threading.RLock()
         self._stopping = threading.Event()
@@ -892,6 +894,14 @@ class JobManager:
             title = str(args.get("title") or "").strip()[:300]
             params = {"mode": "zlive", "id": book_id, "confirm": bool(args.get("confirm"))}
             return mode, params, title or book_id, f"zlive:{book_id}"
+        if mode == "manycopies":
+            import manycopies_live
+            kind, key = manycopies_live.validate_key(args.get("kind"), args.get("key"))
+            if kind == "pg":
+                raise manycopies_live.ManyCopiesError("unsupported_format")
+            title = str(args.get("title") or "").strip()[:300]
+            params = {"mode": "manycopies", "kind": kind, "key": key, "confirm": bool(args.get("confirm"))}
+            return mode, params, title or key, f"manycopies:{kind}:{key}"
         if mode == "file":
             digest = str(args.get("md5") or "").strip().lower()
             if not re.fullmatch(r"[0-9a-f]{32}", digest):
@@ -914,8 +924,16 @@ class JobManager:
             if cached and cached.get("title"):
                 author = ", ".join((cached.get("authors") or [])[:2])
                 title = (cached["title"] + (f" — {author}" if author else ""))[:300]
+        if mode == "manycopies" and self.manycopies is not None:
+            try:
+                cached = self.manycopies.cache.get_row(params["kind"], params["key"])
+            except Exception:
+                cached = None
+            if cached and cached.get("title"):
+                author = cached.get("author") or ""
+                title = (cached["title"] + (f" — {author}" if author else ""))[:300]
         client = self._client_id(client_id)
-        if mode == "zlive":
+        if mode in ("zlive", "manycopies"):
             params["client"] = client
         now = time.time()
         with self._lock:
@@ -990,6 +1008,8 @@ class JobManager:
     def _held(self, params):
         if params["mode"] == "zlive":
             return self.live.held(params["id"]) if self.live is not None else None
+        if params["mode"] == "manycopies":
+            return self.manycopies.held(params["kind"], params["key"]) if self.manycopies is not None else None
         if self.library is None:
             return None
         if params["mode"] == "open":
@@ -1319,6 +1339,26 @@ class JobManager:
             target["zlive_result"] = result
             params["extension"] = result.get("extension")
             return Path(result["path"]), False
+        if mode == "manycopies":
+            if self.manycopies is None:
+                raise ValueError("Many Copies is not configured")
+            job_id = target.get("job_id")
+            stage_root = self.downloads / ".manycopies-staging" / str(job_id or uuid.uuid4().hex)
+            stage_root.mkdir(parents=True, exist_ok=True)
+            target["path"] = stage_root
+            job_progress.emit("resolving", 0, 0, "Preparing Many Copies download")
+            result = self.manycopies.download(
+                params["kind"],
+                params["key"],
+                stage_root,
+                client=params.get("client", ""),
+                progress_cb=lambda text: self._on_zlive_progress(job_id, text),
+                should_stop=lambda: self._stopping.is_set() or job_id in self._cancelled,
+                owner=job_id,
+            )
+            target["manycopies_result"] = result
+            params["extension"] = result.get("extension")
+            return Path(result["path"]), False
         if mode == "open":
             target_path = open_papers.target_path(params["doi"], folder)
             target["path"] = target_path
@@ -1364,7 +1404,7 @@ class JobManager:
                     "The local copy no longer matches its catalog MD5. "
                     "Remove that file from downloads and request it again."
                 )
-        if params["mode"] == "zlive":
+        if params["mode"] in ("zlive", "manycopies"):
             import zlib_live
             extension = zlib_live._clean_text(params.get("extension"), 20) or ebook_convert.file_extension(raw_path)
             if extension not in zlib_live.LEGACY_EXTENSIONS:

@@ -56,6 +56,7 @@ SHARED = (
     "src/ui/ListPager.tsx",
     "src/ui/LiveControls.tsx",
     "src/ui/LiveZ.tsx",
+    "src/ui/ManyCopies.tsx",
     "src/ui/MoreMenu.tsx",
     "src/ui/once-seen.ts",
     "src/ui/parts.css",
