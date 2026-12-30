@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -31,6 +32,9 @@ _VOLUME = re.compile(rf"(?i)(?:\b(?:volumes?|vols?|parts?|band|bände|tomes?|tom
 _VOLUME_AT_END = re.compile(r"\s([IVX]{1,6}|\d{1,2})$")
 _COUNTED = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 _PRINTED_ISBN = re.compile(r"(?<![\dA-Z])(?:97[89][\s‐-―-]?)?\d(?:[\s‐-―-]?\d){8}[\s‐-―-]?[\dX](?![\dA-Z])")
+_LABEL = re.compile(r"(?:SBN|BOOK NUMBER)[^\d]{0,12}(?:1[03]\b[^\d]{0,6})?$")
+_PUBLISHER_LINK = re.compile(r"[A-Z]\.[A-Z]{2,}/$")
+_GAP = re.compile(r"[\s‐-―-]")
 _ROMAN = {"m": 1000, "d": 500, "c": 100, "l": 50, "x": 10, "v": 5, "i": 1}
 
 
@@ -55,11 +59,18 @@ def valid_isbn(value: str) -> bool:
     return False
 
 
+def is_marked_as_isbn(number: str, before: str) -> bool:
+    if len(re.sub(r"[^\dX]", "", number)) == 13:
+        return not before.endswith("/") or bool(_PUBLISHER_LINK.search(before))
+    return bool(_LABEL.search(before)) or len(_GAP.split(number)) == 4 and bool(_GAP.match(number[-2]))
+
+
 def printed_isbns(text: str) -> list[str]:
     found: list[str] = []
-    for match in _PRINTED_ISBN.finditer(text.upper()):
+    text = text.upper()
+    for match in _PRINTED_ISBN.finditer(text):
         value = re.sub(r"[^\dX]", "", match.group())
-        if valid_isbn(value) and value not in found:
+        if valid_isbn(value) and value not in found and is_marked_as_isbn(match.group(), text[max(0, match.start() - 40):match.start()]):
             found.append(value)
     return found
 
@@ -109,8 +120,9 @@ def check_against_book(payload: dict, text: str, imprint_text: str) -> dict:
     fixed, confidence = dict(payload), dict(payload.get("confidence") or {})
     on_paper = printed_isbns(text)
     isbn = str(fixed.get("isbn") or "").upper()
-    if isbn not in on_paper:
-        own = printed_isbns(imprint_text) or (on_paper if len(on_paper) == 1 else [])
+    own = printed_isbns(imprint_text)
+    if isbn not in (own or on_paper):
+        own = own or (on_paper if len(on_paper) == 1 else [])
         fixed["isbn"] = own[0] if own else None
         if fixed["isbn"]:
             confidence["identifiers"] = max(FOUND_CONFIDENCE, confidence.get("identifiers") or 0)
@@ -316,9 +328,19 @@ def fill(payload: dict, records: list[dict], gaps: list[str], exact: bool) -> tu
     return fixed, sources
 
 
+def is_cited(payload: dict) -> bool:
+    if not payload.get("isbn") or not payload.get("year") or int(payload["year"]) >= FIRST_ISBN_YEAR:
+        return False
+    return not any(same_title(payload, entry) for entry in by_isbn(payload["isbn"]))
+
+
 def complete(payload: dict, last_try: bool = True, filename: str = "") -> tuple[dict, dict[str, str]]:
+    if os.environ.get("BABEL_CATALOGUES_ENABLED", "1").lower() in ("0", "false", "no"):
+        return payload, {}
+    with contextlib.suppress(Unreachable, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        payload = {**payload, "isbn": None} if is_cited(payload) else payload
     gaps = missing(payload)
-    if not (gaps or lacks_isbn(payload)) or os.environ.get("BABEL_CATALOGUES_ENABLED", "1").lower() in ("0", "false", "no"):
+    if not (gaps or lacks_isbn(payload)):
         return payload, {}
     fixed, sources = payload, {}
     try:

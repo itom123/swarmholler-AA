@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 
+import catalogue
 import plain_title
 import reading_room
 import reading_room_scans
@@ -37,6 +38,14 @@ def asked_for_gaps(item: sqlite3.Row) -> bool:
     return json.loads(item["extra"] or "{}").get("gaps") == "asked"
 
 
+def is_of_the_file(item: sqlite3.Row, payload: dict) -> bool:
+    return reading_room_scans.same_work(f"{item['title']} {item['subtitle'] or ''}", f"{payload.get('title') or ''} {payload.get('subtitle') or ''}")
+
+
+def may_change_kind(item: sqlite3.Row, kind: str, payload: dict) -> bool:
+    return not asked_for_gaps(item) or kind == "journal" and bool(payload.get("journal_name")) and is_of_the_file(item, payload)
+
+
 def right_kind(item: sqlite3.Row, extension: str, payload: dict) -> str:
     found = payload.get("detected_kind")
     sure = (payload.get("confidence") or {}).get("kind") or 0
@@ -62,8 +71,11 @@ def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str
     if not item or not stored:
         return
     is_unnamed = is_placeholder(item["title"], stored["original_filename"])
-    if asked_for_gaps(item) and not is_unnamed and not reading_room_scans.same_work(f"{item['title']} {item['subtitle'] or ''}", f"{payload.get('title') or ''} {payload.get('subtitle') or ''}"):
+    if asked_for_gaps(item) and not is_unnamed and not is_of_the_file(item, payload):
         return
+    volume = catalogue.volumes(catalogue.full_title(dict(item)))
+    if "isbn" in sources and volume and volume != catalogue.volumes(catalogue.full_title(payload)):
+        payload = {**payload, "isbn": None}
     listed = of_the_listing(conn, item, payload, sources)
     fresh_title = is_unnamed or "title" in listed or is_cut_off(item["title"], payload.get("title"))
     title, is_part = plain_title.plain(payload.get("title"), payload.get("authors"))

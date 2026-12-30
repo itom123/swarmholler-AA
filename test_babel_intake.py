@@ -142,6 +142,32 @@ class Intake(unittest.TestCase):
         self.assertFalse(self.lane.step(self.conn))
         self.assertEqual({self.item(one)["extra"].get("gaps") for one in (whole, paper)}, {None})
 
+    def test_only_an_article_of_a_named_journal_moves_to_the_journals(self):
+        item = self.conn.execute("SELECT * FROM items WHERE id=?", (self.add("A Paper on Gardens", extra={"gaps": "asked"}),)).fetchone()
+        paper = {"title": "A Paper on Gardens", "journal_name": "Made Studies"}
+        for kind, payload, wanted in (("journal", paper, True), ("journal", {**paper, "journal_name": None}, False), ("journal", {**paper, "title": "Other Matters"}, False), ("book", paper, False)):
+            with self.subTest(kind=kind, **payload):
+                self.assertEqual(details.may_change_kind(item, kind, payload), wanted)
+
+    def test_a_volume_does_not_take_the_number_of_the_set_from_a_catalogue(self):
+        found = {"title": "Made Works", "year": 1984, "isbn": "9780306406157", "confidence": {}}
+        for title, sources, wanted in (("Made Works, Volume 2", {"isbn": "open library"}, None), ("Made Works, Volume 2", {}, "9780306406157"), ("Made Works", {"isbn": "open library"}, "9780306406157")):
+            item_id = self.add(title, extra={"gaps": "asked"})
+            details.use(self.conn, item_id, found, sources)
+            with self.subTest(title=title, sources=sources):
+                self.assertEqual((self.item(item_id)["isbn"], self.item(item_id)["year"]), (wanted, 1984))
+
+    def test_an_entry_that_was_looked_at_does_not_go_back_to_review(self):
+        said = {"detected_kind": "journal", "title": "A Paper", "confidence": {"title": 0.9, "kind": 0.9}}
+        for gaps, changed in (("looked", 0), (None, 1)):
+            item_id = self.add("A Paper", extra={"gaps": gaps})
+            self.conn.execute("INSERT INTO enrichment_jobs(item_id,status,created_at,available_at) VALUES(?,'succeeded',?,?)", (item_id, server.now_iso(), server.now_iso()))
+            self.conn.execute(
+                "INSERT INTO enrichment_suggestions(item_id,job_id,payload,confidence,source,model,prompt_version,generated_at) VALUES(?,last_insert_rowid(),?,'{}','model','m','v',?)", (item_id, json.dumps(said), server.now_iso()))
+            self.conn.commit()
+            with self.subTest(gaps=gaps):
+                self.assertEqual(server.reconcile_enrichment_status(self.conn, item_id), changed)
+
     def test_gaps_are_filled_and_known_details_stay(self):
         found = {"title": "A Bare Tale of Gardens", "authors": ["Ada Maker"], "year": 2021, "publisher": "Made", "confidence": {}}
         for title, payload, wanted in (

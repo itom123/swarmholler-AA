@@ -682,7 +682,7 @@ def _run_job(conn, job, item, f, path: Path):
                 if retry_later(conn, job, item_id):
                     return
         status = metadata_quality.job_status(payload, kind, "model")
-        if kind != item["kind"] and status == "succeeded" and not details.asked_for_gaps(item):
+        if kind != item["kind"] and status == "succeeded" and details.may_change_kind(item, kind, payload):
             conn.execute("UPDATE items SET kind=? WHERE id=? AND kind=?", (kind, item_id, item["kind"]))
     finish_job(conn, item_id, job_id, payload, source, model, status, extracted.get("page_count"), sources)
     conn.commit()
