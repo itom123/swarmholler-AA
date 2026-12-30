@@ -130,6 +130,13 @@ class Places(unittest.TestCase):
     def test_an_answer_that_repeats_itself_is_not_used(self):
         self.assertEqual(text_layer.page_words("<|det|>text [250, 80, 750, 120]<|/det|>" + "again and " * 200, text_layer.ink_of(bars(*PAGE))), [])
 
+    def test_a_paragraph_that_the_engine_invents_on_an_empty_page_is_not_used(self):
+        invented = "<|det|>text [224, 107, 504, 252]<|/det|>1. 某公司于2017年1月1日审议通过了《关于使用部分闲置募集资金进行现金管理的议案》。<|end|>\n"
+        self.assertEqual(text_layer.parts(invented), [])
+        self.assertEqual([text.strip() for _, _, text in text_layer.parts(invented + "<|det|>title [255, 529, 920, 604]<|/det|>古典时代")], ["古典时代"])
+        self.assertEqual(text_layer.parts(invented.replace("闲置", "置闲")), [])
+        self.assertEqual(ocr_engine.plain_text(invented), "")
+
     def test_a_part_that_comes_again_is_used_once(self):
         again = "<|det|>text [100, 100, 200, 120]<|/det|>1960\n"
         self.assertEqual(len(text_layer.parts(again * 5 + again.replace("1960", "1961"))), 2)

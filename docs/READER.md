@@ -46,7 +46,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `manuscript.js`, `repack.js` | [Prepare a copy of an EPUB](#how-an-epub-is-set) for the engine |
 | `prints.js` | Finds the [page numbers of the print](#the-page-numbers-of-the-print) in it |
 | `setter.js` | Our rules for the page, in the worker of the engine |
-| `numbers.js`, `printed.js`, `quote.js` | Name the pages, find a printed page, and copy a quotation with its page |
+| `numbers.js`, `labels.js`, `printed.js`, `quote.js` | Name the pages, find a printed page, and copy a quotation with its page |
 | `passage.js` | Finds the words of a page in the other form |
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
@@ -201,6 +201,18 @@ On 28 December 2026, 294 of the 389 EPUB files in the library had such numbers. 
 `test_reader_prints.mjs` checks the signs, true and false. The Chrome check `printedPages` reads a made-up book.
 
 **Limits:** Original pages have no numbers in the margin. If the engine puts the notes from the end of a book under the text, the printed pages of these notes are not there. A picture page without words has no number of its own.
+
+### The page names in a PDF
+
+A PDF can name its pages. The reader uses these names, but not if a program made them (`labels.js`):
+
+| Names | The reader shows |
+| --- | --- |
+| `000106.pdg`: the numbered pages of a DuXiu scan | `106`. In both such books of the library, the number is the printed page number (compared on 30 December 2026) |
+| Other file names, such as `cov001.pdg` or `docu0333.JPG`, and each other name in such a file | The number of the page in the file, in brackets if other pages have a name |
+| `A` to `Z`, then `AA` to `ZZ`, and so on, up to four letters or more | The same |
+
+The record of the book keeps the names of the PDF, so books that are open on other devices need no change. The Shelf counts to the last page that has a number: `9 of 520`, not `9 of Back Cover`. A long name ends with dots before the menu button.
 
 ## The last page
 
