@@ -1,214 +1,134 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { toast } from '@/app/toast'
-import { csrfHeader } from '@/library/csrf'
-import { CLIENT_ID } from '@/library/client-id'
+import { useEffect, useMemo, useRef } from 'react'
+import { GlassButton } from '@/components/liquid-glass'
+import { addressOfCopy, bylineOf, COPIES_PAGE_SIZE, deedsOfCopy, detailsOfCopy, hasCopy, namesOfCopy, resultOfCopy, sizeOf, type CopiesGroup, type CopiesRow } from '@/library/copies'
+import { fill, pad, T } from '@/library/copy'
+import type { Deed, Vault } from '@/library/found'
+import { LZ, MC } from '@/library/live-copy'
+import { ageStamp } from '@/library/time'
 import type { QueueResult } from '@/library/types'
+import type { CopiesLookup } from '@/library/useManyCopies'
+import { FoundActions, useRoom } from './FoundActions'
+import { GlassStrip } from './GlassStrip'
+import { Hit, wordsOf } from './Hit'
+import { AlertIcon, CopiesIcon, DownloadIcon, ExternalIcon } from './icons'
+import { revealSection } from './ListPager'
+import { MoreMenu } from './MoreMenu'
+import { Chip } from './parts'
+import { Pager } from './Results'
+import { SectionHead } from './SectionHead'
+import { COPIES, COPIES_SOFT, SOFT } from './tones'
 
-type Group = 'books' | 'gutenberg' | 'articles'
+type Queued = (made: QueueResult, title: string, offer?: boolean) => void
+type Props = { copies: CopiesLookup; vault?: Vault; onQueued: Queued }
 
-type Row = {
-  source: 'manycopies'
-  kind: 'book' | 'pg' | 'article'
-  key: string
-  title: string
-  author: string
-  year: string
-  lang: string
-  format: string
-  bytes: number
-  doi: string
-  local?: { state: string }
-}
-
-type Page = {
-  state: string
-  cached_at: string | null
-  group: Group
-  q: string
-  offset: number
-  next_offset: number | null
-  more: boolean
-  rows: Row[]
-  notice: string | null
-}
-
-type Status = { enabled: boolean; downloads_enabled: boolean; available: string }
-
-type Props = {
-  query: string
-  onQueued: (made: QueueResult, title: string) => void
-  onCount?: (count: number) => void
-}
-
-const TABS: { id: Group; label: string }[] = [
-  { id: 'books', label: 'Books' },
-  { id: 'gutenberg', label: 'Gutenberg' },
-  { id: 'articles', label: 'Articles' },
+const GROUPS: { value: CopiesGroup; label: string }[] = [
+  { value: 'books', label: MC.books },
+  { value: 'gutenberg', label: MC.gutenberg },
+  { value: 'articles', label: MC.articles },
 ]
 
-const sizeOf = (bytes: number) => (bytes <= 0 ? '' : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
+const saying = (codes: Record<string, string>, code: string) => codes[code] ?? codes.silent
+const leave = (row: CopiesRow) => { window.open(addressOfCopy(row), '_blank', 'noopener') }
 
-export function ManyCopies({ query, onQueued, onCount }: Props) {
-  const [status, setStatus] = useState<Status | null>(null)
-  const [group, setGroup] = useState<Group>('books')
-  const [offset, setOffset] = useState(0)
-  const [page, setPage] = useState<Page | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
-  const countRef = useRef(onCount)
-
+export function ManyCopies({ copies, vault, onQueued }: Props) {
+  const { page, loading, error, group } = copies
+  const lane = useRef<HTMLElement>(null)
+  const words = useMemo(() => wordsOf({ q: copies.query, title: '', author: '' }), [copies.query])
+  const place = page ? `${page.group} ${page.offset}` : ''
+  const shown = useRef(place)
   useEffect(() => {
-    countRef.current = onCount
-  }, [onCount])
-
-  useEffect(() => {
-    let alive = true
-    fetch('/api/live/manycopies/status', { cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((value) => {
-        if (alive) setStatus(value && typeof value.enabled === 'boolean' ? value : null)
-      })
-      .catch(() => {
-        if (alive) setStatus(null)
-      })
-    return () => {
-      alive = false
-    }
-  }, [])
-
-  useEffect(() => {
-    setOffset(0)
-  }, [query, group])
-
-  useEffect(() => {
-    if (!status?.enabled || !query.trim()) {
-      setPage(null)
-      setError(null)
-      setLoading(false)
-      countRef.current?.(0)
-      return
-    }
-    const ctrl = new AbortController()
-    setLoading(true)
-    const params = new URLSearchParams({ q: query, group, offset: String(offset) })
-    if (tick) params.set('refresh', '1')
-    fetch('/api/live/manycopies/search?' + params.toString(), {
-      cache: 'no-store',
-      credentials: 'same-origin',
-      signal: ctrl.signal,
-      headers: { Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID },
-    })
-      .then(async (res) => {
-        const body = await res.json().catch(() => null)
-        if (!res.ok) throw new Error(body?.error?.message || 'Many Copies did not answer.')
-        return body as Page
-      })
-      .then((body) => {
-        setPage(body)
-        setError(null)
-        countRef.current?.(body.rows.length)
-      })
-      .catch((err: Error) => {
-        if (ctrl.signal.aborted) return
-        setPage(null)
-        setError(err?.message || 'Many Copies did not answer.')
-        countRef.current?.(0)
-      })
-      .finally(() => {
-        if (!ctrl.signal.aborted) setLoading(false)
-      })
-    return () => ctrl.abort()
-  }, [status?.enabled, query, group, offset, tick])
-
-  const getCopy = useCallback(
-    async (row: Row) => {
-      if (!status?.downloads_enabled) return
-      const id = `${row.kind}:${row.key}`
-      setBusy(id)
-      try {
-        const res = await fetch('/api/jobs', {
-          method: 'POST',
-          cache: 'no-store',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Swarmholler-Client': CLIENT_ID, ...csrfHeader() },
-          body: JSON.stringify({ mode: 'manycopies', kind: row.kind, key: row.key, title: row.title, confirm: true }),
-        })
-        const body = await res.json().catch(() => null)
-        if (!res.ok) throw new Error(body?.error?.message || 'Many Copies did not accept this download.')
-        onQueued({ job_id: body.job.id, already: Boolean(body.reused) }, row.title)
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Many Copies did not accept this download.')
-      } finally {
-        setBusy(null)
-      }
-    },
-    [onQueued, status?.downloads_enabled],
-  )
-
-  if (!status?.enabled) return null
-
+    const moved = shown.current && place && shown.current !== place
+    shown.current = place
+    if (moved && lane.current) revealSection(lane.current)
+  }, [place])
+  if (!copies.started) return null
   const rows = page?.rows ?? []
   const from = page?.offset ?? 0
-  const canPrev = from > 0 && !loading
-  const canNext = Boolean(page?.more && page.next_offset != null) && !loading
-
+  const width = from + rows.length > 99 ? 3 : 2
+  const empty = !loading && !error && rows.length === 0
   return (
-    <section className="lane mc-lane" aria-labelledby="mc-title" data-busy={loading || undefined}>
-      <header className="mc-head">
-        <h3 id="mc-title" className="mc-title">Many Copies</h3>
-        <div className="mc-tabs" role="tablist" aria-label="Many Copies catalogue">
-          {TABS.map((tab) => (
-            <button key={tab.id} type="button" role="tab" aria-selected={group === tab.id} className="mc-tab" onClick={() => setGroup(tab.id)}>
-              {tab.label}
-            </button>
-          ))}
+    <section ref={lane} className={`lane${empty ? ' lane--empty' : ''}`} aria-labelledby="copies-title" aria-live="polite">
+      <SectionHead tone="copies" icon={<CopiesIcon />} title={MC.title} id="copies-title" from={from} count={rows.length}>
+        {empty && <span className="lane-head__none">{T.none}</span>}
+        {page?.savedAt != null && <Chip tone="warn">{LZ.saved(ageStamp(Date.now() - page.savedAt))}</Chip>}
+        <GlassStrip aria-label={MC.title} value={group} onValueChange={copies.show} size="md" options={GROUPS} className="copies-groups" />
+      </SectionHead>
+      {error && (
+        <div className="sz-note" role="status">
+          <AlertIcon className="size-4 shrink-0" /><p>{saying(MC.trouble, error)}</p>
+          <GlassButton size="sm" material="tinted" className={SOFT} onClick={copies.refresh}>{T.retry}</GlassButton>
         </div>
-        <button type="button" className="mc-refresh" onClick={() => setTick((n) => n + 1)} disabled={loading}>
-          Refresh
-        </button>
-      </header>
-      {!query.trim() && <p className="mc-note">Search the catalogue to find books, Gutenberg texts and articles.</p>}
-      {query.trim() && loading && !page && <p className="mc-note" role="status">Searching Many Copies…</p>}
-      {query.trim() && error && !loading && <p className="mc-error" role="alert">{error}</p>}
-      {query.trim() && page && rows.length === 0 && !loading && <p className="mc-note">No Many Copies records on this page.</p>}
-      {rows.length > 0 && (
-        <ol className="mc-rows" aria-busy={loading}>
-          {rows.map((row) => {
-            const id = `${row.kind}:${row.key}`
-            const canDownload = status.downloads_enabled && row.kind !== 'pg' && row.bytes > 0
-            const meta = [row.year, row.lang, row.format.toUpperCase(), sizeOf(row.bytes)].filter(Boolean).join(' · ')
-            return (
-              <li key={id} className="mc-row">
-                <span className="mc-kind">{row.kind === 'pg' ? 'GUTENBERG' : row.kind.toUpperCase()}</span>
-                <div className="mc-body">
-                  <strong className="mc-row-title">{row.title || row.key}</strong>
-                  {row.author && <span className="mc-author">{row.author}</span>}
-                  {meta && <span className="mc-meta">{meta}</span>}
-                </div>
-                <div className="mc-actions">
-                  <a className="mc-link" href={`https://manycopies.org/?q=${encodeURIComponent(row.title || row.key)}`} target="_blank" rel="noopener noreferrer">
-                    Open
-                  </a>
-                  {canDownload && (
-                    <button type="button" className="mc-get" onClick={() => getCopy(row)} disabled={busy === id}>
-                      {busy === id ? 'Waiting…' : 'Get a copy'}
-                    </button>
-                  )}
-                </div>
-              </li>
-            )
-          })}
+      )}
+      {loading && !page && (
+        <ol className="recs recs--skeleton" aria-label={T.status.searching}>
+          {[0, 1, 2].map((n) => <li className="rec rec--copies rec--skeleton" key={n}><span className="sk sk--n" /><div className="rec__body"><span className="sk sk--title" /><span className="sk sk--by" /></div></li>)}
         </ol>
       )}
-      {query.trim() && page && (page.more || from > 0) && (
-        <footer className="mc-foot">
-          <button type="button" className="mc-page" onClick={() => setOffset(Math.max(0, from - 20))} disabled={!canPrev}>Previous</button>
-          <span className="mc-count">Showing {rows.length} from {from + 1}</span>
-          <button type="button" className="mc-page" onClick={() => page.next_offset != null && setOffset(page.next_offset)} disabled={!canNext}>Next</button>
+      {rows.length > 0 && (
+        <ol className="recs" data-paging={loading ? 'true' : 'false'} aria-busy={loading}>
+          {rows.map((row, i) => <CopyCard key={row.id} row={row} n={pad(from + i + 1, width)} words={words} copies={copies} vault={vault} onQueued={onQueued} />)}
+        </ol>
+      )}
+      {page && (from > 0 || page.next !== null) && (
+        <footer className="lane__foot">
+          <Pager label={fill(T.page, { p: from / COPIES_PAGE_SIZE + 1 })} ariaLabel={MC.pagesA11y} className={COPIES_SOFT} canPrev={from > 0} canNext={page.next !== null} busy={loading} onPrev={() => copies.goTo(Math.max(0, from - COPIES_PAGE_SIZE))} onNext={() => copies.goTo(page.next!)} />
         </footer>
       )}
     </section>
   )
+}
+
+function CopyCard({ row, n, words, copies, vault, onQueued }: Props & { row: CopiesRow; n: string; words: string[] }) {
+  const byline = bylineOf(row, words)
+  const size = sizeOf(row)
+  return (
+    <li className="rec rec--copies" data-source="COPIES">
+      <span className="rec__n">{n}</span>
+      <div className="rec__body">
+        <h4 className="rec__title"><Hit text={row.title} words={words} /></h4>
+        {byline && <p className="rec__by"><Hit text={byline} words={words} /></p>}
+        <ul className="chips">
+          {row.format && <li className="chip chip--format">{row.format}</li>}
+          {row.year && <li className="chip">{row.year}</li>}
+          {row.language && <li className="chip">{row.language}</li>}
+          {size && <li className="chip">{size}</li>}
+          {row.isListed && <li className="chip chip--file">{LZ.localLabel.catalogue}</li>}
+        </ul>
+      </div>
+      <div className="rec__side">
+        {hasCopy(row) && copies.status.downloads
+          ? <CopyActions row={row} copies={copies} vault={vault} onQueued={onQueued} />
+          : <GlassButton size="md" material="tinted" className={COPIES} icon={<ExternalIcon />} iconPosition="start" data-row="" aria-label={(row.kind === 'pg' ? MC.openText : MC.openRecord)(row.title)} onClick={() => leave(row)}>{LZ.open}</GlassButton>}
+      </div>
+    </li>
+  )
+}
+
+function CopyActions({ row, copies, vault, onQueued }: Props & { row: CopiesRow }) {
+  const room = useRoom()
+  const order = copies.orders[row.id]
+  const busy = order === 'busy'
+  const trouble = order && !busy ? saying(MC.why, order) : undefined
+  const entries = [{ label: MC.openSite, onSelect: () => leave(row) }]
+  const details = vault && detailsOfCopy(row)
+  const spot = vault?.place(namesOfCopy(row))
+  const deeds = vault ? deedsOfCopy(row, vault) : []
+  const fetchNow = () => copies.fetchNow(row, details).then((made) => { if (made) onQueued(made, row.title, deeds.includes('add') && spot?.at !== 'here') })
+  if (!vault || !spot || !details) {
+    return (
+      <>
+        {trouble && <span className="rec__reason" role="status">{trouble}</span>}
+        <GlassButton size="md" material="tinted" className={COPIES} icon={busy ? <span className="spin" /> : <DownloadIcon />} iconPosition="start" disabled={busy} data-row="" onClick={() => void fetchNow()}>{trouble ? T.retry : LZ.download}</GlassButton>
+        <MoreMenu label={fill(T.moreA11y, { title: row.title })} entries={entries} />
+      </>
+    )
+  }
+  const press = (deed: Deed) => {
+    if (busy) return
+    if (deed === 'download') return fetchNow()
+    copies.mark(row)
+    return vault[deed](resultOfCopy(row), details)
+  }
+  const again = () => press(trouble ? 'download' : spot.at === 'failed' ? spot.again : 'add')
+  return <FoundActions row title={row.title} tone={COPIES} place={spot} deeds={deeds} room={room} busy={busy} trouble={trouble} entries={entries} onDeed={press} onAgain={again} onWarm={vault.warm} />
 }

@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { toast } from '@/app/toast'
 import { AD } from '@/copy/admin'
-import { LZ } from '@/library/live-copy'
-import type { LiveFlags, LiveHost } from '@/library/live-types'
+import { LZ, MC } from '@/library/live-copy'
+import type { CopiesFlags, CopiesHost, LiveFlags, LiveHost } from '@/library/live-types'
 import { soonStamp } from '@/library/time'
 import { send } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { Chip, Empty, Facts, Panel, Stamp, Stat, TextArea, TextField, type ChipTone } from '@/ui/kit'
-import { hostFacts, LiveSwitches } from '@/ui/LiveControls'
+import { CopiesSwitches, hostFacts, LiveSwitches } from '@/ui/LiveControls'
 import { MoreMenu } from '@/ui/MoreMenu'
 
 type Account = {
@@ -31,6 +31,7 @@ type Pool = { enabled: number; available: number; quota_known: number; remaining
 const SZ = AD.sourcez
 const H = LZ.host
 const PATH = '/api/v2/admin/live'
+const COPIES_PATH = '/api/v2/admin/manycopies'
 const time = (value?: string | null) => (value ? Date.parse(value) : 0)
 
 const ATTENTION: Record<string, { label: string; tone: ChipTone }> = {
@@ -57,6 +58,7 @@ type Open = 'add' | 'several' | 'clear' | { remove: string } | null
 export function LiveAdminPage() {
   const [live, setLive] = useState<LiveHost | null>(null)
   const [pool, setPool] = useState<Pool | null>(null)
+  const [copies, setCopies] = useState<CopiesHost | null>(null)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<Open>(null)
@@ -69,6 +71,7 @@ export function LiveAdminPage() {
     } catch { setFailed(true) }
   }, [])
   useEffect(() => { void load() }, [load])
+  useEffect(() => { void send(COPIES_PATH, 'GET').then(setCopies, () => {}) }, [])
 
   const run = async <T,>(work: Promise<T>, show: (answer: T) => void, done?: string) => {
     setBusy(true)
@@ -90,6 +93,7 @@ export function LiveAdminPage() {
   const accounts = pool?.accounts ?? []
   const attention = accounts.filter(lookOf).length
   const save = (patch: Partial<LiveFlags>) => quietly(run(send(PATH, 'POST', patch), (next: LiveHost | LiveFlags) => setLive('flags' in next ? next : { ...live, flags: next }), H.saved))
+  const saveCopies = (patch: Partial<CopiesFlags>) => quietly(run(send(COPIES_PATH, 'POST', patch), setCopies, H.saved))
   const account = (path: string, done: string, method = 'POST') => run(send(`${PATH}/accounts${path}`, method, method === 'POST' ? {} : undefined), setPool, done)
 
   return (
@@ -102,22 +106,25 @@ export function LiveAdminPage() {
       </div>
       <div className="pair pair--top">
         <Panel title={H.lookup}><LiveSwitches flags={flags} busy={busy} onSave={save} /></Panel>
-        <Panel
-          title={H.system}
-          actions={(
-            <MoreMenu
-              label={AD.common.more(H.system)}
-              disabled={busy}
-              entries={[
-                { label: H.check, onSelect: () => quietly(run(send(`${PATH}/check`, 'POST', {}), setLive, H.checked).then(load)) },
-                '-',
-                { label: H.clearCache, onSelect: () => setOpen('clear'), destructive: true },
-              ]}
-            />
-          )}
-        >
-          <Facts rows={hostFacts(live)} />
-        </Panel>
+        <div>
+          <Panel
+            title={H.system}
+            actions={(
+              <MoreMenu
+                label={AD.common.more(H.system)}
+                disabled={busy}
+                entries={[
+                  { label: H.check, onSelect: () => quietly(run(send(`${PATH}/check`, 'POST', {}), setLive, H.checked).then(load)) },
+                  '-',
+                  { label: H.clearCache, onSelect: () => setOpen('clear'), destructive: true },
+                ]}
+              />
+            )}
+          >
+            <Facts rows={hostFacts(live)} />
+          </Panel>
+          {copies && <Panel title={MC.title}><CopiesSwitches flags={copies.flags} busy={busy} onSave={saveCopies} /></Panel>}
+        </div>
       </div>
       <Panel
         title={SZ.accounts}

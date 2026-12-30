@@ -24,6 +24,7 @@ class FakeLegacy(BaseHTTPRequestHandler):
     requests: list[dict] = []
     jobs: list[dict] = []
     flags = {"search_enabled": True, "downloads_enabled": True, "auto_fallback": False, "per_client_daily_downloads": 5}
+    copies = {"search_enabled": False, "downloads_enabled": False}
     cleared = 0
     checked = 0
 
@@ -54,6 +55,8 @@ class FakeLegacy(BaseHTTPRequestHandler):
             self._send(200, {"state": "fresh", "cached_at": None, "page": 1, "total_pages": 1, "rows": [{"id": "1:abcd", "title": "Synthetic Live Title", "authors": ["Test Author"], "local": {"state": "none"}}], "notice": None})
         elif path == "/api/jobs":
             self._send(200, {"jobs": type(self).jobs, "cursor": 1.0})
+        elif path == "/api/admin/manycopies":
+            self._send(200, {"flags": dict(type(self).copies)})
         elif path == "/api/admin/live":
             if entry["headers"].get("x-swarmholler-admin") != "1":
                 self._send(403, {"error": {"code": "forbidden", "message": "Admin routes are local-only"}})
@@ -100,6 +103,9 @@ class FakeLegacy(BaseHTTPRequestHandler):
                 return
             type(self).flags = merged
             self._send(200, merged)
+        elif path == "/api/admin/manycopies":
+            type(self).copies = {**type(self).copies, **body}
+            self._send(200, type(self).copies)
         elif path == "/api/admin/live/check":
             if entry["headers"].get("x-swarmholler-admin") != "1":
                 self._send(403, {"error": {"code": "forbidden", "message": "Admin routes are local-only"}})
@@ -321,6 +327,16 @@ class BabelLiveIntegration(unittest.TestCase):
         rows = self.audit_rows("live.settings.update")
         self.assertTrue(rows and rows[-1]["actor_user_id"] == 1 and rows[-1]["target_id"] == "source-z-live")
         self.assertEqual(json.loads(rows[-1]["detail_json"]), {"keys": ["auto_fallback", "downloads_enabled"]})
+
+    def test_11b_many_copies_has_its_own_switches_for_the_librarian_only(self):
+        for path in ("/api/v2/admin/manycopies", "/api/admin/manycopies"):
+            self.assertEqual(self.req("GET", path, uid=2)[0], 403, path)
+        self.assertEqual(FakeLegacy.requests, [])
+        self.assertEqual(self.admin_post("/api/v2/admin/manycopies", {"max_rows": 5})[0], 400)
+        status, data = self.admin_post("/api/v2/admin/manycopies", {"search_enabled": True, "max_rows": 5})
+        self.assertEqual((status, data["flags"]), (200, {"search_enabled": True, "downloads_enabled": False}))
+        rows = self.audit_rows("live.settings.update")
+        self.assertEqual((rows[-1]["target_id"], json.loads(rows[-1]["detail_json"])), ("many-copies-live", {"keys": ["search_enabled"]}))
 
     def test_12_admin_check_and_clear_cache_audited(self):
         status, data = self.admin_post("/api/v2/admin/live/check")

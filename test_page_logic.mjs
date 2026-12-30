@@ -542,20 +542,20 @@ test('repositories come before files, and each match has its own key', () => {
 })
 
 const { readChoice, saveChoice, shownSections, turn } = await from('section-filter')
-const SECTIONS = ['sec-library', 'sec-notes', 'sec-github', 'sec-zlib', 'sec-index']
+const SECTIONS = ['sec-library', 'sec-notes', 'sec-github', 'sec-zlib', 'sec-copies', 'sec-index']
 
 test('GitHub is off until the reader switches it on, and the choice is remembered', () => {
   const store = new Map()
   const shelf = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }
-  assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), ['sec-library', 'sec-notes', 'sec-zlib', 'sec-index'])
+  assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), ['sec-library', 'sec-notes', 'sec-zlib', 'sec-copies', 'sec-index'])
   saveChoice(shelf, turn(readChoice(shelf), SECTIONS, 'sec-github'))
   assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), SECTIONS)
   saveChoice(shelf, turn(readChoice(shelf), SECTIONS, 'sec-zlib'))
-  assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), ['sec-library', 'sec-notes', 'sec-github', 'sec-index'])
+  assert.deepEqual(shownSections(readChoice(shelf), SECTIONS), ['sec-library', 'sec-notes', 'sec-github', 'sec-copies', 'sec-index'])
 })
 
 test('one section always stays on, also for a person who does not see GitHub', () => {
-  const only = { 'sec-library': false, 'sec-notes': false, 'sec-github': true, 'sec-zlib': false, 'sec-index': false }
+  const only = { 'sec-library': false, 'sec-notes': false, 'sec-github': true, 'sec-zlib': false, 'sec-copies': false, 'sec-index': false }
   assert.equal(turn(only, SECTIONS, 'sec-github'), only)
   const others = SECTIONS.filter((id) => id !== 'sec-github')
   assert.deepEqual(shownSections(only, others), others)

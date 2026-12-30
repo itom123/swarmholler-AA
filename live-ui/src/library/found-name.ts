@@ -3,6 +3,7 @@ export type FoundResult =
   | { mode: 'file'; md5: string; id: string }
   | { mode: 'open'; doi: string }
   | { mode: 'scimag'; doi: string; md5: string }
+  | { mode: 'manycopies'; kind: 'book' | 'article'; key: string }
 
 export type FoundDetails = {
   title: string
@@ -20,5 +21,6 @@ const plainDoi = (doi: string) => doi.trim().toLowerCase().replace(/^(?:doi:\s*|
 
 export function foundAs(result: FoundResult): string {
   if (result.mode === 'zlive') return `zlive:${result.id}`
+  if (result.mode === 'manycopies') return `manycopies:${result.kind}:${result.key}`
   return result.mode === 'open' ? `doi:${plainDoi(result.doi)}` : `md5:${result.md5.trim().toLowerCase()}`
 }

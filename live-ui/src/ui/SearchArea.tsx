@@ -6,50 +6,29 @@ import type { SpellSuggestion } from '@/library/types'
 import type { Library } from '@/library/useLibrary'
 import { PageHead } from './parts'
 import { InlineField, SearchField } from './GlassField'
-import { GlassStrip } from './GlassStrip'
-import { ConeIcon, GlobeIcon, OfflineIcon, SearchIcon, SlidersIcon } from './icons'
-import { SEARCHED } from './tones'
+import { GlobeIcon, OfflineIcon, SearchIcon, SlidersIcon } from './icons'
+import { SEARCHED, SOFT } from './tones'
 
-type TopProps = { lib: Library; fieldsOpen: boolean; filter: ReactNode; hasIndex: boolean; onToggleFields: () => void; onSource: (code: string) => void }
+type TopProps = { lib: Library; filter: ReactNode; fieldsOpen: boolean; onToggleFields: () => void; onLocal: () => void }
 
-export function SearchTop({ lib, fieldsOpen, filter, hasIndex, onToggleFields, onSource }: TopProps) {
-  const ready = lib.sources.filter((s) => !s.unavailable)
-  const soon = lib.sources.filter((s) => s.unavailable)
+export function SearchTop({ lib, filter, fieldsOpen, onToggleFields, onLocal }: TopProps) {
   return (
-    <div className="col">
-      <PageHead id="lib-h1" title={T.heading} aside={filter} />
+    <div className="col search-top">
+      <PageHead id="lib-h1" title={T.heading} aside={(
+        <>
+          <GlassButton size="lg" className="fields-toggle w-12 !px-0" aria-label={T.fieldsToggle} aria-expanded={fieldsOpen} aria-controls="lib-fields" onClick={onToggleFields}>
+            <SlidersIcon />
+          </GlassButton>
+          {filter}
+        </>
+      )} />
 
-      <div className="sources">
-        {hasIndex && <div className="sources__tabs">
-          <GlassStrip
-            aria-label={T.sourceLabel}
-            value={lib.source}
-            onValueChange={onSource}
-            size="md"
-            options={ready.map((s) => ({ value: s.code, label: s.label, icon: s.kind === 'remote' ? <GlobeIcon /> : undefined }))}
-          />
-          {soon.map((s) => (
-            <span key={s.code} className="src-soon" role="img" aria-label={fill(T.sourceSoonTip, { label: s.label })} title={fill(T.sourceSoonTip, { label: s.label })}>
-              {s.code}
-              <ConeIcon />
-            </span>
-          ))}
-        </div>}
-        {hasIndex && <GlassSelect
-          label={T.sourceLabel}
-          value={lib.source}
-          onValueChange={(v) => v && onSource(v)}
-          options={lib.sources.map((s) => ({ value: s.code, label: s.unavailable ? fill(T.sourceSoonMenu, { label: s.label }) : s.label, disabled: !!s.unavailable }))}
-          className="sources__select"
-        />}
-        <GlassButton size="lg" className="sources__fields w-12 !px-0" aria-label={T.fieldsToggle} aria-expanded={fieldsOpen} aria-controls="lib-fields" onClick={onToggleFields}>
-          <SlidersIcon />
-        </GlassButton>
-      </div>
-
-      {hasIndex && lib.remote && (
+      {lib.remote && (
         <div className="remote">
-          <p className="callout callout--warn callout__head"><GlobeIcon className="size-4" />{T.remoteHead}</p>
+          <div className="callout callout--warn remote__head">
+            <p className="callout__head"><GlobeIcon className="size-4" />{T.remoteHead}</p>
+            <GlassButton size="sm" material="tinted" className={SOFT} onClick={onLocal}>{T.useLocal}</GlassButton>
+          </div>
           <GlassSelect
             label={T.collection}
             value={lib.form.collection}

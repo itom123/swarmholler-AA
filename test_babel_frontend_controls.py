@@ -125,6 +125,15 @@ class LiquidGlassControlsTests(unittest.TestCase):
         css = (FRONTEND / "app" / "shell.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.route-page:focus \{\s*outline: none;\s*\}")
 
+    def test_the_sources_are_chosen_in_one_glass_bar(self):
+        area = (FRONTEND / "ui" / "SearchArea.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("GlassStrip", area)
+        self.assertNotIn("sourceLabel", area)
+        bar = (FRONTEND / "ui" / "SectionFilter.tsx").read_text(encoding="utf-8")
+        self.assertIn("<GlassButtonGroupItem key={id} aria-pressed={shown} aria-busy=", bar)
+        lane = (FRONTEND / "ui" / "ManyCopies.tsx").read_text(encoding="utf-8")
+        self.assertNotRegex(lane, r"<(?:button|select|input)\b")
+
     def test_a_filter_bar_never_scrolls(self):
         finder = (FRONTEND / "finder.css").read_text(encoding="utf-8")
         rules = re.findall(r"^\s*[^{}\n]*\.finder__tabs[^{}\n]*\{([^}]*)\}", finder, re.M)

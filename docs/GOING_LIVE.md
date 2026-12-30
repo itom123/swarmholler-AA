@@ -90,7 +90,7 @@ The [owner approval](AUTO_SYNC.md#owner-approval) check and this tool use one ru
 **What counts as an approval on GitHub.** GitHub must have a record that your account, which agents also use, approved the `owner-approval` environment for the last commit of the merged pull request, and its `hold` job must have passed. A green `owner-approval` check is not enough: it is also green when nothing was held. Every commit behind the change needs this proof. These have none and stay held:
 
 - a commit that came from the live folder
-- table code of an index file, because the tool does not know which database to back up
+- table code of a file that is not in `DATABASES` in `tools/go_live.py`, for example an index file, because the tool does not know which database to back up. Add a new database there, and also to `MADE_BY_SERVICES` if its service makes it, in a pull request that is live **before** the one that brings the database. The tool in use has its own list, and it takes a new list only from a live version. If both come together, the change waits for `--approve`
 
 **The backup** goes to `backups/<time>-<commit>/` in the release folder, right before the switch. It is checked for damage and compared with the original, table by table. If it fails, the change does not go live, you get a notice, and the tool tries again every hour. Backups are never restored or deleted by the tool. The one of the account database contains the stored logins, like the original.
 

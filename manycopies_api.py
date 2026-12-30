@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -78,7 +79,12 @@ class DownloadStream:
         return match.group(1) if match else ""
 
     def read(self, size: int = 65536) -> bytes:
-        return self._response.read(size)
+        try:
+            return self._response.read(size)
+        except (TimeoutError, socket.timeout) as exc:
+            raise ManyCopiesError("timeout") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise ManyCopiesError("network") from exc
 
     def close(self) -> None:
         self._response.close()

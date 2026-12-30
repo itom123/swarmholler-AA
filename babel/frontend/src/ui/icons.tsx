@@ -86,10 +86,11 @@ export const BooksIcon = (p: P) => (
     <path d="m13.2 7.2 3.3-1 3.6 12.3-3.3 1z" />
   </svg>
 )
-export const ConeIcon = (p: P) => (
+export const CopiesIcon = (p: P) => (
   <svg {...base(p)}>
-    <path d="M10 4h4l4 15H6z" />
-    <path d="M8.7 9h6.6M7.3 14h9.4M3.5 19.5h17" />
+    <rect x="8.5" y="8" width="11" height="12" rx="2" />
+    <path d="M5.5 16a1.5 1.5 0 0 1-1-1.4V6a2 2 0 0 1 2-2h7.6a1.5 1.5 0 0 1 1.4 1" />
+    <path d="M12 12h4M12 15.5h4" />
   </svg>
 )
 export const RefreshIcon = (p: P) => (

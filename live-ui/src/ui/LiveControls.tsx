@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
-import { LZ } from '@/library/live-copy'
-import type { LiveFlags, LiveHost } from '@/library/live-types'
+import { LZ, MC } from '@/library/live-copy'
+import type { CopiesFlags, LiveFlags, LiveHost } from '@/library/live-types'
 import { ageStamp } from '@/library/time'
 import { NumberRow, Rows, Stamp, SwitchRow } from './parts'
 
@@ -25,6 +25,15 @@ export function LiveSwitches({ flags, busy, onSave }: { flags: LiveFlags; busy: 
         <div className="row-save"><GlassButton size="md" disabled={busy} onClick={() => onSave({ per_client_daily_downloads: Number(limit) })}>{H.save}</GlassButton></div>
       )}
     </>
+  )
+}
+
+export function CopiesSwitches({ flags, busy, onSave }: { flags: CopiesFlags; busy: boolean; onSave: (patch: Partial<CopiesFlags>) => void }) {
+  return (
+    <Rows>
+      <SwitchRow label={MC.search} checked={flags.search_enabled} disabled={busy} onChange={(on) => onSave(on ? { search_enabled: true } : { search_enabled: false, downloads_enabled: false })} />
+      <SwitchRow label={MC.downloads} checked={flags.downloads_enabled} disabled={busy || !flags.search_enabled} onChange={(on) => onSave({ downloads_enabled: on })} />
+    </Rows>
   )
 }
 

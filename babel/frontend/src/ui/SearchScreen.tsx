@@ -3,6 +3,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { T, fill } from '@/library/copy'
+import { copiesApi } from '@/library/copies'
 import { guardEchoes } from '@/library/echo'
 import { detailsOfRecord, isTaken, noticeAtEnd, type Vault } from '@/library/found'
 import { addressOf, hasTerms, termsOf, type SearchTerms } from '@/library/search-address'
@@ -13,6 +14,7 @@ import { isActive } from '@/library/jobs'
 import { saveFile, useHandoff } from '@/library/useHandoff'
 import type { SectionId } from '@/library/section-spy'
 import { useLibrary, type Library } from '@/library/useLibrary'
+import { useManyCopies } from '@/library/useManyCopies'
 import { useSections } from '@/library/useSections'
 import { Downloads } from './Downloads'
 import { CheckIcon, DownloadIcon } from './icons'
@@ -45,20 +47,20 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
   const hasLocal = !!findLocal
   const hasLane = !!lane
   const hasNotes = !!notesLane
-  const present = useMemo<SectionId[]>(() => [...(hasLocal ? ['sec-library' as const] : []), ...(hasNotes ? ['sec-notes' as const] : []), ...(hasLane ? ['sec-github' as const] : []), 'sec-zlib', 'sec-index'], [hasLocal, hasNotes, hasLane])
+  const lib = useLibrary(adapter)
+  const { params, view, fill: fillForm } = lib
+  const words = params.q || [params.title, params.author].filter(Boolean).join(' ')
+  const live = useLiveZ(liveApi, words)
+  const copies = useManyCopies(copiesApi, words)
+  const copiesReady = copies.status.search
+  const present = useMemo<SectionId[]>(() => [...(hasLocal ? ['sec-library' as const] : []), ...(hasNotes ? ['sec-notes' as const] : []), ...(hasLane ? ['sec-github' as const] : []), 'sec-zlib', ...(copiesReady ? ['sec-copies' as const] : []), 'sec-index'], [hasLocal, hasNotes, hasLane, copiesReady])
   const { on, toggle } = useSections(present)
   const find = on.has('sec-library') ? findLocal : undefined
   const repositories = on.has('sec-github') ? lane : undefined
   const notes = on.has('sec-notes') ? notesLane : undefined
   const hasZ = on.has('sec-zlib')
+  const hasCopies = on.has('sec-copies')
   const hasIndex = on.has('sec-index')
-  const lib = useLibrary(adapter)
-  const { params, view, fill: fillForm } = lib
-  const live = useLiveZ(liveApi, params.q || [params.title, params.author].filter(Boolean).join(' '))
-  const [mcCount, setMcCount] = useState(0)
-  useEffect(() => {
-    if (!hasZ) setMcCount(0)
-  }, [hasZ])
   const route = useRoute()
   const [fieldsOpen, setFieldsOpen] = useState(false)
   const [jobsOpen, setJobsOpen] = useState(false)
@@ -120,7 +122,22 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     if (hasTerms(terms)) pressSearch()
   }, [fillForm, pressSearch])
 
-  const { reset: resetLive } = live
+  const { reset: resetZ } = live
+  const { begin: beginCopies, reset: resetCopies } = copies
+  const resetLive = useCallback(() => {
+    resetZ()
+    resetCopies()
+  }, [resetZ, resetCopies])
+  const isAsked = lib.lit || view.phase === 'searching'
+  const wasAsked = useRef(isAsked)
+  wasAsked.current = isAsked
+  const hadCopies = useRef(hasCopies)
+  useEffect(() => {
+    if (hadCopies.current === hasCopies) return
+    hadCopies.current = hasCopies
+    if (!hasCopies) resetCopies()
+    else if (wasAsked.current) beginCopies()
+  }, [hasCopies, beginCopies, resetCopies])
   useEffect(() => {
     const terms = termsOf(new URLSearchParams(location.search))
     const wanted = addressOf(terms)
@@ -162,6 +179,7 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     lookAnew()
     const run = hasIndex ? lib.submit() : Promise.resolve(lib.settleEmpty())
     if (hasZ) live.begin()
+    if (hasCopies) copies.begin()
     run.then(
       () => {
         const top = results.current?.getBoundingClientRect().top ?? 0
@@ -178,6 +196,7 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     lookAnew()
     if (hasIndex) lib.reload().catch(onPageFailed)
     if (hasZ && live.started) live.refresh()
+    if (copies.started) copies.refresh()
   }
   const onToggle = (id: SectionId) => {
     const adds = !on.has(id)
@@ -306,6 +325,17 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     : live.result ? `${live.rows.length}${live.result.total_pages > 1 ? '+' : ''}`
     : live.loading ? '…'
     : '0'
+  const copiesCount =
+    !copies.started ? '–'
+    : copies.page ? `${copies.page.rows.length}${copies.page.next !== null ? '+' : ''}`
+    : copies.loading ? '…'
+    : '0'
+  const busy = new Set<SectionId>([
+    ...(live.loading || live.refreshing || live.paging ? ['sec-zlib' as const] : []),
+    ...(copies.loading ? ['sec-copies' as const] : []),
+    ...(view.phase === 'searching' || view.paging ? ['sec-index' as const] : []),
+  ])
+  const remote = !lib.remote && lib.sources.find((s) => s.kind === 'remote' && !s.unavailable)
   const matches = local?.count ?? 0
   const repositoryMatches = repositories?.count ?? 0
   const noteMatches = notes?.count ?? 0
@@ -314,13 +344,14 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     ...(notes ? [{ id: 'sec-notes' as const, count: lib.empty ? '–' : `${noteMatches}${notes.more ? '+' : ''}`, ready: noteMatches > 0 }] : []),
     ...(repositories ? [{ id: 'sec-github' as const, count: lib.empty ? '–' : `${repositoryMatches}${repositories.more ? '+' : ''}`, ready: repositoryMatches > 0 }] : []),
     ...(hasZ ? [{ id: 'sec-zlib' as const, count: zlibCount, ready: live.started }] : []),
+    ...(hasCopies ? [{ id: 'sec-copies' as const, count: copiesCount, ready: copies.started }] : []),
     ...(hasIndex ? [{ id: 'sec-index' as const, count: indexCount, ready: view.phase !== 'initial' }] : []),
   ]
 
   return (
     <main className="page">
       <div className="page-band">
-        <SearchTop lib={lib} hasIndex={hasIndex} filter={<SectionFilter present={present} on={on} onToggle={onToggle} open={fieldsOpen} />} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} onSource={onSource} />
+        <SearchTop lib={lib} filter={<SectionFilter present={present} on={on} busy={busy} onToggle={onToggle} />} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} onLocal={() => onSource('D0')} />
       </div>
       <div ref={sentinel} className="sentinel" aria-hidden />
       <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />
@@ -348,18 +379,13 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
             hasIndex={hasIndex}
             notesSlot={notes && (noteMatches > 0 && notes.list)}
             githubSlot={repositories && (repositoryMatches > 0 && repositories.list)}
-            othersShown={matches > 0 || noteMatches > 0 || repositoryMatches > 0 || mcCount > 0 || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
-            liveSlot={
-              hasZ && (
-                <>
-                  <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !noteMatches && !repositoryMatches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />
-                  <ManyCopies query={params.q || [params.title, params.author].filter(Boolean).join(' ')} onQueued={onLiveQueued} onCount={setMcCount} />
-                </>
-              )
-            }
+            othersShown={matches > 0 || noteMatches > 0 || repositoryMatches > 0 || copies.started || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
+            liveSlot={hasZ && <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !noteMatches && !repositoryMatches && !copies.started} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
+            copiesSlot={hasCopies ? <ManyCopies copies={copies} vault={vault} onQueued={onLiveQueued} /> : undefined}
+            onRemote={remote ? () => onSource(remote.code) : undefined}
             onPage={onPage}
             onRefresh={onRefresh}
-            refreshing={view.paging || live.refreshing || live.paging}
+            refreshing={view.paging || live.refreshing || live.paging || (copies.loading && !!copies.page)}
           />
         </div>
       </div>

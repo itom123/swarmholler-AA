@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import math
 import queue
 import re
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -1180,18 +1182,17 @@ class JobManager:
                 delivered = self._validated_path(str(delivered))
                 if delivered is None:
                     raise ValueError("Converted EPUB was not written to downloads")
-            zlive_published = False
-            if params.get("mode") == "zlive" and not target.get("held"):
+            is_published = False
+            if params.get("mode") in ("zlive", "manycopies") and not target.get("held"):
                 staged = delivered
-                published = self.downloads / delivered.name
-                fsutil.publish(staged, published)
+                published = self._publish(staged)
                 try:
                     staged.unlink(missing_ok=True)
                     staged.parent.rmdir()
                 except OSError:
                     pass
                 delivered = published.resolve(strict=True)
-                zlive_published = True
+                is_published = True
             if params.get("mode") == "zlive" and self.live is not None:
                 result = target.get("zlive_result") or self.live.cache.get_fetch(params["id"]) or {}
                 self.live.cache.remember_fetch(
@@ -1210,8 +1211,8 @@ class JobManager:
                 job_id,
                 delivered,
                 reused and delivered == raw_path,
-                converted=(delivered != raw_path and not zlive_published),
-                source_path=raw_path if delivered != raw_path and not zlive_published else None,
+                converted=(delivered != raw_path and not is_published),
+                source_path=raw_path if delivered != raw_path and not is_published else None,
                 intermediates=target["intermediates"],
                 state=state,
             )
@@ -1293,6 +1294,8 @@ class JobManager:
         finally:
             if params.get("mode") == "zlive" and self.live is not None:
                 self.live.release_download_slot(job_id)
+            if target.get("stage"):
+                shutil.rmtree(target["stage"], ignore_errors=True)
             if target["intermediates"] and not target["intermediates_cleared"]:
                 try:
                     self._cleanup_intermediates(job_id, target["intermediates"])
@@ -1345,18 +1348,17 @@ class JobManager:
             job_id = target.get("job_id")
             stage_root = self.downloads / ".manycopies-staging" / str(job_id or uuid.uuid4().hex)
             stage_root.mkdir(parents=True, exist_ok=True)
-            target["path"] = stage_root
+            target["path"] = target["stage"] = stage_root
             job_progress.emit("resolving", 0, 0, "Preparing Many Copies download")
             result = self.manycopies.download(
                 params["kind"],
                 params["key"],
                 stage_root,
                 client=params.get("client", ""),
-                progress_cb=lambda text: self._on_zlive_progress(job_id, text),
+                progress_cb=lambda done, total: job_progress.emit("downloading", done, total, "Downloading from Many Copies"),
                 should_stop=lambda: self._stopping.is_set() or job_id in self._cancelled,
                 owner=job_id,
             )
-            target["manycopies_result"] = result
             params["extension"] = result.get("extension")
             return Path(result["path"]), False
         if mode == "open":
@@ -1424,6 +1426,13 @@ class JobManager:
             authors=params.get("authors") or "",
             timeout=self.timeout,
         )
+
+    def _publish(self, staged):
+        for turn in itertools.count(1):
+            name = staged.name if turn == 1 else f"{staged.stem} ({turn}){staged.suffix}"
+            with suppress(FileExistsError):
+                fsutil.publish(staged, self.downloads / name)
+                return self.downloads / name
 
     def _on_zlive_progress(self, job_id, text):
         if not job_id:

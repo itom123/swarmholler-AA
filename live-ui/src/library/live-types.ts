@@ -79,6 +79,9 @@ export type LiveApi = {
 
 export type LiveFlags = { search_enabled: boolean; downloads_enabled: boolean; auto_fallback: boolean; per_client_daily_downloads: number }
 
+export type CopiesFlags = { search_enabled: boolean; downloads_enabled: boolean }
+export type CopiesHost = { flags: CopiesFlags }
+
 export type LiveHost = {
   flags: LiveFlags
   version?: string | null

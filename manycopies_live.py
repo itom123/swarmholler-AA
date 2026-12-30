@@ -25,6 +25,7 @@ ALLOWED_EXTENSIONS = {"epub", "pdf", "mobi", "azw3", "azw", "fb2", "djvu", "txt"
 LEGACY_EXTENSIONS = {"mobi", "azw", "azw3", "azw", "fb2"}
 MAX_QUERY_LENGTH = 180
 MAX_ROWS = 20
+MOST_DOWNLOADS = 2
 MAX_OFFSET = 10_000_000
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 KEY_PATTERNS = {
@@ -364,13 +365,19 @@ def valid_magic(path: Path, extension: str) -> bool:
             return False
     if extension == "djvu":
         return prefix.startswith(b"AT&TFORM")
+    if extension == "fb2":
+        try:
+            with path.open("rb") as stream:
+                return b"<FictionBook" in stream.read(4096)
+        except OSError:
+            return False
     if extension == "txt":
         return True
     return False
 
 
 def _safe_name(title: str, author: str, extension: str, key: str) -> str:
-    base = f"{title} - {author}".strip(" -")
+    base = f"{title} - {author.split(';')[0].split(' · ')[0]}".strip(" -")
     base = SAFE_NAME.sub("_", base)[:150].strip(" .")
     if not base:
         base = SAFE_NAME.sub("_", key)[:150]
@@ -401,7 +408,6 @@ class ManyCopiesLive:
         self._circuit_until = 0.0
         self._slot_cond = threading.Condition()
         self._active_total = 0
-        self._active_by_client: dict[str, int] = defaultdict(int)
         self._download_lock = threading.Lock()
 
     @property
@@ -504,7 +510,7 @@ class ManyCopiesLive:
             "group": group,
             "q": q,
             "offset": offset,
-            "next_offset": offset + len(rows) if more else None,
+            "next_offset": offset + MAX_ROWS if more else None,
             "more": bool(more),
             "rows": [self._row(row) for row in rows],
             "notice": notice,
@@ -537,7 +543,9 @@ class ManyCopiesLive:
                 return self._page("stale", float(cached["fetched_at"]), group, q, offset, cached["rows"], bool(cached["more"]), "circuit_open")
             raise ManyCopiesError("circuit_open")
         retry_after = self._rate_check(client)
-        if retry_after is not None and cached is None:
+        if retry_after is not None:
+            if cached:
+                return self._page("stale", float(cached["fetched_at"]), group, q, offset, cached["rows"], bool(cached["more"]), "rate_limited")
             raise ManyCopiesError("rate_limited", retry_after=retry_after)
         with self._flight_lock:
             existing = self._flights.get(qkey)
@@ -663,27 +671,23 @@ class ManyCopiesLive:
         sha = None
         return self.library.find(found=f"manycopies:{kind}:{key}", sha256=sha)
 
-    def _acquire_slot(self, client: str, wait: float = 30.0, should_stop: Callable[[], bool] | None = None) -> bool:
+    def _acquire_slot(self, wait: float = 30.0, should_stop: Callable[[], bool] | None = None) -> bool:
         deadline = time.monotonic() + max(0.0, wait)
         with self._slot_cond:
             while True:
-                if self._active_total < 2 and (not client or self._active_by_client.get(client, 0) < 1):
+                if self._active_total < MOST_DOWNLOADS:
                     self._active_total += 1
-                    if client:
-                        self._active_by_client[client] += 1
                     return True
                 if time.monotonic() >= deadline or (should_stop is not None and should_stop()):
                     return False
                 self._slot_cond.wait(0.5)
 
-    def _release_slot(self, client: str) -> None:
+    def _release_slot(self) -> None:
         with self._slot_cond:
             self._active_total = max(0, self._active_total - 1)
-            if client:
-                self._active_by_client[client] = max(0, self._active_by_client.get(client, 0) - 1)
             self._slot_cond.notify_all()
 
-    def download(self, kind: str, key: str, stage_dir: str | os.PathLike[str], *, client: str = "", progress_cb: Callable[[str], None] | None = None, should_stop: Callable[[], bool] | None = None, owner: str | None = None) -> dict[str, Any]:
+    def download(self, kind: str, key: str, stage_dir: str | os.PathLike[str], *, client: str = "", progress_cb: Callable[[int, int], None] | None = None, should_stop: Callable[[], bool] | None = None, owner: str | None = None) -> dict[str, Any]:
         flags = self.config.flags
         if not flags.get("search_enabled") or not flags.get("downloads_enabled"):
             raise ManyCopiesError("disabled")
@@ -698,7 +702,7 @@ class ManyCopiesLive:
             raise ManyCopiesError("too_large")
         stage = Path(stage_dir).resolve()
         stage.mkdir(parents=True, exist_ok=True)
-        if not self._acquire_slot(client, should_stop=should_stop):
+        if not self._acquire_slot(should_stop=should_stop):
             raise ManyCopiesError("busy")
         started = time.monotonic()
         try:
@@ -741,12 +745,13 @@ class ManyCopiesLive:
                         digest_md5.update(chunk)
                         if progress_cb and written >= next_report:
                             next_report = written + 256 * 1024
-                            pct = int(written * 100 / expected) if expected else 0
-                            progress_cb(f"{pct}%")
+                            progress_cb(written, int(expected or 0))
                 if expected and written != int(expected):
                     raise ManyCopiesError("size_mismatch")
                 if written <= 0 or not valid_magic(target, extension):
                     raise ManyCopiesError("verification_failed")
+                name = _safe_name(row.get("title") or "", (row.get("author") or "") if kind == "book" else "", extension, key)
+                target = target.replace(stage / name)
                 result = {
                     "kind": kind,
                     "key": key,
@@ -754,7 +759,7 @@ class ManyCopiesLive:
                     "size": written,
                     "title": row.get("title") or key,
                     "author": row.get("author") or "",
-                    "name": _safe_name(row.get("title") or "", row.get("author") or "", extension, key),
+                    "name": name,
                     "extension": extension,
                     "sha256": digest_sha.hexdigest(),
                     "md5": digest_md5.hexdigest(),
@@ -764,7 +769,7 @@ class ManyCopiesLive:
                 self._network_success()
                 return result
         finally:
-            self._release_slot(client)
+            self._release_slot()
 
 
 __all__ = [

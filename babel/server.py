@@ -258,6 +258,9 @@ def live_limit_of(conn: sqlite3.Connection, user) -> int | None:
     return -1 if user["role"] == "admin" else user_live_limit(conn, user["id"])
 
 
+LIVE_MODES = ("zlive", "manycopies")
+
+
 def job_request(client: str, live_limit: int | None, asked: dict) -> dict:
     request = {**asked, "client": client}
     request.pop("client_limit", None)
@@ -634,7 +637,7 @@ def audit_live_jobs(user_id: int, payload) -> None:
     conn = db()
     try:
         for job in jobs:
-            if not isinstance(job, dict) or job.get("mode") != "zlive":
+            if not isinstance(job, dict) or job.get("mode") not in LIVE_MODES:
                 continue
             job_id = str(job.get("id") or "")
             status = str(job.get("status") or "")
@@ -667,39 +670,13 @@ def audit_live_request(user_id: int, request_body: dict, response_payload) -> No
             (job_id, user_id),
         ).fetchone()
         if not exists:
-            book_ref = str(request_body.get("id") or "")
+            book_ref = str(request_body.get("id") or f"{request_body.get('kind')}:{request_body.get('key')}")
             audit(conn, user_id, "live.fetch.request", "live_job", job_id, {"book_ref": sha256_hex(book_ref)[:16], "reused": bool(response_payload.get("reused"))})
             conn.commit()
         if job.get("status") == "ready":
             exists = conn.execute("SELECT 1 FROM audit_log WHERE action='live.fetch.ready' AND target_id=? LIMIT 1", (job_id,)).fetchone()
             if not exists:
                 audit(conn, user_id, "live.fetch.ready", "live_job", job_id, {"status": "ready", "reused": True})
-                conn.commit()
-    except sqlite3.Error:
-        pass
-    finally:
-        conn.close()
-
-
-def audit_manycopies_request(user_id: int, request_body: dict, response_payload) -> None:
-    job = response_payload.get("job") if isinstance(response_payload, dict) else None
-    if not isinstance(job, dict) or not job.get("id"):
-        return
-    job_id = str(job["id"])
-    conn = db()
-    try:
-        exists = conn.execute(
-            "SELECT 1 FROM audit_log WHERE action='live.manycopies.request' AND target_id=? AND actor_user_id=? LIMIT 1",
-            (job_id, user_id),
-        ).fetchone()
-        if not exists:
-            key_ref = f"{request_body.get('kind') or ''}:{request_body.get('key') or ''}"
-            audit(conn, user_id, "live.manycopies.request", "live_job", job_id, {"key_ref": sha256_hex(key_ref)[:16], "reused": bool(response_payload.get("reused"))})
-            conn.commit()
-        if job.get("status") == "ready":
-            exists = conn.execute("SELECT 1 FROM audit_log WHERE action='live.manycopies.ready' AND target_id=? LIMIT 1", (job_id,)).fetchone()
-            if not exists:
-                audit(conn, user_id, "live.manycopies.ready", "live_job", job_id, {"status": "ready", "reused": True})
                 conn.commit()
     except sqlite3.Error:
         pass
@@ -1625,7 +1602,7 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
         length = int(self.headers.get("Content-Length") or 0)
         body = self.receive_body(length) if length else None
-        if path == "/api/admin/live" or path.startswith("/api/admin/live/"):
+        if path.startswith("/api/admin/"):
             raise ApiError(403, "forbidden", "This area is for the librarian only.")
         if method not in ("GET", "HEAD", "OPTIONS"):
             self.require_csrf()
@@ -1729,10 +1706,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             answer = json.loads(data.decode("utf-8"))
             job = answer["job"]
-            if asked.get("mode") == "zlive":
+            if asked.get("mode") in LIVE_MODES:
                 audit_live_request(user_id, asked, answer)
-            elif asked.get("mode") == "manycopies":
-                audit_manycopies_request(user_id, asked, answer)
             if job["id"]:
                 self.with_db(functools.partial(arrivals.offer, HERE), user_id, asked, details, job)
         except (KeyError, TypeError, ValueError, sqlite3.Error) as error:
@@ -2269,6 +2244,17 @@ class Handler(BaseHTTPRequestHandler):
             audit(conn, u["id"], "live.settings.update", "settings", "source-z-live", {"keys": sorted(patch)})
             conn.commit()
             self.send_json(200, status_payload); return
+        if path == "/admin/manycopies" and method == "GET":
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
+        if path == "/admin/manycopies" and method == "POST":
+            body = self.read_json()
+            patch = {key: body[key] for key in ("search_enabled", "downloads_enabled") if isinstance(body.get(key), bool)}
+            if not patch:
+                raise ApiError(400, "invalid_request", "No Many Copies settings were supplied.")
+            legacy_admin_call("POST", "/api/admin/manycopies", patch)
+            audit(conn, u["id"], "live.settings.update", "settings", "many-copies-live", {"keys": sorted(patch)})
+            conn.commit()
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
         if path == "/admin/live/check" and method == "POST":
             self.read_json()
             self.send_json(200, legacy_admin_call("POST", "/api/admin/live/check")); return

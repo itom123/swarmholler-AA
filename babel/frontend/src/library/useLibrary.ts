@@ -165,7 +165,7 @@ export function useLibrary(adapter: Adapter) {
     const known = sources.find((s) => s.code === terms.source)
     ctrl.current?.abort()
     seq.current++
-    setSource(known && !known.unavailable ? known.code : DEFAULT_SOURCE)
+    setSource(known?.kind === 'remote' && !known.unavailable ? known.code : DEFAULT_SOURCE)
     setForm((f) => ({ ...f, q: terms.q, title: terms.title, author: terms.author }))
     if (!hasTerms(terms)) setView(START)
   }, [sources])

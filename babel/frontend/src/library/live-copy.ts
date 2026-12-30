@@ -6,7 +6,7 @@ const LAST = 'uses the last live download today'
 
 export const LZ = {
   title: 'ZLIB',
-  privacy: 'Live search sends your words to Source Z through the library’s account and keeps a copy of results on this computer. No local files are uploaded.',
+  privacy: 'Live search sends your words to the live sources, to Source Z through the library’s account, and keeps a copy of results on this computer. No local files are uploaded.',
   gotIt: 'Got it',
   searching: 'Searching the live catalogue…',
   pageOf: (page: number, total: number) => `Page ${page} of ${total}`,
@@ -97,4 +97,31 @@ export const LZ = {
     limitError: 'Enter a number from 0 to 1000.',
     more: 'More live lookup actions',
   },
+} as const
+
+export const MC = {
+  title: 'Many Copies',
+  books: 'Books',
+  gutenberg: 'Gutenberg',
+  articles: 'Articles',
+  pagesA11y: 'Many Copies pages',
+  openSite: 'Open on Many Copies',
+  openText: (title: string) => `Open “${title}” on Project Gutenberg`,
+  openRecord: (title: string) => `Open “${title}” on Many Copies`,
+  trouble: {
+    disabled: 'Many Copies is turned off.',
+    rate_limited: 'Wait a moment before searching again.',
+    circuit_open: 'Many Copies is taking a short break.',
+    timeout: 'Many Copies took too long.',
+    silent: 'Many Copies did not answer.',
+  } as Record<string, string>,
+  why: {
+    disabled: 'Downloads are turned off',
+    not_found: 'Not on Many Copies any more',
+    too_large: 'This file is too large',
+    full: 'Too many downloads at once',
+    silent: 'The source did not answer',
+  } as Record<string, string>,
+  search: 'Search',
+  downloads: 'Downloads',
 } as const

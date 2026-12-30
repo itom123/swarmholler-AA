@@ -33,12 +33,14 @@ type Props = {
   shelf: ReactNode
   othersShown: boolean
   liveSlot: ReactNode
+  copiesSlot?: ReactNode
+  onRemote?: () => void
   onRefresh: () => void
   onPage: (dir: number) => void
   refreshing: boolean
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, notesSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, onRefresh, onPage, refreshing }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, notesSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, copiesSlot, onRemote, onRefresh, onPage, refreshing }, ref) {
   const { view, src } = lib
   const room = useRoom()
   const remote = usePaged(view.remote ? view.items : [], view.shownKey ?? '')
@@ -66,14 +68,17 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
       {notesSlot !== undefined && <div id="sec-notes" data-paged="">{notesSlot}</div>}
       {githubSlot !== undefined && <div id="sec-github" data-paged="">{githubSlot}</div>}
       <div id="sec-zlib" data-paged="" data-stale={stale || undefined}>{liveSlot}</div>
+      {copiesSlot !== undefined && <div id="sec-copies" data-paged="" data-stale={stale || undefined}>{copiesSlot}</div>}
       <div id="sec-index" data-paged="" data-stale={stale || undefined}>
         {idle && (shelf || <Initial src={src} onTry={onTry} />)}
         {view.phase === 'searching' && <Searching />}
         {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} refusal={view.refusal} onRetry={lib.submit} onLocal={onLocal} />}
-        {view.phase === 'none' && (hasIndex || !othersShown) && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onLocal={onLocal} onClear={onClear} />}
+        {view.phase === 'none' && (hasIndex || !othersShown) && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onLocal={onLocal} onRemote={onRemote} onClear={onClear} />}
         {view.phase === 'results' && (
           <section className="lane" aria-labelledby="index-title">
-            <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index} id="index-title" from={from} count={items.length} />
+            <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index} id="index-title" from={from} count={items.length}>
+              {onRemote && <GlassButton size="sm" material="tinted" className={SOFT} icon={<GlobeIcon />} iconPosition="start" onClick={onRemote}>{T.useRemote}</GlassButton>}
+            </SectionHead>
             <ol className="recs" data-paging={view.paging && !view.early ? 'true' : 'false'} aria-busy={view.paging}>
               {items.map((rec, i) => (
                 <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} onQueue={onQueue} found={vault && { vault, room, onForget: lib.forget }} />
@@ -108,7 +113,7 @@ function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
   )
 }
 
-function NoMatches({ lib, compact, onTry, onLocal, onClear }: { lib: Library; compact: boolean; onTry: (q: string) => void; onLocal: () => void; onClear: () => void }) {
+function NoMatches({ lib, compact, onTry, onLocal, onRemote, onClear }: { lib: Library; compact: boolean; onTry: (q: string) => void; onLocal: () => void; onRemote?: () => void; onClear: () => void }) {
   const { src, view } = lib
   const shown = view.shown
   const q = (shown?.q || [shown?.title, shown?.author].filter(Boolean).join(' ') || '').trim()
@@ -119,6 +124,7 @@ function NoMatches({ lib, compact, onTry, onLocal, onClear }: { lib: Library; co
     <div className="nomatch__acts">
       {prefix && <GlassButton size="md" material="tinted" className={SOFT} icon={<SearchIcon />} iconPosition="start" onClick={() => onTry(prefix)}>{prefix}</GlassButton>}
       {src.code !== 'D0' && <GlassButton size="md" material="tinted" className={SOFT} icon={<BooksIcon />} iconPosition="start" onClick={onLocal}>{T.useLocal}</GlassButton>}
+      {onRemote && <GlassButton size="md" material="tinted" className={SOFT} icon={<GlobeIcon />} iconPosition="start" onClick={onRemote}>{T.useRemote}</GlassButton>}
       {!compact && <GlassButton size="md" material="tinted" className={SOFT} icon={<CloseIcon />} iconPosition="start" onClick={onClear}>{T.clearSearch}</GlassButton>}
     </div>
   )
@@ -126,7 +132,7 @@ function NoMatches({ lib, compact, onTry, onLocal, onClear }: { lib: Library; co
     return (
       <section className="lane lane--empty" role="status" aria-label={T.sections.index}>
         <SectionHead tone="index" icon={<BooksIcon />} title={T.sections.index}><span className="lane-head__none">{T.none}</span></SectionHead>
-        {(prefix || src.code !== 'D0') && actions}
+        {(prefix || onRemote || src.code !== 'D0') && actions}
       </section>
     )
   }
@@ -231,7 +237,6 @@ export function RecordCard({
           {rec.type && <li className="chip">{rec.type}</li>}
           {rec.year && <li className="chip">{rec.year}</li>}
           {rec.language && <li className="chip">{rec.language}</li>}
-          <li className="chip chip--source">{(rec.sources ?? [rec.source]).join(' + ')}</li>
           {rec.seeders === 0 && <li className="chip chip--warn">{T.noSeeds}</li>}
         </ul>
         {note?.note && (

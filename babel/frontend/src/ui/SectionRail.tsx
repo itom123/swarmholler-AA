@@ -94,7 +94,7 @@ export function SectionRail({ sections, children }: { sections: RailSection[]; c
   return (
     <div className="rail-slot">
       <div className="rail" style={{ top: top + 12 }}>
-        <nav className="rail__glass" aria-label="Result sections">
+        <nav className="rail__glass" aria-label="Result sections" data-idle={readyKey ? undefined : ''}>
           <LensTabs
             label="Result sections"
             vertical={vertical}
