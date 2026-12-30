@@ -489,6 +489,16 @@ class ShelfTests(unittest.TestCase):
         self.read(refused, base=1, own=1)
         self.assertIsNone(self.jacket(refused))
 
+    def test_a_member_who_selects_the_cover_gets_and_keeps_the_jacket(self):
+        _, designer = self.designers()
+        item, stamped = self.item(), self.item()
+        self.read(item, own=1, coverMode="image")
+        self.read(stamped, own=1, coverMode="cloth")
+        self.assertEqual([self.work(designer) for _ in range(2)], [True, False])
+        self.assertTrue(self.jacket(item))
+        self.assertIsNone(self.jacket(stamped))
+        self.assertEqual((self.picture(item), self.picture(stamped)), ("Synthetic at 320", 404))
+
     def test_a_book_waits_until_the_search_for_its_real_cover_is_over(self):
         _, designer = self.designers()
         item = self.item()

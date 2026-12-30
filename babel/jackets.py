@@ -31,7 +31,8 @@ RECIPE = 1
 VISIBLE = "EXISTS (SELECT 1 FROM covers v WHERE v.sha256=r.sha256 AND v.width IS NOT NULL AND v.hidden=0)"
 BARE = (
     f"SELECT DISTINCT r.user_id, r.sha256 FROM reading_shelf r WHERE r.removed=0 AND NOT {VISIBLE} AND NOT EXISTS "
-    "(SELECT 1 FROM reading_shelf o WHERE o.user_id=r.user_id AND o.sha256=r.sha256 AND o.removed=0 AND json_extract(o.book,'$.look.own'))"
+    "(SELECT 1 FROM reading_shelf o WHERE o.user_id=r.user_id AND o.sha256=r.sha256 AND o.removed=0 AND json_extract(o.book,'$.look.own') "
+    "AND coalesce(json_extract(o.book,'$.look.coverMode'),'')<>'image')"
 )
 MADE = "SELECT key, width, height, tint, tried_at FROM jackets WHERE width IS NOT NULL"
 WAITING = (
