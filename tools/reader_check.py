@@ -36,10 +36,12 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook")
+PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
+DESIGN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1500"><rect width="1000" height="1500" fill="{ground}"/><text x="80" y="700" font-size="150" font-family="serif" fill="#1f1d1a">{title}</text></svg>'
+GROUNDS = ("#d9772e", "#4c9a6b")
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -278,6 +280,23 @@ def print_when(sign: Path, server, lane) -> None:
         lane.serve(conn)
 
 
+def design_when(sign: Path, server, book: dict[str, str]) -> None:
+    jackets, studio = importlib.import_module("jackets"), importlib.import_module("jacket_studio")
+    drawings = [DESIGN.format(ground=ground, title=html.escape(book["title"])) for ground in GROUNDS]
+    made = [{**studio.finished(drawing), "drawing": drawing} for drawing in drawings]
+    for number, design in enumerate(made, 1):
+        while not sign.with_name(f"{sign.name}-{number}").exists():
+            time.sleep(0.2)
+        with server.db() as conn:
+            row = conn.execute("SELECT * FROM items WHERE id=?", (book["id"],)).fetchone()
+            key = jackets.key_of(server.item_for(conn, {"id": 1}, row))
+            jackets.keep(server.DATA_DIR, key, design)
+            conn.execute(
+                "INSERT INTO jackets(key,width,height,tint,tried_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET tint=excluded.tint, tried_at=excluded.tried_at",
+                (key, design["width"], design["height"], design["tint"], number))
+            conn.commit()
+
+
 def install(home: Path) -> Path:
     for attempt in range(1, DOWNLOADS + 1):
         try:
@@ -331,10 +350,13 @@ def main() -> int:
         lane = look_at_the_epubs(server, folder)
         sign = home / "print"
         threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()
+        design = home / "design"
+        if "covers" in args.parts:
+            threading.Thread(target=design_when, args=(design, server, items["txt"]), daemon=True).start()
         site = serve(server)
         setup = {
             "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "notebook": notebook, "chapters": CHAPTERS, "chrome": chrome,
-            "profile": str(home / "profile"), "print": str(sign), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None, "parts": args.parts,
+            "profile": str(home / "profile"), "print": str(sign), "design": str(design), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None, "parts": args.parts,
         }
         code = subprocess.run(["node", "--no-warnings", str(ROOT / "tools" / "reader_check.mjs"), json.dumps(setup)]).returncode
         lane.halt.set()

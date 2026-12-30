@@ -8,6 +8,7 @@ const DRAWN_MS = 50
 
 const pictures = new Map()
 const worn = new WeakMap()
+const records = new WeakMap()
 
 const lightness = (hex) => {
   const [red, green, blue] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
@@ -19,7 +20,7 @@ const coverOf = (id) => host.item(itemOf(id))?.cover ?? null
 export function pictureOf(id, book) {
   const cover = coverOf(id)
   if (!cover) return null
-  if (cover.print) return book?.look?.own ? null : cover.print(book?.aspect ?? 2 / 3)
+  if (cover.print) return cover.print(book?.aspect ?? 2 / 3)
   if (!pictures.has(cover.url)) {
     const picture = fetch(cover.url, { credentials: 'same-origin' }).then((answer) => (answer.ok ? answer.blob() : null)).catch(() => null)
     picture.then((blob) => { if (!blob) pictures.delete(cover.url) })
@@ -33,22 +34,62 @@ export function dressed(look, { cloth }) {
   return { ...look, coverMode: 'image', cloth, ink: isDark ? IVORY : INK, accent: isDark ? GOLD : NIGHT }
 }
 
-const isDyed = ({ dyed, first, cloth }) => !!(dyed ?? (first && first !== cloth))
-const isFree = (look, cover) => !look?.own || look.coverMode === 'image' && !!cover.url && !isDyed(look)
+const hasOurs = (look, cover) => !!cover && (!look?.own || look.coverMode === 'image' && !!cover.url)
 
-function lookOf({ id, look }) {
+export function lookOf({ id, look }) {
   const cover = coverOf(id)
-  return cover && isFree(look, cover) ? dressed(look, cover) : look
+  if (!look || !hasOurs(look, cover)) return look
+  return { ...(look.dyed ? { ...look, coverMode: 'image' } : dressed(look, cover)), first: cover.cloth }
 }
 
-function signOf({ id, look }) {
-  const cover = coverOf(id)
-  if (!cover) return null
-  if (isFree(look, cover)) return `${cover.url ?? ''} ${cover.cloth}`
-  return look.coverMode === 'image' && cover.url ? cover.url : null
+function signOf(meta) {
+  const cover = coverOf(meta.id)
+  return hasOurs(meta.look, cover) ? `${cover.url ?? ''} ${lookOf(meta).cloth}` : null
 }
 
-const isWorn = (entry) => !entry.model || (worn.get(entry) ?? null) === signOf(entry.meta)
+function isWorn(entry) {
+  const { model, meta, look } = entry
+  const sign = signOf(meta)
+  return !model || (worn.get(entry) ?? null) === sign && !(sign && look === meta.look)
+}
+
+function choiceOf({ id, look }, patch) {
+  const cover = coverOf(id)
+  if (cover && patch.coverMode === 'image') return { own: 0, dyed: 0, ...(look.home && look.home !== look.coverMode && { coverMode: look.home }) }
+  if (!hasOurs(look, cover)) return { ...patch, own: 1 }
+  if (!patch.coverMode) return { ...patch, dyed: patch.cloth === cover.cloth ? 0 : 1 }
+  const { cloth, accent } = lookOf({ id, look })
+  return { cloth, accent, ...patch, own: 1, home: look.coverMode }
+}
+
+function asShown(meta, job) {
+  const { look } = meta
+  meta.look = lookOf(meta)
+  try { return job() } finally { meta.look = look }
+}
+
+const recordOf = (meta) => records.get(meta) ?? meta
+
+function viewOf(meta) {
+  const view = new Proxy(meta, { get: (record, name) => (name === 'look' ? lookOf(record) : record[name]) })
+  records.set(view, meta)
+  return view
+}
+
+const isPanelOf = ({ ui }, id) => ui.panelMode === 'details' && ui.detailsOf === id
+
+function showAgain({ ui }, meta) {
+  const { scrollTop } = document.getElementById('panel-body')
+  ui.openDetails(meta)
+  document.getElementById('panel-body').scrollTop = scrollTop
+}
+
+function dyeTiles({ ui }, meta) {
+  const look = lookOf(meta)
+  const panel = document.getElementById('panel-body')
+  ui.cloths(panel.querySelector('.cloths'), look)
+  for (const tile of panel.querySelectorAll('.kinds .pic')) tile.style.setProperty('--c', look.cloth)
+}
 
 export async function freshen(app, entry) {
   const { id } = entry.meta
@@ -60,20 +101,45 @@ export async function freshen(app, entry) {
   const { reader, shelf } = app
   shelf.refreshEntry(entry.meta)
   if (reader.isOpen && reader.meta.id === id) reader.applyPaper()
+  if (app.theme === 'color' && app.currentMeta()?.id === id) app.setTheme(entry.look)
+  if (isPanelOf(app, id)) showAgain(app, entry.meta)
   app.invalidate()
 }
 
 export const freshenAll = (app) => Promise.all([...app.shelf.all.values()].map((entry) => freshen(app, entry)))
 
 export function putOnJackets(app) {
-  const { reader, shelf } = app
+  const { reader, shelf, ui } = app
   const setLook = app.setLook.bind(app)
-  let isOwn = false
-  document.addEventListener('click', ({ target }) => {
-    isOwn = !!target.closest?.(OWN)
-    queueMicrotask(() => { isOwn = false })
-  }, true)
-  app.setLook = (meta, patch) => setLook(meta, isOwn ? { ...patch, own: 1, dyed: patch.cloth ? 1 : 0 } : patch)
+  app.setLook = (shown, patch) => {
+    const meta = recordOf(shown)
+    const isChoice = patch.coverMode === 'own' || !!window.event?.target?.closest?.(OWN)
+    const choice = isChoice ? choiceOf(meta, patch) : patch
+    if (isChoice && coverOf(meta.id)) meta.look = { ...meta.look, first: coverOf(meta.id).cloth }
+    setLook(meta, choice)
+    if (app.theme === 'color') app.setTheme(lookOf(meta))
+    if (isChoice && patch.coverMode && isPanelOf(app, meta.id)) dyeTiles(app, meta)
+  }
+  for (const name of ['setOwnCover', 'setBookPaper']) {
+    const set = app[name].bind(app)
+    app[name] = (meta, ...how) => set(recordOf(meta), ...how)
+  }
+
+  const bindAll = app.setMaterialAll.bind(app)
+  app.setMaterialAll = async (kind) => {
+    await bindAll(kind)
+    await freshenAll(app)
+  }
+  const undoable = ui.undoable.bind(ui)
+  ui.undoable = (sign, words, undo, ...how) => undoable(sign, words, async () => {
+    await undo()
+    await freshenAll(app)
+  }, ...how)
+
+  const openDetails = ui.openDetails.bind(ui)
+  ui.openDetails = (meta) => (meta ? asShown(meta, () => openDetails(meta)) : openDetails(meta))
+  const bookLooks = ui.bookLooks.bind(ui)
+  ui.bookLooks = (meta, body, showCover) => bookLooks(viewOf(meta), body, () => asShown(meta, showCover))
 
   const build = shelf.buildModel.bind(shelf)
   shelf.buildModel = (entry, ...how) => {
@@ -104,9 +170,6 @@ export function putOnJackets(app) {
   const applyPaper = reader.applyPaper.bind(reader)
   reader.applyPaper = (...how) => {
     const { meta } = reader
-    if (!meta) return applyPaper(...how)
-    const { look } = meta
-    meta.look = lookOf(meta)
-    try { return applyPaper(...how) } finally { meta.look = look }
+    return meta ? asShown(meta, () => applyPaper(...how)) : applyPaper(...how)
   }
 }

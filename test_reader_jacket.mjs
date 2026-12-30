@@ -12,8 +12,13 @@ registerHooks({
 })
 const items = new Map([['real', { cover: { url: '/covers/real', cloth: '#102030' } }], ['pale', { cover: { url: '/covers/pale', cloth: '#f0f0e0' } }], ['none', { cover: null }]])
 globalThis.library = { item: (name) => items.get(name) ?? null }
-let click = null
-globalThis.document = { addEventListener: (_name, job) => { click = job } }
+globalThis.window = globalThis
+const panel = { scrollTop: 0, querySelector: () => 'tiles', querySelectorAll: () => [] }
+globalThis.document = { getElementById: () => panel }
+function click(job) {
+  globalThis.event = { target: { closest: () => ({}) } }
+  try { return job() } finally { delete globalThis.event }
+}
 const asked = []
 let answers = () => ({ ok: true, blob: async () => 'the picture' })
 globalThis.fetch = async (url) => { asked.push(url); return answers(url) }
@@ -34,7 +39,25 @@ function desk() {
     },
   }
   const reader = { isOpen: false, meta: null, boards: [], applyPaper() { reader.boards.push(reader.meta.look.cloth) } }
-  const app = { shelf, reader, invalidate() {}, setLook(meta, patch) { meta.look = { ...meta.look, ...patch } } }
+  const details = []
+  const ui = {
+    panelMode: null, detailsOf: null, tiles: [],
+    openDetails(meta) { Object.assign(ui, { panelMode: 'details', detailsOf: meta.id }); ui.bookLooks(meta, null, () => details.push(['top', meta.look.coverMode, meta.look.cloth])) },
+    bookLooks(meta, _body, showCover) { ui.shown = { meta, showCover }; details.push(['looks', meta.look.coverMode, meta.look.cloth]); showCover() },
+    cloths(_box, look) { ui.tiles.push(look.cloth) },
+    undoable(_sign, _words, undo) { ui.undo = undo },
+  }
+  const papers = []
+  const app = {
+    shelf, reader, ui, theme: 'light', walls: [], invalidate() {}, currentMeta: () => reader.meta, setTheme(look) { app.walls.push(look.cloth) },
+    setLook(meta, patch) { meta.look = { ...meta.look, ...patch } },
+    async setOwnCover(meta) { structuredClone(meta); await null; app.setLook(meta, { coverMode: 'own', cloth: '#112233' }) },
+    setBookPaper(meta) { papers.push(structuredClone(meta)) },
+    async setMaterialAll(material) {
+      for (const entry of shelf.all.values()) { entry.meta.look = { ...entry.meta.look, material }; entry.look = entry.meta.look; entry.model.spine = entry.look.cloth }
+      ui.undoable('', '', () => { for (const entry of shelf.all.values()) { entry.look = entry.meta.look; entry.model.spine = entry.look.cloth } })
+    },
+  }
   putOnJackets(app)
   const book = (id, look = { coverMode: 'cloth', cloth: '#806040', ink: '#fff', accent: '#ccc' }) => {
     const meta = { id, look }
@@ -48,7 +71,7 @@ function desk() {
     entry.model = { spine: entry.look.cloth }
     return entry
   }
-  return { app, seen, book, built }
+  return { app, seen, book, built, details, papers }
 }
 const designed = (name, version, cloth) => items.set(name, { cover: { url: `/jackets/${name}?v=${version}`, cloth } })
 
@@ -72,14 +95,12 @@ test('both forms of a book have the cover, and a book without one keeps its bind
   assert.deepEqual(seen.map(([, mode]) => mode), ['image', 'cloth', 'cloth'])
 })
 
-test('a binding that the member chose stays, and a choice of the engine is no choice of the member', async () => {
+test('a binding that the member chose stays, and a choice of the engine is no choice of the member', () => {
   const { app, seen, book } = desk()
   const chosen = book('real')
-  click({ target: { closest: () => ({}) } })
-  app.setLook(chosen.meta, { coverMode: 'cloth' })
+  click(() => app.setLook(chosen.meta, { coverMode: 'cloth' }))
   chosen.look = chosen.meta.look
   app.shelf.ensureCover(chosen)
-  await null
   const judged = book('real')
   app.setLook(judged.meta, { coverMode: 'cloth' })
   judged.look = judged.meta.look
@@ -97,7 +118,6 @@ test('a missing cover is drawn for each shape, not fetched or written to the boo
   assert.equal(entry.look.cloth, '#263967')
   assert.deepEqual(entry.meta, before)
   assert.equal(await pictureOf('bound:pages', { aspect: 0.76 }), 'drawing 0.76')
-  assert.equal(await pictureOf('bound', { look: { own: 1 } }), null)
   assert.deepEqual(asked, [])
 })
 
@@ -167,21 +187,96 @@ test('a design waits for its picture and for a cover that is still being drawn',
   assert.deepEqual([entry.coverState, entry.model.spine], ['ready', '#0f3b36'])
 })
 
-test('a member who selected the cover gets its spine, and a cloth that a member chose stays', async () => {
-  const { app, built } = desk()
-  const choice = { own: 1, coverMode: 'image', cloth: '#806040' }
-  const looks = { selected: choice, dyed: { ...choice, dyed: 1 }, before: { ...choice, first: '#101010' }, stamped: { ...choice, coverMode: 'cloth' } }
-  const entries = Object.entries(looks).map(([name, look]) => built(name, look))
-  for (const name of Object.keys(looks)) designed(name, 1, '#0f3b36')
+test('the panel shows the cover of the library and its cloth, and the record stays', () => {
+  const { app, built, details, papers } = desk()
+  designed('panel', 1, '#0f3b36')
+  const { meta } = built('panel')
+  const before = structuredClone(meta)
+  app.ui.openDetails(meta)
+  assert.deepEqual(details, [['looks', 'image', '#0f3b36'], ['top', 'image', '#0f3b36']])
+  assert.deepEqual(meta, before)
+  const { meta: shown, showCover } = app.ui.shown
+  assert.deepEqual([shown.look.coverMode, shown.look.first], ['image', '#0f3b36'])
+  showCover()
+  assert.deepEqual(details.at(-1), ['top', 'image', '#0f3b36'])
+  app.setBookPaper(shown, null)
+  assert.deepEqual([papers, meta], [[before], before])
+})
+
+test('a design that arrives while the panel is open goes on the panel and the coloured wall', async () => {
+  const { app, built, details } = desk()
+  const entry = built('watched')
+  Object.assign(app.reader, { isOpen: true, meta: entry.meta })
+  app.theme = 'color'
+  app.ui.openDetails(entry.meta)
+  panel.scrollTop = 240
+  designed('watched', 1, '#0f3b36')
   await freshenAll(app)
-  assert.deepEqual(entries.map(({ model }) => model.spine), ['#0f3b36', '#806040', '#806040', '#806040'])
-  const [, dyed] = entries
-  click({ target: { closest: () => ({}) } })
-  app.setLook(dyed.meta, { coverMode: 'image' })
-  await freshen(app, dyed)
-  assert.equal(dyed.model.spine, '#0f3b36')
-  click({ target: { closest: () => ({}) } })
-  app.setLook(dyed.meta, { cloth: '#445566' })
-  app.shelf.refreshEntry(dyed.meta)
-  assert.equal(dyed.model.spine, '#445566')
+  assert.deepEqual(details.at(-1), ['top', 'image', '#0f3b36'])
+  assert.deepEqual([panel.scrollTop, app.walls], [240, ['#0f3b36']])
+})
+
+test('what a member selects in the panel is kept, and starts from what the panel shows', async () => {
+  const { app, built } = desk()
+  designed('selected', 1, '#0f3b36')
+  const entry = built('selected')
+  const { meta } = entry
+  app.ui.openDetails(meta)
+  const { meta: shown } = app.ui.shown
+  const select = (patch) => { click(() => app.setLook(shown, patch)); app.shelf.refreshEntry(meta); return [entry.look.coverMode, entry.model.spine] }
+  assert.deepEqual(select({ coverMode: 'cloth' }), ['cloth', '#0f3b36'])
+  assert.deepEqual([meta.look.own, meta.look.first], [1, '#0f3b36'])
+  designed('selected', 2, '#7a1f2b')
+  await freshenAll(app)
+  assert.deepEqual([entry.look.coverMode, entry.model.spine], ['cloth', '#0f3b36'])
+  assert.deepEqual(select({ coverMode: 'image' }), ['image', '#7a1f2b'])
+  assert.deepEqual([meta.look.own, meta.look.coverMode, app.ui.tiles.at(-1)], [0, 'cloth', '#7a1f2b'])
+  assert.deepEqual(select({ cloth: '#445566' }), ['image', '#445566'])
+  designed('selected', 3, '#335577')
+  await freshenAll(app)
+  assert.deepEqual([entry.look.coverMode, entry.model.spine, meta.look.own], ['image', '#445566', 0])
+  assert.deepEqual(select({ cloth: '#335577' }), ['image', '#335577'])
+  designed('selected', 4, '#998877')
+  await freshenAll(app)
+  assert.equal(entry.model.spine, '#998877')
+})
+
+test('a book that starts with its cover starts there again after the stamped cover', () => {
+  const { app, book } = desk()
+  const { meta } = book('real', { coverMode: 'image', cloth: '#806040' })
+  click(() => app.setLook(meta, { coverMode: 'cloth' }))
+  click(() => app.setLook(meta, { coverMode: 'cloth' }))
+  click(() => app.setLook(meta, { coverMode: 'image' }))
+  assert.deepEqual([meta.look.coverMode, meta.look.own], ['image', 0])
+})
+
+test('a picture of the member stays, although it arrives after the click', async () => {
+  const { app, built } = desk()
+  designed('pictured', 1, '#0f3b36')
+  const { meta } = built('pictured')
+  app.ui.openDetails(meta)
+  await click(() => app.setOwnCover(app.ui.shown.meta, 'file'))
+  assert.deepEqual([meta.look.coverMode, meta.look.own, meta.look.cloth], ['own', 1, '#112233'])
+})
+
+test('a design replaces the first page that a member selected before there was a cover', async () => {
+  const { app, built } = desk()
+  items.set('paper', { cover: null })
+  const entry = built('paper')
+  click(() => app.setLook(entry.meta, { coverMode: 'image' }))
+  app.shelf.refreshEntry(entry.meta)
+  assert.deepEqual([entry.look.coverMode, entry.meta.look.own], ['image', 1])
+  designed('paper', 1, '#0f3b36')
+  await freshenAll(app)
+  assert.equal(entry.model.spine, '#0f3b36')
+})
+
+test('one binding for all books, and its undo, keep the colours of the covers', async () => {
+  const { app, built } = desk()
+  designed('bindings', 1, '#0f3b36')
+  const entry = built('bindings')
+  await app.setMaterialAll('leather')
+  assert.deepEqual([entry.model.spine, entry.look.material], ['#0f3b36', 'leather'])
+  await app.ui.undo()
+  assert.equal(entry.model.spine, '#0f3b36')
 })
