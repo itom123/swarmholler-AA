@@ -1297,3 +1297,7 @@ body[data-mode='reading'] #settings-btn,
 [data-held] {
   display: none;
 }
+
+body[data-elsewhere] > :not(#stage, #lamp) {
+  display: none !important;
+}

@@ -507,7 +507,7 @@ async function desktop() {
       const found = await page.until(what, (_window, { reader }, tabs) => reader.tabBoxes().length === tabs, { inside: true, values: [tabs] }).then(() => page.strips())
       wrong.push(...same(what, found.films, films), ...same(`${what}, at the edge`, found.tabs, tabs))
     }
-    await page.inside((_window, { reader }) => reader.setTool('strip'))
+    await page.inside((_window, folio, ms) => { folio.peekMs = ms; folio.reader.setTool('strip') }, SLOW_MS)
     await page.draw([await page.onLine(3, 0.4)])
     await see('a short strip', 'tab', 1)
     await page.drag(await page.onLine(6, 0.02), await page.onLine(8, 0.98))
@@ -530,7 +530,7 @@ async function desktop() {
     await page.draw([await page.onLine(7, 0.4)])
     await remove()
     await see('all are off', '', 0)
-    await page.inside((_window, { reader }) => reader.setTool('strip'))
+    await page.inside((_window, folio) => { delete folio.peekMs; folio.reader.setTool('strip') })
     return wrong
   })
   await check('Back leads to the page before', async () => {
