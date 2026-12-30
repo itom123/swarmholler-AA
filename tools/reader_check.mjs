@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 import { report, until, wait, within } from './reader_answers.mjs'
 
-const { base, session, items, chapters, chrome, profile, print, graphics, pictures, parts } = JSON.parse(process.argv[2])
+const { base, session, items, notebook: garden, chapters, chrome, profile, print, graphics, pictures, parts } = JSON.parse(process.argv[2])
 const SLOW_MS = 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
@@ -1376,7 +1376,78 @@ async function tablet() {
   return page.close()
 }
 
-const STEPS = { desktop, printedPages, samePage, twoForms, phone, shelfLights, lights, tablet }
+async function notebook() {
+  const page = await Page.open()
+  const lit = () => page.run(() => {
+    const [light, lamps] = ['.desk__light', '.desk__lamps'].map((name) => document.querySelector(name))
+    const shrunk = (from, wide, high) => { const pen = Object.assign(document.createElement('canvas'), { width: wide, height: high }).getContext('2d'); pen.drawImage(from, 0, 0, wide, high); return [...pen.getImageData(0, 0, wide, high).data] }
+    const [left, right] = [0, 4].map((at) => { const all = shrunk(light, 2, 1); return all.slice(at, at + 3) })
+    const mean = (light.dataset.lit === undefined ? [255, 255, 255] : left.map((value, k) => (value + right[k]) / 2))
+    return { mean, lean: right[1] - left[1], standing: shrunk(lamps, 60, 40).filter((value, k) => k % 4 === 3 && value > 200).length }
+  })
+  const button = (name) => page.tap(name, (name) => [...document.querySelectorAll('.light-panel button')].find((el) => el.ariaLabel === name), { values: [name] })
+  const settled = () => page.until('the end of the change', (_window, { lighting }) => !lighting.active.some(({ settling }) => settling), { ms: SLOW_MS, inside: true })
+  const isThere = await check('a notebook lies in the light of the reader', async () => {
+    await page.visit(`/notes/${garden}`)
+    await page.until('the light on the table', () => !!document.querySelector('.desk[data-live]') && document.querySelectorAll('.leaf canvas[data-drawn]').length === 3, { ms: SLOW_MS })
+    await wait(LIGHT_MS)
+    const { mean, standing } = await lit()
+    return [same('the light of the day', mean, [255, 255, 255]), same('the lamps on the table', standing, 0)]
+  })
+  if (isThere) {
+    await page.tap('the light', () => document.querySelector('.desk .light-menu'))
+    await check('the panel has all lamps of the reader', async () => {
+      await page.until('the panel', () => document.querySelector('.light-panel')?.checkVisibility(), { ms: SLOW_MS })
+      return same('lamps', await page.run(() => document.querySelectorAll('.light-lamp').length), LAMPS.length - 1)
+    })
+    for (const [k, lamp] of LAMPS.slice(1).entries()) {
+      await check(`a notebook takes the light: ${lamp}`, async () => {
+        const press = () => page.tap(lamp, (k) => document.querySelectorAll('.light-lamp')[k], { values: [k] })
+        await press()
+        await page.until('the lamp', (_window, { lighting }, lamp) => lighting.isOn(lamp), { ms: SLOW_MS, inside: true, values: [lamp] })
+        await wait(LIGHT_MS)
+        await settled()
+        await wait(400)
+        await page.picture(`notebook-${lamp}`)
+        const { mean, lean, standing } = await lit()
+        const [red, , blue] = mean
+        const isNear = lamp === 'candle' || lamp === 'oil'
+        await press()
+        return [
+          is(`the table has ${mean.map(Math.round)}`, Math.max(...mean) < 250 && Math.max(...mean) > 60),
+          is('the light has the wrong colour', lamp === 'rain' ? red <= blue : red > blue),
+          is(`the light leans by ${Math.round(lean)}`, isNear ? lean > 12 : lamp !== 'fire' || lean < -12),
+          is(`the lamp covers ${standing} of 2400 places`, !isNear || standing >= 10),
+        ]
+      })
+    }
+    await check('after the last lamp it is day again', async () => {
+      await page.until('the day', () => document.querySelector('.desk__light').dataset.lit === undefined, { ms: SLOW_MS })
+      return []
+    })
+    await check('dark pages keep a highlight in sight', async () => {
+      await button('Dark pages')
+      await page.until('dark pages', () => document.querySelector('.desk').dataset.dark !== undefined, { ms: SLOW_MS })
+      await wait(900)
+      await page.see('notebook-dark')
+      const [paper, marked] = await page.run(() => { const { left, top, width, height } = document.querySelector('.leaf').getBoundingClientRect(); return [0.6, 700 / 2160].map((down) => window.seenAt(left + width / 2, top + height * down)) })
+      await button('Dark pages')
+      return [is(`the paper is ${paper}`, Math.max(...paper) < 60), is(`the highlight is ${marked}`, marked[1] > paper[1] + 30 && marked[1] > marked[2] + 15)]
+    })
+    await check('a book has the lamp of the notebook, and the reader gets its light back', async () => {
+      await page.tap('oil', () => document.querySelectorAll('.light-lamp')[1])
+      await wait(LIGHT_MS)
+      await page.visit(`/read/${items.pdf.id}`)
+      await page.reading(items.pdf.id)
+      const found = await page.inside((_window, folio) => [folio.lighting.app === folio, folio.scene.children.includes(folio.lamps.group), folio.lighting.isOn('oil')])
+      return same('app, lamps and oil lamp', found, [true, true, true])
+    })
+  }
+  tell('no errors in a notebook', page.problems.filter((text) => !EXPECTED.test(text)))
+  return page.close()
+}
+
+const STEPS = { desktop, printedPages, samePage, twoForms, phone, shelfLights, lights, tablet, notebook }
 const began = Date.now()
 await run(parts.map((part) => STEPS[part]))
 await within(STEP_MS, 'Chrome (end)', send('Browser.close')).catch(() => {})

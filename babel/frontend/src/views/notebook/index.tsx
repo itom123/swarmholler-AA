@@ -1,19 +1,25 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { canGoBack, navigate } from '@/app/router'
 import { NOTEBOOK } from '@/copy/notebook'
 import { notebookPath, useNotebook, type SheetPage } from '@/library/notebooks'
-import { enterRoom, themeNow, useReader } from '@/library/reader'
+import { deskMoved, deskTurned, enterRoom, layDesk, themeNow, useReader } from '@/library/reader'
 import { NotebookIcon, ChevronRightIcon } from '@/ui/icons'
 import { Empty, useTitle } from '@/ui/kit'
-import { LightMenu } from '@/views/reading/LightMenu'
-import { cameFrom } from './motion'
+import { LightPanel } from '@/ui/LightPanel'
+import { cameFrom, NO_GAPS, type Gaps } from './motion'
 import { Reading, type Closing } from './Reading'
 import { Table } from './Table'
 import './notebook.css'
 
 export function NotebookPage({ id, revision }: { id: string; revision: string | null }) {
-  const { room } = useReader()
+  const { room, lights } = useReader()
+  const isDark = lights?.dark ?? false
+  const [light, lamps] = [useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null)]
+  const gaps = useRef<Gaps>(NO_GAPS)
+  const desk = useRef<HTMLElement>(null)
+  const [isLive, setLive] = useState(false)
+  const [isLit, setLit] = useState(false)
   const { answer, trouble, again } = useNotebook(id)
   const [from] = useState(() => cameFrom(id))
   const pages = answer?.pages ?? []
@@ -31,6 +37,22 @@ export function NotebookPage({ id, revision }: { id: string; revision: string | 
     enterRoom()
     return () => { delete root.dataset.reading }
   }, [])
+
+  useEffect(() => layDesk({
+    light: light.current!,
+    lamps: lamps.current!,
+    room: () => gaps.current,
+    shown: (now, ground) => {
+      desk.current?.style.setProperty('--paint', ground)
+      setLive(true)
+      setLit(now)
+    },
+  }), [])
+
+  const beside = (next: Gaps) => {
+    gaps.current = next
+    deskMoved()
+  }
 
   useEffect(() => { if (answer && revision !== null && at < 0) navigate(notebookPath(id), { replace: true, keep: true }) }, [answer, revision, at, id])
 
@@ -58,17 +80,17 @@ export function NotebookPage({ id, revision }: { id: string; revision: string | 
     return () => document.removeEventListener('keydown', onKey)
   }, [page])
 
-  const { glow } = room ?? {}
   return (
-    <main className="desk" data-room="" data-theme={room?.tone ?? themeNow()}>
-      {glow && <div className="nook__light" data-kind={glow.kind} style={{ '--glow': glow.color, '--from': glow.side } as CSSProperties} aria-hidden />}
-      {answer && <Table key={id} pages={pages} away={page?.revision ?? null} from={from} onOpen={open} />}
-      {page && <Reading pages={pages} at={at} closing={closing} onClose={() => void close()} onAt={(next) => navigate(notebookPath(id, pages[next]!.revision), { replace: true, keep: true })} />}
+    <main ref={desk} className="desk" data-room="" data-theme={room?.tone ?? themeNow()} data-live={isLive || undefined} data-dark={isDark || undefined}>
+      {answer && <Table key={id} pages={pages} isDark={isDark} away={page?.revision ?? null} from={from} onOpen={open} />}
+      {page && <Reading pages={pages} isDark={isDark} at={at} closing={closing} onClose={() => void close()} onGaps={beside} onAt={(next) => { deskTurned(Math.sign(next - at)); navigate(notebookPath(id, pages[next]!.revision), { replace: true, keep: true }) }} />}
+      <canvas ref={light} className="desk__light" data-lit={isLit || undefined} aria-hidden />
+      <canvas ref={lamps} className="desk__lamps" aria-hidden />
       {trouble && !answer && <div className="desk__lost" role="alert"><Empty icon={<NotebookIcon className="size-6" />} title={trouble.isGone ? NOTEBOOK.gone : trouble.text} action={trouble.canRetry && <GlassButton size="md" onClick={again}>{NOTEBOOK.again}</GlassButton>} /></div>}
       <header className="desk__bar">
         <GlassButton size="md" className="more desk__back" aria-label={page ? NOTEBOOK.all : NOTEBOOK.back} title={page ? NOTEBOOK.all : NOTEBOOK.back} onClick={leave}><ChevronRightIcon className="size-6 rotate-180" /></GlassButton>
         <h1 className="desk__title" data-away={!!page || undefined}>{answer?.title}</h1>
-        <LightMenu room={room} theme={themeNow()} />
+        <LightPanel />
       </header>
     </main>
   )

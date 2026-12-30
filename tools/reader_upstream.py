@@ -54,7 +54,7 @@ SELECTED = re.compile(r"""[#.]([A-Za-z][\w-]*)|\[(data-[\w-]+)(?:=["']([\w-]+)["
 TAKEN = re.compile(r"""^import\s*(?:\{([^}]*)\}|\*\s*as\s+(\w+))\s*from\s*['"](?:\.\.)?/((?:js|vendor)/[\w./-]+?)(?:\?engine)?['"]""", re.M)
 LOADED = re.compile(r"""\b(?:fetch\(|import\(?)\s*['"](?:\.\.)?/((?:js|vendor|assets)/[\w./-]+?)(?:\?engine)?['"]""")
 ASKED = re.compile(r"""\bgetElementById\(\s*['"]([\w-]+)['"]|\bquerySelector(?:All)?\(\s*(['"`])(.*?)\2""")
-OBJECTS = "app|made|reader|ui|shelf|stage|titles|renderer|palette|lighting|light|roomLight|Book\\.prototype|Numbers\\.prototype"
+OBJECTS = "app|made|reader|ui|shelf|stage|titles|renderer|palette|lighting|lamps|light|roomLight|Book\\.prototype|Numbers\\.prototype"
 MEMBER = re.compile(rf"(?<![\w.$])(?:{OBJECTS})((?:\??\.[A-Za-z_]\w*)+)")
 APART = re.compile(rf"\{{([\w\s,:=]*)\}}\s*=\s*(?:{OBJECTS})\b")
 OUR_OWN = {

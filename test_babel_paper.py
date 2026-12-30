@@ -77,6 +77,13 @@ INSERT INTO facts VALUES('account', '1');
 PRAGMA application_id=1112557873;
 PRAGMA user_version=1;
 """
+LAYERS = """
+CREATE TABLE layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE sheets(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, template TEXT NOT NULL, left REAL NOT NULL, top REAL NOT NULL, wide REAL NOT NULL,
+  high REAL NOT NULL, screen REAL NOT NULL, small BLOB NOT NULL) WITHOUT ROWID;
+PRAGMA application_id=1112558641;
+PRAGMA user_version=1;
+"""
 
 
 def tokens(text: str) -> str:
@@ -819,10 +826,7 @@ class Notebooks(PaperCase):
         super().setUp()
         self.held = sqlite3.connect(self.folder / "layers.sqlite3", isolation_level=None)
         self.addCleanup(self.held.close)
-        self.held.executescript(
-            "CREATE TABLE layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;"
-            "CREATE TABLE sheets(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, template TEXT NOT NULL, left REAL NOT NULL, top REAL NOT NULL, wide REAL NOT NULL,"
-            " high REAL NOT NULL, screen REAL NOT NULL, small BLOB NOT NULL) WITHOUT ROWID; PRAGMA application_id=1112558641; PRAGMA user_version=1;")
+        self.held.executescript(LAYERS)
 
     def drawn(self, revision: str, high: float = 2160.0, owner: int = OWNER) -> dict:
         self.held.execute("INSERT INTO sheets VALUES(?,?,'lines small',-810,0,1620,?,2160,?)", (revision, str(owner), high, zlib.compress(json.dumps({"small": revision}).encode())))

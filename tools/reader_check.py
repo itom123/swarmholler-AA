@@ -35,7 +35,9 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "printedPages", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet")
+PARTS = ("desktop", "printedPages", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook")
+GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
+GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -178,7 +180,7 @@ def notes_in_an_epub(said: list[list[str]]) -> dict:
     ]}
 
 
-def write_on_the_tablet(server, home: Path, book: dict[str, str], novel: dict[str, str]) -> None:
+def write_on_the_tablet(server, home: Path, book: dict[str, str], novel: dict[str, str]) -> str:
     sys.path.insert(0, str(ROOT))
     made = importlib.import_module("test_babel_paper")
     place = home / "tablet"
@@ -191,11 +193,13 @@ def write_on_the_tablet(server, home: Path, book: dict[str, str], novel: dict[st
     chapters = said_in(server, novel)
     printed = notes.document("The printed one", "epub")
     tied = notes.page(printed, ("highlight", chapters[1][2]), ink=True)
+    garden = notes.document("Garden")
+    beds = [notes.page(garden, ("typed", f"harbour {number}"), ink=True) for number in range(3)]
     notes.conn.close()
     with server.db() as conn:
         conn.execute("UPDATE users SET role='admin' WHERE id=1")
         conn.execute("INSERT INTO audit_log(action,target_type,target_id) VALUES('user.bootstrap_admin','user','1')")
-        conn.execute("INSERT INTO remarkable_documents(id,status,available_at,created_at) VALUES(?,'known',?,?)", (document, made.WHEN, made.WHEN))
+        conn.executemany("INSERT INTO remarkable_documents(id,status,available_at,created_at) VALUES(?,'known',?,?)", [(one, made.WHEN, made.WHEN) for one in (document, garden)])
         sums = [conn.execute("SELECT sha256 FROM item_files WHERE item_id=?", (one["id"],)).fetchone()[0] for one in (book, novel)]
         conn.commit()
     ledger = sqlite3.connect(place / "identity.sqlite3")
@@ -209,12 +213,16 @@ def write_on_the_tablet(server, home: Path, book: dict[str, str], novel: dict[st
     stroke = [[17, "#b33e39", [-300 * 8, round(middle * 8), 40 * 8, 600 * 8, 0, 40 * 8]]]
     layer = {"old": False, "strokes": stroke, "lit": [["yellow", "marked on the tablet", [[-200, middle / 2 - 30, 400, 60]]]]}
     layers = sqlite3.connect(place / "layers.sqlite3")
-    layers.executescript("CREATE TABLE layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID; PRAGMA application_id=1112558641; PRAGMA user_version=1;")
-    for revision, form, data in ((drawn, 1, layer), (tied, 2, notes_in_an_epub(chapters))):
+    layers.executescript(made.LAYERS)
+    small, whole = ({"old": False, "rows": [], "strokes": strokes, "lit": []} for strokes in (GARDEN_SMALL, GARDEN_WHOLE))
+    for revision, form, data in ((drawn, 1, layer), (tied, 2, notes_in_an_epub(chapters)), *((bed, 4, whole) for bed in beds)):
         layers.execute("INSERT INTO layers VALUES(?,'1',?,?)", (revision, form, zlib.compress(json.dumps(data).encode())))
+    for bed in beds:
+        layers.execute("INSERT INTO sheets VALUES(?,'1','',-810,0,1620,2160,2160,?)", (bed, zlib.compress(json.dumps(small).encode())))
     layers.commit()
     layers.close()
     importlib.import_module("paper_index").start()
+    return garden
 
 
 def look_at_the_epubs(server, folder: Path):
@@ -283,15 +291,14 @@ def main() -> int:
             return 1
         server = open_library(home, args.page, chrome)
         session, items = fill(server)
-        if "tablet" in args.parts:
-            write_on_the_tablet(server, home, items["pdf"], items["printed"])
+        notebook = write_on_the_tablet(server, home, items["pdf"], items["printed"]) if {"tablet", "notebook"} & set(args.parts) else None
         server.READER.load(folder)
         lane = look_at_the_epubs(server, folder)
         sign = home / "print"
         threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()
         site = serve(server)
         setup = {
-            "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "chapters": CHAPTERS, "chrome": chrome,
+            "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "notebook": notebook, "chapters": CHAPTERS, "chrome": chrome,
             "profile": str(home / "profile"), "print": str(sign), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None, "parts": args.parts,
         }
         code = subprocess.run(["node", "--no-warnings", str(ROOT / "tools" / "reader_check.mjs"), json.dumps(setup)]).returncode

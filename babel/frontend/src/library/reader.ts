@@ -34,6 +34,36 @@ type Guest = {
 }
 type Trip = { step: (share: number) => void; waits: (on: boolean) => void; signal: AbortSignal }
 
+export type LightId = Lamp
+export type Span = [min: number, max: number, value: number]
+export type LightState = {
+  on: LightId[]
+  lamp: LightId | null
+  rows: Partial<Record<'brightness' | 'warmth' | 'time' | 'liveliness', Span>>
+  clock: boolean
+  side: number
+  minutes: number
+  left: number | null
+  day: Span
+  dark: boolean
+  wall: 'light' | 'dark'
+}
+export type LightActs = {
+  tell(): void
+  tap(id: LightId): void
+  set(name: string, value: number | boolean): void
+  burn(minutes: number): void
+  more(minutes: number): void
+  dark(on: boolean): void
+  wall(name: 'light' | 'dark'): void
+}
+export type Desk = {
+  light: HTMLCanvasElement
+  lamps: HTMLCanvasElement
+  room(): { left: number; right: number; top: number }
+  shown(isLit: boolean, ground: string): void
+}
+
 export type Engine = {
   read(guest: Guest, trip: Trip): Promise<void>
   putAway(): void
@@ -46,6 +76,8 @@ export type Engine = {
   remove(names: readonly string[]): Promise<void>
   shelve(names: readonly string[], shelf: string | null): Promise<void>
   arrange(shelves: readonly Partial<ShelfName>[]): Promise<string[]>
+  desk?: { open(desk: Desk): void; close(): void; turn(step: number): void; moved(): void }
+  lights?: LightActs
 }
 
 type Host = {
@@ -64,6 +96,8 @@ type Host = {
   light(room: Room): void
   shelf(stock: Stock): void
   tooMuch(): void
+  say(text: string): void
+  lights(state: LightState): void
   glass(page: Window): ReturnType<typeof lend>
 }
 
@@ -82,6 +116,7 @@ export type ReaderView = {
   trouble: 'lost' | 'unreadable' | null
   room: Room | null
   settled: Theme | null
+  lights: LightState | null
 }
 
 export const READABLE: ReadonlySet<string> = new Set(['pdf', 'epub', 'txt'])
@@ -92,7 +127,7 @@ const LAST_MS = 2500
 const WAKE_MS = 5000
 const REST_MS = 10 * 60_000
 const NO_WAY = { walk: 0, of: null, share: 0 }
-const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, room: null, settled: null }
+const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, room: null, settled: null, lights: null }
 const NOWHERE: Place = { shown: false, id: null, book: null }
 
 type Place = { shown: boolean; id: string | null; book: Book | null }
@@ -101,6 +136,7 @@ let view = SHUT
 let engine: Engine | null = null
 let trip: { name: string; stop: AbortController } | null = null
 let place = NOWHERE
+let desk: Desk | null = null
 let walk = journey(false)
 let walks = 0
 let able: boolean | null = null
@@ -205,6 +241,7 @@ function hostFor(account: number): Host {
       set({ ready: true })
       engine.theme(themeNow())
       go(place)
+      if (desk) lightDesk(desk)
     },
     failed: ({ unable }) => (unable ? set({ failed: true, arriving: null }) : didNotStart()),
     opened: (name) => {
@@ -224,6 +261,8 @@ function hostFor(account: number): Host {
     },
     shelf: (stock) => takeStock(account, stock),
     tooMuch: () => { toast.error(READER.tooMuch) },
+    say: (text) => { toast(text) },
+    lights: (lights) => set({ lights }),
     glass: lend,
   }
 }
@@ -328,10 +367,36 @@ export function go(next: Place) {
   isOpen(null)
   set({ arriving: null, making: false, trouble: null })
   engine.putAway()
-  if (shown) return
-  engine.show(false)
+  if (!shown) rest()
+}
+
+function rest() {
+  if (desk) return
+  engine?.show(false)
   resting = window.setTimeout(putReaderDown, REST_MS)
 }
+
+function lightDesk(next: Desk) {
+  clearTimeout(resting)
+  engine?.show(true)
+  engine?.desk?.open(next)
+}
+
+export function layDesk(next: Desk): () => void {
+  desk = next
+  startReader()
+  if (engine) lightDesk(next)
+  return () => {
+    if (desk !== next) return
+    desk = null
+    engine?.desk?.close()
+    if (engine && !place.shown) rest()
+  }
+}
+
+export const lights = (): LightActs | undefined => engine?.lights
+export const deskTurned = (step: number) => engine?.desk?.turn(step)
+export const deskMoved = () => engine?.desk?.moved()
 
 export const tellReader = () => void engine?.news?.()
 

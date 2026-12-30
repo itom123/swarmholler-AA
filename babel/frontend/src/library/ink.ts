@@ -19,6 +19,21 @@ const FIRST_LINE = 156
 const MARGIN = 209
 export const TYPE = "'Iowan Old Style', Charter, 'Bitstream Charter', Georgia, Cambria, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif"
 
+const GLOW = 0.17
+const NIGHT = 0.0235
+const GAMMA = 2.2
+const BRIGHT = [0.213, 0.715, 0.072] as const
+
+export const turned = (colour: number[]) => {
+  const light = BRIGHT.reduce((sum, share, k) => sum + share * colour[k]!, 0)
+  return colour.map((value) => 255 + value - 2 * light)
+}
+
+export function glowOf([r, g, b, a]: number[]): number[] {
+  const glow = [r!, g!, b!].map((value) => 255 * (NIGHT + GLOW * (value / 255) ** (2 * GAMMA)) ** (1 / GAMMA))
+  return [...turned(glow).map(Math.round), Math.sqrt(a!)]
+}
+
 const colourOf = ([r, g, b, a]: number[]) => `rgb(${r} ${g} ${b} / ${a})`
 
 function spanOf(moves: number[], size: number, scale: number): [number, number] {
@@ -126,10 +141,11 @@ function type(pen: CanvasRenderingContext2D, [x, y, size, style, text, wide]: Ro
   pen.stroke()
 }
 
-export function draw(canvas: HTMLCanvasElement, sheet: SheetSize, { marks, rows, lit }: Drawing, from: number, to: number) {
+export function draw(canvas: HTMLCanvasElement, sheet: SheetSize, { marks, rows, lit }: Drawing, from: number, to: number, isDark = false) {
   const pen = canvas.getContext('2d')
   if (!pen) return
   const scale = canvas.width / sheet.wide
+  const light = (colour: string, covers?: number) => { const own = lightOf(colour, covers); return colourOf(isDark ? glowOf(own) : own) }
   pen.setTransform(1, 0, 0, 1, 0, 0)
   pen.clearRect(0, 0, canvas.width, canvas.height)
   pen.setTransform(scale, 0, 0, scale, -sheet.left * scale, -from * scale)
@@ -137,7 +153,7 @@ export function draw(canvas: HTMLCanvasElement, sheet: SheetSize, { marks, rows,
   const here = marks.filter(({ high, low }) => low >= from && high <= to)
 
   for (const [colour, , boxes] of lit) {
-    pen.fillStyle = colourOf(lightOf(colour))
+    pen.fillStyle = light(colour)
     for (const [x, y, wide, high] of boxes) if (y + high >= from && y <= to) pen.fillRect(x, y, wide, high)
   }
 
@@ -151,7 +167,7 @@ export function draw(canvas: HTMLCanvasElement, sheet: SheetSize, { marks, rows,
       return line
     }
     for (const mark of group) mark.run(path)
-    pen.strokeStyle = isMarker ? colourOf(lightOf(colour, COVERS.marker)) : colour
+    pen.strokeStyle = isMarker ? light(colour, COVERS.marker) : colour
     pen.globalAlpha = isPencil ? PENCIL : 1
     pen.lineCap = isMarker ? 'butt' : 'round'
     pen.lineJoin = 'round'
