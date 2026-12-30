@@ -94,6 +94,7 @@ type Host = {
   light(room: Room): void
   shelf(stock: Stock): void
   tooMuch(): void
+  outside(address: string | null, stage?: HTMLCanvasElement): void
   say(text: string): void
   lights(state: LightState): void
   glass(page: Window): ReturnType<typeof lend>
@@ -102,6 +103,8 @@ type Host = {
 declare global {
   interface Window { libraryReader?: Host }
 }
+
+export type Leaving = { address: URL; behind: HTMLCanvasElement | null }
 
 export type ReaderView = {
   address: string | null
@@ -115,6 +118,7 @@ export type ReaderView = {
   room: Room | null
   settled: Theme | null
   lights: LightState | null
+  leaving: Leaving | null
 }
 
 export const READABLE: ReadonlySet<string> = new Set(['pdf', 'epub', 'txt'])
@@ -124,8 +128,9 @@ const START_MS = 45_000
 const LAST_MS = 2500
 const WAKE_MS = 5000
 const REST_MS = 10 * 60_000
+const OUTSIDE: ReadonlySet<string> = new Set(['http:', 'https:', 'mailto:'])
 const NO_WAY = { walk: 0, of: null, share: 0 }
-const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, room: null, settled: null, lights: null }
+const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, room: null, settled: null, lights: null, leaving: null }
 const NOWHERE: Place = { shown: false, id: null, book: null }
 
 type Place = { shown: boolean; id: string | null; book: Book | null }
@@ -259,10 +264,33 @@ function hostFor(account: number): Host {
     },
     shelf: (stock) => takeStock(account, stock),
     tooMuch: () => { toast.error(READER.tooMuch) },
+    outside: askToLeave,
     say: (text) => { toast(text) },
     lights: (lights) => set({ lights }),
     glass: lend,
   }
+}
+
+function pictureOf(stage: HTMLCanvasElement | undefined): HTMLCanvasElement | null {
+  if (!stage?.width) return null
+  const picture = Object.assign(document.createElement('canvas'), { width: stage.width, height: stage.height })
+  picture.getContext('2d')?.drawImage(stage, 0, 0)
+  return picture
+}
+
+function askToLeave(text: string | null, stage?: HTMLCanvasElement) {
+  const address = text && URL.canParse(text) ? new URL(text) : null
+  if (address && OUTSIDE.has(address.protocol) && place.shown && view.open) set({ leaving: { address, behind: pictureOf(stage) } })
+}
+
+export const stay = () => set({ leaving: null })
+
+export function goOutside(address: URL) {
+  const isMail = address.protocol === 'mailto:'
+  const link = Object.assign(document.createElement('a'), { href: address.href, rel: 'noopener noreferrer', target: isMail ? '' : '_blank' })
+  document.body.append(link)
+  link.click()
+  link.remove()
 }
 
 const homeOf = (book: Book | null) => (!book ? '/' : isArrival(book) ? '/me?focus=vault' : `/item/${book.id}`)
@@ -363,7 +391,7 @@ export function go(next: Place) {
   trip = null
   if (shown && item) return fetchBook(item)
   isOpen(null)
-  set({ arriving: null, making: false, trouble: null })
+  set({ arriving: null, making: false, trouble: null, leaving: null })
   engine.putAway()
   if (!shown) rest()
 }

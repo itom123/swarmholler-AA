@@ -41,6 +41,12 @@ export const ExternalIcon = (p: P) => (
     <path d="M9 7h8v8" />
   </svg>
 )
+export const CopyIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="8.5" y="8.5" width="11" height="11" rx="2.6" />
+    <path d="M15.5 5.6A2.6 2.6 0 0 0 13 4.5H7.1a2.6 2.6 0 0 0-2.6 2.6V13a2.6 2.6 0 0 0 1.1 2.1" />
+  </svg>
+)
 export const PlusIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M12 5.5v13M5.5 12h13" />

@@ -167,7 +167,7 @@ function subtitleIn(file) {
   return text.length > 2 && text.length < LONG ? text : ''
 }
 
-export async function manuscript(archive, first = 0, edition = EDITION) {
+export async function manuscript(archive, first = 0, edition = EDITION, more = () => []) {
   const book = await filesOf(archive)
   if (!book) return null
   const { files } = book
@@ -216,6 +216,7 @@ export async function manuscript(archive, first = 0, edition = EDITION) {
   if (result.credits.length < 2) result.credits = []
   result.rights = together([...rights, ...new Set(notices)])
   const signs = found ? spots(files, found.marks, first, skipped) : new Map(names.map((name) => [name, new Map()]))
+  for (const [name, file] of files) swaps.get(name).push(...more(name, file, gone.get(name)))
   for (const [name, file] of files) if (gone.get(name).length || signs.get(name).size || swaps.get(name).length) result.changed.set(name, rewrite(file, signs.get(name), gone.get(name), swaps.get(name)))
   return result
 }

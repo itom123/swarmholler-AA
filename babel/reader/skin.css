@@ -830,6 +830,29 @@ body[data-mode='shelf'] #bar-name {
   display: block;
 }
 
+#link-mark {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+#link-mark.on {
+  opacity: 0.16;
+  transition-duration: 0.06s;
+}
+
+#link-mark path {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 6px;
+  stroke-linejoin: round;
+}
+
 @keyframes slip-in {
   from {
     opacity: 0;

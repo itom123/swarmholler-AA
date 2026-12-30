@@ -99,7 +99,7 @@ function read(source) {
     const words = bare(text)
     const letters = words.match(/[\p{L}\p{N}]/gu)?.length ?? 0
     block.letters += letters
-    texts.push({ at, end, block, text: words, isBad: open.some(({ tag, isNote }) => NOT_IN.has(tag) || isNote) })
+    texts.push({ at, end, block, text: words, isBad: open.some(({ tag, isNote }) => NOT_IN.has(tag) || isNote), owner: open.at(-1) ?? null })
   }
   for (const token of tagsOf(source)) {
     say(token.at)
@@ -307,7 +307,7 @@ export function strays(file, marks) {
   return gone
 }
 
-const isGone = ({ at, end }, gone) => gone.some(([from, to]) => at >= from && end <= to)
+export const isGone = ({ at, end }, gone) => gone.some(([from, to]) => at >= from && end <= to)
 
 function startIn({ source, texts }, t, gone) {
   const next = texts[t]
