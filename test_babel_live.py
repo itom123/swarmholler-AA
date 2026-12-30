@@ -23,7 +23,7 @@ class FakeLegacy(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     requests: list[dict] = []
     jobs: list[dict] = []
-    flags = {"search_enabled": True, "downloads_enabled": True, "auto_fallback": False, "per_client_daily_downloads": 5}
+    flags = {"search_enabled": True, "downloads_enabled": True, "per_client_daily_downloads": 5}
     copies = {"search_enabled": False, "downloads_enabled": False}
     cleared = 0
     checked = 0
@@ -106,6 +106,12 @@ class FakeLegacy(BaseHTTPRequestHandler):
         elif path == "/api/admin/manycopies":
             type(self).copies = {**type(self).copies, **body}
             self._send(200, type(self).copies)
+        elif path == "/api/admin/manycopies/check":
+            type(self).checked += 1
+            self._send(200, {"flags": dict(type(self).copies), "health": {"checked_at": 101.0, "error": None}})
+        elif path == "/api/admin/manycopies/clear-cache":
+            type(self).cleared += 1
+            self._send(200, {"ok": True})
         elif path == "/api/admin/live/check":
             if entry["headers"].get("x-swarmholler-admin") != "1":
                 self._send(403, {"error": {"code": "forbidden", "message": "Admin routes are local-only"}})
@@ -161,7 +167,7 @@ class BabelLiveIntegration(unittest.TestCase):
         FakeLegacy.jobs = []
         FakeLegacy.cleared = 0
         FakeLegacy.checked = 0
-        FakeLegacy.flags = {"search_enabled": True, "downloads_enabled": True, "auto_fallback": False, "per_client_daily_downloads": 5}
+        FakeLegacy.flags = {"search_enabled": True, "downloads_enabled": True, "per_client_daily_downloads": 5}
 
     def req(self, method, path, uid=None, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
@@ -319,14 +325,14 @@ class BabelLiveIntegration(unittest.TestCase):
         self.assertEqual(FakeLegacy.requests, [])
 
     def test_11_admin_update_audited_and_returns_full_status(self):
-        status, data = self.admin_post("/api/v2/admin/live", {"downloads_enabled": False, "auto_fallback": True})
+        status, data = self.admin_post("/api/v2/admin/live", {"downloads_enabled": False, "auto_fallback": True, "per_client_daily_downloads": 7})
         self.assertEqual(status, 200)
         self.assertFalse(data["flags"]["downloads_enabled"])
-        self.assertTrue(data["flags"]["auto_fallback"])
+        self.assertEqual((data["flags"]["per_client_daily_downloads"], "auto_fallback" in data["flags"]), (7, False))
         self.assertEqual(FakeLegacy.requests[-1]["headers"].get("x-swarmholler-admin"), "1")
         rows = self.audit_rows("live.settings.update")
         self.assertTrue(rows and rows[-1]["actor_user_id"] == 1 and rows[-1]["target_id"] == "source-z-live")
-        self.assertEqual(json.loads(rows[-1]["detail_json"]), {"keys": ["auto_fallback", "downloads_enabled"]})
+        self.assertEqual(json.loads(rows[-1]["detail_json"]), {"keys": ["downloads_enabled", "per_client_daily_downloads"]})
 
     def test_11b_many_copies_has_its_own_switches_for_the_librarian_only(self):
         for path in ("/api/v2/admin/manycopies", "/api/admin/manycopies"):
@@ -348,6 +354,15 @@ class BabelLiveIntegration(unittest.TestCase):
         self.assertIn("flags", data)
         rows = self.audit_rows("live.cache.clear")
         self.assertTrue(rows and rows[-1]["actor_user_id"] == 1 and rows[-1]["target_id"] == "source-z-live")
+
+    def test_12b_many_copies_can_be_checked_and_cleared_on_its_own(self):
+        for action in ("check", "clear-cache"):
+            self.assertEqual(self.member_unsafe("POST", f"/api/v2/admin/manycopies/{action}", body={})[0], 403)
+        self.assertEqual(FakeLegacy.requests, [])
+        self.assertEqual(self.admin_post("/api/v2/admin/manycopies/check")[1]["health"]["error"], None)
+        status, data = self.admin_post("/api/v2/admin/manycopies/clear-cache")
+        self.assertEqual((status, "flags" in data, FakeLegacy.checked, FakeLegacy.cleared), (200, True, 1, 1))
+        self.assertEqual(self.audit_rows("live.cache.clear")[-1]["target_id"], "many-copies-live")
 
     def test_13_admin_save_requires_csrf(self):
         status, _ = self.req("POST", "/api/v2/admin/live", uid=1, body={"search_enabled": False})
@@ -429,6 +444,62 @@ class BabelLiveIntegration(unittest.TestCase):
         self.assertIsNone(data["dailyLimit"])
         self.req("GET", "/api/live/status", uid=2)
         self.assertNotIn("x-swarmholler-live-limit", FakeLegacy.requests[-1]["headers"])
+
+    def save_settings(self, uid=1, **changes):
+        return self.member_unsafe("PUT", "/api/v2/admin/settings", uid=uid, body=changes)
+
+    def ask(self, email):
+        body = {"displayName": "Asking Reader", "email": email, "desiredUsername": "asking_reader"}
+        csrf = "synthetic-csrf-token-visitor-0987654321"
+        return self.req("POST", "/api/v2/waitlist", body=body, headers={"Cookie": f"babel_csrf={csrf}", "X-CSRF-Token": csrf})[0]
+
+    def requests_of(self, email):
+        return self.conn.execute("SELECT id, status FROM waitlist_requests WHERE email=? ORDER BY id", (email,)).fetchall()
+
+    def reject(self, email):
+        return self.admin_post(f"/api/v2/admin/waitlist/{self.requests_of(email)[-1]['id']}/reject", {"note": ""})[0]
+
+    def last_letter(self, email):
+        row = self.conn.execute("SELECT id FROM email_outbox WHERE recipient=? AND template='waitlist_rejected' ORDER BY id DESC", (email,)).fetchone()
+        return self.req("GET", f"/api/v2/admin/outbox/{row['id']}", uid=1)[1]["body"]
+
+    def test_20_each_changed_setting_is_recorded_by_name(self):
+        status, data = self.save_settings(inviteDays=9, registrationOpen=False)
+        self.assertEqual((status, data["settings"]["inviteDays"], data["settings"]["registrationOpen"]), (200, 9, False))
+        rows = self.audit_rows("settings.update")[-2:]
+        self.assertEqual({row["target_id"]: json.loads(row["detail_json"])["value"] for row in rows}, {"invite_ttl_hours": 216, "registration_open": False})
+        self.assertEqual(self.save_settings(inviteDays=7, registrationOpen=True)[0], 200)
+
+    def test_21_a_setting_that_cannot_be_right_changes_nothing(self):
+        before = self.save_settings(inviteDays=7)[1]["settings"]
+        for wrong in ({}, {"inviteDays": 0}, {"quotaGiB": -1}, {"resetMinutes": "60"}, {"registrationOpen": 1}, {"coverMaxMiB": 5}, {"mailTransport": "smtp"}, {"quotaGiB": 30, "workerConcurrency": 9}):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(self.save_settings(**wrong)[0], 400)
+        self.assertEqual(self.save_settings(uid=2, inviteDays=9)[0], 403)
+        self.assertEqual(self.save_settings(inviteDays=7)[1]["settings"], before)
+
+    def test_22_a_rejected_reader_waits_as_long_as_the_librarian_says(self):
+        email = "asks.again@example.invalid"
+        self.save_settings(rejectCooldownDays=30)
+        self.assertEqual((self.ask(email), self.reject(email)), (202, 200))
+        self.assertIn("after 30 days", self.last_letter(email))
+        self.assertEqual((self.ask(email), len(self.requests_of(email))), (202, 1))
+        self.conn.execute("UPDATE waitlist_requests SET reviewed_at='2026-01-01T00:00:00.000Z' WHERE email=?", (email,)); self.conn.commit()
+        self.assertEqual((self.ask(email), [row["status"] for row in self.requests_of(email)]), (202, ["rejected", "pending"]))
+        self.save_settings(rejectCooldownDays=0)
+        self.assertEqual(self.reject(email), 200)
+        self.assertIn("at any time", self.last_letter(email))
+        self.assertEqual((self.ask(email), len(self.requests_of(email))), (202, 3))
+        self.save_settings(rejectCooldownDays=30)
+
+    def test_23_a_letter_is_sent_again_or_cancelled_only_if_that_makes_sense(self):
+        for status, action, answer, after in (("sent", "retry", 409, "sent"), ("queued", "retry", 409, "queued"), ("sent", "cancel", 409, "sent"), ("queued", "cancel", 200, "cancelled"), ("failed", "retry", 200, "queued")):
+            with self.subTest(status=status, action=action):
+                number = self.conn.execute("INSERT INTO email_outbox(idempotency_key,template,recipient,status) VALUES(?,'welcome','letter@example.invalid',?)", (f"{status}-{action}", status)).lastrowid
+                self.conn.commit()
+                self.assertEqual(self.admin_post("/api/v2/admin/outbox", {"id": number, "action": action})[0], answer)
+                self.assertEqual(self.conn.execute("SELECT status FROM email_outbox WHERE id=?", (number,)).fetchone()[0], after)
+        self.assertEqual(self.admin_post("/api/v2/admin/outbox", {"id": 999999, "action": "retry"})[0], 404)
 
 
 if __name__ == "__main__":

@@ -39,9 +39,9 @@ The source is off by default. Search and downloads are separate flags.
 | `GET /api/live/manycopies/search?q=&group=books&offset=0&refresh=0` | Cache 300 s. Returns `state`, `cached_at`, `group`, `q`, `offset`, `next_offset`, `more`, `rows`, `notice`. |
 | `GET /api/live/manycopies/book?kind=&key=` | Cached row only. Never calls upstream. |
 | `POST /api/jobs` `{"mode":"manycopies","kind":"book\|article","key":"...","confirm":true}` | `202` with `job`; `412 confirm_required`; `403 disabled`; `400 invalid_key` / `unsupported_format`; `413 too_large`. |
-| `GET /api/admin/manycopies` | Loopback only, with `X-Swarmholler-Admin: 1`. Returns flags, cache stats, circuit, events. |
+| `GET /api/admin/manycopies` | Loopback only, with `X-Swarmholler-Admin: 1`. Returns flags, cache stats, circuit, events and `health` (`checked_at`, `error`) from the last event. |
 | `POST /api/admin/manycopies` | Save flags. `downloads_enabled` requires `search_enabled`. |
-| `POST /api/admin/manycopies/check` · `/clear-cache` | Refresh summary now; empty metadata cache. |
+| `POST /api/admin/manycopies/check` · `/clear-cache` | Ask the source now and record the answer as an event; empty metadata cache. |
 
 ## Flags: `manycopies_live.json`
 
@@ -61,7 +61,7 @@ The source is on without this file. A file that cannot be read switches the sour
 
 Environment overrides: `SWARMHOLLER_MANYCOPIES_FLAGS`, `SWARMHOLLER_MANYCOPIES_CACHE`, `SWARMHOLLER_MANYCOPIES_STAGE`, `SWARMHOLLER_MANYCOPIES_URL`.
 
-The librarian switches the source off and on in **Admin → Source Z**, or on the direct page behind the gear. The same from a terminal of the library PC:
+The librarian switches the source off and on in **Admin → Sources**, or on the direct page behind the gear. The two sources have separate switches. The library uses `/api/v2/admin/manycopies`, `/check` and `/clear-cache` for this, and the audit log names `many-copies-live`. The same from a terminal of the library PC:
 
 ```powershell
 $headers = @{ 'X-Swarmholler-Admin' = '1' }

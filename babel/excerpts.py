@@ -132,10 +132,10 @@ def is_excerpt(part: sqlite3.Row, whole: sqlite3.Row, said: dict) -> bool:
 
 
 def move_to_trash(conn: sqlite3.Connection, part: sqlite3.Row, whole: sqlite3.Row) -> bool:
-    now, days = server.now_iso(), int(server.setting(conn, "delete_grace_days", 7) or 7)
+    now = server.now_iso()
     with vault.writing(conn):
         moved = conn.execute(
-            "UPDATE items SET deleted_at=?, deleted_by=owner_id, visibility='private', purge_after=?, updated_at=? WHERE id=? AND deleted_at IS NULL", (now, server.iso_after(days=days), now, part["id"])).rowcount
+            "UPDATE items SET deleted_at=?, deleted_by=owner_id, visibility='private', purge_after=?, updated_at=? WHERE id=? AND deleted_at IS NULL", (now, server.purge_moment(conn), now, part["id"])).rowcount
         if moved:
             server.audit(conn, None, "item.delete", "item", part["id"], {"reason": REASON, "kept": whole["id"], "was": part["visibility"]})
     return bool(moved)

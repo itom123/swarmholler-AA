@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { A } from '@/app/router'
@@ -53,12 +53,39 @@ export function ValueRow({ label, children }: { label: string; children: ReactNo
   return <div className="row"><span className="row__label">{label}</span><span className="row__value">{children}</span></div>
 }
 
-export function NumberRow({ label, name, unit, value, onChange, error }: { label: string; name: string; unit?: string; value: string; onChange: (v: string) => void; error?: string | null }) {
+export function NumberSetting({ label, name, unit, saved, least = 0, most, never, disabled, onSave }: { label: string; name: string; unit?: string; saved: number; least?: number; most: number; never?: string; disabled?: boolean; onSave: (value: number) => Promise<unknown> }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  const shown = typed ?? String(saved)
+  const value = Number(shown)
+  const wrong = shown === '' || value < least || value > most
+  const save = () => {
+    if (typed === null || wrong) return
+    if (value === saved) return setTyped(null)
+    const done = () => setTyped((now) => (now === typed ? null : now))
+    void onSave(value).then(done, done)
+  }
   return (
-    <Field className="row" name={name} invalid={!!error}>
+    <Field className="row" name={name} invalid={wrong} disabled={disabled}>
       <FieldLabel className="row__label">{label}</FieldLabel>
-      <GlassField size="md" name={name} value={value} onValueChange={(v: string) => onChange(digits(v))} inputMode="numeric" autoComplete="off" clearable={false} end={unit} className="row__field" aria-invalid={!!error || undefined} />
-      {error && <p className="fld__error" role="alert">{error}</p>}
+      <GlassField
+        size="md"
+        name={name}
+        value={shown}
+        disabled={disabled}
+        onValueChange={(next: string) => setTyped(digits(next))}
+        onBlur={save}
+        onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+          if (event.key === 'Enter') save()
+          if (event.key === 'Escape') setTyped(null)
+        }}
+        inputMode="numeric"
+        autoComplete="off"
+        clearable={false}
+        end={never && value === 0 && shown !== '' ? never : unit}
+        className="row__field"
+        aria-invalid={wrong || undefined}
+      />
+      {wrong && <p className="fld__error" role="alert">{`Enter a number from ${least} to ${most}.`}</p>}
     </Field>
   )
 }

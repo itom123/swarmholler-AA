@@ -323,6 +323,10 @@
   margin: 0;
 }
 
+.rows + .facts {
+  border-top: 1px solid var(--line);
+}
+
 .facts__row {
   display: grid;
   grid-template-columns: minmax(0, 11rem) minmax(0, 1fr);
@@ -430,12 +434,6 @@ html {
   min-height: 44px;
   display: inline-flex;
   align-items: center;
-}
-
-.row-save {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 8px;
 }
 
 .glass-strip {

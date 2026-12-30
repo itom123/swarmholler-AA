@@ -187,7 +187,7 @@ class LegacyAdminAccountRouteTests(unittest.TestCase):
         self.fake.set({"acct01": {"profile": {"daily_allowed": 10, "daily_amount": 2}}})
         self.pool = zlib_accounts.AccountPool(self.root / "pool", binary=self.fake.wrapper)
         self.flags = self.root / "flags.json"
-        self.flags.write_text(json.dumps({"search_enabled": True, "downloads_enabled": True, "auto_fallback": False, "per_client_daily_downloads": 5}), encoding="utf-8")
+        self.flags.write_text(json.dumps({"search_enabled": True, "downloads_enabled": True, "per_client_daily_downloads": 5}), encoding="utf-8")
         config = zlib_live.Config(root=self.root / "project", flags_path=self.flags, cache_path=self.root / "live.db", stage_path=self.root / "stage", binary=self.fake.wrapper, accounts_root=self.pool.root)
         live = zlib_live.ZlibLive(config, runner=zlib_live.Runner(self.fake.wrapper), cache=zlib_live.LiveCache(self.root / "live.db"), accounts=self.pool)
         self.server = webapp.build_server(lambda *args, **kwargs: [], host="127.0.0.1", port=0, downloads_dir=self.root / "downloads", jobs_db=self.root / "jobs.db", workers=1, retention_seconds=0, live=live)

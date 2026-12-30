@@ -26,6 +26,7 @@ ALLOWED_EXTENSIONS = {"epub", "pdf", "mobi", "azw3", "azw", "fb2", "djvu", "txt"
 MAX_QUERY_LENGTH = 180
 MAX_ROWS = 20
 MOST_DOWNLOADS = 2
+AWAY = {"network", "upstream", "timeout"}
 SLOW_SECONDS, SLOW_BYTES = 120.0, 512 * 1024
 MAX_OFFSET = 10_000_000
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
@@ -580,7 +581,7 @@ class ManyCopiesLive:
             return result
         except ManyCopiesError as exc:
             holder["error"] = exc
-            if exc.code in {"network", "upstream", "timeout"}:
+            if exc.code in AWAY:
                 self._network_failure()
             self.cache.event("search", qhash=qkey[:12], duration_ms=int((time.monotonic() - started) * 1000), exit_class=exc.code)
             if cached:
@@ -643,8 +644,25 @@ class ManyCopiesLive:
             "flags": self.config.flags,
             "cache": {"books": stats["books"], "queries": stats["queries"], "size_bytes": stats["size_bytes"]},
             "circuit": {"state": "open" if self._circuit_is_open() else "closed", "failures": len(self._network_failures)},
+            "health": self._health(stats["events"]),
             "events": stats["events"],
         }
+
+    @staticmethod
+    def _health(events: list[dict[str, Any]]) -> dict[str, Any]:
+        last = events[0] if events else {}
+        return {"checked_at": last.get("at"), "error": last["exit_class"] if last.get("exit_class") in AWAY else None}
+
+    def admin_check(self) -> dict[str, Any]:
+        started = time.monotonic()
+        try:
+            normalize_summary(self.api.summary())
+            self._network_success()
+            answer = "ok"
+        except ManyCopiesError as exc:
+            answer = exc.code
+        self.cache.event("check", duration_ms=int((time.monotonic() - started) * 1000), exit_class=answer)
+        return self.admin_status()
 
     def check_download_admission(self, kind: Any, key: Any, *, confirm: bool) -> dict[str, Any]:
         flags = self.config.flags
@@ -709,7 +727,7 @@ class ManyCopiesLive:
             try:
                 stream = self.api.open_download(key)
             except ManyCopiesError as exc:
-                if exc.code in {"network", "upstream", "timeout"}:
+                if exc.code in AWAY:
                     self._network_failure()
                 self.cache.event("download", exit_class=exc.code, detail=kind)
                 raise

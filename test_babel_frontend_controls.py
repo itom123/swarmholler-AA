@@ -141,7 +141,7 @@ def own_attributes(tag):
 
 class LiquidGlassControlsTests(unittest.TestCase):
     def test_account_actions_are_liquid_glass(self):
-        source = (FRONTEND / "views" / "admin" / "LiveAdmin.tsx").read_text(encoding="utf-8")
+        source = (FRONTEND / "views" / "admin" / "sources.tsx").read_text(encoding="utf-8")
         for plain in ("<button", "<input", "<select", "<textarea"):
             self.assertNotIn(plain, source)
         for action in ("SZ.probe,", "SZ.resetOne,", "SZ.signInAgain,", "SZ.remove,"):
@@ -270,7 +270,9 @@ class DesignRuleTests(unittest.TestCase):
         for name in ("views/admin/index.tsx", "views/member/index.tsx", "ui/LiveControls.tsx"):
             source = (FRONTEND / name).read_text(encoding="utf-8")
             self.assertNotRegex(source, r"useEffect\(\(\) => (?:set|replace)", name)
-        self.assertIn("const draft = { ...saved, ...changes }", (FRONTEND / "views" / "admin" / "index.tsx").read_text(encoding="utf-8"))
+        for name in ("views/admin/settings.tsx", "views/admin/sources.tsx", "ui/LiveControls.tsx"):
+            self.assertNotIn("<NumberRow", (FRONTEND / name).read_text(encoding="utf-8"), name)
+        self.assertIn("const shown = typed ?? String(saved)", (FRONTEND / "ui" / "parts.tsx").read_text(encoding="utf-8"))
 
     def test_glass_starts_before_the_kit_needs_it(self):
         for root in self.ROOTS:

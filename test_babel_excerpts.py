@@ -101,6 +101,7 @@ class Excerpts(unittest.TestCase):
         self.addCleanup(self.conn.close)
         for table in ("text_marks", "kept_books", "reading_shelf", "item_files", "items", "audit_log", "users"):
             self.conn.execute(f"DELETE FROM {table}")
+        self.conn.execute("UPDATE settings SET value='7' WHERE key='delete_grace_days'")
         for number, role in ((1, "admin"), (2, "member")):
             self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash,role) VALUES(?,?,?,'A','x',?)", (number, f"{number}@example.org", f"u{number}", role))
         self.conn.execute("INSERT INTO audit_log(action,target_id,created_at) VALUES('user.bootstrap_admin','1',?)", (server.now_iso(),))
@@ -215,6 +216,13 @@ class Excerpts(unittest.TestCase):
         self.add("The Whole Book", BOOK, owner=2)
         self.add("The Whole Book", BOOK, extra='{"arrival": "waiting"}')
         self.assertEqual(self.work(), [])
+
+    def test_a_trash_that_never_empties_keeps_an_excerpt(self):
+        self.conn.execute("UPDATE settings SET value='0' WHERE key='delete_grace_days'")
+        self.add("The Whole Book", BOOK)
+        part = self.add("One Chapter", BOOK[5:12])
+        self.assertEqual(self.work(), ["One Chapter"])
+        self.assertIsNone(self.conn.execute("SELECT purge_after FROM items WHERE id=?", (part,)).fetchone()[0])
 
     def test_an_excerpt_goes_to_the_trash_in_both_orders(self):
         self.add("The Whole Book", BOOK)

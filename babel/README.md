@@ -21,7 +21,7 @@ The old loopback service on `8743` is retained only as the legacy catalogue/down
 - Admin username: `librarian`
 - One-time generated password: stored only in `data/ADMIN-CREDENTIALS.txt` (NTFS restricted to the current Windows user).
 - Sign in at `https://library.a-v-a-n-t-g-a-r-d-e.com/login`.
-- Admin console: `https://library.a-v-a-n-t-g-a-r-d-e.com/admin` (waiting list, members, items, worker, settings, database studio).
+- Admin console: `https://library.a-v-a-n-t-g-a-r-d-e.com/admin` ([what is where](../docs/UI.md#the-admin-pages)).
 
 ## Visitor policy (operator decision #1)
 
@@ -433,7 +433,7 @@ All queues are tables in SQLite, so a restart loses nothing. [Original pages](#o
 | The model service is busy or does not answer | New attempts after 1 and 5 minutes, then the local suggestion |
 | The worker stops during a job | The next start takes the job again |
 
-`workerConcurrency` in the settings is the number of books that the worker reads at the same time, from 1 to 4. Scans are always read one at a time.
+**Jobs at the same time** (Admin → Worker) is the number of books that the worker reads at the same time, from 1 to 4. Scans are always read one at a time.
 
 The web server accepts 200 waiting connections. It checks two passwords at a time, because each check uses 64 MB of memory and a full processor core.
 

@@ -7,8 +7,8 @@ import type { CopiesFlags, CopiesHost, LiveFlags, LiveHost } from '@/library/liv
 import { soonStamp } from '@/library/time'
 import { send } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
-import { Chip, Empty, Facts, Panel, Stamp, Stat, TextArea, TextField, type ChipTone } from '@/ui/kit'
-import { CopiesSwitches, hostFacts, LiveSwitches } from '@/ui/LiveControls'
+import { Chip, Empty, Facts, Panel, Stamp, TextArea, TextField, type ChipTone } from '@/ui/kit'
+import { copiesFacts, CopiesSwitches, hostFacts, LiveSwitches, SourceChip } from '@/ui/LiveControls'
 import { MoreMenu } from '@/ui/MoreMenu'
 
 type Account = {
@@ -32,6 +32,7 @@ const SZ = AD.sourcez
 const H = LZ.host
 const PATH = '/api/v2/admin/live'
 const COPIES_PATH = '/api/v2/admin/manycopies'
+const SHOWN = 12
 const time = (value?: string | null) => (value ? Date.parse(value) : 0)
 
 const ATTENTION: Record<string, { label: string; tone: ChipTone }> = {
@@ -53,9 +54,22 @@ function downloadsLeft(account: Account): string {
   return `${left} / ${account.limit}`
 }
 
-type Open = 'add' | 'several' | 'clear' | { remove: string } | null
+type Open = 'add' | 'several' | { clear: string } | { remove: string } | null
+type Event = { source: string; at: number; what: string; how: string }
 
-export function LiveAdminPage() {
+const toldOf = (operation = '', how?: string, results?: number | null, ms?: number | null) => ({
+  what: SZ.operation[operation] ?? operation,
+  how: [how, results != null && SZ.results(results), ms != null && `${ms} ms`].filter((part) => part && part !== 'ok').join(' · '),
+})
+
+function happened(live: LiveHost | null, copies: CopiesHost | null): Event[] {
+  return [
+    ...(live?.events ?? []).map((event) => ({ source: H.title, at: event.ts * 1000, ...toldOf(event.operation, event.exit_class ?? event.outcome, event.result_count, event.duration_ms) })),
+    ...(copies?.events ?? []).map((event) => ({ source: MC.title, at: event.at * 1000, ...toldOf(event.op, event.exit_class, event.rows, event.duration_ms) })),
+  ].sort((a, b) => b.at - a.at).slice(0, SHOWN)
+}
+
+export function SourcesPage() {
   const [live, setLive] = useState<LiveHost | null>(null)
   const [pool, setPool] = useState<Pool | null>(null)
   const [copies, setCopies] = useState<CopiesHost | null>(null)
@@ -65,13 +79,10 @@ export function LiveAdminPage() {
 
   const load = useCallback(async () => {
     setFailed(false)
-    try {
-      setLive(await send(PATH, 'GET'))
-      setPool(await send(`${PATH}/accounts`, 'GET'))
-    } catch { setFailed(true) }
+    const got = await Promise.allSettled([send(PATH, 'GET').then(setLive), send(`${PATH}/accounts`, 'GET').then(setPool), send(COPIES_PATH, 'GET').then(setCopies)])
+    setFailed(got[0].status === 'rejected' && got[2].status === 'rejected')
   }, [])
   useEffect(() => { void load() }, [load])
-  useEffect(() => { void send(COPIES_PATH, 'GET').then(setCopies, () => {}) }, [])
 
   const run = async <T,>(work: Promise<T>, show: (answer: T) => void, done?: string) => {
     setBusy(true)
@@ -85,46 +96,43 @@ export function LiveAdminPage() {
   }
   const quietly = (work: Promise<unknown>) => void work.catch(() => {})
 
-  if (!live) {
+  if (!live && !copies) {
     return <Panel>{failed ? <Empty title={H.unavailable} action={<GlassButton size="md" onClick={() => void load()}>{SZ.tryAgain}</GlassButton>} /> : <Empty title={H.loading} />}</Panel>
   }
 
-  const { flags, events = [] } = live
   const accounts = pool?.accounts ?? []
   const attention = accounts.filter(lookOf).length
-  const save = (patch: Partial<LiveFlags>) => quietly(run(send(PATH, 'POST', patch), (next: LiveHost | LiveFlags) => setLive('flags' in next ? next : { ...live, flags: next }), H.saved))
-  const saveCopies = (patch: Partial<CopiesFlags>) => quietly(run(send(COPIES_PATH, 'POST', patch), setCopies, H.saved))
+  const events = happened(live, copies)
+  const save = (patch: Partial<LiveFlags>) => run(send(PATH, 'POST', patch), (next: LiveHost | LiveFlags) => setLive((now) => ('flags' in next ? next : now && { ...now, flags: next })), H.saved)
+  const saveCopies = (patch: Partial<CopiesFlags>) => run(send(COPIES_PATH, 'POST', patch), setCopies, H.saved)
   const account = (path: string, done: string, method = 'POST') => run(send(`${PATH}/accounts${path}`, method, method === 'POST' ? {} : undefined), setPool, done)
+  const menu = (name: string, path: string, show: (answer: LiveHost & CopiesHost) => void) => (
+    <MoreMenu
+      label={AD.common.more(name)}
+      disabled={busy}
+      entries={[
+        { label: H.check, onSelect: () => quietly(run(send(`${path}/check`, 'POST', {}), show, H.checked).then(load)) },
+        '-',
+        { label: H.clearCache, onSelect: () => setOpen({ clear: path }), destructive: true },
+      ]}
+    />
+  )
 
   return (
     <>
-      <div className="stats">
-        <Stat label={SZ.ready} value={pool ? `${pool.available} / ${pool.enabled}` : '—'} />
-        <Stat label={SZ.left} value={pool?.quota_known && pool.remaining != null ? `${pool.remaining} / ${pool.limit}` : '—'} />
-        <Stat label={SZ.attention} value={attention} tone={attention ? 'warn' : undefined} />
-        <Stat label={SZ.resets} value={soonStamp(time(pool?.reset_at))} />
-      </div>
       <div className="pair pair--top">
-        <Panel title={H.lookup}><LiveSwitches flags={flags} busy={busy} onSave={save} /></Panel>
-        <div>
-          <Panel
-            title={H.system}
-            actions={(
-              <MoreMenu
-                label={AD.common.more(H.system)}
-                disabled={busy}
-                entries={[
-                  { label: H.check, onSelect: () => quietly(run(send(`${PATH}/check`, 'POST', {}), setLive, H.checked).then(load)) },
-                  '-',
-                  { label: H.clearCache, onSelect: () => setOpen('clear'), destructive: true },
-                ]}
-              />
-            )}
-          >
+        {live && (
+          <Panel title={H.title} actions={<><SourceChip flags={live.flags} isPaused={live.circuit?.state === 'open'} />{menu(H.title, PATH, setLive)}</>}>
+            <LiveSwitches flags={live.flags} busy={busy} onSave={(patch) => save(patch).catch(() => {})} />
             <Facts rows={hostFacts(live)} />
           </Panel>
-          {copies && <Panel title={MC.title}><CopiesSwitches flags={copies.flags} busy={busy} onSave={saveCopies} /></Panel>}
-        </div>
+        )}
+        {copies && (
+          <Panel title={MC.title} actions={<><SourceChip flags={copies.flags} isPaused={copies.circuit?.state === 'open'} />{menu(MC.title, COPIES_PATH, setCopies)}</>}>
+            <CopiesSwitches flags={copies.flags} busy={busy} onSave={(patch) => saveCopies(patch).catch(() => {})} />
+            <Facts rows={copiesFacts(copies)} />
+          </Panel>
+        )}
       </div>
       <Panel
         title={SZ.accounts}
@@ -144,6 +152,14 @@ export function LiveAdminPage() {
           </>
         )}
       >
+        {accounts.length > 0 && (
+          <dl className="librarian-sums">
+            <div><dt>{SZ.ready}</dt><dd>{`${pool?.available} / ${pool?.enabled}`}</dd></div>
+            <div><dt>{SZ.left}</dt><dd>{pool?.quota_known && pool.remaining != null ? `${pool.remaining} / ${pool.limit}` : '—'}</dd></div>
+            <div data-tone={attention ? 'warn' : undefined}><dt>{SZ.attention}</dt><dd>{attention}</dd></div>
+            <div><dt>{SZ.resets}</dt><dd>{soonStamp(time(pool?.reset_at))}</dd></div>
+          </dl>
+        )}
         {accounts.length === 0 ? <Empty title={SZ.noAccounts} /> : (
           <div className="librarian-table-scroll">
             <table className="librarian-table">
@@ -183,11 +199,12 @@ export function LiveAdminPage() {
       <Panel title={AD.overview.activity}>
         {events.length === 0 ? <Empty title={AD.overview.noActivity} /> : (
           <div className="librarian-activity">
-            {events.map((event, index) => (
-              <div className="librarian-activity__row" key={`${event.ts}-${index}`}>
-                <strong>{SZ.operation[event.operation ?? ''] ?? event.operation}</strong>
-                <span>{[event.exit_class ?? event.outcome, event.result_count != null && SZ.results(event.result_count), event.duration_ms != null && `${event.duration_ms} ms`].filter((part) => part && part !== 'ok').join(' · ')}</span>
-                <Stamp at={event.ts * 1000} />
+            {events.map((event) => (
+              <div className="librarian-activity__row librarian-activity__row--from" key={`${event.source}-${event.at}`}>
+                <strong>{event.what}</strong>
+                <span>{event.source}</span>
+                <span>{event.how}</span>
+                <Stamp at={event.at} />
               </div>
             ))}
           </div>
@@ -195,8 +212,8 @@ export function LiveAdminPage() {
       </Panel>
       {open === 'add' && <AddAccount onClose={() => setOpen(null)} onAdded={setPool} />}
       {open === 'several' && <AddSeveral onClose={() => setOpen(null)} onAdded={setPool} />}
-      {open === 'clear' && <ConfirmDialog title={H.clearTitle} text={H.clearText} confirm={H.clear} onClose={() => setOpen(null)} onConfirm={() => run(send(`${PATH}/clear-cache`, 'POST', {}), () => {}, H.cleared).then(load)} />}
-      {open && typeof open === 'object' && <ConfirmDialog title={SZ.removeTitle(open.remove)} text={SZ.removeText} confirm={SZ.remove} onClose={() => setOpen(null)} onConfirm={() => account(`/${encodeURIComponent(open.remove)}?purge=1`, SZ.removed, 'DELETE')} />}
+      {open && typeof open === 'object' && 'clear' in open && <ConfirmDialog title={H.clearTitle} text={H.clearText} confirm={H.clear} onClose={() => setOpen(null)} onConfirm={() => run(send(`${open.clear}/clear-cache`, 'POST', {}), () => {}, H.cleared).then(load)} />}
+      {open && typeof open === 'object' && 'remove' in open && <ConfirmDialog title={SZ.removeTitle(open.remove)} text={SZ.removeText} confirm={SZ.remove} onClose={() => setOpen(null)} onConfirm={() => account(`/${encodeURIComponent(open.remove)}?purge=1`, SZ.removed, 'DELETE')} />}
     </>
   )
 }

@@ -36,6 +36,7 @@ if str(ROOT.parent) not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
+import admin_settings  # noqa: E402
 import arrivals  # noqa: E402
 import backlog  # noqa: E402
 import beta  # noqa: E402
@@ -622,6 +623,24 @@ def setting(conn: sqlite3.Connection, key: str, default=None):
         return default
 
 
+def purge_moment(conn: sqlite3.Connection) -> str | None:
+    days = int(setting(conn, "delete_grace_days", 7) or 0)
+    return iso_after(days=days) if days > 0 else None
+
+
+def may_ask_again_at(conn: sqlite3.Connection, email: str) -> str | None:
+    days = int(setting(conn, "reject_cooldown_days", 30) or 0)
+    row = conn.execute("SELECT status, reviewed_at FROM waitlist_requests WHERE email=? ORDER BY id DESC LIMIT 1", (email,)).fetchone()
+    if not days or not row or row["status"] != "rejected" or not row["reviewed_at"]:
+        return None
+    moment = datetime.fromisoformat(row["reviewed_at"].replace("Z", "+00:00")) + timedelta(days=days)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z") if moment > datetime.now(timezone.utc) else None
+
+
+def waiting_time(days: int) -> str:
+    return "" if days <= 0 else f"{days} day{'' if days == 1 else 's'}"
+
+
 def set_setting(conn: sqlite3.Connection, key: str, value, actor: int | None = None) -> None:
     conn.execute("UPDATE settings SET value=?, updated_at=?, updated_by=? WHERE key=?", (json.dumps(value), now_iso(), actor, key))
 
@@ -776,7 +795,7 @@ def render_mail(template: str, recipient: str, vars_: dict) -> tuple[str, str]:
     if template == "waitlist_rejected":
         note = v.get("optional_note", "")
         extra = ("\n" + note + "\n") if note else ""
-        return (f"About your request - {site}", f"Hello {name},\n\nThank you for your interest in {site}. We are not able to offer an invitation at the moment.\n{extra}\nYou are welcome to ask again after {v.get('reapply_after','30 days')}.\n\n- {site}\n")
+        return (f"About your request - {site}", f"Hello {name},\n\nThank you for your interest in {site}. We are not able to offer an invitation at the moment.\n{extra}\nYou are welcome to ask again {'after ' + wait if (wait := v.get('reapply_after', '30 days')) else 'at any time'}.\n\n- {site}\n")
     if template == "password_reset":
         return (f"Reset your {site} password", f"Hello {name},\n\nWe received a request to reset your Library password.\nChoose a new password:\n{v.get('reset_url','')}\n\nThe link expires in {v.get('expiry_minutes','60')} minutes and can be used once. If you did not ask, ignore this email.\n\n- {site}\n")
     if template == "welcome":
@@ -863,6 +882,8 @@ def apply_for_library(conn, user, note):
             return "granted"
         conn.execute("UPDATE waitlist_requests SET registered_user_id=?,status='pending',email_verified=1,display_name=?,desired_username=?,note=?,updated_at=? WHERE id=?", (uid, user["display_name"], user["username"], note, now_iso(), wid))
     else:
+        if moment := may_ask_again_at(conn, user["email"]):
+            raise ApiError(409, "invalid_request", f"You can ask again on {day_in_words(moment)}.")
         wid = conn.execute("INSERT INTO waitlist_requests(registered_user_id,display_name,email,desired_username,note,email_verified) VALUES(?,?,?,?,?,1)", (uid, user["display_name"], user["email"], user["username"], note)).lastrowid
     set_access(conn, uid, "pending")
     audit(conn, uid, "waitlist.submit", "waitlist_request", wid)
@@ -1136,11 +1157,11 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
         "outbox": [],
         "audit": [],
         "settings": {
-            "maxFileMiB": smax / MiB, "quotaGiB": quota / GiB, "coverMaxMiB": st.get("cover_max_bytes", 50 * MiB) / MiB,
+            "maxFileMiB": smax / MiB, "quotaGiB": quota / GiB,
             "inviteDays": st.get("invite_ttl_hours", 168) / 24, "resetMinutes": st.get("reset_ttl_minutes", 60),
             "softDeleteDays": st.get("delete_grace_days", 7), "rejectCooldownDays": st.get("reject_cooldown_days", 30),
             "registrationOpen": bool(st.get("registration_open", True)), "emailVerification": bool(st.get("email_verification", True)),
-            "mailTransport": mail_transport_name(conn), "llmEnabled": bool(st.get("llm_enabled", True)) and bool(os.environ.get("BABEL_LLM_API_KEY")), "workerConcurrency": int(st.get("worker_concurrency", 1) or 1),
+            "mailTransport": mail_transport_name(conn), "llmEnabled": bool(st.get("llm_enabled", True)) and bool(os.environ.get("BABEL_LLM_API_KEY")), "hasModel": bool(os.environ.get("BABEL_LLM_API_KEY")), "workerConcurrency": int(st.get("worker_concurrency", 1) or 1),
             "reader": READER.version if user else None,
             "originalPages": bool(user) and original_pages.is_on(),
         },
@@ -1940,7 +1961,8 @@ class Handler(BaseHTTPRequestHandler):
             existing = conn.execute("SELECT * FROM waitlist_requests WHERE email=? AND status IN ('pending','approved')", (email,)).fetchone()
             member = conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (email,)).fetchone()
             verification_sent = False
-            if not existing and not member:
+            must_wait = may_ask_again_at(conn, email) is not None
+            if not existing and not member and not must_wait:
                 cur = conn.execute("INSERT INTO waitlist_requests(display_name,email,desired_username,note,email_verified,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending',?,?)", (display, email, desired, note, 0 if verify else 1, now_iso(), now_iso()))
                 wid = cur.lastrowid
                 status_raw = token_raw(24)
@@ -1955,7 +1977,7 @@ class Handler(BaseHTTPRequestHandler):
                     enqueue_mail(conn, "admin_new_request", ADMIN_EMAIL, {"display_name": display, "desired_username": desired, "email": email, "note": note, "admin_waitlist_url": f"{PUBLIC_ORIGIN}/admin/waitlist"})
                 audit(conn, None, "waitlist.submit", "waitlist_request", wid)
                 conn.commit()
-            self.send_json(202, {"accepted": True, "ok": True, "verification_sent": verification_sent if (not existing and not member) else verify})
+            self.send_json(202, {"accepted": True, "ok": True, "verification_sent": verification_sent if (not existing and not member and not must_wait) else verify})
             return
         if method == "GET" and path == "/waitlist/verify":
             token = str(query.get("token", ""))
@@ -2174,8 +2196,7 @@ class Handler(BaseHTTPRequestHandler):
             if row["deleted_at"] is not None:
                 self.send_json(200, {"ok": True}); return
             vault.let_go(HERE, conn, row["id"])
-            grace = int(setting(conn, "delete_grace_days", 7) or 0)
-            purge_after = iso_after(days=grace) if grace > 0 else None
+            purge_after = purge_moment(conn)
             conn.execute("UPDATE items SET deleted_at=?, deleted_by=?, visibility='private', purge_after=?, updated_at=? WHERE id=?", (now_iso(), u["id"], purge_after, now_iso(), row["id"]))
             audit(conn, u["id"], "item.delete", "item", row["id"])
             conn.commit(); FOLLOWER.tidy(); self.send_json(200, {"ok": True}); return
@@ -2235,7 +2256,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, legacy_admin_call("GET", "/api/admin/live")); return
         if path == "/admin/live" and method == "POST":
             body = self.read_json()
-            allowed = {"search_enabled", "downloads_enabled", "auto_fallback", "per_client_daily_downloads"}
+            allowed = {"search_enabled", "downloads_enabled", "per_client_daily_downloads"}
             patch = {key: body[key] for key in allowed if key in body}
             if not patch:
                 raise ApiError(400, "invalid_request", "No live settings were supplied.")
@@ -2253,6 +2274,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "invalid_request", "No Many Copies settings were supplied.")
             legacy_admin_call("POST", "/api/admin/manycopies", patch)
             audit(conn, u["id"], "live.settings.update", "settings", "many-copies-live", {"keys": sorted(patch)})
+            conn.commit()
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
+        if path == "/admin/manycopies/check" and method == "POST":
+            self.read_json()
+            self.send_json(200, legacy_admin_call("POST", "/api/admin/manycopies/check")); return
+        if path == "/admin/manycopies/clear-cache" and method == "POST":
+            self.read_json()
+            legacy_admin_call("POST", "/api/admin/manycopies/clear-cache")
+            audit(conn, u["id"], "live.cache.clear", "cache", "many-copies-live", {})
             conn.commit()
             self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
         if path == "/admin/live/check" and method == "POST":
@@ -2366,7 +2396,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE waitlist_requests SET status='rejected', reviewed_by=?, reviewed_at=?, decision_note=?, updated_at=? WHERE id=?", (u["id"], now_iso(), note, now_iso(), wid))
                 conn.execute("UPDATE invitations SET revoked_at=? WHERE waitlist_id=? AND used_at IS NULL AND revoked_at IS NULL", (now_iso(), wid))
                 if body.get("sendEmail", body.get("send_email", True)):
-                    enqueue_mail(conn, "waitlist_rejected", req["email"], {"display_name": req["display_name"], "optional_note": note, "reapply_after": f"{setting(conn, 'reject_cooldown_days', 30)} days"})
+                    enqueue_mail(conn, "waitlist_rejected", req["email"], {"display_name": req["display_name"], "optional_note": note, "reapply_after": waiting_time(int(setting(conn, "reject_cooldown_days", 30) or 0))})
                 audit(conn, u["id"], "waitlist.reject", "waitlist_request", wid); conn.commit(); self.send_json(200, {"ok": True}); return
             if action == "reopen":
                 if req["status"] not in ("rejected", "expired", "withdrawn"):
@@ -2466,8 +2496,7 @@ class Handler(BaseHTTPRequestHandler):
                 if row["deleted_at"] is not None: raise ApiError(409, "invalid_request", "Restore the item before making it public.")
                 conn.execute("UPDATE items SET visibility='public', published_at=COALESCE(published_at,?), moderated_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), now_iso(), item_id)); audit(conn, u["id"], "item.moderate.restore_public", "item", item_id)
             elif action == "remove":
-                grace = int(setting(conn, "delete_grace_days", 7) or 0)
-                conn.execute("UPDATE items SET visibility='private', deleted_at=?, deleted_by=?, purge_after=?, moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), u["id"], iso_after(days=grace) if grace > 0 else None, now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.remove", "item", item_id)
+                conn.execute("UPDATE items SET visibility='private', deleted_at=?, deleted_by=?, purge_after=?, moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), u["id"], purge_moment(conn), now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.remove", "item", item_id)
             else:
                 raise ApiError(400, "invalid_request", "Unknown moderation action.")
             conn.commit(); FOLLOWER.tidy(); row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone(); self.send_json(200, {"ok": True, "item": item_from_row(conn, row)}); return
@@ -2493,15 +2522,13 @@ class Handler(BaseHTTPRequestHandler):
                     audit(conn, u["id"], "worker.retry" if action == "retry" else "item.update", "item", item_id, None if action == "retry" else {"complete": action == "complete"})
             conn.commit(); self.send_json(202, {"ok": True, "done": done}); return
         if method == "PUT" and path == "/admin/settings":
-            body = self.read_json(); mapping = {"maxFileMiB": ("upload_max_bytes", lambda v: int(float(v) * MiB)), "quotaGiB": ("user_quota_bytes", lambda v: int(float(v) * GiB)), "coverMaxMiB": ("cover_max_bytes", lambda v: int(float(v) * MiB)), "inviteDays": ("invite_ttl_hours", lambda v: int(float(v) * 24)), "resetMinutes": ("reset_ttl_minutes", int), "softDeleteDays": ("delete_grace_days", int), "rejectCooldownDays": ("reject_cooldown_days", int), "registrationOpen": ("registration_open", bool), "emailVerification": ("email_verification", bool), "mailTransport": ("mail_transport", str), "llmEnabled": ("llm_enabled", bool), "workerConcurrency": ("worker_concurrency", int)}
-            changed = []
-            for k, val in body.items():
-                if k in mapping:
-                    key, conv = mapping[k]
-                    try: store = conv(val)
-                    except Exception: raise ApiError(400, "invalid_request", f"Invalid value for {k}.")
-                    set_setting(conn, key, store, u["id"]); changed.append(key)
-            if changed: audit(conn, u["id"], "settings.update", "settings", None, {"keys": changed})
+            try:
+                changes = admin_settings.checked(self.read_json())
+            except ValueError as exc:
+                raise ApiError(400, "invalid_request", str(exc)) from exc
+            for key, value in changes.items():
+                set_setting(conn, key, value, u["id"])
+                audit(conn, u["id"], "settings.update", "settings", key, {"value": value})
             conn.commit(); self.send_json(200, {"ok": True, "settings": state_sections(conn, u)["settings"]}); return
         if method == "GET" and re.fullmatch(r"/admin/outbox/\d+", path):
             mail = conn.execute("SELECT * FROM email_outbox WHERE id=?", (int(path.rsplit("/", 1)[1]),)).fetchone()
@@ -2509,6 +2536,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, shown_mail(mail)); return
         if method == "POST" and path == "/admin/outbox":
             body = self.read_json(); oid = int(body.get("id", 0)); action = str(body.get("action", ""))
+            mail = conn.execute("SELECT status FROM email_outbox WHERE id=?", (oid,)).fetchone()
+            if not mail: raise ApiError(404, "not_found", "Message not found.")
+            if mail["status"] not in {"retry": ("failed", "cancelled"), "cancel": ("queued", "failed")}.get(action, (mail["status"],)):
+                raise ApiError(409, "invalid_request", "This message has moved on.")
             if action == "retry":
                 conn.execute("UPDATE email_outbox SET status='queued', attempts=0, last_error=NULL, next_attempt_at=NULL, lease_expires_at=NULL, updated_at=? WHERE id=?", (now_iso(), oid)); audit(conn, u["id"], "outbox.retry", "email_outbox", oid)
             elif action == "cancel":
