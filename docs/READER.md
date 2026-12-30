@@ -51,6 +51,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `frame.js` | Shows the [print, not the paper](#on-a-phone) on an upright phone |
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
+| `desk.js`, `table.js` | [The light on a notebook](#the-light-on-a-notebook) |
 | `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
 | `tools.js` | [How the tools look](#how-the-tools-look) in the bar |
 | `hand.js`, `hand.webp` | [The tool at the pointer](#the-tool-at-the-pointer) |
@@ -410,7 +411,25 @@ Folio has lamps, a window with sun or rain, a time of day, walls and dark pages.
 
 **The first picture.** The browser keeps the light of the last visit (`library.room@<account>`). The page shows it before Folio draws, so no bright frame appears in a dark room. Folio does not keep a candle, so we do not keep it.
 
-**The checks.** `test_reader_light.mjs` checks the calculation, and `test_reader_glass.mjs` checks the glass. The parts `lights` and `shelfLights` of `tools/reader_check.mjs` put on the lamps, the weather and the walls, in a book and on the shelf. It looks at the picture on the screen: light or dark, the colour of white, the colours of a slider, the contrast of all signs and words, and the edge below the header. A new lamp goes into `LAMPS` there. `--pictures <folder>` keeps the pictures. Look at them after each change to the light.
+### The light on a notebook
+
+A [notebook](PAPER.md#notebooks) is not a book of Folio. Its pages are usual elements of the page, so that they scroll and zoom quickly. But the light on them comes from the engine of Folio, and it is not a copy:
+
+1. The frame of the reader stays invisible and awake (`lend` in `realm.js`), and shows no book.
+2. `desk.js` lays a white plane in the scene of Folio. The lamps, the sun and the rain light it with the same program as the paper of a book.
+3. The picture of the plane goes to the canvas `.desk__light`. It lies over the table and the pages with `mix-blend-mode: multiply`. Thus white paper takes the light, and ink stays dark. The lamps themselves go to a second canvas above it.
+4. The controls (`LightPanel.tsx`) change the settings of Folio's `lighting`, which a book uses too.
+
+Rules:
+
+- **The engine draws only when the light changes.** A candle moves, so it draws about 30 frames in a second. By day and by a desk lamp it draws nothing while a page scrolls.
+- **A lamp stands beside the page** (`standOf` in `table.js`). `Reading.tsx` tells how much room is there. On a phone only a part of the lamp is in sight.
+- **Folio makes its lamps for a page that leans** by `READ_PITCH`. Each lamp has to lean by the same angle, or a candle does not stand in its holder.
+- **The veil starts and ends without a step** (`shareOf`). By full day it is not there at all.
+- **`close` gives everything back:** the lamps, `lighting.app` and `lighting.at`. A book that opens next must not see a difference.
+- If the engine cannot start, the shelf's simple light stays on the table.
+
+**The checks.** `test_reader_desk.mjs` and the part `notebook` of `tools/reader_check.mjs` check the light on a notebook: each lamp, its side and its colour, dark pages, the day after the last lamp, and a book after the notebook. `test_reader_light.mjs` checks the calculation, and `test_reader_glass.mjs` checks the glass. The parts `lights` and `shelfLights` of `tools/reader_check.mjs` put on the lamps, the weather and the walls, in a book and on the shelf. It looks at the picture on the screen: light or dark, the colour of white, the colours of a slider, the contrast of all signs and words, and the edge below the header. A new lamp goes into `LAMPS` there. `--pictures <folder>` keeps the pictures. Look at them after each change to the light.
 
 ## The pen
 

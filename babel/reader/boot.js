@@ -4,6 +4,7 @@ import { WALLS } from '../js/palette.js'
 import { DAY, roomLight } from '../js/roomlight.js'
 import { connect as offerBookmarks } from './bookmark.js'
 import * as books from './books.js'
+import { connect as lightTheDesk } from './desk.js'
 import { connect as offerForms } from './change.js'
 import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
@@ -140,8 +141,10 @@ async function start() {
   markOnce(app.reader)
   lookAtEdges(app)
   const awake = stayAwake(app)
-  const light = followLight(app, { DAY, roomLight, isResting: () => !isShown() }, host)
+  let desk = null
+  const light = followLight(app, { DAY, roomLight, isResting: () => !isShown(), isDesk: () => !!desk?.isOpen() }, host)
   if (lent) wear(lent, app, light)
+  desk = lightTheDesk(app, host)
 
   const { ui } = app
   const count = ui.setCount.bind(ui)
@@ -161,6 +164,8 @@ async function start() {
       show(on)
       if (!on) void Promise.resolve().then(light.rest).catch((failure) => console.warn('light', failure.message))
     },
+    desk: { open: desk.open, close: desk.close, turn: desk.turn, moved: desk.moved },
+    lights: desk.lights,
     lamp: light.choose,
     wall: light.paint,
     remove: ours.remove,

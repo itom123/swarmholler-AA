@@ -22,14 +22,13 @@
 
 .desk__bar {
   position: absolute;
-  z-index: 3;
+  z-index: 7;
   top: calc(var(--safe-top) + 12px);
   right: calc(env(safe-area-inset-right, 0px) + 16px);
   left: calc(env(safe-area-inset-left, 0px) + 16px);
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr) 46px;
+  grid-template-columns: minmax(46px, 1fr) minmax(0, auto) minmax(46px, 1fr);
   align-items: center;
-  justify-items: center;
   gap: 16px;
   pointer-events: none;
 }
@@ -42,6 +41,15 @@
   width: 46px;
   min-width: 46px;
   height: 46px;
+}
+
+.desk__bar .light-menu {
+  justify-self: end;
+}
+
+.desk__bar .light-menu[data-burning] {
+  width: auto;
+  padding: 0 13px;
 }
 
 .desk__title,
@@ -67,7 +75,7 @@
 
 .read__number {
   position: absolute;
-  z-index: 2;
+  z-index: 6;
   top: calc(var(--safe-top) + 23px);
   left: 50%;
   font-weight: 500;
@@ -164,29 +172,68 @@
   outline-offset: 4px;
 }
 
-:root[data-lit] .desk__table,
-:root[data-lit] .read__strip,
-:root[data-lit] .read__flyer {
+.desk[data-live] {
+  background: var(--paint, var(--wall));
+}
+
+.desk__light,
+.desk__lamps {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.desk__light {
+  z-index: 4;
+  opacity: 0;
+  mix-blend-mode: multiply;
+  transition: opacity 0.35s ease;
+}
+
+.desk__light[data-lit] {
+  opacity: 1;
+}
+
+.desk__lamps {
+  z-index: 5;
+}
+
+:root[data-lit] .desk:not([data-live]) :is(.desk__table, .read__strip, .read__flyer, .mini) {
   filter: url('#lamplight');
+}
+
+.desk[data-dark] {
+  --paper: #202022;
+}
+
+.desk[data-dark] :is(.leaf canvas, .sheet__tile, .mini canvas, .read__flyer canvas) {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .read {
   position: absolute;
-  z-index: 2;
   inset: 0;
   overflow: hidden;
 }
 
 .read::before {
   position: absolute;
+  z-index: 2;
   inset: 0;
   background: var(--wall);
   content: '';
   opacity: var(--veil);
 }
 
+.desk[data-live] .read::before {
+  background: var(--paint, var(--wall));
+}
+
 .read__strip {
   position: absolute;
+  z-index: 2;
   inset: 0;
   display: flex;
   gap: var(--gap);
@@ -267,7 +314,7 @@
 
 .read__flyer {
   position: absolute;
-  z-index: 1;
+  z-index: 3;
   display: none;
   transform-origin: 0 0;
   will-change: transform;
@@ -281,7 +328,7 @@
 
 .read .read__go {
   position: absolute;
-  z-index: 2;
+  z-index: 6;
   top: calc(50% - 24px);
   opacity: var(--veil);
 }
@@ -296,7 +343,7 @@
 
 .mini {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   top: 50%;
   left: calc(100% - var(--beside) + 22px);
   border-radius: 1.5px;

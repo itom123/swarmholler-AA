@@ -11,7 +11,7 @@ const EACH_MS = 16
 const LAST_DEALT = 34
 const SHARPEST = 2
 
-function Page({ page, box, isAway, onOpen }: { page: SheetPage; box: Laid; isAway: boolean; onOpen: () => void }) {
+function Page({ page, box, isDark, isAway, onOpen }: { page: SheetPage; box: Laid; isDark: boolean; isAway: boolean; onOpen: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const { width, height } = box
   useEffect(() => {
@@ -25,12 +25,12 @@ function Page({ page, box, isAway, onOpen }: { page: SheetPage; box: Laid; isAwa
         const sharp = Math.min(SHARPEST, window.devicePixelRatio || 1)
         sheet.width = Math.round(width * sharp)
         sheet.height = Math.round(height * sharp)
-        draw(sheet, page, drawingOf(said), page.top, page.top + (height / width) * page.wide)
+        draw(sheet, page, drawingOf(said), page.top, page.top + (height / width) * page.wide, isDark)
         sheet.dataset.drawn = ''
       })
     }, () => {})
     return () => { over = true; stop() }
-  }, [page, width, height])
+  }, [page, width, height, isDark])
   return (
     <button
       type="button"
@@ -49,7 +49,7 @@ function Page({ page, box, isAway, onOpen }: { page: SheetPage; box: Laid; isAwa
 
 const STEP: Record<string, [across: number, down: number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }
 
-export function Table({ pages, away, from, onOpen }: { pages: readonly SheetPage[]; away: string | null; from: DOMRect | null; onOpen: (page: SheetPage) => void }) {
+export function Table({ pages, isDark, away, from, onOpen }: { pages: readonly SheetPage[]; isDark: boolean; away: string | null; from: DOMRect | null; onOpen: (page: SheetPage) => void }) {
   const table = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState(0)
   useLayoutEffect(() => {
@@ -93,7 +93,7 @@ export function Table({ pages, away, from, onOpen }: { pages: readonly SheetPage
   return (
     <div className="desk__room">
       <div ref={table} className="desk__table" role="group" aria-label={NOTEBOOK.pages} style={{ height }} onKeyDown={onKeyDown}>
-        {isLaid && pages.map((page, k) => <Page key={page.revision} page={page} box={boxes[k]!} isAway={away === page.revision} onOpen={() => onOpen(page)} />)}
+        {isLaid && pages.map((page, k) => <Page key={page.revision} page={page} box={boxes[k]!} isDark={isDark} isAway={away === page.revision} onOpen={() => onOpen(page)} />)}
       </div>
     </div>
   )

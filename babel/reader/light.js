@@ -1,3 +1,5 @@
+import { toneOn } from './table.js'
+
 const RGB = ['r', 'g', 'b']
 const XYZ = ['x', 'y', 'z']
 const SLANT = 0.695
@@ -126,6 +128,7 @@ export function followLight(app, room, host) {
   const wallIsDark = () => partsOf(palette.toInk).reduce((sum, value) => sum + value) >= 0.9
   const isLit = () => lighting.active.length > 0
   const isResting = room.isResting ?? (() => false)
+  const isDesk = room.isDesk ?? (() => false)
   const clothOnWall = () => (palette.theme === 'color' ? hueOf(partsOf(palette.paint).map(asSeen)) : [1, 1, 1])
 
   const settle = () => {
@@ -143,6 +146,7 @@ export function followLight(app, room, host) {
   }
 
   const toneOf = (scene, paper) => {
+    if (isDesk()) return wallIsDark() ? 'dark' : toneOn(bright(paper) ** 2.2, bright(partsOf(palette.toPaint)), scene.was)
     const behind = bright(partsOf(palette.bg))
     return toneIn({ ...scene, wallIsDark: wallIsDark(), isDusk: lighting.dark, paper: bright(paper), wall: wallNow(behind, lighting.active), soon: wallSoon(behind, lighting.active) })
   }

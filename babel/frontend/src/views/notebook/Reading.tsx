@@ -6,7 +6,7 @@ import { readingIn, sheetWidth, type Reading as View } from '@/library/notebook-
 import { smallOf, wholeOf, type Row, type SheetPage } from '@/library/notebooks'
 import { paintSoon } from '@/library/paint-soon'
 import { ArrowLeftIcon, ArrowRightIcon } from '@/ui/icons'
-import { isStill } from './motion'
+import { isStill, NO_GAPS, type Gaps } from './motion'
 import { useZoom } from './useZoom'
 
 const TILE = 720
@@ -45,7 +45,7 @@ function useDrawing(page: SheetPage, isNear: boolean): { drawing: Drawing | null
   return { drawing, isLost }
 }
 
-function Tile({ page, drawing, width, top, height }: { page: SheetPage; drawing: Drawing; width: number; top: number; height: number }) {
+function Tile({ page, drawing, isDark, width, top, height }: { page: SheetPage; drawing: Drawing; isDark: boolean; width: number; top: number; height: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => paintSoon(() => {
     const { current: tile } = canvas
@@ -54,8 +54,8 @@ function Tile({ page, drawing, width, top, height }: { page: SheetPage; drawing:
     tile.width = Math.round(width * sharp)
     tile.height = Math.round(height * sharp)
     const units = page.wide / width
-    draw(tile, page, drawing, page.top + top * units, page.top + (top + height) * units)
-  }), [page, drawing, width, top, height])
+    draw(tile, page, drawing, page.top + top * units, page.top + (top + height) * units, isDark)
+  }), [page, drawing, isDark, width, top, height])
   return <canvas ref={canvas} className="sheet__tile" style={{ top, height }} aria-hidden />
 }
 
@@ -76,9 +76,9 @@ function Words({ rows, page, width }: { rows: readonly Row[]; page: SheetPage; w
   )
 }
 
-type LeafProps = { page: SheetPage; view: View; isHere: boolean; isNear: boolean; isHidden: boolean; onChoose: () => void; onMove: (top: number) => void; onZoom: (zoom: number) => void; onEdge: (step: number) => void }
+type LeafProps = { page: SheetPage; view: View; isDark: boolean; isHere: boolean; isNear: boolean; isHidden: boolean; onChoose: () => void; onMove: (top: number) => void; onZoom: (zoom: number) => void; onEdge: (step: number) => void }
 
-function Leaf({ page, view, isHere, isNear, isHidden, onChoose, onMove, onZoom, onEdge }: LeafProps) {
+function Leaf({ page, view, isDark, isHere, isNear, isHidden, onChoose, onMove, onZoom, onEdge }: LeafProps) {
   const leaf = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const zoom = useZoom(leaf, sheet, isHere, onEdge)
@@ -109,7 +109,7 @@ function Leaf({ page, view, isHere, isNear, isHidden, onChoose, onMove, onZoom, 
     >
       <div ref={sheet} className="sheet3" style={{ width, height, marginTop: headOf(page, view, zoom), marginBottom: FOOT, visibility: isHidden ? 'hidden' : undefined }}>
         {isNear && drawing && Array.from({ length: seen[1] - seen[0] + 1 }, (_, k) => seen[0] + k).map((k) => (
-          <Tile key={k} page={page} drawing={drawing} width={width} top={k * TILE} height={Math.min(TILE, height - k * TILE)} />
+          <Tile key={k} page={page} drawing={drawing} isDark={isDark} width={width} top={k * TILE} height={Math.min(TILE, height - k * TILE)} />
         ))}
         {isHere && drawing && drawing.rows.length > 0 && <Words rows={drawing.rows} page={page} width={width} />}
         {isLost && !drawing && <p className="sheet__lost" role="alert">{NOTEBOOK.lost}</p>}
@@ -118,7 +118,7 @@ function Leaf({ page, view, isHere, isNear, isHidden, onChoose, onMove, onZoom, 
   )
 }
 
-function Mini({ page, view, top, zoom, isFloating, move }: { page: SheetPage; view: View; top: number; zoom: number; isFloating: boolean; move: (top: number) => void }) {
+function Mini({ page, view, isDark, top, zoom, isFloating, move }: { page: SheetPage; view: View; isDark: boolean; top: number; zoom: number; isFloating: boolean; move: (top: number) => void }) {
   const [isHeld, setHeld] = useState(false)
   const [isMoving, setMoving] = useState(true)
   useEffect(() => {
@@ -140,10 +140,10 @@ function Mini({ page, view, top, zoom, isFloating, move }: { page: SheetPage; vi
       const sharp = Math.max(2, window.devicePixelRatio || 1)
       mini.width = Math.round(wide * sharp)
       mini.height = Math.round(high * sharp)
-      draw(mini, page, drawingOf(said), page.top, page.top + page.high)
+      draw(mini, page, drawingOf(said), page.top, page.top + page.high, isDark)
     }, () => {})
     return () => { over = true }
-  }, [page, wide, high])
+  }, [page, wide, high, isDark])
   const most = height + HEAD + FOOT - view.tall
   const go = (event: PointerEvent<HTMLElement>) => {
     const { top: edge } = event.currentTarget.getBoundingClientRect()
@@ -199,7 +199,7 @@ function useView(place: RefObject<HTMLElement | null>): View | null {
 
 export type Closing = { close: () => Promise<void> }
 
-export function Reading({ pages, at, onAt, onClose, closing }: { pages: readonly SheetPage[]; at: number; onAt: (at: number) => void; onClose: () => void; closing: RefObject<Closing | null> }) {
+export function Reading({ pages, isDark, at, onAt, onClose, onGaps, closing }: { pages: readonly SheetPage[]; isDark: boolean; at: number; onAt: (at: number) => void; onClose: () => void; onGaps: (gaps: Gaps) => void; closing: RefObject<Closing | null> }) {
   const place = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   const flyer = useRef<HTMLDivElement>(null)
@@ -246,7 +246,7 @@ export function Reading({ pages, at, onAt, onClose, closing }: { pages: readonly
     const sharp = Math.min(2, window.devicePixelRatio || 1)
     canvas.width = Math.round(width * sharp)
     canvas.height = Math.round(height * sharp)
-    draw(canvas, target, drawingOf(small), target.top, target.top + (height / width) * target.wide)
+    draw(canvas, target, drawingOf(small), target.top, target.top + (height / width) * target.wide, isDark)
     Object.assign(sheet.style, { left: `${left}px`, top: `${head}px`, width: `${width}px`, height: `${height}px`, display: 'block' })
     const scale = there.width / width
     const cut = Math.max(0, height - there.height / scale)
@@ -256,7 +256,7 @@ export function Reading({ pages, at, onAt, onClose, closing }: { pages: readonly
     const frames = isOpening ? [far, mid, near] : [near, { ...mid, offset: 0.58 }, far]
     place.current!.animate([{ '--veil': isOpening ? 0 : 1 }, { '--veil': isOpening ? 1 : 0 }] as unknown as Keyframe[], { ...(isOpening ? FLIGHT : AWAY), fill: 'both' })
     await sheet.animate(frames, isOpening ? FLIGHT : AWAY).finished.catch(() => {})
-  }, [leafAt, pages, view])
+  }, [leafAt, pages, view, isDark])
 
   const began = useRef(false)
   useLayoutEffect(() => {
@@ -273,6 +273,12 @@ export function Reading({ pages, at, onAt, onClose, closing }: { pages: readonly
     closing.current = { close: async () => { setFlying(true); await fly(false) } }
     return () => { closing.current = null }
   }, [closing, fly])
+
+  useEffect(() => {
+    if (!view) return
+    onGaps({ ...NO_GAPS, left: view.edge, right: view.edge })
+    return () => onGaps(NO_GAPS)
+  }, [view])
 
   const settle = useRef(0)
   const onStrip = () => {
@@ -313,12 +319,12 @@ export function Reading({ pages, at, onAt, onClose, closing }: { pages: readonly
     <div ref={place} className="read" data-flying={isFlying || undefined} data-narrow={(view && view.edge < 190) || undefined} style={spots as CSSProperties} onKeyDown={onKeyDown}>
       <div ref={strip} className="read__strip" onScroll={onStrip}>
         {view && pages.map((one, k) => (
-          <Leaf key={one.revision} page={one} view={view} isHere={k === at} isNear={Math.abs(k - at) <= NEAR} isHidden={isFlying && k === at} onChoose={() => go(k)} onMove={(next) => { if (k === now.current) setTop(next) }} onZoom={setZoom} onEdge={(step) => go(at + step)} />
+          <Leaf key={one.revision} page={one} view={view} isDark={isDark} isHere={k === at} isNear={Math.abs(k - at) <= NEAR} isHidden={isFlying && k === at} onChoose={() => go(k)} onMove={(next) => { if (k === now.current) setTop(next) }} onZoom={setZoom} onEdge={(step) => go(at + step)} />
         ))}
       </div>
       {at > 0 && <GlassButton size="lg" className="read__go w-12 !px-0" data-side="before" aria-label={NOTEBOOK.before} title={NOTEBOOK.before} onClick={() => go(at - 1)}><ArrowLeftIcon /></GlassButton>}
       {at < pages.length - 1 && <GlassButton size="lg" className="read__go w-12 !px-0" data-side="next" aria-label={NOTEBOOK.next} title={NOTEBOOK.next} onClick={() => go(at + 1)}><ArrowRightIcon /></GlassButton>}
-      {hasMini && !isFlying && <Mini key={page.revision} page={page} view={view} top={top} zoom={zoom} isFloating={isTight || zoom > 1} move={(next) => leafAt(at)?.scrollTo({ top: next })} />}
+      {hasMini && !isFlying && <Mini key={page.revision} page={page} view={view} isDark={isDark} top={top} zoom={zoom} isFloating={isTight || zoom > 1} move={(next) => leafAt(at)?.scrollTo({ top: next })} />}
       <p className="read__number" data-away={top > headOf(page, view ?? EMPTY, zoom) - NUMBER || undefined} aria-live="polite">{page.number}</p>
       <div ref={flyer} className="read__flyer sheet3" aria-hidden><canvas /></div>
     </div>

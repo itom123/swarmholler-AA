@@ -48,7 +48,8 @@ if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.re
 const away = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden').get
 let shown = false
 let holds = 0
-Object.defineProperty(document, 'hidden', { configurable: true, get: () => !shown || holds > 0 || away.call(document) })
+let lent = false
+Object.defineProperty(document, 'hidden', { configurable: true, get: () => !shown || (holds > 0 && !lent) || away.call(document) })
 
 export const isShown = () => shown
 
@@ -71,5 +72,7 @@ export function hold() {
     held = false
   }
 }
+
+export const lend = (on) => { lent = on }
 
 export const wait = (ms) => new Promise((done) => setTimeout(done, ms))

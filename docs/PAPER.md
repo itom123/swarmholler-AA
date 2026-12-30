@@ -49,6 +49,7 @@ A PDF shows the notes of the tablet on its pages: handwriting, highlighter and m
 **Colours.** `lightOf` in `babel/reader/lights.js` (with an equal copy in `babel/frontend/src/library/`, because the release builds the page from its own folder) is the one rule for all highlighters, words and strokes, in a PDF, in an EPUB and in a notebook:
 
 - A named colour has our light version of it (`LIGHT`).
+- **On dark pages a highlight glows** in its own colour, below light print. In a book Folio does this. In a notebook `glowOf` in `library/ink.ts` uses the same rule.
 - **Grey and black highlighters are one soft grey, and so is each colour without a hue.** The print below stays easy to read, as on the tablet. The owner asked for this on 29 December 2026: they had been so dark that the words were lost.
 - Another colour keeps its value. A see-through paint covers as much as on the tablet.
 
@@ -88,7 +89,7 @@ The Notes page shows the notebooks of the tablet, and the owner can look through
 - **Keys.** The arrows, Page Up, Page Down, Home and End move. Plus, minus and 0 zoom. Escape goes back one step.
 - **A found word leads to its page.** A hit in a notebook opens the real page, not only its text.
 - The address of a page is `/notes/<document>/<page>`. Back in the browser goes from the page to the table and then to the notes.
-- The room has the light and the wall of [the shelf](READER.md#the-light-of-the-room).
+- **The light is the light of the reader,** with the same lamps, on the same table. The button with the lamp has all of its controls: brightness, warmth, flicker, the time of day, the minutes of a candle, the side of the lamp, the wall and dark pages. A lamp that is on in a book is also on here, and the other way round. [How it works](READER.md#the-light-on-a-notebook).
 
 **How it stays quick.** The table uses a light drawing of each page that babel-paper made (about a third of the ink data), 24 pages in one request. Only the page that is near gets its full ink, in parts of 720 px. Measured on 30 December 2026 with the real notebooks, numbers only: all 376 pages are drawn, the 71 pages of the largest notebook in 0.4 seconds, and the longest page (19 screens) moves without a lost frame.
 
@@ -103,6 +104,7 @@ These pages come from table `sheets` in `layers.sqlite3`. If the file is of an o
 | `babel/paper_index.py` | Opens the index with `mode=ro`, finds words, and gives the pages |
 | `babel/paper_sheets.py` | Finds the pages of a cut file in its original |
 | `babel/frontend/src/views/notebook/`, `library/ink.ts` | The table, the reading of a page, and the drawing of ink |
+| `babel/frontend/src/ui/LightPanel.tsx`, `babel/reader/desk.js`, `table.js` | The controls of the light, and [the light itself](READER.md#the-light-on-a-notebook) |
 | `babel/paper_words.py` | Folds words exactly as babel-paper does. `FOLDING` must be equal in both |
 | `babel/paper_api.py` | The routes, the rules for access, and the shares |
 | Table `paper_shares` | One row for each shared page |
