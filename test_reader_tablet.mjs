@@ -11,7 +11,8 @@ registerHooks({
   resolve: (specifier, context, next) => (FAKES[specifier] ? { url: `fake:${encodeURIComponent(specifier)}`, shortCircuit: true } : next(specifier, context)),
   load: (url, context, next) => (url.startsWith('fake:') ? { format: 'module', source: FAKES[decodeURIComponent(url.slice(5))], shortCircuit: true } : next(url, context)),
 })
-const { connect, layUnder, lendTheTablet, lightOf, partsOf, placing } = await import('./babel/reader/tablet.js')
+const { connect, layUnder, lendTheTablet, partsOf, placing } = await import('./babel/reader/tablet.js')
+const { lightOf } = await import('./babel/reader/lights.js')
 const strokesOf = (...given) => { const { marks, ink } = partsOf(...given); return [...marks, ...ink] }
 const { InkLayer } = await import('../js/ink.js').catch(() => import('fake:' + encodeURIComponent('../js/ink.js')))
 const near = (found, wanted) => found.forEach((value, k) => assert.ok(Math.abs(value - wanted[k]) < 1e-3, `${found} is not ${wanted}`))

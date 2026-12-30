@@ -6,6 +6,7 @@ import { NOTES } from '@/copy/notes'
 import { copyWithToast } from '@/library/clipboard'
 import { guardEchoes } from '@/library/echo'
 import { answersOf, lanesOf, pagesOf, pageToRead, sheetOf, textOf, wordsIn, type InkPage, type NoteFormat, type NoteHit, type NotePage } from '@/library/notes'
+import { notebookPath, useNotebooks } from '@/library/notebooks'
 import { isRightToLeft, openAt, useCanRead } from '@/library/reader'
 import { stopSharing, useNotes, type Outcome } from '@/library/useNotes'
 import { bookAt, isArrival } from '@/library/user-library'
@@ -20,6 +21,7 @@ import { ReadLink } from '@/ui/ReadLink'
 import { SectionHead } from '@/ui/SectionHead'
 import { INK } from '@/ui/tones'
 import { ScribbleIcon, TabletIcon } from './icons'
+import { NotebookShelf } from './Notebooks'
 import { LookDialog, ShareDialog } from './PageDialog'
 import { nameOf, Passage, Sheet, type Leaf } from './parts'
 import './notes.css'
@@ -53,7 +55,7 @@ function PageCard({ page, words, onOpen }: { page: NotePage; words: string[]; on
   const item = book && !isArrival(book) ? book : null
   const canRead = useCanRead()
   const { look, tablet } = sheetOf(page)
-  const show = () => onOpen({ leaf: page, passages, shares: false, shared })
+  const show = () => (page.notebook ? navigate(notebookPath(page.notebook, page.revision)) : onOpen({ leaf: page, passages, shares: false, shared }))
   return (
     <li className="rec note">
       <Sheet leaf={page} />
@@ -99,7 +101,7 @@ function PossibleInk({ pages, onOpen }: { pages: readonly InkPage[]; onOpen: Ope
           <li key={leaf.revision} className="ink-page">
             <Sheet leaf={leaf} possible />
             <div>
-              <h4 className="rec__title"><button type="button" className="rec__open" data-row="" onClick={() => onOpen({ leaf, passages: [], shares: false, shared: false })}>{leaf.title}</button></h4>
+              <h4 className="rec__title"><button type="button" className="rec__open" data-row="" onClick={() => (leaf.notebook ? navigate(notebookPath(leaf.notebook, leaf.revision)) : onOpen({ leaf, passages: [], shares: false, shared: false }))}>{leaf.title}</button></h4>
               <p className="rec__by">{nameOf(leaf)}</p>
             </div>
           </li>
@@ -170,8 +172,11 @@ export function NotesFound({ notes }: { notes: Notes }) {
   )
 }
 
-export function NotesPage() {
+export function NotesPage({ shown = true }: { shown?: boolean }) {
   const notes = useNotes()
+  const [visits, setVisits] = useState(0)
+  useEffect(() => { if (shown) setVisits((n) => n + 1) }, [shown])
+  const { notebooks = [] } = useNotebooks(`visit ${visits}`).answer ?? {}
   const { answer, query, trouble, isOn, isWaiting, page } = notes
   const words = useMemo(() => wordsIn(query), [query])
   const { open, dialog } = useOpened(notes, words)
@@ -215,6 +220,7 @@ export function NotesPage() {
               {ink.length > 0 && <PossibleInk key={query} pages={ink} onOpen={open} />}
             </div>
           ) : isWaiting ? <div className="notes__found"><Waiting /></div>
+          : notebooks.length > 0 ? <NotebookShelf notebooks={notebooks} />
           : <div className="sheet-fan" aria-hidden>{FAN.map((leaf) => <Sheet key={leaf.format} leaf={leaf} />)}</div>}
       </Panel>
       {dialog}

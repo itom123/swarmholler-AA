@@ -7,19 +7,19 @@ import { LONGEST_QUERY, NOTES_ON_A_PAGE, queryOf, withShare, type NotesAnswer, t
 const API = '/api/v2/paper'
 const PAUSE_MS = 250
 
-type Failure = Error & { status?: number; code?: string }
+export type Failure = Error & { status?: number; code?: string }
 export type Trouble = { text: string; canRetry: boolean; isGone?: boolean }
 type Known = { query: string; page: number; tries: number; answer: NotesAnswer }
 
-const isOut = ({ status, code }: Failure) => status === 401 || code === 'other_account'
+export const isOut = ({ status, code }: Failure) => status === 401 || code === 'other_account'
 const isOff = ({ code }: Failure) => code === 'disabled'
 
-function troubleOf({ message, status }: Failure): Trouble {
+export function troubleOf({ message, status }: Failure): Trouble {
   if (status === 404) return { text: NOTES.gone, canRetry: false, isGone: true }
   return { text: message || NOTES.failed, canRetry: status !== 400 }
 }
 
-async function ask<T>(what: 'search' | 'page' | 'share', body: object): Promise<T> {
+export async function ask<T>(what: 'search' | 'page' | 'share' | 'notebooks' | 'notebook' | 'sheets', body: object): Promise<T> {
   const { viewerId } = current()
   try {
     const answer = await send(`${API}/${what}`, 'POST', body, { 'X-Library-Account': String(viewerId) })

@@ -427,7 +427,7 @@ class Search(PaperCase):
         document = self.notes.document("Lecture", "pdf")
         revision = self.notes.page(document, ("highlight", "a marked word"), source_page=12)
         self.share(revision)
-        fields = {"revision": revision, "kind": "highlight", "origin": None, "title": "Lecture", "page": 1, "sourcePage": 12, "text": "a marked word", "snippet": "a marked word", "shared": True, "format": "pdf", "itemId": None}
+        fields = {"revision": revision, "kind": "highlight", "origin": None, "title": "Lecture", "page": 1, "sourcePage": 12, "text": "a marked word", "snippet": "a marked word", "shared": True, "format": "pdf", "itemId": None, "notebook": None}
         for who, more in ((OWNER, {"owner": True, "ownerName": None}), (MEMBER, {"owner": False, "ownerName": "Librarian"})):
             hit = self.search("marked", who)["hits"][0]
             self.assertTrue(hit.pop("id"))
@@ -454,7 +454,7 @@ class Search(PaperCase):
         self.share(second)
         found = self.search("garden")
         self.assertEqual((found["total"], found["hits"]), (0, []))
-        self.assertEqual(found["possibleInk"], [{"revision": revision, "title": "Sketches", "page": number, "format": "notebook"} for number, revision in ((1, first), (2, second))])
+        self.assertEqual(found["possibleInk"], [{"revision": revision, "title": "Sketches", "page": number, "format": "notebook", "notebook": None} for number, revision in ((1, first), (2, second))])
         self.assertEqual(len(self.search("GARDEN 하늘")["possibleInk"]), 2)
         self.assertEqual(self.search("garden other")["possibleInk"], [])
         self.assertEqual(self.search("garden", offset=20)["possibleInk"], [])
@@ -812,6 +812,92 @@ class Files(PaperCase):
         finally:
             child.kill()
             child.wait(20)
+
+
+class Notebooks(PaperCase):
+    def setUp(self):
+        super().setUp()
+        self.held = sqlite3.connect(self.folder / "layers.sqlite3", isolation_level=None)
+        self.addCleanup(self.held.close)
+        self.held.executescript(
+            "CREATE TABLE layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;"
+            "CREATE TABLE sheets(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, template TEXT NOT NULL, left REAL NOT NULL, top REAL NOT NULL, wide REAL NOT NULL,"
+            " high REAL NOT NULL, screen REAL NOT NULL, small BLOB NOT NULL) WITHOUT ROWID; PRAGMA application_id=1112558641; PRAGMA user_version=1;")
+
+    def drawn(self, revision: str, high: float = 2160.0, owner: int = OWNER) -> dict:
+        self.held.execute("INSERT INTO sheets VALUES(?,?,'lines small',-810,0,1620,?,2160,?)", (revision, str(owner), high, zlib.compress(json.dumps({"small": revision}).encode())))
+        self.held.execute("INSERT INTO layers VALUES(?,?,4,?)", (revision, str(owner), zlib.compress(json.dumps({"whole": revision}).encode())))
+        return {"template": "lines small", "left": -810.0, "top": 0.0, "wide": 1620.0, "high": high, "screen": 2160.0}
+
+    def diary(self) -> tuple[str, str, str, dict]:
+        document = self.notes.document("Diary")
+        first, second = (self.notes.page(document, ("typed", f"sheet {number}"), ink=True) for number in (1, 2))
+        self.drawn(first)
+        return document, first, second, self.drawn(second, 9000.0)
+
+    def test_the_owner_sees_each_notebook_with_its_first_page(self):
+        document, first, _, tall = self.diary()
+        later = self.notes.document("Sketches")
+        self.drawn(self.notes.page(later, ink=True))
+        found = self.ask("/paper/notebooks", {})["notebooks"]
+        self.assertEqual([(one["title"], one["pages"]) for one in found], [("Sketches", 1), ("Diary", 2)])
+        self.assertEqual((found[1]["id"], found[1]["first"]["revision"], found[1]["first"]["number"]), (document, first, 1))
+        whole = self.ask("/paper/notebook", {"id": document})
+        self.assertEqual((whole["title"], [page["number"] for page in whole["pages"]], whole["pages"][1]), ("Diary", [1, 2], {"revision": whole["pages"][1]["revision"], "number": 2, **tall}))
+
+    def test_a_page_that_was_put_into_a_book_is_there_and_the_pages_of_the_book_are_not(self):
+        book = self.notes.document("Lecture", "pdf")
+        own, added = self.notes.page(book, ink=True, source_page=1), self.notes.page(book, ink=True)
+        for revision in (own, added):
+            self.drawn(revision)
+        self.assertEqual([page["revision"] for page in self.ask("/paper/notebook", {"id": book})["pages"]], [added])
+
+    def test_a_page_comes_light_for_the_table_and_whole_for_reading(self):
+        _, first, second, _ = self.diary()
+        self.assertEqual(self.ask("/paper/sheets", {"revisions": [first, second]}), {"sheets": {first: {"small": first}, second: {"small": second}}})
+        self.assertEqual(self.ask("/paper/sheets", {"revisions": [second], "whole": True}), {"sheets": {second: {"whole": second}}})
+
+    def test_a_found_word_leads_to_its_page_in_the_notebook(self):
+        document, first, _, _ = self.diary()
+        self.assertEqual(self.search("sheet 1")["hits"][0]["notebook"], document)
+        self.notes.guess(first, "garden")
+        self.assertEqual(self.search("garden")["possibleInk"][0]["notebook"], document)
+        self.share(first)
+        self.assertIsNone(self.search("sheet 1", MEMBER)["hits"][0]["notebook"])
+
+    def test_nobody_else_sees_a_notebook_also_when_a_page_is_shared(self):
+        document, first, _, _ = self.diary()
+        self.share(first)
+        for who in (ADMIN, MEMBER):
+            self.assertEqual(self.ask("/paper/notebooks", {}, who), {"notebooks": []})
+            self.refused(404, "not_found", "/paper/notebook", {"id": document}, who)
+            self.refused(404, "not_found", "/paper/sheets", {"revisions": [first]}, who)
+        for who in (None, GUEST):
+            self.refused(401, "unauthenticated", "/paper/notebooks", {}, who)
+        with self.setting(""):
+            self.assertEqual(self.ask("/paper/notebooks", {}), {"notebooks": []})
+
+    def test_pages_of_another_account_and_old_pages_stay_closed(self):
+        theirs = self.notes.page(self.notes.document("Theirs", owner=MEMBER), ink=True)
+        self.drawn(theirs, owner=MEMBER)
+        document, first, _, _ = self.diary()
+        self.notes.edit(first, ("typed", "new"))
+        self.assertEqual(self.ask("/paper/sheets", {"revisions": [theirs, first]}), {"sheets": {}})
+        self.assertEqual([one["pages"] for one in self.ask("/paper/notebooks", {})["notebooks"]], [1])
+
+    def test_a_request_for_pages_is_checked(self):
+        name = str(uuid.uuid4())
+        for body in ({}, {"revisions": []}, {"revisions": [name] * 25}, {"revisions": [name] * 3, "whole": True}, {"revisions": ["x"]}, {"revisions": [1]}, {"revisions": [name], "whole": 1}, {"revisions": name}):
+            with self.subTest(body):
+                self.refused(400, "invalid_request", "/paper/sheets", body)
+        self.refused(400, "invalid_request", "/paper/notebook", {"id": "../x"})
+        self.refused(404, "not_found", "/paper/notebook", {"id": name})
+
+    def test_a_file_of_an_older_tablet_reader_has_no_notebooks(self):
+        document, _, _, _ = self.diary()
+        self.held.execute("DROP TABLE sheets")
+        self.assertEqual(self.ask("/paper/notebooks", {}), {"notebooks": []})
+        self.refused(404, "not_found", "/paper/notebook", {"id": document})
 
 
 class Books(PaperCase):

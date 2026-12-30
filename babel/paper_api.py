@@ -27,6 +27,7 @@ REVISION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 BOOK = re.compile(r"[0-9a-fA-F-]{8,64}")
 MOST_LAYERS = 8
+MOST_SMALL, MOST_WHOLE = 24, 2
 SAME_FILE = (
     "SELECT min(i.id) AS item_id, min(f.page_count) AS pages FROM item_files f JOIN items i ON i.id=f.item_id "
     "WHERE f.sha256=? AND f.extension='pdf' AND i.deleted_at IS NULL AND i.owner_id=? GROUP BY f.sha256 HAVING count(*)=1"
@@ -52,6 +53,7 @@ class Desk:
     def __init__(self, handler, conn: sqlite3.Connection, user, context):
         self.handler, self.conn, self.user, self.context = handler, conn, user, context
         self.owner = owner_of(context, conn)
+        self._sizes: dict[str, dict] | None = None
         self.is_owner = self.owner is not None and self.owner["id"] == user["id"]
         self.ended: list[sqlite3.Row] = []
 
@@ -117,11 +119,61 @@ class Desk:
                 found[page.revision] = file["item_id"]
         return found
 
+    @property
+    def sizes(self) -> dict[str, dict]:
+        if self._sizes is None:
+            self._sizes = paper_index.sizes(self.owner["id"]) if self.is_owner else {}
+        return self._sizes
+
+    def notebooks(self) -> dict[str, Any]:
+        self.body()
+        if not (self.is_owner and paper_index.path()):
+            return {"notebooks": []}
+        with self.notes() as index:
+            sheets = index.sheets()
+        found: dict[str, dict[str, Any]] = {}
+        for sheet in sheets:
+            if sheet.revision in self.sizes:
+                book = found.setdefault(sheet.document, {
+                    "id": sheet.document, "title": sheet.title, "format": sheet.format, "pages": 0,
+                    "changedAt": sheet.modified_ms, "first": {"revision": sheet.revision, "number": sheet.number, **self.sizes[sheet.revision]}})
+                book["pages"] += 1
+        return {"notebooks": list(found.values())}
+
+    def notebook(self) -> dict[str, Any]:
+        name = self.named(self.body("id"), "id", REVISION)
+        self.need_index()
+        if not self.is_owner:
+            raise self.nothing()
+        with self.notes() as index:
+            sheets = [sheet for sheet in index.sheets(name) if sheet.revision in self.sizes]
+        if not sheets:
+            raise self.nothing()
+        first = sheets[0]
+        return {
+            "id": name, "title": first.title, "format": first.format,
+            "pages": [{"revision": sheet.revision, "number": sheet.number, **self.sizes[sheet.revision]} for sheet in sheets]}
+
+    def sheets(self) -> dict[str, Any]:
+        said = self.body("revisions", "whole")
+        wanted, is_whole = said.get("revisions"), said.get("whole", False)
+        if not isinstance(is_whole, bool) or not isinstance(wanted, list) or not 0 < len(wanted) <= (MOST_WHOLE if is_whole else MOST_SMALL):
+            raise self.wrong()
+        if any(not isinstance(one, str) or not REVISION.fullmatch(one) for one in wanted):
+            raise self.wrong()
+        self.need_index()
+        if not self.is_owner:
+            raise self.nothing()
+        with self.notes() as index:
+            here = {sheet.revision for sheet in index.sheets()}
+        return {"sheets": paper_index.drawings(self.owner["id"], here.intersection(wanted), is_whole)}
+
     def hit(self, page: Page, piece: Piece, number: int, is_shared: bool, wanted: list[str], item_id: str | None = None) -> dict[str, Any]:
         name = self.owner["display_name"] if not self.is_owner and self.owner["show_on_public_items"] else None
         return {
             "id": piece.note, "revision": page.revision, "kind": piece.kind, "origin": piece.origin, "title": page.title, "page": number, "sourcePage": page.source_page,
             "text": piece.text, "snippet": paper_words.snippet(piece.text, wanted), "owner": self.is_owner, "ownerName": name, "shared": is_shared, "format": page.format, "itemId": item_id,
+            "notebook": page.document if page.revision in self.sizes else None,
         }
 
     def own_hits(self, pages: dict[str, Page], shares: dict[str, Share], wanted: list[str], chosen: list[tuple[str, str]]) -> list[dict[str, Any]]:
@@ -153,7 +205,7 @@ class Desk:
             pages, leads = index.pages(revision for revision, _ in chosen), [] if offset else index.leads(query)
         return {
             **answer, "total": total, "hits": self.own_hits(pages, shares, wanted, chosen),
-            "possibleInk": [{"revision": lead.revision, "title": lead.title, "page": lead.number, "format": lead.format} for lead in leads],
+            "possibleInk": [{"revision": lead.revision, "title": lead.title, "page": lead.number, "format": lead.format, "notebook": lead.document if lead.revision in self.sizes else None} for lead in leads],
         }
 
     def page(self) -> dict[str, Any]:
@@ -253,7 +305,7 @@ class Desk:
             raise self.refuse(503, "disabled", "The notes are switched off.")
 
     def answer(self, method: str, path: str) -> dict[str, Any]:
-        work = {"/search": self.search, "/page": self.page, "/share": self.share, "/layer": self.layer}.get(path)
+        work = {"/search": self.search, "/page": self.page, "/share": self.share, "/layer": self.layer, "/notebooks": self.notebooks, "/notebook": self.notebook, "/sheets": self.sheets}.get(path)
         if work is None or method != "POST":
             raise self.nothing()
         try:

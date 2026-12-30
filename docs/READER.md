@@ -56,6 +56,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `hand.js`, `hand.webp` | [The tool at the pointer](#the-tool-at-the-pointer) |
 | `film.js`, `strips.js`, `tabs.js` | [Sticky strips](#sticky-strips): their place on the page, the tool, and the ends that stand out of the book |
 | `tablet.js` | The [notes of the tablet](PAPER.md#in-the-reader) as a layer of the pages |
+| `lights.js` | The colours of highlighters, for the reader and for [notebooks](PAPER.md#notebooks) |
 | `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large |
 | `glance.js` | [A look at the edges](#a-look-at-the-edges) of the book on a phone |
 | `whole.js` | [Full screen](#full-screen), and a display that stays on while a member reads |
