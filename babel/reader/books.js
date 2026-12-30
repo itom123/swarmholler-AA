@@ -8,6 +8,7 @@ import { turnAround } from '../js/turned.js'
 import { isPages, itemOf, otherOf, pagesOf } from './forms.js'
 import { drawable, rehearse } from './graphics.js'
 import { ticketOf } from './pdf.js'
+import { freshen, freshenAll } from './jacket.js'
 import { inEdition } from './numbers.js'
 import * as place from './place.js'
 import { plain, sameFile, setLike } from './merge.js'
@@ -221,6 +222,7 @@ async function putUp(id) {
   else await place.withForm(id, () => app.loadLibrary(id))
   const entry = app.shelf.entries[app.shelf.selected]
   if (entry?.meta.id !== id) throw new Error('The book is not on the shelf.')
+  await soon(freshen(app, entry))
   return entry
 }
 
@@ -378,6 +380,11 @@ export async function relabel() {
 }
 
 export async function news() {
+  await rename()
+  await freshenAll(app)
+}
+
+async function rename() {
   if (!await relabel()) return
   const { reader, ui } = app
   if (!reader.isOpen && !coming && !trip) return app.loadLibrary(app.currentMeta()?.id)
