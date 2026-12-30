@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 const SRC = new URL('./babel/frontend/src/library/', import.meta.url)
 const { FOLD_AT, layOut, readingIn, sheetWidth, ZOOM_CLOSE, ZOOM_MOST, zoomed } = await import(new URL('notebook-layout.ts', SRC))
-const { draw, drawingOf } = await import(new URL('ink.ts', SRC))
+const { draw, drawingOf, forDarkPages, isLikeInk, turned } = await import(new URL('ink.ts', SRC))
 
 const page = (screens, wide = 1620, screen = 2160) => ({ template: '', left: -wide / 2, top: 0, wide, high: screens * screen, screen })
 
@@ -68,6 +68,39 @@ test('a page is drawn with its paper, highlighters below, then type, then ink', 
   const strokes = said.filter(([name]) => name === 'stroke')
   assert.deepEqual(strokes.map((one) => one.at(-2)), ['rgb(178 178 184 / 0.62)', '#000000'])
   assert.deepEqual(said.find(([name]) => name === 'scale').slice(1, 3), [1.2, 1])
+})
+
+test('a picture lies on the paper and below highlighters and ink, in its corners and with its part of the file', () => {
+  const { said, canvas } = paper()
+  const picture = { light: 'light', dark: 'dark', wide: 200, high: 100 }
+  const placed = [{ picture, corners: [100, 200, 500, 200, 100, 400], part: [0.25, 0, 0.75, 1] }]
+  const drawing = drawingOf(whole([[17, '#000000', [0, 800, 32, 80, 0, 32]]], { placed }))
+  for (const [isDark, image] of [[false, 'light'], [true, 'dark']]) {
+    said.length = 0
+    draw(canvas, { ...page(1), template: 'lines small' }, drawing, 0, 2160, isDark)
+    const order = said.map(([name]) => name).filter((name) => ['fillRect', 'drawImage', 'stroke'].includes(name))
+    assert.deepEqual([...new Set(order)], ['fillRect', 'drawImage', 'stroke'])
+    assert.deepEqual(said.find(([name]) => name === 'transform').slice(1, 7), [400, 0, 0, 200, 100, 200])
+    assert.deepEqual(said.find(([name]) => name === 'drawImage').slice(1, 10), [image, 50, 0, 100, 100, 0, 0, 1, 1])
+  }
+  said.length = 0
+  draw(canvas, page(5), drawing, 500, 1200)
+  assert.ok(!said.some(([name]) => name === 'drawImage'))
+})
+
+test('a picture whose file is not here yet keeps its place', () => {
+  const { said, canvas } = paper()
+  draw(canvas, page(1), drawingOf(whole([], { placed: [{ picture: null, corners: [0, 0, 9, 0, 0, 9], part: [0, 0, 1, 1] }] })), 0, 2160)
+  assert.deepEqual(said.filter(([name]) => name === 'fillRect').map((one) => one.slice(1, 5)), [[0, 0, 1, 1]])
+})
+
+test('on dark pages a photo keeps its colours, and a sign without a ground turns like ink', () => {
+  const photo = new Uint8ClampedArray([200, 120, 60, 255])
+  forDarkPages(photo)
+  const shown = turned([...photo.slice(0, 3)])
+  for (const [k, value] of [200, 120, 60].entries()) assert.ok(Math.abs(shown[k] - value * 0.86) < 2, `${shown}`)
+  assert.equal(isLikeInk(new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 0])), true)
+  assert.equal(isLikeInk(new Uint8ClampedArray([9, 9, 9, 255, 0, 0, 0, 255])), false)
 })
 
 test('ink outside the part that is drawn costs nothing', () => {

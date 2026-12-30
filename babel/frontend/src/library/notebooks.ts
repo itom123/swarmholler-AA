@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { placed, type Placed } from './pictures'
 import { ask, troubleOf, isOut, type Failure, type Trouble } from './useNotes'
 
 export type SheetSize = { template: string; left: number; top: number; wide: number; high: number; screen: number }
@@ -7,8 +8,10 @@ export type Notebook = { id: string; title: string; format: 'notebook' | 'pdf'; 
 export type OpenNotebook = { id: string; title: string; format: 'notebook' | 'pdf'; pages: SheetPage[] }
 export type Row = [x: number, y: number, size: number, style: string, text: string, wide: number]
 export type Lit = [colour: string, text: string, boxes: [number, number, number, number][]]
-export type Small = { rows: Row[]; strokes: [tool: number, paint: string, width: number, moves: number[]][]; lit: Lit[] }
-export type Whole = { old: boolean; rows: Row[]; strokes: [tool: number, paint: string, moves: number[]][]; lit: Lit[] }
+export type Hung = [name: string, corners: [number, number, number, number, number, number], part: [number, number, number, number]]
+type WithPictures = { pictures?: Hung[]; placed?: Placed[] }
+export type Small = WithPictures & { rows: Row[]; strokes: [tool: number, paint: string, width: number, moves: number[]][]; lit: Lit[] }
+export type Whole = WithPictures & { old: boolean; rows: Row[]; strokes: [tool: number, paint: string, moves: number[]][]; lit: Lit[] }
 
 const AT_ONCE = 24
 const LANES = 2
@@ -39,15 +42,20 @@ function kept<T>(store: Map<string, Promise<T>>, revision: string, get: () => Pr
   return held
 }
 
+async function hung<T extends WithPictures>(revision: string, asked: Promise<T | null>): Promise<T | null> {
+  const said = await asked
+  return said?.pictures?.length ? { ...said, placed: await placed(revision, said.pictures) } : said
+}
+
 export function smallOf(revision: string): Promise<Small | null> {
-  return kept(small, revision, () => new Promise((done, fail) => {
+  return kept(small, revision, () => hung(revision, new Promise((done, fail) => {
     queue.push({ revision, done, fail })
     queueMicrotask(pump)
-  }))
+  })))
 }
 
 export function wholeOf(revision: string): Promise<Whole | null> {
-  const held = kept(whole, revision, () => ask<{ sheets: Record<string, Whole> }>('sheets', { revisions: [revision], whole: true }).then(({ sheets }) => sheets[revision] ?? null))
+  const held = kept(whole, revision, () => hung(revision, ask<{ sheets: Record<string, Whole> }>('sheets', { revisions: [revision], whole: true }).then(({ sheets }) => sheets[revision] ?? null)))
   for (const name of whole.keys()) {
     if (whole.size <= MOST_WHOLE) break
     whole.delete(name)

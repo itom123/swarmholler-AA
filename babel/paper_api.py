@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import logging
@@ -24,6 +25,8 @@ MOST_BODY = 8192
 MOST_QUERY = 160
 MOST_HITS, USUAL_HITS, FARTHEST = 50, 20, 10_000
 REVISION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+PICTURE = re.compile(REVISION.pattern + r"\.(?:png|jpe?g)")
+PICTURE_TYPES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 BOOK = re.compile(r"[0-9a-fA-F-]{8,64}")
 MOST_LAYERS = 8
@@ -168,6 +171,20 @@ class Desk:
             here = {sheet.revision for sheet in index.sheets()}
         return {"sheets": paper_index.drawings(self.owner["id"], here.intersection(wanted), is_whole)}
 
+    def picture(self) -> dict[str, Any]:
+        said = self.body("revision", "name")
+        revision, name = self.named(said, "revision", REVISION), self.named(said, "name", PICTURE)
+        self.need_index()
+        if not self.is_owner:
+            raise self.nothing()
+        with self.notes() as index:
+            is_here = any(sheet.revision == revision for sheet in index.sheets())
+        data = paper_index.picture(self.owner["id"], revision, name) if is_here else None
+        kind = next((kind for head, kind in PICTURE_TYPES.items() if data and data.startswith(head)), None)
+        if kind is None:
+            raise self.nothing()
+        return {"type": kind, "data": base64.b64encode(data).decode("ascii")}
+
     def hit(self, page: Page, piece: Piece, number: int, is_shared: bool, wanted: list[str], item_id: str | None = None) -> dict[str, Any]:
         name = self.owner["display_name"] if not self.is_owner and self.owner["show_on_public_items"] else None
         return {
@@ -305,7 +322,7 @@ class Desk:
             raise self.refuse(503, "disabled", "The notes are switched off.")
 
     def answer(self, method: str, path: str) -> dict[str, Any]:
-        work = {"/search": self.search, "/page": self.page, "/share": self.share, "/layer": self.layer, "/notebooks": self.notebooks, "/notebook": self.notebook, "/sheets": self.sheets}.get(path)
+        work = {"/search": self.search, "/page": self.page, "/share": self.share, "/layer": self.layer, "/notebooks": self.notebooks, "/notebook": self.notebook, "/sheets": self.sheets, "/picture": self.picture}.get(path)
         if work is None or method != "POST":
             raise self.nothing()
         try:

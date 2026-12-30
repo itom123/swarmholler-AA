@@ -1394,7 +1394,14 @@ async function notebook() {
     const { mean, standing } = await lit()
     return [same('the light of the day', mean, [255, 255, 255]), same('the lamps on the table', standing, 0)]
   })
+  const pictured = () => page.run(() => { const { left, top, width, height } = document.querySelector('.leaf').getBoundingClientRect(); return [-200, 200].map((x) => window.seenAt(left + (width * (x + 810)) / 1620, top + (height * 1700) / 2160)) })
+  const isPictured = ([[red, , less], [low, , blue]]) => red > less + 60 && blue > low + 60
   if (isThere) {
+    await check('a picture that was put on a page lies in its place', async () => {
+      await page.see('notebook-picture')
+      const seen = await pictured()
+      return is(`the picture has ${seen.join(' and ')}`, isPictured(seen))
+    })
     await page.tap('the light', () => document.querySelector('.desk .light-menu'))
     await check('the panel has all lamps of the reader', async () => {
       await page.until('the panel', () => document.querySelector('.light-panel')?.checkVisibility(), { ms: SLOW_MS })
@@ -1425,14 +1432,15 @@ async function notebook() {
       await page.until('the day', () => document.querySelector('.desk__light').dataset.lit === undefined, { ms: SLOW_MS })
       return []
     })
-    await check('dark pages keep a highlight in sight', async () => {
+    await check('dark pages keep a highlight and a picture in sight', async () => {
       await button('Dark pages')
       await page.until('dark pages', () => document.querySelector('.desk').dataset.dark !== undefined, { ms: SLOW_MS })
       await wait(900)
       await page.see('notebook-dark')
       const [paper, marked] = await page.run(() => { const { left, top, width, height } = document.querySelector('.leaf').getBoundingClientRect(); return [0.6, 700 / 2160].map((down) => window.seenAt(left + width / 2, top + height * down)) })
+      const seen = await pictured()
       await button('Dark pages')
-      return [is(`the paper is ${paper}`, Math.max(...paper) < 60), is(`the highlight is ${marked}`, marked[1] > paper[1] + 30 && marked[1] > marked[2] + 15)]
+      return [is(`the picture has ${seen.join(' and ')}`, isPictured(seen)), is(`the paper is ${paper}`, Math.max(...paper) < 60), is(`the highlight is ${marked}`, marked[1] > paper[1] + 30 && marked[1] > marked[2] + 15)]
     })
     await check('a book has the lamp of the notebook, and the reader gets its light back', async () => {
       await page.tap('oil', () => document.querySelectorAll('.light-lamp')[1])

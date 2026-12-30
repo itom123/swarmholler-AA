@@ -40,7 +40,7 @@ With a sending key, the tablet brings changed notes and new originals over the e
 
 | Route | Task |
 | --- | --- |
-| `POST /api/v2/tablet/inbox/notes/<name>` | One file of notes. Only the names that a tablet uses are possible |
+| `POST /api/v2/tablet/inbox/notes/<name>` | One file of notes, or a picture on a page. Only the names that a tablet uses are possible |
 | `POST /api/v2/tablet/inbox/originals` | A list: document, `pdf` or `epub`, size, time and SHA-256 of each original. The answer names the files that the library does not have |
 | `POST /api/v2/tablet/inbox/books/<name>/<sha256>/<size>/<place>` | One part of a book, 16 MiB at most. `ask` as the place gives the size that is there, so a lost connection does not start again |
 | `POST /api/v2/tablet/inbox/renderings/<document>.pdf/<sha256>/<size>/<place>` | The pages that the tablet made from an EPUB with notes, 128 MiB at most. They only serve to [find the words](PAPER.md#in-an-epub) beside the handwriting. They lie in a folder of their own, and no intake reads it, so they never become a book |

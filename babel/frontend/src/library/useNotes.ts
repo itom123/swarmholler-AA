@@ -19,7 +19,7 @@ export function troubleOf({ message, status }: Failure): Trouble {
   return { text: message || NOTES.failed, canRetry: status !== 400 }
 }
 
-export async function ask<T>(what: 'search' | 'page' | 'share' | 'notebooks' | 'notebook' | 'sheets', body: object): Promise<T> {
+export async function ask<T>(what: 'search' | 'page' | 'share' | 'notebooks' | 'notebook' | 'sheets' | 'picture', body: object): Promise<T> {
   const { viewerId } = current()
   try {
     const answer = await send(`${API}/${what}`, 'POST', body, { 'X-Library-Account': String(viewerId) })

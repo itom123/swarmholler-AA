@@ -85,6 +85,7 @@ The Notes page shows the notebooks of the tablet, and the owner can look through
 - **Before a search,** the page shows the notebooks as objects, as thick as their number of pages, with the last changed one first. A search takes their place.
 - **The table.** A notebook opens into all its pages, side by side. They have one width and hang down from one line in their own length, so a page is known by its shape. A page of more than 2.4 screens is folded at its end (`FOLD_AT`), so that it does not push the others away.
 - **Reading.** A click brings one page near. **Down moves in the page, and sideways goes to the next page.** Thus a change of page is the same move for each length. Each page keeps its place. A small copy of a long page stands beside it: a click or a pull on it goes to that part. Where there is no room beside the page, as on a phone, it lies on the edge while the page moves, and then goes away.
+- **Pictures** that were put on a page on the tablet lie below highlighters and ink, in their place and size. On dark pages a photo keeps its colours, a little dimmer. A sign without a ground, such as the calendar of a meeting, turns light like ink. If the file has not arrived yet, a grey field keeps its place.
 - **Zoom.** Two fingers, or two quick taps, make a page larger at that spot. With a mouse it is a double click or Ctrl and the wheel. The ink is drawn again at each size, so it stays sharp. A swipe at the edge of a large page still goes to the next page, and the next page has its normal size.
 - **Keys.** The arrows, Page Up, Page Down, Home and End move. Plus, minus and 0 zoom. Escape goes back one step.
 - **A found word leads to its page.** A hit in a notebook opens the real page, not only its text.
@@ -95,7 +96,7 @@ The Notes page shows the notebooks of the tablet, and the owner can look through
 
 **Typed text** is drawn in rows that babel-paper laid out as the tablet does, because the ink beside it hangs from these rows. Our type is not the type of the tablet, so each row is made exactly as wide as there. The breaks of the rows, the sizes, the digits and the marks of lists follow the tablet (see NOTES.md in babel-paper). A see-through copy of the words lies on top, so they can be selected and read aloud.
 
-These pages come from table `sheets` in `layers.sqlite3`. If the file is of an older babel-paper, there are no notebooks and the search works as before.
+These pages come from table `sheets` in `layers.sqlite3`. The pictures come from table `pictures`. If the file is of an older babel-paper, there are no notebooks and the search works as before.
 
 ## Parts
 
@@ -123,6 +124,7 @@ All routes are `POST` in `/api/v2`, with the CSRF token and `X-Library-Account`.
 | `/paper/notebooks` | nothing | `notebooks`, each with its first page |
 | `/paper/notebook` | `id` | `title` and `pages`, each with its size |
 | `/paper/sheets` | `revisions` (1 to 24), or 1 to 2 with `whole` | `sheets`: the light or the full drawing of each page |
+| `/paper/picture` | `revision`, `name` | `type` and `data`: one picture of a page, as PNG or JPEG in base64. Only for the owner |
 | `/paper/layer` | `book`, and `pages` (1 to 8) or `q` | `pages` with a sign for each version, or `layers`, or `found` |
 
 A hit has these fields:

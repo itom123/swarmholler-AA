@@ -12,6 +12,7 @@ import random
 import re
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,7 @@ CHAPTERS = 5
 PARTS = ("desktop", "printedPages", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
+GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -180,6 +182,14 @@ def notes_in_an_epub(said: list[list[str]]) -> dict:
     ]}
 
 
+def red_and_blue() -> bytes:
+    def part(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = (b"\0" + bytes((210, 60, 50)) * 40 + bytes((50, 90, 200)) * 40) * 40
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 80, 40, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")
+
+
 def write_on_the_tablet(server, home: Path, book: dict[str, str], novel: dict[str, str]) -> str:
     sys.path.insert(0, str(ROOT))
     made = importlib.import_module("test_babel_paper")
@@ -214,11 +224,12 @@ def write_on_the_tablet(server, home: Path, book: dict[str, str], novel: dict[st
     layer = {"old": False, "strokes": stroke, "lit": [["yellow", "marked on the tablet", [[-200, middle / 2 - 30, 400, 60]]]]}
     layers = sqlite3.connect(place / "layers.sqlite3")
     layers.executescript(made.LAYERS)
-    small, whole = ({"old": False, "rows": [], "strokes": strokes, "lit": []} for strokes in (GARDEN_SMALL, GARDEN_WHOLE))
+    small, whole = ({"old": False, "rows": [], "strokes": strokes, "lit": [], "pictures": [[GARDEN_PICTURE, [-400, 1500, 400, 1500, -400, 1900], [0, 0, 1, 1]]]} for strokes in (GARDEN_SMALL, GARDEN_WHOLE))
     for revision, form, data in ((drawn, 1, layer), (tied, 2, notes_in_an_epub(chapters)), *((bed, 4, whole) for bed in beds)):
         layers.execute("INSERT INTO layers VALUES(?,'1',?,?)", (revision, form, zlib.compress(json.dumps(data).encode())))
     for bed in beds:
         layers.execute("INSERT INTO sheets VALUES(?,'1','',-810,0,1620,2160,2160,?)", (bed, zlib.compress(json.dumps(small).encode())))
+        layers.execute("INSERT INTO pictures VALUES(?,?,'1',?)", (bed, GARDEN_PICTURE, red_and_blue()))
     layers.commit()
     layers.close()
     importlib.import_module("paper_index").start()
