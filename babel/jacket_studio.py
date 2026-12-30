@@ -255,7 +255,9 @@ def is_read(seen: dict, title: str, authors: list[str]) -> bool:
         read, right = plain(str(told or "")), plain(wanted)
         return right in read or SequenceMatcher(None, read, right, autojunk=False).ratio() >= LIKE
 
-    is_title = alike(seen.get("title"), title) or alike(seen.get("title"), re.split(r"[:：]", title)[0])
+    without_years = re.sub(r"\b\d{4}\b", "", title)
+    enough = [title, *(part for part in (re.split(r"[:：]", title)[0], without_years) if plain(part))]
+    is_title = any(alike(seen.get("title"), part) for part in enough)
     return is_title and all(alike(part, author) for part, author in [(seen.get("author"), " ".join(authors))] if len(authors) == 1)
 
 
@@ -391,16 +393,18 @@ class Studio:
             return best[0]
 
         try:
-            notes = ""
+            notes, approved = "", None
             for _ in range(CYCLES):
                 ranked = judged([jacket for some in together([DRAFT.format(book=book, start=start, notes=notes) for start in STARTS]) for jacket in some])
                 for finalists in (FINALISTS, 1):
+                    approved = next((one for one in ranked if one["verdict"] == "print"), approved)
                     chosen = [one for one in ranked if one["verdict"] != "reject"][:finalists]
                     if not chosen or finalists == 1 and chosen[0]["verdict"] == "print":
                         break
                     ranked = improved(chosen)
-                if ranked[0]["verdict"] == "print":
-                    jacket = in_colour(ranked[0]["jacket"])
+                approved = next((one for one in ranked if one["verdict"] == "print"), approved)
+                if approved:
+                    jacket = in_colour(approved["jacket"])
                     return {**finished(jacket), "drawing": jacket}
                 notes = NOTES.format(notes=f"{ranked[0]['missing']} The best one was this: {ranked[0]['sees']} It failed because of this: {ranked[0]['fix']}")
             raise Unusable(f"the art director sent back all jackets: {ranked[0]['missing']}")
