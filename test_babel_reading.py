@@ -386,7 +386,7 @@ class ShelfTests(unittest.TestCase):
         for table in ("jackets", "covers", "reading_shelf"):
             self.change(f"DELETE FROM {table}")
             self.addCleanup(self.change, f"DELETE FROM {table}")
-        return jackets, mock.Mock(side_effect=lambda order: self.made(order["title"]))
+        return jackets, mock.Mock(side_effect=lambda order, nearby: self.made(order["title"]))
 
     def made(self, title):
         return {"width": 1067, "height": 1600, "tint": "0f3b36", "pictures": [[width, base64.b64encode(f"{title} at {width}".encode()).decode()] for width in (160, 320, 640, 1200)], "drawing": f"<svg>{title}</svg>"}
@@ -574,6 +574,34 @@ class ShelfTests(unittest.TestCase):
         designer.assert_called_once()
         self.assertEqual(self.picture(item), "Kept at 320")
 
+    def test_a_new_drawing_takes_the_place_of_a_jacket_that_is_shown(self):
+        jackets, designer = self.designers()
+        item = self.item()
+        self.change("UPDATE items SET authors='[\"Ines Varga\"]' WHERE id=?", item)
+        self.read(item)
+        now = time.time()
+        with mock.patch.object(jackets.time, "time", side_effect=lambda: now):
+            self.assertTrue(self.work(designer))
+            self.assertFalse(self.work(designer))
+            before = self.jacket(item)["version"]
+            now += 60
+            path = jackets.drawing_of(self.mod.DATA_DIR, self.conn.execute("SELECT key FROM jackets").fetchone()[0])
+            path.write_text('<svg><rect fill="#0f3b36"/><text>Synthetic Ines Varga</text></svg>', encoding="utf-8")
+            os.utime(path, (now, now))
+            with mock.patch.object(jackets.jacket_studio, "finished", return_value={**self.made("Better"), "drawing": ""}):
+                self.assertTrue(self.work(designer))
+        designer.assert_called_once()
+        self.assertEqual(self.picture(item), "Better at 320")
+        self.assertNotEqual(self.jacket(item)["version"], before)
+
+    def test_a_database_that_is_busy_does_not_end_the_lane(self):
+        jackets = self.mod.jackets
+        lane = jackets.Lane(self.mod)
+        answers = [sqlite3.OperationalError("database is locked"), False]
+        with mock.patch.object(jackets, "run_one", side_effect=answers) as work, mock.patch.object(lane, "rest", side_effect=lambda halt, _: work.call_count == 2 and halt.set()), mock.patch("builtins.print"):
+            lane.run()
+        self.assertEqual(work.call_count, 2)
+
     def test_a_designer_who_is_away_costs_no_attempt(self):
         jackets, designer = self.designers()
         item = self.item()
@@ -587,7 +615,7 @@ class ShelfTests(unittest.TestCase):
 
     def test_the_lane_needs_no_setting_of_its_own(self):
         jackets = self.mod.jackets
-        for change, tools, expected in (({}, "found", (True, "opus")), ({"BABEL_JACKET_MODEL": "mine"}, "found", (True, "mine")), ({"BABEL_JACKETS": "0"}, "found", (False, "opus")), ({}, None, (False, "opus"))):
+        for change, tools, expected in (({}, "found", (True, "claude-opus-5-6")), ({"BABEL_JACKET_MODEL": "mine"}, "found", (True, "mine")), ({"BABEL_JACKETS": "0"}, "found", (False, "claude-opus-5-6")), ({}, None, (False, "claude-opus-5-6"))):
             with self.subTest(change=change, tools=tools), mock.patch.dict(os.environ, change), mock.patch.object(jackets.jacket_studio, "program", return_value=tools), mock.patch.object(jackets.closed_browser, "program", return_value="found"):
                 self.assertEqual((jackets.is_on(), jackets.model()), expected)
 

@@ -25,10 +25,13 @@ async (wide, high) => {
     brush.drawImage(picture, 0, 0)
     URL.revokeObjectURL(address)
     const { data } = brush.getImageData(0, 0, across, down)
+    let ink = 0
     const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity }
     for (let y = 0; y < down; y += 1) {
       for (let x = 0; x < across; x += 1) {
         if (data[4 * (y * across + x) + 3] < 60) continue
+        const [there, below] = [x * HALF - AROUND, y * HALF - AROUND]
+        if (there >= 0 && there < wide && below >= 0 && below < high) ink += 1
         box.left = Math.min(box.left, x)
         box.right = Math.max(box.right, x + 1)
         box.top = Math.min(box.top, y)
@@ -37,7 +40,7 @@ async (wide, high) => {
     }
     if (box.right < box.left) continue
     const [left, right, top, bottom] = [box.left, box.right, box.top, box.bottom].map((edge) => edge * HALF - AROUND)
-    found.push({ text: textContent.trim().slice(0, 60), left, right, top, bottom, isCut: left < 0 || top < 0 || right > wide || bottom > high })
+    found.push({ text: textContent.trim().slice(0, 60), letters: Math.max(1, (textContent.match(/[\p{L}\p{N}]/gu) ?? []).length), ink, left, right, top, bottom, isCut: left < 0 || top < 0 || right > wide || bottom > high })
   }
   return found
 }
