@@ -137,7 +137,8 @@ An entry waits as **Needs review** only if it has no title of its own and the mo
 1. **Book or article.** A doubt about the kind stops nothing. A text of up to 40 pages without an ISBN is an article if the model says so and the title agrees, or if its printed page numbers start at 10 or later: then it is a part of something larger. A chapter is an article too; `journal_name` is then the name of the book. A volume of a set stays a book.
 2. **The pages as pictures.** If the text cannot be read, or a book has no imprint page in its text and lacks a year or a publisher, the scan reader reads its first pages one time. The imprint is often a picture.
 3. **Which printing.** Crossref gives details only for the text in the file. The page range in the record must agree with the page numbers printed on the last pages of the file; for a chapter, and for an essay that was stored as a book, this is a condition. A record from another journal, a short notice and a reprint with other page numbers are refused.
-4. **Trouble of a service.** If Crossref does not answer, the job waits and tries again. A job that failed because a service or a drive was away is tried again after 6 hours, for 14 days.
+4. **Authors.** An author from a catalogue counts only if the surname stands in the text or the name of the file. A part of a report often has the same title as a book of somebody else.
+5. **Trouble of a service.** If Crossref does not answer, the job waits and tries again. A job that failed because a service or a drive was away is tried again after 6 hours, for 14 days.
 
 #### The backlog
 

@@ -258,6 +258,11 @@ def surnames(names) -> set[str]:
     return {folded(name.split(",")[0]).split()[-1] for name in map(str, names or []) if folded(name.split(",")[0])}
 
 
+def are_named(names, text: str) -> bool:
+    page = folded(text)
+    return any(f" {name} " in f" {page} " or not name.isascii() and name in page for name in surnames(names))
+
+
 def same_title(known: dict, other: dict) -> bool:
     ours = {folded(known.get("title")), folded(f"{known.get('title') or ''} {known.get('subtitle') or ''}")} - {""}
     theirs = {folded(other.get("title")), folded(f"{other.get('title') or ''} {other.get('subtitle') or ''}")} - {""}
