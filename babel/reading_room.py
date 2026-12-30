@@ -145,7 +145,8 @@ def split_title_subtitle(title: str) -> tuple[str, str | None]:
 
 
 def parse_people(value: str) -> list[str]:
-    text = clean_display_text(value)
+    value = re.sub(r"\b([DdLl])_(?=[^\W\d_])", r"\1'", value)
+    text = clean_display_text(re.sub(r"(?<=\w)_(?=\s)", ";", value) if "," in value.split("_")[0] else value)
     text = _ROLE_SUFFIX.sub("", text).strip(" ,;")
     if not text:
         return []

@@ -25,7 +25,7 @@ def extra_of(item) -> dict:
 
 def is_whole_issue(item) -> bool:
     name, title = catalogue.folded(item["journal_name"]), catalogue.folded(item["title"])
-    return item["kind"] == "journal" and len(name) >= 4 and name.removeprefix("the") in title
+    return item["kind"] == "journal" and len(name) >= 4 and name.removeprefix("the ") in title
 
 
 def missing(item) -> list[str]:
