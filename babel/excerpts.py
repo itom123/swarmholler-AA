@@ -45,6 +45,12 @@ SAME_PAGES = 0.7
 SAME_PAGES_OF_THE_NAME = 0.5
 INSIDE_ITS_SOURCE = 0.6
 MOST_TESTED = 6
+MOST_LEAF, MOST_LEAF_WORDS, LEAST_WHOLE = 2, 120, 40
+LEAVES = (
+    "SELECT i.*, f.sha256, f.extension, f.storage_key, f.page_count FROM items i JOIN item_files f ON f.item_id=i.id JOIN text_marks t ON t.sha256=f.sha256 "
+    "WHERE i.owner_id=? AND i.kind='book' AND f.extension='pdf' AND t.status='done' AND t.pages BETWEEN 1 AND ? AND t.words<=?"
+)
+WHOLES = "SELECT i.*, f.sha256 FROM items i JOIN item_files f ON f.item_id=i.id JOIN text_marks t ON t.sha256=f.sha256 WHERE i.owner_id=? AND i.kind='book' AND i.id<>? AND t.status='done' AND t.pages>=?"
 CATALOGUED = re.compile(r"(?i)cataloging[- ]in[- ]publication|cataloguing[- ]in[- ]publication|图书在版编目|圖書在版編目")
 OF_ITEM = "SELECT i.*, f.sha256, f.extension, f.storage_key, f.page_count FROM items i JOIN item_files f ON f.item_id=i.id"
 IS_READY = (
@@ -210,6 +216,17 @@ class Lane(Watched):
                 self.tells_at = self.tells_at if self.moved or self.doubled else time.monotonic() + NOTICE_SECONDS
                 self.doubled.append(pair[0]["title"])
 
+    def leave_no_leaf(self, conn: sqlite3.Connection) -> None:
+        owner = beta.owner_id(conn)
+        for leaf in conn.execute(f"{LEAVES} AND {IS_READY}", (owner, MOST_LEAF, MOST_LEAF_WORDS)).fetchall() if owner else ():
+            if leaf["isbn"] or leaf["doi"] or was_moved(conn, leaf["id"]) or doubles.has_reader(conn, leaf):
+                continue
+            wholes = [whole for whole in conn.execute(f"{WHOLES} AND {IS_READY}", (owner, leaf["id"], LEAST_WHOLE)) if not doubles.is_closed(whole) and json.loads(leaf["authors"] or "[]") and catalogue.same_work(names(leaf), names(whole))]
+            if wholes and move_to_trash(conn, leaf, wholes[0]):
+                print("a loose page of a book in the library went to the trash", flush=True)
+                self.tells_at = self.tells_at if self.moved or self.doubled else time.monotonic() + NOTICE_SECONDS
+                self.moved.append(leaf["title"])
+
     def compare(self, conn: sqlite3.Connection, sha256: str) -> None:
         self.load(conn)
         owner = beta.owner_id(conn)
@@ -253,6 +270,7 @@ class Lane(Watched):
                     if time.monotonic() >= self.fills_at:
                         self.fills_at = time.monotonic() + FILL_SECONDS
                         fill(conn)
+                        self.leave_no_leaf(conn)
                     if self.step(conn):
                         continue
                 except Exception:
