@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { FoundDetails, FoundResult } from '@/library/found-name'
 import { applyAnswer, putIn, singleFlight, type Answer } from '@/library/sync'
 import { uploadRefusal } from '@/library/upload-refusal'
+import type { Attention } from '@/library/backlog'
 import { isBusy } from '@/library/worker-state'
 
 export type Role = 'member' | 'admin'
@@ -111,6 +112,7 @@ export type Job = {
 }
 
 export type Item = {
+  attention?: Attention | null
   id: string
   ownerId: number
   kind: Kind
@@ -578,6 +580,13 @@ export const actions = {
   showCover: (id: string, shown: boolean) => write(() => send(`/api/v2/items/${id}/cover`, 'PATCH', { shown })),
   retryJob: (id: string) =>
     write(() => send(`/api/v2/items/${id}/enrichment/retry`, 'POST', {}), onItem(id, (item) => ({ ...item, job: { ...item.job, state: 'queued', progress: 0, errorCode: null, attempts: 0 } }))),
+
+  changeEntries: (action: 'retry' | 'complete' | 'reopen', entries: readonly Item[]): Promise<{ done: string[] }> => {
+    const ids = entries.map((item) => item.id)
+    const chosen = new Map(entries.map((item) => [item.id, item]))
+    const change = (item: Item): Item => (action === 'retry' ? { ...item, attention: null, job: { ...item.job, state: 'queued', progress: 0, errorCode: null, attempts: 0 } } : action === 'complete' ? { ...item, attention: null } : { ...item, attention: chosen.get(item.id)?.attention })
+    return write(() => send('/api/v2/admin/worker/entries', 'POST', { action, ids }), (s) => ({ ...s, items: s.items.map((item) => (chosen.has(item.id) ? change(item) : item)) })) as Promise<{ done: string[] }>
+  },
 
   setUserStatus(id: number, status: User['status']): RoleResult {
     if (status === 'suspended' && userById(state, id)?.role === 'admin' && lastAdmin()) return { ok: false, error: 'last_admin' }

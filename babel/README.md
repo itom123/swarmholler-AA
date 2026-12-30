@@ -76,7 +76,7 @@ The first import is idempotent and can be repeated:
 1. **Details first.** A file from Google Drive gets its details as an upload does. Until then it is private.
 2. **Is the book here already?** The text is compared with the books that share its words (`data/text-marks/`), whatever their titles are, and then with the books of the same title, author or ISBN, with the rules for [books from a reMarkable](#books-from-a-remarkable). If the library has the book, the entry and its copy in `Incoming` go, the file on Google Drive stays, `last_error` in `reading_room_remote_files` names the book, and a Windows notice tells the owner. A copy with notes stays.
 3. **Then public.** All others become public. An entry that waits under Needs review stays private until a person confirms it.
-4. **Gaps.** When the worker has nothing else to do, the lane looks for entries of any origin that never had a details job and have no author, year or publisher (for an article: journal). One at a time goes to the worker. It fills empty fields only, and only if the title in the file is the title of the entry; a title that was cut off is completed. A book moves to the journals only if the file names its journal. The entry stays visible, does not go to Needs review, and each is asked for once (`extra.gaps`). An ISBN in a book from before 1967 counts only if a catalogue has it with the same title: an introduction often cites other books. A number of ten digits counts only with the word ISBN or SBN, or with the four groups of an ISBN; a number in a web address counts only directly after the name of the site. An ISBN on the imprint page is stronger than one on another page. One volume does not take an ISBN from a catalogue if the file does not name the volume: it is often the number of the set.
+4. **Gaps.** When the worker has nothing else to do, the lane looks for entries of any origin that never had a details job and have no author, year or publisher (for an article: journal). One at a time goes to the worker, and after 15 of them the lane rests for 150 seconds, so that a new version can go live. It fills empty fields only, and only if the title in the file is the title of the entry; a title that was cut off is completed. A book moves to the journals only if the file names its journal, or if it is a text of up to 40 pages (see [What the worker decides alone](#what-the-worker-decides-alone)). The entry stays visible, does not go to Needs review, and each is asked for once with each new recipe (`extra.gaps`, `extra.gaps_recipe`). An ISBN in a book from before 1967 counts only if a catalogue has it with the same title: an introduction often cites other books. A number of ten digits counts only with the word ISBN or SBN, or with the four groups of an ISBN; a number in a web address counts only directly after the name of the site. An ISBN on the imprint page is stronger than one on another page. One volume does not take an ISBN from a catalogue if the file does not name the volume: it is often the number of the set.
 
 `BABEL_INTAKE=0` sets the lane to off.
 
@@ -130,7 +130,18 @@ A PDF that the first reader cannot open goes to the scan reader, which accepts m
 
 What a person typed is never replaced. A found book first shows the details of the listing. If the model is sure, the title page and the imprint replace title, authors, year, publisher and ISBN, but only where the listing is still unchanged. The entry stays private until its owner publishes it.
 
-An entry waits as **Needs review** only if the model is not sure of the title or the kind, if it reports two possible works, or if the file or the model service cannot be read.
+An entry waits as **Needs review** only if it has no title of its own and the model is not sure of the title or reports two possible works, or if the model service does not answer. A person who writes a title ends the review.
+
+#### What the worker decides alone
+
+1. **Book or article.** A doubt about the kind stops nothing. A text of up to 40 pages without an ISBN is an article if the model says so and the title agrees, or if its printed page numbers start at 10 or later: then it is a part of something larger. A chapter is an article too; `journal_name` is then the name of the book. A volume of a set stays a book.
+2. **The pages as pictures.** If the text cannot be read, or a book has no imprint page in its text and lacks a year or a publisher, the scan reader reads its first pages one time. The imprint is often a picture.
+3. **Which printing.** Crossref gives details only for the text in the file. The page range in the record must agree with the page numbers printed on the last pages of the file; for a chapter, and for an essay that was stored as a book, this is a condition. A record from another journal, a short notice and a reprint with other page numbers are refused.
+4. **Trouble of a service.** If Crossref does not answer, the job waits and tries again. A job that failed because a service or a drive was away is tried again after 6 hours, for 14 days.
+
+#### The backlog
+
+`backlog.py` says for each entry what is open: the title is not clear, the file does not open, its format or text cannot be read, a service was away, or author, year, publisher or journal are missing. A whole issue of a journal needs no author. The page **Worker** shows only these entries. `POST /api/v2/admin/worker/entries` with `ids` and `action` does one of three things for up to 2,000 entries: `retry` reads them again, `complete` says that nothing is missing (`extra.complete`), and `reopen` takes this back.
 
 **Online details must belong to the same edition.** A record found by ISBN must have the same title and must not contradict the year or publisher that the book gives. Without an ISBN, the title and author must be the same and two catalogues must agree. In all other cases the field stays empty: a gap is better than a wrong detail. `items.extra.details_from` names the source of each such field. The catalogues receive only an ISBN, a DOI, or a title and author.
 
@@ -470,6 +481,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `reading_room_scans.py` | The one-time pass over the [scans in the Reading Room](#scans-in-the-reading-room) |
 | `reading_room.py` | Metadata-only Reading Room import and naming recommendations |
 | `reading_room_sync.py` | Google Drive folder monitor and download |
+| `backlog.py` | [The backlog](#the-backlog): what is open in each entry, and retry for many |
 | `intake.py` | [The intake](#the-intake): checks new files from Google Drive, and finds entries without details |
 | `mail_connector.py` | Outbox → Cloudflare Email Worker connector |
 | `admin_cli.py` | Host-only admin bootstrap / list users / purge expired |

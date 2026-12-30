@@ -290,7 +290,7 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual((fixed["volume"], fixed["issue"], fixed["pages"], fixed["doi"]), ("4", "9", "10-20", "10.1/x"))
 
     def test_numbers_are_tidied_and_half_a_page_range_is_completed(self):
-        fixed = self.article("Annals of Gardens", volume="04", issue="09", pages="10-")
+        fixed = self.article("Annals of Gardens", "Annals of Gardens", volume="04", issue="09", pages="10-")
         self.assertEqual((fixed["volume"], fixed["issue"], fixed["pages"]), ("4", "9", "10-20"))
 
     def test_an_article_of_another_year_is_not_used(self):
@@ -305,6 +305,60 @@ class CompletionTests(unittest.TestCase):
         with mock.patch.object(scholarly_lookup, "_registered_article", return_value=article):
             fixed = scholarly_lookup.enrich_with_crossref(answer(detected_kind="journal", title="Made-Up Findings", doi="10.1/x", year=None), "journal")
         self.assertEqual((fixed["journal_name"], fixed["year"]), ("Invented Journal", 2002))
+
+
+class ChapterTests(unittest.TestCase):
+    def chapter(self, **changes):
+        return {"type": "book-chapter", "title": ["Made-Up Archive"], "container-title": ["A Series", "The Invented Reader"], "issued": {"date-parts": [[2008]]}, "author": [{"given": "Ada", "family": "Writer"}], "page": "11-27", "DOI": "10.1234/c", **changes}
+
+    def file(self, pages, last):
+        return {"page_count": pages, "last_pages": [page_range.edge(f"{number} INVENTED READER " + "words " * 80) for number in range(last - 2, last + 1)]}
+
+    def found(self, *records, pages=17, last=27, **changes):
+        payload = answer(detected_kind="journal", title="Made-Up Archive", publisher=None, isbn=None, **{"year": None, **changes})
+        with mock.patch.object(catalogue, "ask", return_value={"message": {"items": list(records)}}):
+            fixed = scholarly_lookup.enrich_with_crossref(payload, "journal", self.file(pages, last))
+        return fixed["journal_name"], fixed["year"]
+
+    def test_a_chapter_is_found_only_with_its_own_number_of_pages(self):
+        self.assertEqual(self.found(self.chapter()), ("The Invented Reader", 2008))
+        self.assertEqual(self.found(self.chapter(), pages=30), (None, None))
+        self.assertEqual(self.found(self.chapter(), last=245), (None, None))
+        self.assertEqual(self.found(self.chapter(author=[{"family": "Other"}])), (None, None))
+
+    def test_the_printing_with_the_pages_of_the_file_wins(self):
+        article = self.chapter(**{"type": "journal-article", "container-title": ["Invented Journal"], "issued": {"date-parts": [[1981]]}, "page": "1-31"})
+        self.assertEqual(self.found(article, self.chapter()), ("The Invented Reader", 2008))
+        self.assertEqual(self.found(self.chapter(), article, pages=31, last=31), ("Invented Journal", 1981))
+
+    def test_a_review_with_the_title_of_the_book_is_not_the_text(self):
+        review = self.chapter(**{"type": "journal-article", "container-title": ["Invented Quarterly"], "page": "262"})
+        self.assertEqual(self.found(review, journal_name="Made-Up Archive and After: Collected Writings"), ("Made-Up Archive and After: Collected Writings", None))
+        self.assertEqual(self.found(review), (None, None))
+        self.assertEqual(self.found({**review, "page": "19-49"}, last=245), (None, None))
+        self.assertEqual(self.found({**review, "page": "19-49"}, last=17), ("Invented Quarterly", 2008))
+        self.assertEqual(self.found({**review, "page": "31-47", "author": []}, last=17), (None, None))
+
+    def test_the_numbers_at_the_end_say_that_a_file_is_a_part(self):
+        for pages, last, wanted in ((10, 98, 89), (10, 10, 1)):
+            self.assertEqual(page_range.first_number(**{key: value for key, value in self.file(pages, last).items()}), wanted)
+        self.assertEqual(page_range.first_number(10, [{"numbers": [105, 106], "full": True}, {"numbers": [107, 108], "full": True}]), 89)
+        self.assertIsNone(page_range.first_number(10, [{"numbers": [1994], "full": True}, {"numbers": [1994], "full": True}]))
+        for title, last, wanted in (("Made-Up Archive", 98, "journal"), ("Made-Up Archive", 10, "book"), ("Made-Up Report, Volume 10: Conclusions", 98, "book")):
+            item = {"kind": "book", "title": title, "subtitle": None, "extra": "{}"}
+            with self.subTest(title=title, last=last):
+                self.assertEqual(details.right_kind(item, "pdf", answer(title=title, isbn=None), self.file(10, last)), wanted)
+
+    def test_an_essay_that_is_stored_as_a_book_is_found_by_its_pages(self):
+        article = self.chapter(**{"type": "journal-article", "container-title": ["Invented Journal"], "page": "369-418"})
+        payload = answer(title="Made-Up Archive", year=None, publisher=None)
+        for record, pages, wanted in ((article, 50, "Invented Journal"), (article, 44, None), ({**article, "page": "e12"}, 50, None), ({**article, "author": []}, 50, None)):
+            with self.subTest(pages=pages, page=record["page"]), mock.patch.object(catalogue, "ask", return_value={"message": {"items": [record]}}):
+                self.assertEqual((scholarly_lookup.article_with_the_pages(payload, self.file(pages, 418)) or {}).get("journal_name"), wanted)
+
+    def test_a_registry_that_does_not_answer_is_noticed(self):
+        with mock.patch.object(catalogue, "ask", side_effect=catalogue.Unreachable("away")):
+            self.assertIn(scholarly_lookup.AWAY, scholarly_lookup.enrich_with_crossref(answer(detected_kind="journal"), "journal")["warnings"])
 
 
 class PageRangeTests(unittest.TestCase):

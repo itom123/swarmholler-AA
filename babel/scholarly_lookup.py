@@ -9,8 +9,13 @@ from urllib.parse import quote
 
 import catalogue
 import metadata_quality
+import page_range
 
 _JOURNAL_TYPES = {"journal-article", "proceedings-article", "posted-content"}
+CHAPTER = "book-chapter"
+AWAY = "registry_unavailable"
+MOST_PAGES_OF_A_NOTICE = 5
+FIRST_PAGE_INSIDE = 10
 
 
 def _norm(value) -> str:
@@ -60,6 +65,38 @@ def _first(value):
     return value
 
 
+def _container(record: dict):
+    names = record.get("container-title")
+    return names[-1] if record.get("type") == CHAPTER and isinstance(names, list) and names else _first(names)
+
+
+def _has_the_pages(record: dict, file: dict | None) -> bool:
+    span, count = page_range.ends(_first(record.get("page"))), (file or {}).get("page_count")
+    if not span or not count or span[0] == span[1] or abs(span[1] - span[0] + 1 - count) > page_range.SPARE_PAGES:
+        return False
+    printed = page_range.ends(page_range.from_last_page(span[0], count, file.get("last_pages") or []))
+    return bool(printed) and abs(printed[1] - span[1]) <= 1
+
+
+def _contradicts(payload: dict, record: dict, file: dict | None) -> bool:
+    said, count = str(_first(record.get("page")) or "").strip(), (file or {}).get("page_count") or 0
+    if said.isdigit():
+        return count > MOST_PAGES_OF_A_NOTICE and not payload.get("journal_name")
+    span = page_range.ends(said)
+    if not span or not count:
+        return False
+    first = page_range.first_number(count, file.get("last_pages") or [])
+    is_renumbered = first is not None and first >= FIRST_PAGE_INSIDE and abs(first - span[0]) > page_range.SPARE_PAGES
+    return is_renumbered or 2 * (span[1] - span[0] + 1) + page_range.SPARE_PAGES < count
+
+
+def _is_in_another(payload: dict, record: dict) -> bool:
+    ours, theirs = _norm(payload.get("journal_name")), _norm(_container(record))
+    if not ours or not theirs or _is_short_form(ours, theirs):
+        return False
+    return SequenceMatcher(None, ours, theirs).ratio() < 0.8 and ours not in theirs
+
+
 def _is_short_form(printed: str, registered: str) -> bool:
     ours, theirs = _norm(printed).split(), _norm(registered).split()
     if not ours or not theirs or len(" ".join(ours)) >= len(" ".join(theirs)):
@@ -83,12 +120,12 @@ def _same_year(payload: dict, record: dict) -> bool:
 
 def merge_crossref(payload: dict, record: dict, item_kind: str = "journal") -> dict:
     fixed = dict(payload)
-    if item_kind != "journal" or record.get("type") not in _JOURNAL_TYPES:
+    if item_kind != "journal" or record.get("type") not in (*_JOURNAL_TYPES, CHAPTER):
         return fixed
     before = {field: fixed.get(field) for field in (
         "title", "authors", "year", "journal_name", "issn", "volume", "issue", "pages", "doi",
     )}
-    registered_name = re.sub(r"\s+", " ", html.unescape(str(_first(record.get("container-title")) or ""))).strip()
+    registered_name = re.sub(r"\s+", " ", html.unescape(str(_container(record) or ""))).strip()
     if registered_name and (not fixed.get("journal_name") or _is_short_form(fixed["journal_name"], registered_name)):
         fixed["journal_name"] = registered_name
     if not fixed.get("issn"):
@@ -139,6 +176,8 @@ def _registered_article(doi: str) -> dict | None:
     url = os.environ.get("BABEL_CROSSREF_URL", "https://api.crossref.org/works").rstrip("/")
     try:
         record = (catalogue.ask(f"{url}/{quote(doi, safe='')}") or {}).get("message")
+    except catalogue.Unreachable:
+        raise
     except Exception:
         return None
     return record if isinstance(record, dict) else None
@@ -149,7 +188,10 @@ _DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"<>]+", re.I)
 
 def article_by_printed_doi(text: str) -> dict | None:
     for found in _DOI.findall(text)[:3]:
-        record = _registered_article(found.rstrip(".,;)]"))
+        try:
+            record = _registered_article(found.rstrip(".,;)]"))
+        except catalogue.Unreachable:
+            return None
         title = html.unescape(str(_first((record or {}).get("title")) or "")).strip()
         if record and record.get("type") in _JOURNAL_TYPES and len(_norm(title)) >= 8 and _norm(title) in _norm(text):
             subtitle = html.unescape(str(_first(record.get("subtitle")) or "")).strip() or None
@@ -167,7 +209,23 @@ def _tidy_numbers(payload: dict) -> dict:
     return fixed
 
 
-def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
+def enrich_with_crossref(payload: dict, item_kind: str = "journal", file: dict | None = None) -> dict:
+    try:
+        return _enriched(payload, item_kind, file)
+    except catalogue.Unreachable:
+        return {**payload, "warnings": [*(payload.get("warnings") or []), AWAY]}
+
+
+def article_with_the_pages(payload: dict, file: dict | None) -> dict | None:
+    if not file or os.environ.get("BABEL_CROSSREF_ENABLED", "1").lower() in ("0", "false", "no"):
+        return None
+    best = _best_record(payload, file)
+    if not best or not _has_the_pages(best, file) or not _surnames(payload.get("authors") or []) & _record_authors(best):
+        return None
+    return merge_crossref({**payload, "detected_kind": "journal", "isbn": None}, best)
+
+
+def _enriched(payload: dict, item_kind: str, file: dict | None) -> dict:
     if item_kind != "journal" or os.environ.get("BABEL_CROSSREF_ENABLED", "1").lower() in ("0", "false", "no"):
         return payload
     payload = _tidy_numbers(payload)
@@ -175,9 +233,14 @@ def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
         registered = _registered_article(str(payload["doi"]))
         if registered and (not payload.get("title") or max((_title_score(payload, str(name)) for name in registered.get("title") or [""]), default=0.0) >= 0.8):
             return merge_crossref(payload, registered, item_kind)
+    best = _best_record(payload, file)
+    return merge_crossref(payload, best, item_kind) if best else payload
+
+
+def _best_record(payload: dict, file: dict | None) -> dict | None:
     title = str(payload.get("title") or "").strip()
     if len(_norm(title)) < 8:
-        return payload
+        return None
     subtitle = str(payload.get("subtitle") or "").strip()
     author_hint = ""
     if payload.get("authors"):
@@ -185,22 +248,26 @@ def enrich_with_crossref(payload: dict, item_kind: str = "journal") -> dict:
     query = " ".join(part for part in (title, subtitle if subtitle and subtitle.lower() not in title.lower() else "", author_hint) if part)
     url = os.environ.get("BABEL_CROSSREF_URL", "https://api.crossref.org/works")
     try:
-        records = (catalogue.ask(url, **{"query.bibliographic": query, "rows": 5}) or {}).get("message", {}).get("items", [])
+        records = (catalogue.ask(url, **{"query.bibliographic": query, "rows": 8}) or {}).get("message", {}).get("items", [])
+    except catalogue.Unreachable:
+        raise
     except Exception:
-        return payload
+        return None
     ours = _surnames(payload.get("authors") or [])
     best = None
     best_score = 0.0
     for record in records:
-        if not isinstance(record, dict) or record.get("type") not in _JOURNAL_TYPES:
+        if not isinstance(record, dict) or not _same_year(payload, record) or _is_in_another(payload, record) or _contradicts(payload, record, file):
+            continue
+        is_exact = _has_the_pages(record, file)
+        if record.get("type") not in _JOURNAL_TYPES and not (record.get("type") == CHAPTER and is_exact and ours & _record_authors(record)):
             continue
         titles = [str(value) for value in record.get("title") or [] if value]
         score = max((_title_score(payload, title) for title in titles), default=0.0)
         theirs = _record_authors(record)
-        if ours and theirs and not (ours & theirs):
+        if ours and not ours & theirs and (theirs or not (payload.get("journal_name") or payload.get("year"))):
             score -= 0.15
+        score += 0.05 * is_exact
         if score > best_score:
             best, best_score = record, score
-    if best is not None and best_score >= 0.86 and _same_year(payload, best):
-        return merge_crossref(payload, best, item_kind)
-    return payload
+    return best if best_score >= 0.86 else None
