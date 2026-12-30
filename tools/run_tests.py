@@ -19,6 +19,7 @@ SECONDS = {
     "test_issues": 42.0,
     "test_webapp": 30.0,
     "test_zlib_live": 24.0,
+    "test_manycopies_live": 12.0,
     "test_zlib_accounts": 14.0,
     "test_zlib_accounts_ui": 13.0,
     "test_retrieval": 11.0,
