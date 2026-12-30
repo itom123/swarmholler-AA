@@ -389,7 +389,7 @@ class ManyCopiesLive:
     ):
         self.config = config or Config()
         self.api = api or ManyCopiesAPI(self.config.base_url, timeout=float(self.config.flags.get("timeout_seconds") or 15))
-        self.cache = cache or ManyCopiesCache(self.config.cache_path)
+        self._cache = cache
         self.local_search = local_search
         self.library = library
         self._flight_lock = threading.RLock()
@@ -403,6 +403,16 @@ class ManyCopiesLive:
         self._active_total = 0
         self._active_by_client: dict[str, int] = defaultdict(int)
         self._download_lock = threading.Lock()
+
+    @property
+    def cache(self) -> ManyCopiesCache:
+        if self._cache is None:
+            self._cache = ManyCopiesCache(self.config.cache_path)
+        return self._cache
+
+    @cache.setter
+    def cache(self, value: ManyCopiesCache) -> None:
+        self._cache = value
 
     def start_auto_probe(self) -> bool:
         return False
@@ -606,13 +616,14 @@ class ManyCopiesLive:
     def status(self) -> dict[str, Any]:
         flags = self.config.flags
         enabled = bool(flags.get("search_enabled"))
+        queries = self._cache.stats()["queries"] if self._cache is not None else 0
         return {
             "enabled": enabled,
             "search_enabled": enabled,
             "downloads_enabled": bool(flags.get("downloads_enabled")),
             "available": "ready" if enabled else "off",
             "groups": list(GROUPS),
-            "cache": {"queries": self.cache.stats()["queries"]},
+            "cache": {"queries": queries},
             "circuit": "open" if self._circuit_is_open() else "closed",
         }
 
