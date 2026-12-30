@@ -57,13 +57,13 @@ const nameOf = (item) => (item.name.toLowerCase().endsWith(`.${item.ext}`) ? ite
 
 const sizeOf = (page) => { const { width, height } = page.getViewport({ scale: 1 }); return [width, height] }
 
-function bringInPieces(item, since, signal, fromRead = false) {
+function bringInPieces(item, since, signal) {
   const source = new Source({ url: store.addressOf(item.id), size: item.size })
   signal?.addEventListener('abort', () => source.refuse(signal.reason))
-  return Promise.race([takeInPieces(item, since, source, fromRead), source.refused])
+  return Promise.race([takeInPieces(item, since, source), source.refused])
 }
 
-async function takeInPieces(item, since, source, fromRead = false) {
+async function takeInPieces(item, since, source) {
   const doc = await openPdf(ticketOf(item.id, source))
   try {
     const first = await doc.getPage(1)
@@ -81,7 +81,7 @@ async function takeInPieces(item, since, source, fromRead = false) {
     }
     if (fromFor(book) > 1) book.from = fromFor(book)
     if (item.rtl) turnAround(book)
-    await store.receive({ id: item.id, since, source, blob: null, file: item.file, fromRead, dress: (made) => dress(made, item) }, () => store.addBook(book, null, picture))
+    await store.receive({ id: item.id, since, source, blob: null, file: item.file, dress: (made) => dress(made, item) }, () => store.addBook(book, null, picture))
   } finally {
     doc.destroy()
   }
@@ -120,12 +120,12 @@ async function inStyle(choice, job) {
   }
 }
 
-async function bring(item, since, step, signal, fromRead = false) {
-  if (item.ext === 'pdf' && item.size > READ_IN_PIECES) return bringInPieces(item, since, signal, fromRead)
+async function bring(item, since, step, signal) {
+  if (item.ext === 'pdf' && item.size > READ_IN_PIECES) return bringInPieces(item, since, signal)
   const load = item.ext === 'pdf' ? 0.9 : 0.6
   const blob = await download(store.addressOf(item.id), item.size, (share) => step(share * load), { signal, ahead: item.ahead })
   const about = { title: item.title, author: item.author, sure: true, rtl: item.rtl }
-  const arrival = { id: item.id, since, source: null, blob, file: item.file, fromRead, dress: (book) => dress(book, item) }
+  const arrival = { id: item.id, since, source: null, blob, file: item.file, dress: (book) => dress(book, item) }
   const importIt = () => {
     const { text } = place.bookOf(item.id) ?? {}
     const inTurn = (job) => (text && item.ext === 'epub' && !isLatest({ text }) ? inEdition(editionOf(text), blob, job) : job())
@@ -137,12 +137,12 @@ async function bring(item, since, step, signal, fromRead = false) {
   } while (arrival.isLate)
 }
 
-async function renew(form, since, step, signal, fromRead = false) {
+async function renew(form, since, step, signal) {
   const { id } = form
   try {
     const isRoom = await place.makeRoomFor(id, form.file)
     if (!isRoom && store.isHere(id)) return
-    await bring(form, since, step, signal, fromRead)
+    await bring(form, since, step, signal)
     drawn.set(id, null)
   } catch (failure) {
     if (signal?.aborted || !store.isHere(id)) throw failure
@@ -150,41 +150,41 @@ async function renew(form, since, step, signal, fromRead = false) {
   }
 }
 
-export function fetchForm(form, step, signal, fromRead = false) {
+export function fetchForm(form, step, signal) {
   const { id } = form
   const since = place.moment()
   const fetched = (lines.get(id) ?? Promise.resolve()).then(() => {
     signal?.throwIfAborted()
     if (store.isCurrent(id, form)) return undefined
-    return place.bookOf(id) ? renew(form, since, step, signal, fromRead) : bring(form, since, step, signal, fromRead)
+    return place.bookOf(id) ? renew(form, since, step, signal) : bring(form, since, step, signal)
   })
   lines.set(id, fetched.catch(() => {}))
   return fetched
 }
 
-async function lookedAt(item, step, signal, fromRead) {
-  const text = fetchForm(item, step, signal, fromRead)
+async function lookedAt(item, step, signal) {
+  const text = fetchForm(item, step, signal)
   let late = false
   const looked = want(item.id).then((now) => follow(item.id, now, (state) => late || isLooked(state), { signal }))
   try { return await Promise.race([looked, text.then(() => wait(LOOK_MS), () => looked)]) } finally { late = true }
 }
 
-async function formOf(item, { step, printed, waits = () => {}, signal, fromRead }) {
+async function formOf(item, { step, printed, waits = () => {}, signal }) {
   const inUse = place.formInUse(item.id)
   if (item.ext !== 'epub' || item.asText || (inUse ? !isPages(inUse) : item.designed === false)) return item
   const kept = store.isHere(pagesOf(item.id)) ? { ...item, id: pagesOf(item.id) } : item
   if (kept !== item && store.isCurrent(kept.id, item)) return kept
-  const now = await (inUse || item.designed ? want(item.id) : lookedAt(item, step, signal, fromRead)).catch((failure) => { signal?.throwIfAborted(); console.warn('book', failure.message) })
+  const now = await (inUse || item.designed ? want(item.id) : lookedAt(item, step, signal)).catch((failure) => { signal?.throwIfAborted(); console.warn('book', failure.message) })
   if (!now) return kept
   const print = await follow(item.id, now, isOver, { say: (share) => { printed(share * PRINT); waits(true) }, signal })
   waits(false)
   return print.state === 'ready' ? asPages(item, print) : kept
 }
 
-async function arrive(item, trip, fromRead = false) {
+async function arrive(item, trip) {
   let begun = 0
-  const form = await formOf(item, { ...trip, fromRead, printed: (share) => { begun = PRINT; trip.step(share) } })
-  await fetchForm(form, (share) => trip.step(begun + (1 - begun) * share), trip.signal, fromRead)
+  const form = await formOf(item, { ...trip, printed: (share) => { begun = PRINT; trip.step(share) } })
+  await fetchForm(form, (share) => trip.step(begun + (1 - begun) * share), trip.signal)
   return form.id
 }
 
@@ -267,8 +267,7 @@ export function heard() {
 }
 
 async function openWith(item, trip, open) {
-  const fromRead = !store.isHere(item.id) && place.needsAddition(item.id)
-  const id = await arrive(item, trip, fromRead)
+  const id = await arrive(item, trip)
   await soon(place.bringMarks(id))
   const isDone = await place.alone(id, async () => {
     if (!store.isHere(id)) return false

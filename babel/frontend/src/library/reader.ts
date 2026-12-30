@@ -7,7 +7,7 @@ import { current, useStore, type Arrival, type Item } from '@/proto/store'
 import { jacketOf } from './cloth'
 import { printJacket } from './jacket'
 import { noteOf, type Citation } from './citation'
-import { coverPath, LARGEST } from './covers'
+import { artOf, coverPath, LARGEST } from './covers'
 import { fillScreen } from './full-screen'
 import { journey } from './journey'
 import { clearRoom, lightRoom, paintWall, recallRoom, type Lamp, type Room, type Theme, type Wall } from './room'
@@ -25,7 +25,6 @@ type Guest = {
   file: string
   cloth: string
   cover: { url: string; cloth: string } | { print: (aspect: number) => Promise<Blob | null>; cloth: string } | null
-  jacket?: Item['jacket']
   rtl: boolean
   designed: boolean | null
   pages: boolean
@@ -147,10 +146,11 @@ function guestOf(item: Item): Guest {
   const { meta, name } = indexed(item)
   const { ext, size, sha256, designed = null } = item.file
   const { cloth } = jacketOf(item)
+  const art = artOf(item)
   const fallback = item.kind === 'book' ? { cloth, print: (aspect: number) => printJacket(item, aspect) } : null
   return {
     id: readingName(item), title: name, author: byline(meta.authors), ext, name: item.file.name, size, file: sha256, cloth,
-    jacket: item.jacket, cover: item.file.cover ? { url: coverPath(item, LARGEST), cloth: `#${item.file.cover.tint}` } : fallback, rtl: isRightToLeft(item),
+    cover: art ? { url: coverPath(item, LARGEST), cloth: `#${art.tint}` } : fallback, rtl: isRightToLeft(item),
     designed, pages: ext === 'epub' && (designed === true || !!current().settings.originalPages),
   }
 }

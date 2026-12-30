@@ -88,7 +88,7 @@ The 3D book has [the cover of the library](../babel/README.md#covers), so it is 
 
 - **Only the drawing changes, never the record.** Folio's `coverMode` also decides at which page a book starts. If the module stored it, the notes and the last page of each member would move by one page. Thus the cover goes on the `look` of the moment, not on the stored `meta.look`. `test_reader_jacket.mjs` checks this.
 - **If no picture is available for a book,** the host draws [the same jacket as the shelf](UI.md#10-design-rules) at the book's aspect ratio. Only a cloth that the member chose goes back to the shelf, as `chosenCloth`. Ignore `cloth` from old shelf snapshots: it can be an automatic colour. When the reader connects it supplies the member's choice from the original record. Existing books use the current layout and labels the next time the updated page displays them. No cover job, upload, page reset or rewrite of saved books is necessary.
-- **The first Read can order a designed jacket.** If the book is not in Reading yet, its first record (`PUT`) has the mark `adding`. Only this mark orders a design. "Add to vault", an import, a reload and the sync do not. If the server refuses the mark, the browser sends the record without it.
+- **A book on the Reading shelf gets a designed jacket** if it has no real cover. Read is the only action that puts a book there. The reader sends nothing special: the worker finds these books on the shelf ([Jackets](../babel/README.md#jackets)).
 - **The choice of the member wins.** A member who selects a cover or a cloth in the panel keeps it.
 
 ## Original pages

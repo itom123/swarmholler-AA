@@ -748,7 +748,7 @@ def main():
         lanes["full text"] = full_text.make_lane
     if remarkable.is_on():
         lanes["reMarkable"] = remarkable.make_lane
-    if jackets.configured():
+    if jackets.is_on():
         lanes["jackets"] = lambda: jackets.Lane(server)
     if covers.is_on():
         lanes["covers"] = cover_lane.make_lane
@@ -769,6 +769,7 @@ def main():
     print("the search for covers is " + ("on" if "cover search" in lanes else "off"), flush=True)
     print("the search for excerpts is " + ("on" if "excerpts" in lanes else "off"), flush=True)
     print("covers are " + ("on" if "covers" in lanes else "off"), flush=True)
+    print("the design of jackets is " + (f"on, with {jackets.model()}" if "jackets" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
     for number in range(1, MOST_LANES):

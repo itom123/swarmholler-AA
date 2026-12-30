@@ -132,7 +132,7 @@ export type Item = {
   readsAs?: string
   keptAt?: number
   found?: readonly string[]
-  jacket?: { tone: 'pale' | 'deep'; face: 'serif' | 'grotesk'; weight: 'regular' | 'bold'; align: 'start' | 'end' | 'step'; position: 'high' | 'middle' | 'low'; scale: 'quiet' | 'display' | 'poster' }
+  jacket?: NonNullable<ItemFile['cover']>
 }
 
 export type ArrivalError = 'no_downloads_left' | 'not_found' | 'no_space' | 'too_large' | 'unreadable' | 'off' | 'interrupted' | 'unavailable'

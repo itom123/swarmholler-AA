@@ -16,7 +16,7 @@ const { journey } = await from('journey')
 const shelf = await from('shelf-list')
 const { isEcho } = await from('echo')
 const { picturesOf } = await from('covers')
-const { jacketOf, jacketWithDesign } = await from('cloth')
+const { jacketOf } = await from('cloth')
 const { columnsOf, initialsOf, languageOf, linesOf, titleParts, uprightTitle } = await from('lettering')
 const { inkOf, paint, printJacket } = await from('jacket')
 const notes = await from('notes')
@@ -595,12 +595,10 @@ test('the ink on every automatic cloth has enough contrast for small type', () =
     return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
   }
   for (let coverHue = 0; coverHue < 360; coverHue++) {
-    for (const jacket of [undefined, { tone: 'pale' }, { tone: 'deep' }]) {
-      const { cloth } = jacketWithDesign(coming('new', { coverHue, jacket }))
-      assert.match(cloth, /^#[\da-f]{6}$/)
-      const [dark, light] = [cloth, inkOf(cloth)].map(luminance).sort((a, b) => a - b)
-      assert.ok((light + 0.05) / (dark + 0.05) > 4.5, cloth)
-    }
+    const { cloth } = jacketOf(coming('new', { coverHue }))
+    assert.match(cloth, /^#[\da-f]{6}$/)
+    const [dark, light] = [cloth, inkOf(cloth)].map(luminance).sort((a, b) => a - b)
+    assert.ok((light + 0.05) / (dark + 0.05) > 4.5, cloth)
   }
 })
 
@@ -668,22 +666,6 @@ test('one plain ground, title and author for the shelf and the 3D book', async (
   paint(canvas, jacketOf(coming('columns', { title: '朝の窓辺にて', authors: [] })), 2 / 3, 150)
   assert.equal(text.map(([line]) => line).join(''), '朝の窓辺にて')
   assert.ok(text[0][1] > text.at(-1)[1])
-  const designed = (title, jacket) => {
-    text.length = 0
-    paint(canvas, jacketWithDesign(coming('designed', { title, authors: [], jacket })), 2 / 3, 150)
-    return text.map(([line, x, y, , font]) => ({ line, x: Math.round(x), end: Math.round(x + pen.measureText.call({ font }, line).width), y, font }))
-  }
-  const quiet = { tone: 'deep', face: 'serif', weight: 'regular', align: 'end', position: 'low', scale: 'quiet' }
-  const poster = { tone: 'pale', face: 'grotesk', weight: 'bold', align: 'start', position: 'high', scale: 'poster' }
-  const low = designed('Harbour Lights', quiet)
-  assert.deepEqual(low.map(({ line, end }) => [line, end]), [['Harbour', 938], ['Lights', 938]])
-  assert.ok(low.every(({ y, font }) => y > 750 && font.startsWith('400 186px Baskerville')))
-  const high = designed('Harbour Lights', poster)
-  assert.deepEqual(high.map(({ line, x }) => [line, x]), [['Harbour', 102], ['Lights', 102]])
-  assert.ok(high.every(({ y, font }) => y < 750 && font.startsWith('700 208px "Helvetica Neue"')))
-  const [first, second] = designed('Harbour Lights', { ...poster, align: 'step' })
-  assert.deepEqual([first.x, second.end], [102, 938])
-  assert.deepEqual(designed('夏の雨', quiet), designed('夏の雨', undefined))
 })
 
 test('a cover offers each size that it has, with its true width', () => {
@@ -692,4 +674,7 @@ test('a cover offers each size that it has, with its true width', () => {
   assert.deepEqual(picturesOf(book(1000)), { src: at(320), srcSet: `${at(160)} 160w, ${at(320)} 320w, ${at(640)} 640w, ${at(1200)} 1000w` })
   assert.equal(picturesOf(book(320)).srcSet, `${at(160)} 160w, ${at(320)} 320w`)
   assert.equal(picturesOf(book(120)).srcSet, `${at(160)} 120w`)
+  const jacket = { width: 1067, height: 1600, tint: '405060', version: 'def' }
+  assert.equal(picturesOf({ id: 'a1', file: { cover: null }, jacket }).src, '/api/v2/items/a1/jacket/320?v=def')
+  assert.equal(picturesOf({ ...book(1000), jacket }).src, at(320))
 })

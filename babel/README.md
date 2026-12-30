@@ -280,6 +280,27 @@ A member never waits for a pause of more than 2.5 minutes: the book then opens a
 - `GET /api/v2/items/<item>/pages.pdf` gives the PDF.
 - `file.designed` of an item tells which form opens: `true` for the original pages, `false` for the text. It is `null` if the server did not look at the file yet.
 
+### Jackets
+
+The worker designs a jacket for each book and paper that is on the Reading shelf of a member and has no real cover. The owner asked for this on 29 December 2026, with the level of a design prize as the goal. The state of the shelf is the order, so books that were there before get one too. "Add to vault", an import, a download and a search do not put a book on the shelf.
+
+| File | Role |
+|---|---|
+| `jackets.py` | Finds the books, keeps the state in the table `jackets`, and gives the pictures to the pages |
+| `jacket_studio.py` | The rounds of the design, the filter for the drawings, and the pictures |
+| `jacket-brief.md`, `jacket-jury.md` | What the designer and the jury are told |
+| `press/ink.js` | Measures the true edges of each piece of type |
+
+- **The rounds.** The designer is Claude Code with the login of this PC, as in the [issue pipeline](../docs/AUTO_SYNC.md). It draws up to four jackets as SVG. A jury, which sees only the pictures, chooses one and asks for corrections. The designer gets the picture and the measured edges, and draws it again two times. After each round, the jury compares the new versions with the one before. Thus a correction cannot replace a better draft.
+- **What is sent.** Title, authors, language, year, publisher, subjects and keywords. No member, file name, note or text of the book.
+- **What the designer can do.** It can only read its own empty folder, and it gets no key of the library. `cleaned` keeps only type on one plain ground, and refuses each letter that is not in the title or the author. A Chrome that reaches nothing outside makes the pictures.
+- **The picture** is the same on each device, with the typefaces of this PC. The key is a checksum of the file, the title and the authors. Members with the same edition share one jacket, a new title gets a new one, and nobody else can load it.
+- **A finished drawing** is in `data/jackets/<key>.svg`. If it is there before the design starts, the worker uses it and does not ask the designer.
+- **It is not shown** if the book gets a real cover, or if the member chose a cloth or a cover.
+- **Failures** are in the log and in the column `error`. There are 3 attempts, 10 and 20 minutes apart, and at most 12 books in a day. A missing login or a usage limit costs no attempt: the worker waits 30 minutes.
+
+No setting is necessary. The log of the worker says at its start if the design is on, and with which model. `BABEL_JACKETS=0` sets it to off. `BABEL_JACKET_MODEL` selects another model than `opus`.
+
 ### Covers
 
 The worker makes one cover for each file, for new books and for the books that are in the library already. The newest books come first. The file of the book is always the first source. Only if it has no cover, the worker [looks for the cover of the same edition](#covers-from-outside).

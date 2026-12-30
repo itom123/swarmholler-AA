@@ -1012,11 +1012,9 @@ def item_from_row(conn: sqlite3.Connection, row) -> dict:
 def item_for(conn: sqlite3.Connection, user, row) -> dict:
     item = item_from_row(conn, row)
     kept = vault.reference(conn, user["id"], row["id"]) if user["id"] != row["owner_id"] else None
-    if row["kind"] == "book" and not row["deleted_at"] and not item["file"]["cover"]:
-        made = conn.execute("SELECT d.design FROM jacket_designs d WHERE d.sha256=? AND EXISTS (SELECT 1 FROM jacket_requests r JOIN reading_shelf b ON b.user_id=r.user_id AND b.sha256=r.sha256 AND b.removed=0 WHERE r.user_id=? AND r.sha256=d.sha256) AND NOT EXISTS (SELECT 1 FROM reading_shelf b WHERE b.user_id=? AND b.sha256=d.sha256 AND b.removed=0 AND json_extract(b.book,'$.look.own'))", (item["file"]["sha256"], user["id"], user["id"])).fetchone()
-        if made:
-            item["jacket"] = json.loads(made["design"])
-    return {**item, **as_kept(item, kept)} if kept else item
+    item = {**item, **as_kept(item, kept)} if kept else item
+    made = jackets.of_item(conn, user["id"], item)
+    return {**item, "jacket": jackets.shown(made)} if made else item
 
 
 def meta_of(row) -> dict:
@@ -2088,6 +2086,9 @@ class Handler(BaseHTTPRequestHandler):
         m_cover = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/cover(?:/(\d{1,4}))?", path)
         if m_cover and m_cover[2] and method == "GET":
             self.item_cover(conn, m_cover[1], int(m_cover[2]), query.get("v", "")); return
+        m_jacket = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/jacket/(\d{1,4})", path)
+        if m_jacket and method == "GET":
+            self.item_jacket(conn, m_jacket[1], int(m_jacket[2]), query.get("v", "")); return
         if m_cover and not m_cover[2] and method == "PATCH":
             self.choose_cover(conn, m_cover[1]); return
         m_action = re.fullmatch(r"/items/([0-9a-fA-F-]{8,64})/(restore|enrichment/retry)", path)
@@ -2613,7 +2614,18 @@ class Handler(BaseHTTPRequestHandler):
         found = covers.read(conn, DATA_DIR, item_id, width)
         if not found:
             raise ApiError(404, "not_found", "Nothing here.")
-        data, version = found
+        self.send_picture(*found, width, known)
+
+    def item_jacket(self, conn: sqlite3.Connection, item_id: str, width: int, known: str):
+        self.readable_file(conn, item_id)
+        u, row = self.require_user(conn), conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        made = jackets.of_item(conn, u["id"], item_for(conn, u, row)) if row and width in covers.WIDTHS else None
+        data = jackets.read(DATA_DIR, made, width) if made else None
+        if not data:
+            raise ApiError(404, "not_found", "Nothing here.")
+        self.send_picture(data, jackets.shown(made)["version"], width, known)
+
+    def send_picture(self, data: bytes, version: str, width: int, known: str):
         tag = f'"{version}-{width}"'
         is_known = tag in (self.headers.get("If-None-Match") or "")
         self.send_response(304 if is_known else 200)

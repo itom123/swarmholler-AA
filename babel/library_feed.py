@@ -82,7 +82,8 @@ class LibraryFeed:
         self._before: list[Shown] = []
         self._files: dict[str, list[Entry]] = {}
         self._twice: set[str] = set()
-        self._jackets: dict[int, dict[str, dict]] = {}
+        self._bare: dict[int, set[str]] = {}
+        self._jackets: dict[str, dict] = {}
         self._names: dict[int, dict[str, str]] = {}
         self._found: dict[int, dict[str, list[str]]] = {}
         self._led_to: dict[str, list[str]] = {}
@@ -137,10 +138,6 @@ class LibraryFeed:
             for entry in entries:
                 if names.get(sha256, entry.id) != entry.id:
                     extras[entry.id]["readsAs"] = names[sha256]
-        for sha256, design in self._jackets.get(me, {}).items():
-            for entry in self._files.get(sha256, ()):
-                if sees(viewer, entry) and not entry.trashed and entry.item["kind"] == "book" and not entry.item["file"]["cover"]:
-                    extras[entry.id]["jacket"] = design
         for item_id, found in self._found.get(me, {}).items():
             entry = self._entries.get(item_id)
             if entry and entry.owner == me and not entry.trashed:
@@ -149,6 +146,10 @@ class LibraryFeed:
             extras[item_id].update(as_kept(self._entries[item_id].item, row))
             if item_id in self._led_to:
                 extras[item_id]["found"] = self._led_to[item_id]
+        for entry in (entry for sha256 in self._bare.get(me, ()) for entry in self._files.get(sha256, ())):
+            made = self._jackets.get(jackets.key_of({**entry.item, **extras.get(entry.id, {})}))
+            if made and sees(viewer, entry) and not entry.trashed:
+                extras[entry.id]["jacket"] = made
         return dict(extras)
 
     def _sync(self) -> None:
@@ -167,15 +168,16 @@ class LibraryFeed:
         if not nested:
             connection.execute("BEGIN")
         try:
-            return [connection.execute(query).fetchall() for query in (KEPT, FOUND, NAMES, jackets.SHOWN, *OF_ITEMS)]
+            return [connection.execute(query).fetchall() for query in (KEPT, FOUND, NAMES, jackets.BARE, jackets.MADE, *OF_ITEMS)]
         finally:
             if not nested:
                 connection.rollback()
 
-    def _take(self, kept: list, arrived: list, named: list, designs: list, items: list, *related: list) -> None:
-        self._jackets = defaultdict(dict)
-        for row in designs:
-            self._jackets[row["user_id"]][row["sha256"]] = json.loads(row["design"])
+    def _take(self, kept: list, arrived: list, named: list, bare: list, designs: list, items: list, *related: list) -> None:
+        self._jackets = {row["key"]: jackets.shown(row) for row in designs}
+        self._bare = defaultdict(set)
+        for row in bare:
+            self._bare[row["user_id"]].add(row["sha256"])
         version = self._version + 1
         by_item = [{row["item_id"]: row for row in rows} for rows in related]
         all_rows, entries, files = {}, {}, defaultdict(list)

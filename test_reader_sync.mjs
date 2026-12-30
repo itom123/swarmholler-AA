@@ -134,7 +134,6 @@ class Account {
       if (forms.every(({ at }) => at <= decided)) for (const form of forms) Object.assign(form, { revision: Math.max(form.revision + 1, this.now), removed: true, book: {}, marks: null, marksTag: null, at: decided })
       return [200, { ok: true }]
     }
-    if (body.adding && rowsOf(itemOf(id)).some(({ removed }) => !removed)) return [409, { error: { code: 'on_shelf' } }]
     if (!row && body.base) return [404, { error: { code: 'not_found' } }]
     if (row && row.revision !== body.base) return [409, { error: { code: 'changed' }, record: { ...this.record(row), marks: row.marks } }]
     const next = row ?? { id, marks: null, marksTag: null }
@@ -272,7 +271,7 @@ class Tab {
     return done
   }
 
-  async importAs(id, since, { text, pages = 100, file, fromRead, ...more }) {
+  async importAs(id, since, { text, pages = 100, file, ...more }) {
     this.browser.account.now += 1
     if (this.browser.account.hidden.has(itemOf(id))) throw new Error('This item is not in the library')
     const dress = (book) => {
@@ -280,7 +279,7 @@ class Tab {
       if (before?.pages === book.pages) Object.assign(book, structuredClone(before))
       else if (before) this.place.readOnFrom(before, book)
     }
-    const arrival = { id, since, source: {}, file, fromRead, dress }
+    const arrival = { id, since, source: {}, file, dress }
     const importIt = async () => {
       const { choice } = this.book(id)?.text ?? text ?? {}
       const book = { id, pages: pages * (choice?.size ?? 1), spread: 0, openedAt: 0, bookmarks: [], look: { cloth: 'blue' }, ...structuredClone(more), ...(choice && { text: { style: 'novel', choice: { ...choice } } }) }
@@ -293,8 +292,7 @@ class Tab {
   }
 
   async read(id = 'a', kind) {
-    const fromRead = !this.store.isHere(id) && this.place.needsAddition(id)
-    await this.bring(id, { ...kind, fromRead })
+    await this.bring(id, kind)
     await calmly(this.place.bringMarks(id))
     const isDone = await this.place.alone(id, async () => {
       if (!this.store.isHere(id)) return false
@@ -432,69 +430,6 @@ const stroke = (x, n = 0) => ({ x, n })
 const settle = async (...all) => { for (let k = 0; k < 4; k += 1) for (const tab of all) { await tab.place.flush(); await tab.place.pull(); for (const id of ['a', 'b', 'a.pages']) await calmly(tab.place.bringMarks(id)) } }
 const pagesOf = async (tab, id = 'a') => [...(await tab.store.getMarks(id)).keys()].sort((a, b) => a - b)
 const strokesOf = async (tab, id = 'a') => [...(await tab.store.getMarks(id)).values()].flat().map(({ x }) => x).sort()
-
-const additionsTo = (account) => account.log.filter(({ body }) => body?.adding).map(({ id }) => id)
-
-test('the first Read marks the addition once, and import, opening, reloading and syncing never do', async () => {
-  const account = new Account()
-  const tab = await Tab.open(browserFor(account))
-  await tab.bring('a')
-  await tab.read('a')
-  await tab.close()
-  await tab.place.pull()
-  assert.deepEqual(additionsTo(account), [])
-  await tab.read('b', { file: 'f'.repeat(64) })
-  await tab.close()
-  assert.deepEqual(additionsTo(account), ['b'])
-  const again = await tab.reload()
-  await again.read('b')
-  await again.close()
-  await settle(again)
-  assert.deepEqual(additionsTo(account), ['b'])
-  assert.deepEqual(account.log.filter(({ method }) => method === 'POST'), [])
-})
-
-test('a first Read whose addition is refused still sends its place', async () => {
-  for (const code of ['on_shelf', 'wrong_edition', 'invalid_request']) {
-    const account = new Account()
-    const answer = account.answer.bind(account)
-    let refused = 0
-    account.answer = (method, id, body, asked) => {
-      if (!body?.adding) return answer(method, id, body, asked)
-      refused += 1
-      return [409, { error: { code } }]
-    }
-    const tab = await Tab.open(browserFor(account))
-    await tab.read()
-    tab.turn(9)
-    await tab.close()
-    assert.deepEqual([refused, account.rows.get('a').book.spread, await tab.place.leave()], [1, 9, true], code)
-  }
-})
-
-test('a book that was taken off is an addition again at its next Read', async () => {
-  const account = new Account()
-  const tab = await Tab.open(browserFor(account))
-  await tab.read()
-  await tab.close()
-  await tab.takeOff()
-  await tab.place.flush()
-  assert.equal(account.rows.get('a').removed, true)
-  account.log.length = 0
-  await tab.read()
-  await tab.close()
-  assert.equal(account.rows.get('a').removed, false)
-  assert.equal(account.log.findLast(({ method }) => method === 'PUT').body.adding, true)
-})
-
-test('the last words of a first Read keep its addition', async () => {
-  const account = new Account()
-  const tab = await Tab.open(browserFor(account))
-  await tab.read()
-  tab.place.lastWords()
-  await new Promise(setImmediate)
-  assert.deepEqual(additionsTo(account), ['a'])
-})
 
 async function one(more = {}) {
   const account = new Account()

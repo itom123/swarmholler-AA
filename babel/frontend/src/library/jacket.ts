@@ -1,4 +1,4 @@
-import { jacketWithDesign, type Jacket } from './cloth.ts'
+import { jacketOf, type Jacket } from './cloth.ts'
 import { columnsOf, EAST, initialsOf, languageOf, linesOf, titleParts, typeface } from './lettering.ts'
 import type { Book } from './user-library.ts'
 
@@ -13,8 +13,6 @@ const TITLE = [510, 440, 380, 332, 294, 260, 232, 208, 186, 166, 148, 132, 118, 
 const AUTHOR = [76, 68, 61, 55, 49]
 const GROTESK = '"Helvetica Neue", Arial, sans-serif'
 const DISPLAY = 'Baskerville, "Baskerville Old Face", "Times New Roman", serif'
-const LARGEST = { quiet: 186, display: 294, poster: 510 }
-const DROP = { high: 0, middle: 0.5, low: 1 }
 
 export function inkOf(hex: string) {
   const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
@@ -93,7 +91,7 @@ function single(pen: Pen, title: string, face: string, top: number, room: number
 }
 
 export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number, width: number, small = false) {
-  const { cloth, title, author, language, paper, design: made } = jacket
+  const { cloth, title, author, language, paper } = jacket
   const height = WIDTH / aspect
   const lang = languageOf(language, title)
   canvas.lang = lang
@@ -106,10 +104,7 @@ export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number,
   pen.fillRect(0, 0, WIDTH, height + 2)
   pen.fillStyle = inkOf(cloth)
   const east = EAST.test(title)
-  const serifOf = (text: string) => EAST.test(text) ? typeface(lang) : DISPLAY
-  const faceOf = (text: string) => made?.face === 'serif' ? serifOf(text) : GROTESK
-  const heavy = made?.weight !== 'regular'
-  const serif = serifOf(title)
+  const serif = east ? typeface(lang) : DISPLAY
   if (small) {
     single(pen, initialsOf(title), serif, height * 0.14, height * 0.72)
     return
@@ -118,11 +113,10 @@ export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number,
   const bottom = height - top
   const scale = Math.min(1, 0.88 / aspect)
   const words = title.trim().split(/\s+/)
-  const stack = !paper && !made && !east && words.length >= 4 && words.length <= 7 && words.every((word) => /^[\p{Script=Latin}\p{P}]{1,6}$/u.test(word))
+  const stack = !paper && !east && words.length >= 4 && words.length <= 7 && words.every((word) => /^[\p{Script=Latin}\p{P}]{1,6}$/u.test(word))
   const by = typeset(pen, author, GROTESK, AUTHOR.map((n) => n * scale), height * 0.16, true, stack ? MEASURE - 98 : MEASURE)
   const room = bottom - top - by.height - (author ? height * 0.066 : 0)
-  const largest = made ? LARGEST[made.scale] : TITLE[0]
-  const sizes = (max: number) => TITLE.filter((n) => n <= Math.min(max, largest)).map((n) => n * scale)
+  const sizes = (max: number) => TITLE.filter((n) => n <= max).map((n) => n * scale)
   const column = !paper && aspect < 0.9 && columnsOf(title, lang)
   const pair = !paper && titleParts(title)
   if (!paper && /^\p{L}\p{M}*$/u.test(title)) {
@@ -132,7 +126,7 @@ export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number,
     upright(pen, column, serif, top, room)
     by.print(bottom - by.height, column.style === 'han' ? 'end' : 'start')
   } else if (pair) {
-    const head = typeset(pen, pair[0], faceOf(pair[0]), sizes(294), room * 0.54, heavy)
+    const head = typeset(pen, pair[0], GROTESK, sizes(294), room * 0.54, true)
     const lower = !EAST.test(pair[0]) && aspect < 0.9 && columnsOf(pair[1], lang)
     if (lower && !head.shortened && lower.style !== 'hangul') {
       head.print(top)
@@ -140,25 +134,22 @@ export function paint(canvas: HTMLCanvasElement, jacket: Jacket, aspect: number,
       by.print(bottom - by.height)
       return
     }
-    const rest = typeset(pen, pair[1], serifOf(pair[1]), sizes(Math.max(84, Math.min(148, head.size * 0.74))), room * 0.9 - head.height)
+    const rest = typeset(pen, pair[1], EAST.test(pair[1]) ? serif : DISPLAY, sizes(Math.max(84, Math.min(148, head.size * 0.74))), room * 0.9 - head.height)
     if (!head.shortened && !rest.shortened) {
-      head.print(top, made?.align)
-      rest.print(top + room - rest.height, made?.align ?? 'end')
+      head.print(top)
+      rest.print(top + room - rest.height, 'end')
       by.print(bottom - by.height)
       return
     }
     typeset(pen, title, serif, sizes(148), room).print(top)
     by.print(bottom - by.height)
   } else {
-    const bold = made ? heavy : !paper && title.length <= 48
-    const name = typeset(pen, title, made || bold ? faceOf(title) : serif, sizes(paper ? 148 : east ? 232 : stack ? 186 : 510), room, bold, stack ? 592 : MEASURE)
+    const bold = !paper && title.length <= 48
+    const name = typeset(pen, title, bold ? GROTESK : serif, sizes(paper ? 148 : east ? 232 : stack ? 186 : 510), room, bold, stack ? 592 : MEASURE)
     if (paper || stack) {
       const inset = stack ? 98 : 0
       name.print(top, 'start', inset)
       by.print(top + name.height + height * 0.05, 'start', inset)
-    } else if (made) {
-      name.print(top + Math.max(0, room - name.height) * DROP[made.position], made.align)
-      by.print(bottom - by.height)
     } else if (words.length === 1 && !east) {
       by.print(top, 'end')
       name.print(bottom - room + (room - name.height) * 0.32)
@@ -176,7 +167,7 @@ export function printJacket(book: Book, aspect: number) {
   const recent = printing.get(book)
   if (recent?.shape === shape) return recent.print
   const canvas = document.createElement('canvas')
-  paint(canvas, jacketWithDesign(book), shape, 1024)
+  paint(canvas, jacketOf(book), shape, 1024)
   const print = new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.94)).catch(() => null)
   printing.set(book, { shape, print })
   print.finally(() => { if (printing.get(book)?.print === print) printing.delete(book) })
