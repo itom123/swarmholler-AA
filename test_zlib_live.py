@@ -424,6 +424,23 @@ class ZlibLiveTests(unittest.TestCase):
                 zlib_live.validate_book_id(invalid)
         self.assertEqual(zlib_live.validate_book_id(BOOK_ID), BOOK_ID)
 
+    def test_another_file_in_the_place_of_a_fetched_one_is_not_that_book(self):
+        path = self.root / "taken.epub"
+        path.write_bytes(b"the book")
+        fetched = {"path": str(path), "size_bytes": 8}
+        self.assertTrue(zlib_live.is_the_fetched_file(fetched))
+        self.assertTrue(zlib_live.is_the_fetched_file({"path": str(path), "size_bytes": None}))
+        path.write_bytes(b"another book")
+        self.assertFalse(zlib_live.is_the_fetched_file(fetched))
+        path.unlink()
+        self.assertFalse(zlib_live.is_the_fetched_file(fetched))
+
+    def test_a_book_as_fb2_is_a_book(self):
+        path = self.root / "a.fb2"
+        for data, is_book in ((b'<?xml version="1.0"?><FictionBook>', True), (b"<html>", False)):
+            path.write_bytes(data)
+            self.assertIs(zlib_live.valid_magic(path, "fb2"), is_book)
+
     def test_reconciliation_none_then_previous_verified_fetch(self):
         live = self.live()
         book = self.seed_book(live)

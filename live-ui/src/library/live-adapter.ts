@@ -1,6 +1,6 @@
 import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
-import { becomesEpub } from './found.ts'
+import { arrivesAs, isConverted } from './found.ts'
 import { languageName, plainTitle, typeName } from './names.ts'
 import { SECTION_PAGE_SIZE } from './page-size.ts'
 import type {
@@ -203,7 +203,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
       id: 'file',
       kind: 'queue',
       variant: 'primary',
-      label: becomesEpub(formatRaw) ? 'Download as EPUB' : 'Download',
+      label: isConverted(formatRaw) ? `Download as ${arrivesAs(formatRaw).toUpperCase()}` : 'Download',
       mode: 'File',
       result: { mode: 'file', md5: digest, id: downloadId },
     })

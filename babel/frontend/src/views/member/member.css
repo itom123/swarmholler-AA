@@ -205,6 +205,7 @@
 }
 
 .mb-suggest {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-self: start;
@@ -280,6 +281,19 @@
   align-items: center;
   gap: 10px 8px;
   margin-top: 20px;
+}
+
+@media (max-width: 429px) {
+  .mb-hero__acts > :not(:last-child) { padding-inline: 18px; }
+}
+
+@media (max-width: 379px) {
+  .mb-hero__acts > :not(:last-child) { padding-inline: 14px; }
+}
+
+@media (max-width: 359px) {
+  .mb-hero__acts > :not(:last-child) { padding-inline: 10px; }
+  .mb-hero__acts > a[href]:nth-last-child(2):not(:first-child) svg { display: none; }
 }
 
 .mb-about {

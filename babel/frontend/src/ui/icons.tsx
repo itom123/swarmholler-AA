@@ -65,7 +65,8 @@ export const CloseIcon = (p: P) => (
 export const GlobeIcon = (p: P) => (
   <svg {...base(p)}>
     <circle cx="12" cy="12" r="8.5" />
-    <path d="M3.5 12h17M12 3.5c2.5 2.4 3.6 5.2 3.6 8.5s-1.1 6.1-3.6 8.5c-2.5-2.4-3.6-5.2-3.6-8.5s1.1-6.1 3.6-8.5Z" />
+    <ellipse cx="12" cy="12" rx="3.75" ry="8.5" />
+    <path d="M3.5 12h17" />
   </svg>
 )
 export const OfflineIcon = (p: P) => (
@@ -88,9 +89,21 @@ export const BooksIcon = (p: P) => (
 )
 export const CopiesIcon = (p: P) => (
   <svg {...base(p)}>
-    <rect x="8.5" y="8" width="11" height="12" rx="2" />
-    <path d="M5.5 16a1.5 1.5 0 0 1-1-1.4V6a2 2 0 0 1 2-2h7.6a1.5 1.5 0 0 1 1.4 1" />
-    <path d="M12 12h4M12 15.5h4" />
+    <path d="m12 3.5 8.5 4.25L12 12 3.5 7.75Z" />
+    <path d="m3.5 12 8.5 4.25L20.5 12" />
+    <path d="m3.5 16.25 8.5 4.25 8.5-4.25" />
+  </svg>
+)
+export const LocalIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 4v16M8.75 7v13M13.5 4v16" />
+    <path d="m16.5 6.5 3.5 13.5" />
+  </svg>
+)
+export const IndexIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9.5 6h11M9.5 12h11M9.5 18h11" />
+    <path d="M3.75 6h1.25M3.75 12h1.25M3.75 18h1.25" />
   </svg>
 )
 export const RefreshIcon = (p: P) => (
@@ -159,18 +172,17 @@ export const FolderIcon = (p: P) => (
 )
 export const NotebookIcon = (p: P) => (
   <svg {...base(p)}>
-    <path d="M7.5 3.5h9a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-9z" />
-    <path d="M5 7.5h4M5 12h4M5 16.5h4" />
-    <path d="M12 8.5h3.5M12 12h3.5" />
+    <rect x="4.5" y="3.5" width="15" height="17" rx="3" />
+    <path d="M9 3.5v17M13 8.5h3" />
   </svg>
 )
 
 export const RepositoryIcon = (p: P) => (
   <svg {...base(p)}>
-    <circle cx="7" cy="6" r="2.2" />
-    <circle cx="7" cy="18" r="2.2" />
-    <circle cx="17" cy="8" r="2.2" />
-    <path d="M7 8.2v7.6M17 10.2c0 3.4-3 4.2-6 4.6-2.3.3-4 .7-4 1" />
+    <circle cx="6" cy="5.5" r="2.25" />
+    <circle cx="18" cy="5.5" r="2.25" />
+    <circle cx="12" cy="18.5" r="2.25" />
+    <path d="M6 7.75V9a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7.75M12 12v4.25" />
   </svg>
 )
 export const MediaIcon = (p: P) => (

@@ -9,6 +9,7 @@ import type { QueueResult } from '@/library/types'
 import type { CopiesLookup } from '@/library/useManyCopies'
 import { FoundActions, useRoom } from './FoundActions'
 import { GlassStrip } from './GlassStrip'
+import { HereChip } from './HereChip'
 import { Hit, wordsOf } from './Hit'
 import { AlertIcon, CopiesIcon, DownloadIcon, ExternalIcon } from './icons'
 import { revealSection } from './ListPager'
@@ -48,7 +49,7 @@ export function ManyCopies({ copies, vault, onQueued }: Props) {
   const empty = !loading && !error && rows.length === 0
   return (
     <section ref={lane} className={`lane${empty ? ' lane--empty' : ''}`} aria-labelledby="copies-title" aria-live="polite">
-      <SectionHead tone="copies" icon={<CopiesIcon />} title={MC.title} id="copies-title" from={from} count={rows.length}>
+      <SectionHead tone="copies" icon={CopiesIcon} title={MC.title} id="copies-title" from={from} count={rows.length}>
         {empty && <span className="lane-head__none">{T.none}</span>}
         {page?.savedAt != null && <Chip tone="warn">{LZ.saved(ageStamp(Date.now() - page.savedAt))}</Chip>}
         <GlassStrip aria-label={MC.title} value={group} onValueChange={copies.show} size="md" options={GROUPS} className="copies-groups" />
@@ -92,11 +93,12 @@ function CopyCard({ row, n, words, copies, vault, onQueued }: Props & { row: Cop
           {row.year && <li className="chip">{row.year}</li>}
           {row.language && <li className="chip">{row.language}</li>}
           {size && <li className="chip">{size}</li>}
+          <HereChip vault={vault} names={namesOfCopy(row)} details={detailsOfCopy(row)} />
           {row.isListed && <li className="chip chip--file">{LZ.localLabel.catalogue}</li>}
         </ul>
       </div>
       <div className="rec__side">
-        {hasCopy(row) && copies.status.downloads
+        {hasCopy(row) && (copies.status.downloads || vault?.place(namesOfCopy(row)).at === 'here')
           ? <CopyActions row={row} copies={copies} vault={vault} onQueued={onQueued} />
           : <GlassButton size="md" material="tinted" className={COPIES} icon={<ExternalIcon />} iconPosition="start" data-row="" aria-label={(row.kind === 'pg' ? MC.openText : MC.openRecord)(row.title)} onClick={() => leave(row)}>{LZ.open}</GlassButton>}
       </div>

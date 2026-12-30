@@ -56,6 +56,41 @@ class ResultCardControlsTests(unittest.TestCase):
         self.assertIn("lookup.openRow(row)", source)
 
 
+class BalanceTests(unittest.TestCase):
+    def sheets(self):
+        return {path.relative_to(FRONTEND).as_posix(): path.read_text(encoding="utf-8") for path in FRONTEND.rglob("*.css") if "components" not in path.parts}
+
+    def test_the_main_action_is_one_piece_of_glass(self):
+        for path in FRONTEND.rglob("*.tsx"):
+            if "components" not in path.parts:
+                self.assertNotIn("GlassActionButton", path.read_text(encoding="utf-8"), path.name)
+
+    def test_icon_and_word_take_their_distance_from_the_tokens(self):
+        sheets = self.sheets()
+        for name in ("--icon-gap", "--icon-gap-lg", "--icon-gap-under"):
+            self.assertRegex(sheets["app.css"], name + r": \d+px;")
+        holders = {"rail.css": (".section-chip.section-chip", ".lens-tabs--orbs .lens-tab"), "ui/parts.css": (".lens-tab",), "app/shell.css": (".lens-tabs--places .lens-tab",), "results.css": (".lane-head",)}
+        for sheet, selectors in holders.items():
+            for selector in selectors:
+                for body in re.findall(r"(?:^|\n)\s*" + re.escape(selector) + r" \{([^}]*)\}", sheets[sheet]):
+                    for gap in re.findall(r"\bgap: ([^;]+);", body):
+                        self.assertRegex(gap, r"^var\(--icon-gap", f"{sheet} {selector}")
+
+    def test_the_jump_bar_of_a_phone_needs_results_and_a_held_header(self):
+        rail = (FRONTEND / "ui" / "SectionRail.tsx").read_text(encoding="utf-8")
+        self.assertIn("data-shown={vertical || (isHeaderHeld && !!readyKey)}", rail)
+        self.assertIn("isHeaderHeld={stuck}", (FRONTEND / "ui" / "SearchScreen.tsx").read_text(encoding="utf-8"))
+        phone = self.sheets()["rail.css"].split("@media (max-width: 1023px) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertRegex(phone, r"\.rail \{[^}]*position: fixed;[^}]*visibility: hidden;")
+
+    def test_every_source_draws_its_orb_itself(self):
+        orb = (FRONTEND / "ui" / "SourceOrb.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("var(", orb)
+        self.assertNotIn("currentColor", orb)
+        for use in ("SectionRail", "SectionFilter", "SectionHead"):
+            self.assertIn("<SourceOrb ", (FRONTEND / "ui" / f"{use}.tsx").read_text(encoding="utf-8"))
+
+
 class SpellingSuggestionTests(unittest.TestCase):
     def test_suggestion_sits_beside_the_status_in_the_search_bar(self):
         source = (FRONTEND / "ui" / "SearchArea.tsx").read_text(encoding="utf-8")

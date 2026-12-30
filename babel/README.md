@@ -40,7 +40,7 @@ No visitor features. Anonymous visitors can only see the invitation/sign-in entr
 ## Uploads
 
 - Approved members upload a book or journal from `/me` → uploader.
-- Supported books: PDF, EPUB, MOBI, AZW3, FB2, DjVu, TXT. Journals: PDF or EPUB.
+- Supported books: PDF, EPUB, MOBI, AZW, AZW3, FB2, DjVu, TXT. Journals: PDF, EPUB or DjVu. The library makes a file that the reader opens from [each other form](#books-in-other-forms).
 - Bytes stream to `data/vault/uploads/<item-uuid>/original.<ext>` on the library host; metadata is stored in `data/user-library.sqlite3` (SQLite WAL + FTS5, `schema.sql` from the final design).
 - Uploaded items never enter the legacy torrent/transfer pipeline. They have no auto-clear timer.
 - New uploads are private by default; owner can switch to public (all approved members) at any time. Delete is soft delete with 7-day grace; public access ends immediately.
@@ -115,7 +115,7 @@ Per the official DeepSeek docs (`https://api-docs.deepseek.com/`): OpenAI-format
 
 No step needs a person unless the last one says so.
 
-1. **Read.** PDF, EPUB, TXT and FB2 are read directly. MOBI, AZW3 and DjVu are converted with Calibre first. A DjVu file without a text layer cannot be read.
+1. **Read.** MOBI, AZW, AZW3, FB2 and DjVu files [become an EPUB or a PDF](#books-in-other-forms) first. The details wait for the first try. PDF, EPUB and TXT are read directly.
 2. **Recognise.** A PDF with a usable text layer skips this step. A scan, or a text layer that is mostly not letters, goes to the [OCR engine](#scans).
 3. **Find the imprint.** `imprint.py` finds the copyright, imprint or colophon pages, at the front or in the last pages, in several languages.
 4. **Describe.** The model service gets the opening text and the imprint. The order of authority is: title page, imprint, the rest of the text, data in the file, file name.
@@ -181,6 +181,36 @@ The first reading of a scan covers only its front and back pages, because the de
 A file that failed waits for a better version: change `RECIPE` in `full_text.py`, and the worker tries all of them again at its next start, with the pages that it has read already.
 
 The table `full_texts` has one row for each file, and `GET /api/v2/admin/worker` shows the counts in `full_texts`. `BABEL_FULL_TEXT=0` sets it to off.
+
+### Books in other forms
+
+The reader opens EPUB, PDF and text. `format_lane.py` makes such a file from each MOBI, AZW, AZW3, FB2 and DjVu file in the library, from an upload, the Reading Room folder or another source. A download becomes its new form before it comes into the vault. Both ways use `ebook_convert.py`.
+
+| From | To | How |
+|---|---|---|
+| MOBI, AZW, AZW3, LIT | EPUB | Calibre, then `epub_finish.py` |
+| FB2 | EPUB | `fb2_epub.py`. Calibre, if the file is too damaged for it |
+| DjVu | PDF | `djvu_pages.py` with the decoder of DjVuLibre |
+
+**The new EPUB must read like a good EPUB of a publisher.** Calibre changes no font size, adds no cover and guesses no chapter. `epub_finish.py` then does what the [reader](../docs/READER.md) needs:
+
+- The entries of the contents become true headings. A book without contents gets them from its own list of links, or from its headings.
+- A style that means italic or bold becomes a tag, so the reader sets it in its own type.
+- Empty paragraphs become space. Boxes in boxes become one box.
+- A note is marked as a note and stands under the text. Its link back goes away, because the reader does not need it.
+- The words of each page must be the same as before. If they are not, the file stays as Calibre made it.
+
+`fb2_epub.py` reads the marks of FB2 directly, because they say more than Calibre keeps: parts and chapters, notes, epigraphs, poems, quotations, breaks, pictures, translator and series.
+
+**A DjVu page keeps its layers.** The paper is a JPEG. The ink is one sharp layer for each colour, in the full size of the scan. The text layer, contents, links and page numbers of the DjVu file come with it. The program then draws up to 13 pages of both files and compares them. If they differ, the DjVu file stays. The PDF is 6 to 12 times as large as the DjVu file. A scan without words goes to the [OCR engine](#scans) as any PDF, and [two-page sheets](#two-page-sheets) are cut.
+
+**Nothing is lost.** The original goes to `data/converted-originals/<sha256>.<ext>`. In the Reading Room folder it stays where it is, and the new file stands beside it. `items.extra.replaced_file` and the audit log name it. `page_cuts` remembers which file became which, so the same original is known when it comes again: there is no second record. A download tells its original in the header `X-Made-From` (SHA-256 and MD5).
+
+**If it fails.** A damaged or locked file keeps its form, and `page_cuts.reason` says why. A short trouble is tried again. If a tool is missing or the disk has less than 4 GB free, the lane waits one hour and tries again, without an end. The details of the book do not wait for that.
+
+`djvu_tools.py` gets the decoder one time: five packages of MSYS2 with fixed checksums, 6 DLL files, in `data/djvu/` ([UPSTREAMS.md](../docs/UPSTREAMS.md#djvulibre)). Each file is read in a process of its own with low priority.
+
+`BABEL_CONVERT=0` stops the lane. `BABEL_DJVU=0` stops DjVu only.
 
 ### Two-page sheets
 
@@ -341,7 +371,9 @@ The worker makes one cover for each file, for new books and for the books that a
 | EPUB | The picture that the package names as its cover, or the only picture on the page that its guide names |
 | FB2, MOBI, AZW3 | The picture that the file names as its cover |
 | PDF | The first page, if the model is sure. The second page, if the first is not a cover and the model is very sure |
-| TXT, DjVu | None |
+| TXT | None |
+
+FB2, MOBI, AZW3 and DjVu files have this only until they [become an EPUB or a PDF](#books-in-other-forms).
 
 A cover must have a long side of 300 px or more. Its width must be between 0.5 and 1.45 of its height. It is never stretched or enlarged.
 
@@ -470,6 +502,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `reader_engine.py`, `reading_shelf.py`, `reader/` | [The reader](../docs/READER.md): its engine, the shelf of each member, and our modules in the reader page |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
+| `format_lane.py`, `djvu_pages.py` | [Books in other forms](#books-in-other-forms) become EPUB or PDF |
 | `cut_lane.py`, `page_cut.py` | [Two-page sheets](#two-page-sheets) become single pages |
 | `remarkable.py`, `published.py`, `book_text.py` | [Books from a reMarkable](#books-from-a-remarkable) |
 | `plain_title.py` | Titles without the leftovers of file names |
@@ -493,7 +526,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `.env` | Non-secret runtime config (public origin, ports, transport) |
 | `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
 | `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
-| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `covers/` (covers of the books), `uncut-originals/` (originals of cut files), `ADMIN-CREDENTIALS.txt` |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `covers/` (covers of the books), `uncut-originals/` (originals of cut files), `converted-originals/` (originals of files in other forms), `djvu/` (the DjVu decoder), `ADMIN-CREDENTIALS.txt` |
 | `logs/` | Rotating service logs |
 
 ## Rebuild frontend

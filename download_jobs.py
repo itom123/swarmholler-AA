@@ -1406,26 +1406,33 @@ class JobManager:
                     "The local copy no longer matches its catalog MD5. "
                     "Remove that file from downloads and request it again."
                 )
-        if params["mode"] in ("zlive", "manycopies"):
-            import zlib_live
-            extension = zlib_live._clean_text(params.get("extension"), 20) or ebook_convert.file_extension(raw_path)
-            if extension not in zlib_live.LEGACY_EXTENSIONS:
-                return raw_path
-        if not ebook_convert.needs_epub(raw_path):
+        extension = ebook_convert.file_extension(raw_path)
+        form = ebook_convert.becomes(extension)
+        if not form:
             return raw_path
-        extension = ebook_convert.file_extension(raw_path).upper()
-        job_progress.emit(
-            "converting",
-            0,
-            0,
-            f"Converting {extension} to EPUB for iPhone/iPad",
-        )
-        return ebook_convert.convert_to_epub(
-            raw_path,
-            title=title,
-            authors=params.get("authors") or "",
-            timeout=self.timeout,
-        )
+        job_progress.emit("converting", 0, 0, f"Converting {extension.upper()} to {form.upper()}")
+        try:
+            return ebook_convert.convert_for_reading(raw_path, title=title, authors=params.get("authors") or "", timeout=self.timeout)
+        except ebook_convert.ConverterMissing:
+            if form == "pdf":
+                return raw_path
+            raise
+
+    def made_from(self, job_id):
+        with self._lock:
+            row = self._row(job_id)
+        source = self._validated_path(row.get("source_path")) if row else None
+        if source is None or str(source) == row.get("local_path"):
+            return None
+        try:
+            with source.open("rb") as stream:
+                sha256, md5 = hashlib.sha256(), hashlib.md5()
+                while block := stream.read(1024 * 1024):
+                    sha256.update(block)
+                    md5.update(block)
+        except OSError:
+            return None
+        return f"{sha256.hexdigest()} {md5.hexdigest()}"
 
     def _publish(self, staged):
         for turn in itertools.count(1):
@@ -1497,7 +1504,7 @@ class JobManager:
             status = "converting"
             progress = 99.0 if total > 0 else None
             bytes_done = state["bytes_done"]
-            message = message or "Converting for iPhone/iPad"
+            message = message or "Converting"
             _clear_transfer_speed(state)
         elif stage in ("verifying", "extracting"):
             status = "verifying"
@@ -1678,7 +1685,7 @@ class JobManager:
         if delivered.suffix.lower() != ".epub":
             return []
         siblings = []
-        for extension in (".lit", ".mobi", ".azw", ".azw3", ".fb2", ".fb2.zip"):
+        for extension in [f".{one}" for one in sorted(ebook_convert.CONVERT_TO_EPUB)]:
             candidate = self._validated_path(str(delivered.with_name(delivered.stem + extension)))
             if candidate is not None:
                 siblings.append(candidate)

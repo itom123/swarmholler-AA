@@ -217,6 +217,10 @@
 }
 
 @media (pointer: coarse) {
+  .db-object {
+    min-height: 44px;
+  }
+
   .db-editor {
     font-size: 16px;
   }

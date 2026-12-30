@@ -26,7 +26,8 @@ The source is off by default. Search and downloads are separate flags.
 - `GET /read/<url-encoded key>` → inline article PDF only.
 - `GET /chapters/<key>` and `/scan/<key>/<page>` exist but are not used. Chapters can contain book text and are not cached or indexed.
 - Gutenberg rows (`kind:"pg"`) have no file download. They are read on the Many Copies site.
-- No detail endpoint, no ISBN, no MD5, no cover URLs in search rows.
+- No detail endpoint, no ISBN, no MD5, no cover URLs in search rows. The key of a book is its number in Library Genesis, and our own `libgen.db` has the MD5 for that number.
+- The request names no project and no person: the client name is neutral.
 - `robots.txt` disallows crawling. The integration never crawls, enumerates or prefetches. It sends one request per explicit search or download and caches the answer.
 
 ## HTTP routes
@@ -44,12 +45,12 @@ The source is off by default. Search and downloads are separate flags.
 
 ## Flags: `manycopies_live.json`
 
-Defaults are all off where a flag is a switch. `search_enabled` and `downloads_enabled` default to `false`.
+The source is on without this file. A file that cannot be read switches the source off.
 
 | Key | Default |
 |---|---|
-| `search_enabled` | `false` |
-| `downloads_enabled` | `false` |
+| `search_enabled` | `true` |
+| `downloads_enabled` | `true` |
 | `max_rows` | `20` |
 | `cache_fresh_seconds` | `300` |
 | `summary_fresh_seconds` | `600` |
@@ -60,7 +61,7 @@ Defaults are all off where a flag is a switch. `search_enabled` and `downloads_e
 
 Environment overrides: `SWARMHOLLER_MANYCOPIES_FLAGS`, `SWARMHOLLER_MANYCOPIES_CACHE`, `SWARMHOLLER_MANYCOPIES_STAGE`, `SWARMHOLLER_MANYCOPIES_URL`.
 
-The librarian switches the source on in **Admin → Source Z**, or on the direct page behind the gear. The same from a terminal of the library PC:
+The librarian switches the source off and on in **Admin → Source Z**, or on the direct page behind the gear. The same from a terminal of the library PC:
 
 ```powershell
 $headers = @{ 'X-Swarmholler-Admin' = '1' }
@@ -73,9 +74,18 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8743/api/admin/manycopies -
 - Staging: `downloads/.manycopies-staging/<job id>/download.<ext>`.
 - Limits: 2 active downloads. The two workers of the queue already keep this limit, so a second download of one member waits in the queue and does not fail.
 - Verification: expected size from the row, else the response total; `Content-Range` total must agree with `bytes`; extension allowlist `epub|pdf|mobi|azw3|azw|fb2|djvu|txt`; magic bytes for PDF, EPUB, MOBI family, DjVu and TXT; SHA-256 and MD5 recorded.
-- A partial transfer is never retried automatically. The job fails, and its stage folder is deleted.
+- The MD5 must be the one that `libgen.db` gives for the key. A file with a different MD5 is refused as `verification_failed`. A key that the index does not know changes nothing.
+- A transfer that brings less than 512 KB in 120 seconds stops with `timeout`.
+- A partial transfer never becomes a file. The stage folder is deleted. The arrivals try again by themselves after a passing trouble, some seconds later each time, and then say why it failed.
 - The file gets the name `<title> - <author>.<ext>`. If another edition has that name, the new file gets a number.
 - A verified file goes through the normal `downloads/` publish and `/api/jobs/<id>/file` delivery. Babel offers the job to the member's arrivals; the vault path is unchanged.
+
+## No double and no open work
+
+1. **Before the download.** `library_files.holders()` asks `libgen.db` for the MD5 of the key. If the library has that file, the file is used: no download and no second record.
+2. **In the row.** The mark "In the library" means the same file. "Other file in the library" means the same title, one same author and the same year in a different file. This mark blocks nothing, because a true variation of an edition stays. The page compares only with the books that the member can see.
+3. **After the download.** `babel/doubles.py` compares the text of the files of one owner. DjVu, MOBI, AZW3 and FB2 files are PDF or EPUB files by then ([Books in other forms](../babel/README.md#books-in-other-forms)). The better file stays. An arrival that pointed to the removed copy then points to the one that stays, and a new request does not bring the removed copy back.
+4. **Details.** `library/people.ts` tells the people of a line apart, removes roles and ranks, and joins loose accents. An unclear line gives nobody: a gap that the worker fills is better than a wrong name. An article keeps the name of its journal, so it does not become open work. A scan without text, but with title and people from the source, is complete and does not wait for a review.
 
 ## The section
 
@@ -100,5 +110,4 @@ cd ..\babel\frontend; npm run typecheck
 
 ## Current limits
 
-- Search results have no local `verified` state yet; articles with a matching DOI become `catalogue`. Book local matching is future work because rows have no ISBN or MD5.
 - No `/chapters` or `/scan` support. The UI links to Many Copies for Gutenberg texts and does not embed them.

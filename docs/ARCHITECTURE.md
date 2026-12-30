@@ -14,7 +14,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `open_papers.py` — DOI → open-access PDF through metadata gateway and HTTPS candidates.
 - `doi_form.py` — the one spelling of a DOI. It loads no other module, so Babel can use it without the download side: [going live](GOING_LIVE.md#what-a-run-does) restarts a service for each file that it loads, and waits for manual work if one of them is `sg_worker.py`.
 - `scimag_fetch.py` — DOI → SciMag ZIP member extraction; archive never delivered.
-- `ebook_convert.py` — legacy format → EPUB conversion and validation.
+- `ebook_convert.py` — makes an EPUB from LIT, MOBI, AZW, AZW3 and FB2, and a PDF from DjVu. `fb2_epub.py`, `epub_finish.py`, `epub_pack.py`, `djvu_tools.py`, `babel/djvu_pages.py` and `babel/format_lane.py` belong to it. Contract: [babel/README.md](../babel/README.md#books-in-other-forms).
 - `fsutil.py` — atomic publish (hard link → rename) and retrying removal.
 - `instance_lock.py` — per-queue OS lock.
 - `zlib_live.py` — Z-Library live lookup: bounded runner around the `heartleo/zlib` CLI, normaliser, cache-first search, quota/sign-in status, reconciliation, verified `zlive` downloads. Contract: [ZLIB_LIVE.md](ZLIB_LIVE.md).

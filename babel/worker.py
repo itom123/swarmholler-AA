@@ -30,6 +30,7 @@ import covers
 import cut_lane
 import details
 import excerpts
+import format_lane
 import full_text
 import intake
 import jackets
@@ -71,6 +72,7 @@ MOST_LANES = 4
 RETRY_SECONDS = (60, 300)
 MOST_PAGES_OF_AN_ARTICLE = 80
 PASSING_TROUBLE = backlog.PASSING_TROUBLE
+UNREAD = {"scan_not_read", "no_extractable_text"}
 ILLEGIBLE = re.compile(r"illegible|unreadable|garbled|encoding")
 UNOPENED = {"title": None, "authors": [], "page_count": PDF_SCAN_PAGES, "unopened": True, "text": "", "text_chars": 0, "language": None, "year": None}
 OCR = False
@@ -685,10 +687,14 @@ def _run_job(conn, job, item, f, path: Path):
                 payload["confidence"]["authors"] = 0.45
                 warnings.append("authors_inferred_from_filename")
         status = "needs_review"
+        listed = details.of_an_unread_file(item, f["original_filename"]) if UNREAD & set(warnings) else None
+        if listed:
+            payload, sources = catalogue.complete(listed, filename=f["original_filename"]) if item["kind"] == "book" else (listed, {})
+            status = "succeeded"
     if warnings:
         payload["warnings"] = metadata_quality.clean_warnings([*(payload.get("warnings") or []), *warnings])
     is_sure = True
-    if source == "model" or sources:
+    if status != "succeeded" and (source == "model" or sources):
         kind, found = details.right_kind(item, f["extension"], payload, extracted), payload.get("detected_kind")
         payload = {**payload, "detected_kind": kind, "warnings": [code for code in metadata_quality.clean_warnings(payload.get("warnings")) if code != "kind_conflict"]}
         if kind == "journal" and found != kind:
@@ -730,9 +736,10 @@ def _run_job(conn, job, item, f, path: Path):
 
 def claim_job(conn):
     now = server.now_iso()
+    can_begin = f"AND NOT {format_lane.WAITS_FOR_A_FORM} " if format_lane.is_on() else ""
     row = conn.execute(
         f"{server.LAST_SERVED} SELECT j.* FROM enrichment_jobs j JOIN items i ON i.id=j.item_id LEFT JOIN served ON served.owner_id=i.owner_id "
-        "WHERE j.status='queued' AND j.available_at<=? ORDER BY served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
+        f"WHERE j.status='queued' AND j.available_at<=? {can_begin}ORDER BY served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
     if not row:
         return None
     lease = server.iso_after(seconds=int(os.environ.get("BABEL_WORKER_LEASE_SECONDS", "300")))
@@ -782,6 +789,8 @@ def main():
         lanes = {"scan reading": lambda: ocr_queue.make_lane(full_text.Reading(cover_search.Words(remarkable.Scans(background)))), "Reading Room sorting": lambda: reading_room_scans.Sorter(background)}
     if original_pages.is_on():
         lanes["original pages"] = pages_lane.make_lane
+    if format_lane.is_on():
+        lanes["formats"] = format_lane.make_lane
     if cut_lane.is_on():
         lanes["page cutting"] = cut_lane.make_lane
     if full_text.is_on():

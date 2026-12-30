@@ -4,7 +4,7 @@ import { unzip } from '../js/type/markup.js'
 import { STYLES } from '../js/type/styles.js'
 import '../js/type/worker.js'
 import { EDITION, LABEL, manuscript } from './manuscript.js'
-import { ALOUD, DROP, OPENING, ROOM, SIGNS, signsIn, SPLIT } from './prints.js'
+import { ALOUD, DROP, highest, OPENING, ROOM, SIGNS, signsIn, SPLIT } from './prints.js'
 import { repack } from './repack.js'
 
 const QUIET = [0.34, 0.34, 0.34]
@@ -382,7 +382,7 @@ function named(book) {
       if (row.head) return [before(row.i)]
       if (row.set) return lineOf({ items: row.set.items, ln: row.set.ls[row.k] }, before(row.i))
       const found = (row.cells ?? []).flatMap(({ l }) => (l ? lineOf(l, tables.get(row.i) ?? before(row.i)) : []))
-      if (found.length) tables.set(row.i, Math.max(...found))
+      if (highest(found) !== null) tables.set(row.i, highest(found))
       return found
     })
     if (page.first) words.push(before(page.from))
@@ -458,7 +458,8 @@ Book.prototype.contentsPages = function (pdf, list) {
 }
 
 Book.prototype.one = function (text, ...how) {
-  return one.call(this, ours(this).listed && /^\d+$/.test(text) ? ours(this).listed[text - 1] : text, ...how)
+  const said = ours(this).listed && /^\d+$/.test(text) ? ours(this).listed[text - 1] : text
+  return one.call(this, said, ...how) || { words: [], w: 0, size: how[1], gap: 0 }
 }
 
 const folioOf = (book, folio) => (ours(book).printed ? '' : folio)

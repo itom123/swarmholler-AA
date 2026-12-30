@@ -39,6 +39,7 @@ JOBS_AT_ONCE = 3
 LOOK_SECONDS = 0.5
 QUEUE_SECONDS = 2.0
 PAUSE_SECONDS = 3.0
+AGAIN_SECONDS = 20.0
 ERROR_SECONDS = 5.0
 IDLE_SECONDS = 60.0
 CALL_SECONDS = 15.0
@@ -53,6 +54,7 @@ LANGUAGE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 UNSEEN = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
 NO_JOB = "0" * 32
+MADE_FROM = re.compile(r"([0-9a-f]{64}) ([0-9a-f]{32})")
 RUNNING = ("queued", "resolving", "downloading", "verifying", "converting")
 BROKEN, BUSY = "broken", "busy"
 REFUSALS = {
@@ -163,6 +165,7 @@ def details_of(said: Any, result: dict) -> dict:
         "authors": [name for name in names if name][:100],
         "year": _whole(said.get("year"), 1000, 2100),
         "publisher": _plain(said.get("publisher"), 300),
+        "journal": _plain(said.get("journal"), 300),
         "isbn": _isbn(_plain(said.get("isbn"), 400)),
         "language": language if LANGUAGE.fullmatch(language) else None,
         "doi": doi,
@@ -224,6 +227,10 @@ def _still_there(api, conn: sqlite3.Connection, user, row: sqlite3.Row) -> bool:
     item = conn.execute("SELECT * FROM items WHERE id=?", (row["item_id"],)).fetchone()
     is_own = item["owner_id"] == user["id"]
     if item["deleted_at"] is None and (is_own or vault.reference(conn, user["id"], item["id"])):
+        return True
+    kept = vault.kept_instead(conn, item["id"]) if is_own else None
+    if kept:
+        conn.execute("UPDATE arrivals SET item_id=?, changed_at=? WHERE id=?", (kept["id"], api.now_iso(), row["id"]))
         return True
     if is_own and vault.restorable(api, user, item):
         vault.restore(api, conn, user["id"], item["id"])
@@ -592,8 +599,10 @@ class Follower:
                 )
         return PAUSE_SECONDS
 
-    def _arrived(self, row: sqlite3.Row) -> vault.Done:
+    def _arrived(self, row: sqlite3.Row, origin: re.Match | None = None) -> vault.Done:
         def done(conn: sqlite3.Connection, item_id: str) -> None:
+            if origin:
+                vault.note_origin(conn, origin[1], origin[2], item_id)
             self._still_wanted(conn, row, {"state": "ready", "item_id": item_id, "error": None, "sent_at": None, "changed_at": self.api.now_iso()})
         return done
 
@@ -641,6 +650,9 @@ class Follower:
         if verdict == BROKEN:
             self._once_more(conn, row)
             return 0.0
+        if verdict == "unavailable" and row["found"].startswith("manycopies:") and row["tries"] < MOST_TRIES:
+            self._change(conn, row, job_id=None)
+            return AGAIN_SECONDS * row["tries"]
         return self._fail(conn, row, verdict, job_id=None)
 
     def _once_more(self, conn: sqlite3.Connection, row: sqlite3.Row) -> None:
@@ -709,12 +721,13 @@ class Follower:
                 size = int(answer.headers.get("Content-Length") or 0)
                 if answer.status != 200 or size <= 0:
                     raise OSError(f"The file was answered with {answer.status}")
+                origin = MADE_FROM.fullmatch(answer.headers.get("X-Made-From") or "")
                 vault.check_room(self.api, conn, user["id"], size)
                 file = vault.write(path, self._blocks(answer))
             if file.size != size:
                 raise OSError("The file did not arrive in full")
             name = self._file_name(details, str(job.get("filename") or ""))
-            vault.store(self.api, conn, user, row["id"], file, name, self._first_values(row, details, name), by="arrival", done=self._arrived(row))
+            vault.store(self.api, conn, user, row["id"], file, name, self._first_values(row, details, name), by="arrival", done=self._arrived(row, origin))
         return True
 
     def _blocks(self, answer) -> Iterator[bytes]:
@@ -735,6 +748,7 @@ class Follower:
         kind = details["kind"] if extension in self.api.ALLOWED_EXT[details["kind"]] else "book"
         return {
             **{field: details[field] for field in ("year", "publisher", "isbn", "language", "doi") if field in details},
+            **({"journal_name": details["journal"]} if kind == "journal" and "journal" in details else {}),
             "kind": kind, "title": details.get("title") or self.api.title_from_filename(name),
             "authors": json.dumps(details.get("authors", []), ensure_ascii=False), "extra": json.dumps({"hue": hue_of(row["found"])}),
         }

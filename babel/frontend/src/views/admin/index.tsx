@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
+import { GlassButton } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import { navigate, useRoute } from '@/app/router'
@@ -13,6 +13,7 @@ import { dayStamp, monthStamp, stamp } from '@/library/time'
 import { needsPerson } from '@/library/backlog'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, formatSize, send, useStore, type Item, type Mail, type MailTemplate, type Settings, type User, type WaitlistRequest, type WorkerState } from '@/proto/store'
+import { ActionButton } from '@/ui/ActionButton'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions, type Moderation } from '@/ui/FileActions'
 import { SearchField } from '@/ui/GlassField'
@@ -244,6 +245,7 @@ function WaitlistPage() {
       {mailOff && <Notice tone="warn">{AD.waitlist.mailOff}</Notice>}
       <Panel toolbar={(
         <GlassStrip
+          className="glass-strip--fill"
           aria-label={AD.waitlist.filter}
           value={filter}
           onValueChange={(value: RequestFilter) => setFilter(value)}
@@ -557,9 +559,9 @@ function SettingsPage() {
             </Rows>
           </Panel>
           <div className="librarian-save">
-            <GlassActionButton size="lg" material="tinted" className={INK} resetKey={current} disabled={NUMBERS.some(wrong) || (current === JSON.stringify(saved) && current !== done)} onAction={save} pendingLabel={AD.settings.saving} successLabel={AD.settings.saved} errorLabel={AD.settings.notSaved}>
+            <ActionButton size="lg" material="tinted" className={INK} resetKey={current} disabled={NUMBERS.some(wrong) || (current === JSON.stringify(saved) && current !== done)} onAction={save} pendingLabel={AD.settings.saving} successLabel={AD.settings.saved} errorLabel={AD.settings.notSaved}>
               {AD.settings.save}
-            </GlassActionButton>
+            </ActionButton>
           </div>
         </div>
       </div>

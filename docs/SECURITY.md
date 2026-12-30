@@ -46,6 +46,15 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - The engine listens on the loopback address only, on a random port, with a new random key at each start.
 - The model reads text from a file that a member supplied. This text is marked as untrusted for the model service, like all other document text.
 
+## Books in other forms in the Library of Babel
+
+[How it works](../babel/README.md#books-in-other-forms).
+
+- A book file is untrusted. Calibre, the DjVu decoder and the two EPUB programs each run in a process of their own, with a time limit and low priority. They get a copy in a temporary folder. They are not in a sandbox: they have the rights of the worker.
+- The decoder comes from one fixed address with a fixed SHA-256 for each package. The address gets no data about the library.
+- The [reader](#the-reader-in-the-library-of-babel) opens the new EPUB with the same rules as any other EPUB.
+- A link in a DjVu file is kept only if it goes to a page of the file, or if it is a web or mail address.
+
 ## The reader in the Library of Babel
 
 - The engine is a download with a fixed commit and one checksum over all files. If a file does not match, nothing is installed.

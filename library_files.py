@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable, NamedTuple
@@ -13,6 +14,7 @@ from data_home import data_root
 UPLOADS = "uploads/"
 READING_ROOM = "reading-room/"
 BLOCK_BYTES = 1024 * 1024
+INDEXED = re.compile(r"manycopies:book:libgenrs:(fiction|nonfiction):([0-9]{1,12})")
 HOLDERS = """
 SELECT i.*, f.storage_key, f.sha256, f.extension, f.size_bytes FROM items i JOIN item_files f ON f.item_id=i.id
 WHERE i.deleted_at IS NULL AND (i.visibility='public' OR i.moderated_at IS NULL) AND i.id IN (
@@ -32,8 +34,20 @@ class Held(NamedTuple):
     sha256: str
 
 
+def md5_of(found: str | None) -> str | None:
+    named = INDEXED.fullmatch(found or "")
+    if not named:
+        return None
+    with contextlib.suppress(sqlite3.Error, RuntimeError):
+        with contextlib.closing(sqlite3.connect(f"{(data_root() / 'libgen.db').as_uri()}?mode=ro&immutable=1", uri=True)) as index:
+            row = index.execute("SELECT lower(hex(md5)) FROM books WHERE id=? AND family=? AND md5 IS NOT NULL", (int(named[2]), named[1])).fetchone()
+            return row[0] if row else None
+    return None
+
+
 def holders(conn: sqlite3.Connection, *, found: str | None = None, sha256: str | None = None, md5s: Iterable[str | None] = ()) -> list[sqlite3.Row]:
-    return conn.execute(HOLDERS, {"found": found, "sha256": sha256, "md5s": json.dumps([md5.lower() for md5 in md5s if md5])}).fetchall()
+    sums = [md5.lower() for md5 in (*md5s, md5_of(found)) if md5]
+    return conn.execute(HOLDERS, {"found": found, "sha256": sha256, "md5s": json.dumps(sums)}).fetchall()
 
 
 def on_disk(path: Path) -> str:

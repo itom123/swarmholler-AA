@@ -93,7 +93,7 @@ function PossibleInk({ pages, onOpen }: { pages: readonly InkPage[]; onOpen: Ope
   const shown = all ? pages : pages.slice(0, FEW_INK_PAGES)
   return (
     <section className="lane" aria-labelledby="notes-possible">
-      <SectionHead tone="index" icon={<ScribbleIcon />} title={NOTES.possible} id="notes-possible">
+      <SectionHead tone="index" icon={ScribbleIcon} title={NOTES.possible} id="notes-possible">
         {pages.length > FEW_INK_PAGES && <GlassButton size="md" aria-expanded={all} onClick={() => setAll(!all)}>{all ? NOTES.showFewer : NOTES.showAll(pages.length)}</GlassButton>}
       </SectionHead>
       <ul className="ink-pages">
@@ -160,7 +160,7 @@ export function NotesFound({ notes }: { notes: Notes }) {
     <div data-stale={isWaiting || undefined} aria-busy={isWaiting}>
       {pages.length > 0 && (
         <section className="lane" aria-labelledby="notes-title">
-          <SectionHead tone="notes" icon={<NotebookIcon />} title={NOTES.title} id="notes-title">
+          <SectionHead tone="notes" icon={NotebookIcon} title={NOTES.title} id="notes-title">
             {pages.length > FEW_PAGES && <GlassButton size="md" aria-expanded={showsAll} onClick={() => setAll(showsAll ? '' : query)}>{showsAll ? NOTES.showFewer : NOTES.showAll(pages.length)}</GlassButton>}
           </SectionHead>
           <ol className="recs">{pages.slice(0, showsAll ? undefined : FEW_PAGES).map((entry) => <PageCard key={entry.revision} page={entry} words={words} onOpen={open} />)}</ol>
@@ -210,7 +210,7 @@ export function NotesPage({ shown = true }: { shown?: boolean }) {
                 const Icon = LANE_ICON[format]
                 return (
                   <section key={format} className="lane" aria-labelledby={`notes-${format}`}>
-                    <SectionHead tone="index" icon={<Icon />} title={NOTES.lane[format]} id={`notes-${format}`} count={pages === 1 ? shown.length : 0} />
+                    <SectionHead tone="index" icon={Icon} title={NOTES.lane[format]} id={`notes-${format}`} count={pages === 1 ? shown.length : 0} />
                     <ol className="recs">{shown.map((entry) => <PageCard key={entry.revision} page={entry} words={words} onOpen={open} />)}</ol>
                   </section>
                 )

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import tempfile
@@ -89,6 +90,33 @@ class ManyCopiesServiceTests(unittest.TestCase):
         self.write_flags(search_enabled=search, downloads_enabled=downloads, **overrides)
         config = mc.Config(root=self.root, flags_path=self.flags, cache_path=self.cache_path, stage_path=self.stage)
         return mc.ManyCopiesLive(config=config, api=self.api, cache=mc.ManyCopiesCache(self.cache_path))
+
+    def test_the_sum_of_the_index_decides_about_the_file(self):
+        live = self.service()
+        live.search("test")
+        right, wrong = hashlib.md5(self.api.stream.body).hexdigest(), "0" * 32
+        for known, is_right in ((right, True), (None, True), (wrong, False)):
+            with self.subTest(known=known), patch.object(mc.library_files, "md5_of", lambda found: known):
+                self.assertEqual(live.search("test")["rows"][0]["md5"], known)
+                if is_right:
+                    self.assertEqual(live.download("book", BOOK, self.stage)["md5"], right)
+                else:
+                    with self.assertRaises(mc.ManyCopiesError) as caught:
+                        live.download("book", BOOK, self.stage)
+                    self.assertEqual(caught.exception.code, "verification_failed")
+
+    def test_a_download_that_crawls_ends(self):
+        live = self.service()
+        live.search("test")
+        with patch.object(mc, "SLOW_SECONDS", 0.0), self.assertRaises(mc.ManyCopiesError) as caught:
+            live.download("book", BOOK, self.stage)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertTrue(live._acquire_slot(wait=0))
+
+    def test_a_key_without_an_index_has_no_sum(self):
+        with patch.dict(os.environ, {"SWARMHOLLER_DATA_ROOT": str(self.root)}):
+            for found in (f"manycopies:book:{BOOK}", "manycopies:article:PMC1", "zlive:1:abcd", None):
+                self.assertIsNone(mc.library_files.md5_of(found))
 
     def test_disabled_refuses_search(self):
         live = self.service(search=False, downloads=False)
@@ -211,6 +239,16 @@ class ManyCopiesServiceTests(unittest.TestCase):
         result = live.download("book", BOOK, self.stage, progress_cb=lambda *counts: seen.append(counts))
         self.assertEqual(seen, [(24, 24)])
         self.assertEqual(Path(result["path"]).name, "A Test Book - A Writer.epub")
+
+    def test_the_source_is_on_until_it_is_switched_off(self):
+        config = mc.Config(root=self.root, flags_path=self.flags, cache_path=self.cache_path, stage_path=self.stage)
+        self.assertEqual((config.flags["search_enabled"], config.flags["downloads_enabled"]), (True, True))
+        self.write_flags(search_enabled=False, downloads_enabled=False)
+        config = mc.Config(root=self.root, flags_path=self.flags, cache_path=self.cache_path, stage_path=self.stage)
+        self.assertEqual((config.flags["search_enabled"], config.flags["downloads_enabled"]), (False, False))
+        self.flags.write_text("damaged", encoding="utf-8")
+        config = mc.Config(root=self.root, flags_path=self.flags, cache_path=self.cache_path, stage_path=self.stage)
+        self.assertEqual((config.flags["search_enabled"], config.flags["downloads_enabled"]), (False, False))
 
     def test_missing_download_is_not_found(self):
         live = self.service()

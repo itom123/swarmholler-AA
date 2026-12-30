@@ -24,10 +24,11 @@ def write_sample_lit(folder):
 class EbookConvertTests(unittest.TestCase):
     def test_paths_and_format_detection(self):
         root = Path("downloads")
-        self.assertTrue(ebook_convert.needs_epub(root / "abc.lit"))
-        self.assertTrue(ebook_convert.needs_epub(root / "abc.fb2.zip"))
-        self.assertFalse(ebook_convert.needs_epub(root / "abc.epub"))
-        self.assertFalse(ebook_convert.needs_epub(root / "abc.pdf"))
+        self.assertTrue(ebook_convert.needs_conversion(root / "abc.lit"))
+        self.assertTrue(ebook_convert.needs_conversion(root / "abc.fb2.zip"))
+        self.assertFalse(ebook_convert.needs_conversion(root / "abc.epub"))
+        self.assertFalse(ebook_convert.needs_conversion(root / "abc.pdf"))
+        self.assertEqual(ebook_convert.converted_path(root / "abc.djvu"), root / "abc.pdf")
         self.assertEqual(
             ebook_convert.converted_path(root / "abc.fb2.zip"), root / "abc.epub"
         )
@@ -47,7 +48,7 @@ class EbookConvertTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             raw = write_sample_lit(Path(tmp))
             self.assertEqual(raw.read_bytes()[:8], b"ITOLITLS")
-            target = ebook_convert.convert_to_epub(
+            target = ebook_convert.convert_for_reading(
                 raw,
                 title="The Paper Lighthouse",
                 authors="Nobody, Anna",
@@ -70,7 +71,7 @@ class EbookConvertTests(unittest.TestCase):
                 self.assertIn("Line 2499 of a made-up story", text)
                 package = next(name for name in names if name.lower().endswith(".opf"))
                 self.assertIn("Nobody", archive.read(package).decode("utf-8"))
-            again = ebook_convert.convert_to_epub(raw, timeout=120)
+            again = ebook_convert.convert_for_reading(raw, timeout=120)
             self.assertEqual(again, target)
 
 

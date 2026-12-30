@@ -14,11 +14,14 @@ export type Place =
   | { at: 'failed'; why: string; found: string | null; kept: boolean; again: 'read' | 'add' }
   | { at: 'here'; file: string; link: ReactElement | null; open: () => void }
 
+export type Here = 'file' | 'title' | null
+
 export type Vault = {
   reads: (format: string) => boolean
   takes: (format: string, kind: Kind) => boolean
   place: (names: Names) => Place
   placeOfJob: (jobId: string) => Place
+  here: (names: Names, details: FoundDetails) => Here
   waiting: (jobs: readonly Job[]) => number
   read: (result: FoundResult, details: FoundDetails) => Promise<void>
   add: (result: FoundResult, details: FoundDetails) => Promise<void>
@@ -27,14 +30,14 @@ export type Vault = {
   warm: () => void
 }
 
-type Own = { id: string; deletedAt: number | null; found?: readonly string[] }
+type Own = { id: string; deletedAt: number | null; found?: readonly string[]; keptAt?: number; ownerId?: number; file?: { md5?: string | null }; meta?: { title: string; authors: readonly string[]; year: number | null } }
 type Arriving = { found: string; state: 'offered' | 'coming' | 'ready' | 'failed'; jobId: string | null; itemId: string | null }
 type Refused = { error: string | null; jobId: string | null; createdAt: number }
 
-export type Stock<I, A> = { items: ReadonlyMap<string, I>; named: ReadonlyMap<string, I>; arrivals: ReadonlyMap<string, A>; jobs: ReadonlyMap<string, A> }
+export type Stock<I, A> = { items: ReadonlyMap<string, I>; named: ReadonlyMap<string, I>; arrivals: ReadonlyMap<string, A>; jobs: ReadonlyMap<string, A>; sums: ReadonlySet<string>; titles: ReadonlySet<string> }
 export type Spot<I, A> = { at: 'here'; item: I } | { at: 'coming' | 'failed' | 'offered'; arrival: A } | { at: 'nowhere' }
 
-const BECOMES_EPUB = new Set(['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'])
+const BECOMES = new Map([...['lit', 'mobi', 'azw', 'azw3', 'fb2', 'fb2.zip'].map((format) => [format, 'epub'] as const), ['djvu', 'pdf'], ['djv', 'pdf']])
 const ARTICLE = 'Journal article'
 const ARTICLE_FORMATS = new Set(['pdf', 'epub'])
 const REFUSED_WITH_ITS_FILE = new Set(['no_space', 'too_large', 'unreadable'])
@@ -42,8 +45,8 @@ const FILE_MS = 24 * 3_600_000
 const NOWHERE = { at: 'nowhere' } as const
 
 const extension = (format: string | null | undefined) => (format ?? '').trim().replace(/^\./, '').toLowerCase()
-export const becomesEpub = (format: string) => BECOMES_EPUB.has(extension(format))
-export const arrivesAs = (format: string | null | undefined) => (BECOMES_EPUB.has(extension(format)) ? 'epub' : extension(format))
+export const isConverted = (format: string | null | undefined) => BECOMES.has(extension(format))
+export const arrivesAs = (format: string | null | undefined) => BECOMES.get(extension(format)) ?? extension(format)
 
 export function deedsFor(format: string | null | undefined, kind: Kind, { reads, takes }: Pick<Vault, 'reads' | 'takes'>): Deed[] {
   const arrives = arrivesAs(format)
@@ -108,14 +111,27 @@ export function detailsOfRecord(record: LibraryRecord, action: Action): FoundDet
   }
 }
 
-export function stockOf<I extends Own, A extends Arriving>(items: readonly I[], arrivals: readonly A[]): Stock<I, A> {
+const plain = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const lastName = (name: string) => plain(name.includes(',') ? name.split(',')[0] : name).split(' ').pop() ?? ''
+const titlesOf = ({ title, authors, year }: { title: string; authors: readonly string[]; year?: number | null }) => (title && year ? authors.map((name) => `${plain(title)}|${lastName(name)}|${year}`) : [])
+const sumOf = ({ file }: Own) => (file?.md5 ? [foundAs({ mode: 'file', md5: file.md5, id: '' })] : [])
+
+export function stockOf<I extends Own, A extends Arriving>(items: readonly I[], arrivals: readonly A[], viewerId: number | null = null): Stock<I, A> {
   const here = items.filter((item) => item.deletedAt === null)
+  const isOurs = (item: I) => item.keptAt !== undefined || viewerId !== null && item.ownerId === viewerId
   return {
     items: new Map(here.map((item) => [item.id, item])),
-    named: new Map(here.flatMap((item) => (item.found ?? []).map((name): [string, I] => [name, item]))),
+    named: new Map(here.flatMap((item) => [...(isOurs(item) ? sumOf(item) : []), ...(item.found ?? [])].map((name): [string, I] => [name, item]))),
     arrivals: new Map(arrivals.map((arrival) => [arrival.found, arrival])),
     jobs: new Map(arrivals.flatMap((arrival): [string, A][] => (arrival.jobId ? [[arrival.jobId, arrival]] : []))),
+    sums: new Set(here.flatMap(sumOf)),
+    titles: new Set(here.flatMap(({ meta }) => (meta ? titlesOf(meta) : []))),
   }
+}
+
+export function isHere<I, A>({ own, also = [] }: Names, details: Pick<FoundDetails, 'title' | 'authors' | 'year'>, { sums, titles }: Stock<I, A>): Here {
+  if ([...own, ...also].some((name) => sums.has(name))) return 'file'
+  return titlesOf(details).some((name) => titles.has(name)) ? 'title' : null
 }
 
 function spotOf<I, A extends Arriving>(arrival: A | undefined, { items, named }: Stock<I, A>): Spot<I, A> {

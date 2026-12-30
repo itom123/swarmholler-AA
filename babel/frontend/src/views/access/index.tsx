@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
+import { GlassButton } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { A, navigate, safeNext, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { AC } from '@/copy/access'
 import { actions, useStore, type InviteCheck, type LibraryAccess } from '@/proto/store'
+import { ActionButton } from '@/ui/ActionButton'
 import { EyeIcon, EyeOffIcon } from '@/ui/icons'
 import { Notice, PageHead, Panel, TextArea, TextField, useTitle } from '@/ui/kit'
 import { INK } from '@/ui/tones'
@@ -76,7 +77,7 @@ function AccessForm({ children }: { children: ReactNode }) {
 }
 
 function Submit({ label, pending, done, onAction }: { label: string; pending: string; done: string; onAction: () => Promise<void> }) {
-  return <GlassActionButton type="submit" size="lg" material="tinted" className={INK} pendingLabel={pending} successLabel={done} errorLabel={AC.tryAgain} onAction={onAction}>{label}</GlassActionButton>
+  return <ActionButton type="submit" size="lg" material="tinted" className={INK} pendingLabel={pending} successLabel={done} errorLabel={AC.tryAgain} onAction={onAction}>{label}</ActionButton>
 }
 
 function Go({ to, children }: { to: string; children: string }) {
