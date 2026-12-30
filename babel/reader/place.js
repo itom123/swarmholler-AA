@@ -16,7 +16,6 @@ const FIRST_PAGES = 3
 const CHECK_MS = 1500
 const NOT_WHOLE = Symbol('without its notes')
 const ANY = ''
-const NOT_ADDED = new Set(['on_shelf', 'wrong_edition', 'invalid_request'])
 const WITH_THE_BOOK = ['title', 'author', 'addedAt', 'paper', 'shelf', 'shelfName', 'section', 'order']
 
 const books = new Map()
@@ -209,12 +208,10 @@ export function note(book, marked = false) {
   plan(marked ? SOON_MS : TURN_MS)
 }
 
-export const needsAddition = (id) => !entryOf(id)?.revision
-
-export function begin(book, fromRead = false) {
+export function begin(book) {
   const isNew = !books.has(book.id) && !entryOf(book.id)?.revision
   note(book)
-  change(book.id, { markedAt: Date.now(), ...(isNew && { book: plain(book), adding: fromRead }) })
+  change(book.id, { markedAt: Date.now(), ...(isNew && { book: plain(book) }) })
 }
 
 export function noteMarks(id) {
@@ -429,8 +426,6 @@ async function copyOf(id) {
   return { since, base, tag, marked, over, book, marks: marked > over ? await engine.getMarks(id) : null }
 }
 
-const additionOf = (id) => (entryOf(id)?.adding ? { adding: true } : {})
-
 async function send(id, tries = 0) {
   hand.save(id)
   const entry = { ...NOTHING, ...entryOf(id) }
@@ -448,7 +443,7 @@ async function send(id, tries = 0) {
   if (entry.wanted && entry.marked) await look(id)
   const { since, base, tag, marked, over, book, marks } = await alone(id, () => copyOf(id))
   if (!book) return
-  const body = { base, book, by: writerOf(id), ...additionOf(id) }
+  const body = { base, book, by: writerOf(id) }
   const packed = marks && await packMarks(marks)
   const tooMany = packed?.data?.length > MOST_MARKS
   if (packed && !tooMany && packed.tag !== tag) body.marks = packed.data ? packed : null
@@ -462,16 +457,8 @@ async function send(id, tries = 0) {
       return send(id)
     }
     const now = { ...NOTHING, ...entryOf(id) }
-    write(id, { ...now, as, of, revision, by: body.by, book: body.book, adding: undefined, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
+    write(id, { ...now, as, of, revision, by: body.by, book: body.book, ...(marks && { tag: packed.tag, pages: pageTags(marks), marked: Math.max(0, (now.marked ?? 0) - marked), over: 0 }) })
   } catch (failure) {
-    if (body.adding && NOT_ADDED.has(failure.code)) {
-      change(id, { adding: undefined })
-      return send(id, tries)
-    }
-    if (body.adding && failure.record?.removed && tries < MOST_TRIES) {
-      change(id, { revision: failure.record.revision })
-      return send(id, tries + 1)
-    }
     if (failure.status === 413 && (tooMany || 'marks' in body)) {
       if (!over) host.tooMuch()
       change(id, { over: marked })
@@ -519,7 +506,7 @@ export async function leave() {
 export function lastWords() {
   for (const [id, book] of books) {
     if (!isNews(id) || apart.has(id) || !isKnownType(id)) continue
-    const body = { base: entryOf(id)?.revision ?? 0, book: plain(book), by: writerOf(id), ...additionOf(id) }
+    const body = { base: entryOf(id)?.revision ?? 0, book: plain(book), by: writerOf(id) }
     if (JSON.stringify(body).length < LAST_WORDS) void ask('PUT', addressOf(id), body, { keepalive: true }).catch(() => {})
   }
 }

@@ -1,153 +1,186 @@
 from __future__ import annotations
 
+import base64
+import contextlib
+import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import threading
 import time
-import unicodedata
 from contextlib import closing
+from pathlib import Path
 
-import httpx
-
+import closed_browser
+import covers
+import jacket_studio
 from watchdog import Watched
 
+FOLDER = "jackets"
 DAY = 86400
-MAX_PER_DAY = 24
-CHOICES = {
-    "tone": ("pale", "deep"),
-    "face": ("serif", "grotesk"),
-    "weight": ("regular", "bold"),
-    "align": ("start", "end", "step"),
-    "position": ("high", "middle", "low"),
-    "scale": ("quiet", "display", "poster"),
-}
-BRIEF = (
-    "Design a single-colour typographic book jacket. You receive only the shape of its text. "
-    "Compose for its script, word lengths, title to byline ratio and negative space. "
-    "Cloth hue, lettering, script-specific columns and fitting are local. Choose tone, title face, "
-    "weight, alignment, vertical position and maximum scale. Step staggers successive title lines. "
-    "Return only one JSON object with one choice per key: " + json.dumps(CHOICES)
-)
+MOST_A_DAY = 12
+MOST_ATTEMPTS = 3
+WAIT_SECONDS = 600
+AWAY_SECONDS = 1800
+LOOK_SECONDS = 10
+MOST_LETTERS = 160
+RECIPE = 1
+VISIBLE = "EXISTS (SELECT 1 FROM covers v WHERE v.sha256=r.sha256 AND v.width IS NOT NULL AND v.hidden=0)"
 BARE = (
-    "i.kind='book' AND i.deleted_at IS NULL AND f.cover_key IS NULL AND COALESCE(c.width,0)=0 AND COALESCE(c.hidden,0)=0 "
-    "AND NOT EXISTS (SELECT 1 FROM reading_shelf b WHERE b.user_id=r.user_id AND b.sha256=r.sha256 "
-    "AND b.removed=0 AND json_extract(b.book,'$.look.own'))"
+    f"SELECT DISTINCT r.user_id, r.sha256 FROM reading_shelf r WHERE r.removed=0 AND NOT {VISIBLE} AND NOT EXISTS "
+    "(SELECT 1 FROM reading_shelf o WHERE o.user_id=r.user_id AND o.sha256=r.sha256 AND o.removed=0 AND json_extract(o.book,'$.look.own'))"
 )
-SOURCE = (
-    " FROM jacket_requests r JOIN item_files f ON f.item_id=r.item_id AND f.sha256=r.sha256 "
-    "JOIN items i ON i.id=f.item_id LEFT JOIN covers c ON c.sha256=r.sha256 "
-)
-SHOWN = (
-    "SELECT r.user_id, r.sha256, d.design" + SOURCE + "JOIN jacket_designs d ON d.sha256=r.sha256 "
-    "WHERE d.design IS NOT NULL AND " + BARE
-)
+MADE = "SELECT key, width, height, tint FROM jackets WHERE width IS NOT NULL"
 WAITING = (
-    "SELECT r.user_id, r.item_id, r.sha256, i.title, i.authors" + SOURCE +
-    "JOIN users u ON u.id=r.user_id LEFT JOIN cover_searches s ON s.item_id=i.id "
-    "WHERE u.status='active' AND (u.account_scope='library' OR EXISTS "
-    "(SELECT 1 FROM product_access WHERE user_id=u.id AND product='library' AND status='granted')) "
-    "AND (i.owner_id=u.id OR i.visibility='public' OR u.role='admin') "
-    "AND EXISTS (SELECT 1 FROM reading_shelf b WHERE b.user_id=r.user_id AND b.sha256=r.sha256 AND b.removed=0) "
-    "AND (c.status='none' OR (c.status IS NULL AND f.extension='txt')) AND (s.status IS NULL OR s.status='none') "
-    "AND r.asked>:since AND " + BARE
+    f"SELECT b.user_id, i.* FROM ({BARE}) b JOIN users u ON u.id=b.user_id JOIN item_files f ON f.sha256=b.sha256 JOIN items i ON i.id=f.item_id "
+    "LEFT JOIN covers c ON c.sha256=b.sha256 LEFT JOIN cover_searches s ON s.item_id=i.id "
+    "WHERE i.deleted_at IS NULL AND i.metadata_state NOT IN ('queued','enriching') AND (i.owner_id=u.id OR i.visibility='public' OR u.role='admin') AND u.status='active' "
+    "AND (u.account_scope='library' OR EXISTS (SELECT 1 FROM product_access p WHERE p.user_id=u.id AND p.product='library' AND p.status='granted')) "
+    "AND (c.status IN ('none','failed') OR c.hidden=1 OR c.sha256 IS NULL AND f.extension='txt') AND (s.status IS NULL OR s.status='none' OR c.hidden=1) "
+    "ORDER BY i.created_at DESC, i.id, b.user_id"
+)
+CLAIM = (
+    "INSERT INTO jackets(key,attempts,tried_at) VALUES(:key,1,:now) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1, tried_at=:now "
+    "WHERE width IS NULL AND attempts<:most AND tried_at<=:now-:wait*attempts"
 )
 
 
-def configured() -> bool:
-    return all(os.environ.get(key, '').strip() and not os.environ[key].startswith('<') for key in ('BABEL_JACKET_MODEL', 'BABEL_LLM_API_KEY', 'BABEL_LLM_BASE_URL'))
+def model() -> str:
+    return os.environ.get("BABEL_JACKET_MODEL", "").strip() or "opus"
 
 
-def enabled(conn: sqlite3.Connection) -> bool:
-    return configured() and bool(conn.execute("SELECT 1 FROM settings WHERE key='llm_enabled' AND value='true'").fetchone())
+def is_on() -> bool:
+    return os.environ.get("BABEL_JACKETS", "1") != "0" and jacket_studio.program() is not None and closed_browser.program() is not None
 
 
-def request(conn: sqlite3.Connection, user: int, stored: sqlite3.Row) -> None:
-    sha = stored["sha256"]
-    if not enabled(conn) and not conn.execute("SELECT 1 FROM jacket_designs WHERE sha256=? AND design IS NOT NULL", (sha,)).fetchone():
-        return
-    conn.execute(
-        "INSERT OR IGNORE INTO jacket_requests(user_id,item_id,sha256,asked) "
-        "SELECT r.user_id, i.id, f.sha256, ? FROM reading_shelf r JOIN item_files f ON f.sha256=r.sha256 "
-        "JOIN items i ON i.id=f.item_id LEFT JOIN covers c ON c.sha256=f.sha256 "
-        "WHERE r.user_id=? AND r.sha256=? AND i.id=? AND f.extension IN ('txt','pdf','epub') AND " + BARE,
-        (int(time.time()), user, sha, stored["item_id"]),
-    )
+def allowed(conn: sqlite3.Connection) -> bool:
+    return bool(conn.execute("SELECT 1 FROM settings WHERE key='llm_enabled' AND value='true'").fetchone())
 
 
-def shape(text: str) -> dict:
-    letters = [letter for letter in text[:256] if letter.isalpha()]
-    return {
-        "letters": len(letters),
-        "words": [len(word) for word in text[:256].split()[:12]],
-        "wide": sum(unicodedata.east_asian_width(letter) in ('W', 'F') for letter in letters),
-        "rtl": any(unicodedata.bidirectional(letter) in ('R', 'AL') for letter in letters),
-        "twoParts": ':' in text or '：' in text,
-    }
+def _known(item: dict, field: str):
+    suggested = (item.get("suggestion") or {}).get("fields") or {}
+    return item["meta"].get(field) or suggested.get(field)
 
 
-def outline(row: sqlite3.Row) -> dict:
-    authors = [author[:128] for author in json.loads(row["authors"])[:6] if isinstance(author, str)]
-    return {"title": shape(row["title"] or ""), "byline": shape(' '.join(authors))}
+def _listed(value) -> list[str]:
+    return [str(one) for one in value if one] if isinstance(value, list) else [str(value)] if value else []
 
 
-def design(outline: dict) -> dict:
-    payload = {
-        "model": os.environ["BABEL_JACKET_MODEL"], "max_tokens": 160,
-        "response_format": {"type": "json_object"}, "thinking": {"type": "disabled"},
-        "messages": [{"role": "system", "content": BRIEF}, {"role": "user", "content": json.dumps(outline)}],
-    }
-    url = os.environ["BABEL_LLM_BASE_URL"].rstrip('/') + '/chat/completions'
-    with httpx.stream('POST', url, headers={"Authorization": 'Bearer ' + os.environ["BABEL_LLM_API_KEY"]}, json=payload, timeout=30) as response:
-        response.raise_for_status()
-        data = bytearray()
-        for block in response.iter_bytes(8192):
-            data.extend(block)
-            if len(data) > 16384:
-                raise ValueError('Reply too large')
-    return json.loads(json.loads(data)["choices"][0]["message"]["content"])
+def title_of(item: dict) -> str:
+    return " ".join(str(_known(item, "title") or "").split())
 
 
-def run_one(conn: sqlite3.Connection, designer=design) -> bool:
-    now = int(time.time())
-    params = {"since": now - DAY}
-    if not enabled(conn) or not conn.execute("SELECT 1 FROM jacket_requests WHERE asked>:since LIMIT 1", params).fetchone():
-        return False
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("SELECT count(*) FROM jacket_designs WHERE started>:since", params).fetchone()[0] >= MAX_PER_DAY:
-            return False
-        row = conn.execute(WAITING + " AND NOT EXISTS (SELECT 1 FROM jacket_designs d WHERE d.sha256=r.sha256) ORDER BY r.asked LIMIT 1", params).fetchone()
-        if not row:
-            return False
-        conn.execute("INSERT INTO jacket_designs(sha256,started) VALUES(?,?)", (row["sha256"], now))
-        if not conn.execute(WAITING + " AND r.user_id=:user_id AND r.item_id=:item_id AND r.sha256=:sha256", {**params, **dict(row)}).fetchone():
-            conn.execute("DELETE FROM jacket_designs WHERE sha256=?", (row["sha256"],))
-            return True
+def key_of(item: dict) -> str:
+    told = [RECIPE, item["file"]["sha256"], title_of(item), _listed(_known(item, "authors"))]
+    return hashlib.sha256(json.dumps(told, ensure_ascii=False).encode("utf-8", "replace")).hexdigest()
+
+
+def order_for(item: dict) -> dict:
+    told = {name: _known(item, name) for name in ("language", "year", "publisher", "subjects", "keywords")}
+    told["keywords"] = [word for word in _listed(told["keywords"]) if word != "excerpt"]
+    return {"title": title_of(item), "authors": _listed(_known(item, "authors")), "kind": "book" if item["kind"] == "book" else "paper", **{name: value for name, value in told.items() if value}}
+
+
+def shown(row: sqlite3.Row) -> dict:
+    return {"width": row["width"], "height": row["height"], "tint": row["tint"], "version": row["key"][:16]}
+
+
+def file_of(data: Path, key: str, width: int) -> Path:
+    return data / FOLDER / f"{key}-{width}.webp"
+
+
+def of_item(conn: sqlite3.Connection, user_id: int, item: dict) -> sqlite3.Row | None:
+    if item["file"]["cover"] or not conn.execute(f"SELECT 1 FROM ({BARE}) WHERE user_id=? AND sha256=?", (user_id, item["file"]["sha256"])).fetchone():
+        return None
+    return conn.execute(f"{MADE} AND key=?", (key_of(item),)).fetchone()
+
+
+def read(data: Path, row: sqlite3.Row, width: int) -> bytes | None:
+    for one in sorted((one for one in covers.WIDTHS if one <= width), reverse=True):
+        with contextlib.suppress(OSError):
+            return file_of(data, row["key"], one).read_bytes()
+    return None
+
+
+def drawing_of(data: Path, key: str) -> Path:
+    return data / FOLDER / f"{key}.svg"
+
+
+def keep(data: Path, key: str, made: dict) -> None:
+    (data / FOLDER).mkdir(parents=True, exist_ok=True)
+    pictures = {file_of(data, key, width): base64.b64decode(picture) for width, picture in made["pictures"]}
+    for target, content in {**pictures, drawing_of(data, key): made["drawing"].encode("utf-8")}.items():
+        part = target.with_suffix(".part")
+        part.write_bytes(content)
+        os.replace(part, target)
+
+
+def drawn_before(data: Path, key: str, order: dict) -> dict | None:
     try:
-        result = designer(outline(row))
-    except (ValueError, TypeError, KeyError, IndexError, RecursionError, httpx.HTTPError):
-        return True
-    if not isinstance(result, dict) or set(result) != set(CHOICES) or any(result[key] not in options for key, options in CHOICES.items()):
-        return True
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
-        current = conn.execute(WAITING + " AND r.user_id=:user_id AND r.item_id=:item_id AND r.sha256=:sha256", {**params, **dict(row)}).fetchone()
-        if enabled(conn) and current:
-            conn.execute("UPDATE jacket_designs SET design=? WHERE sha256=?", (json.dumps(result), row["sha256"]))
+        drawing = jacket_studio.cleaned(drawing_of(data, key).read_text(encoding="utf-8"), order["title"], order["authors"])
+    except (OSError, ValueError):
+        return None
+    return {**jacket_studio.finished(drawing), "drawing": drawing}
+
+
+def next_order(server, conn: sqlite3.Connection) -> tuple[str, dict] | None:
+    now = int(time.time())
+    if conn.execute("SELECT count(*) FROM jackets WHERE tried_at>?", (now - DAY,)).fetchone()[0] >= MOST_A_DAY:
+        return None
+    for row in conn.execute(WAITING).fetchall():
+        item = server.item_for(conn, {"id": row["user_id"]}, row)
+        if not 0 < len(title_of(item)) <= MOST_LETTERS:
+            continue
+        key = key_of(item)
+        taken = conn.execute(CLAIM, {"key": key, "now": now, "most": MOST_ATTEMPTS, "wait": WAIT_SECONDS}).rowcount
+        conn.commit()
+        if taken:
+            return key, order_for(item)
+    return None
+
+
+def run_one(server, conn: sqlite3.Connection, designer) -> bool:
+    found = next_order(server, conn) if allowed(conn) else None
+    if not found:
+        return False
+    key, order = found
+    try:
+        made = drawn_before(server.DATA_DIR, key, order) or designer(order)
+        keep(server.DATA_DIR, key, made)
+        conn.execute("UPDATE jackets SET width=?, height=?, tint=?, error=NULL WHERE key=?", (made["width"], made["height"], made["tint"], key))
+        said = "is designed"
+    except (jacket_studio.Away, closed_browser.NoBrowser) as reason:
+        conn.execute("UPDATE jackets SET attempts=attempts-1, tried_at=0, error=? WHERE key=?", (str(reason)[:300], key))
+        conn.commit()
+        raise
+    except (ValueError, KeyError, OSError, closed_browser.Trouble, jacket_studio.cover_make.NoCover, subprocess.SubprocessError) as problem:
+        said = f"failed: {type(problem).__name__}: {problem}"[:300]
+        conn.execute("UPDATE jackets SET error=? WHERE key=?", (said, key))
+    conn.commit()
+    print(f"jacket {key[:8]} {said}", flush=True)
     return True
 
 
 class Lane(Watched):
     def __init__(self, server):
-        super().__init__('jackets')
+        super().__init__("jackets")
         self.server = server
         self.halt = threading.Event()
+        self.studio = jacket_studio.Studio(model(), self.beat)
 
     def run(self) -> None:
         with closing(self.server.db()) as conn:
             while not self.halt.is_set():
-                self.rest(self.halt, 1 if run_one(conn) else 10)
+                self.beat()
+                try:
+                    if run_one(self.server, conn, self.studio.design):
+                        continue
+                    self.rest(self.halt, LOOK_SECONDS)
+                except (jacket_studio.Away, closed_browser.NoBrowser) as reason:
+                    print(f"jackets wait {AWAY_SECONDS}s: {reason}", flush=True)
+                    self.rest(self.halt, AWAY_SECONDS)
 
     def interrupt(self) -> None:
         self.halt.set()
+        self.studio.interrupt()

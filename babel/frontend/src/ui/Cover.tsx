@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ElementType, type Ref } from 'react'
-import { jacketWithDesign, jacketOf } from '@/library/cloth'
+import { jacketOf } from '@/library/cloth'
 import { paint } from '@/library/jacket'
-import { picturesOf, USUAL_SHAPE } from '@/library/covers'
+import { artOf, picturesOf, USUAL_SHAPE } from '@/library/covers'
 import { isArrival, labelOf, type Book } from '@/library/user-library'
 import './cover.css'
 
@@ -12,7 +12,7 @@ type Props<T extends ElementType> = Own<T> & Omit<ComponentPropsWithoutRef<T>, k
 
 function Picture({ item, sizes, eager, onLost }: { item: Extract<Book, { file: unknown }>; sizes: string; eager: boolean; onLost: () => void }) {
   const [isShown, setShown] = useState(false)
-  const { width, height } = item.file.cover!
+  const { width, height } = artOf(item)!
   const ref = useCallback((picture: HTMLImageElement | null) => { if (picture?.complete && picture.naturalWidth) setShown(true) }, [])
   return (
     <img
@@ -27,7 +27,7 @@ function Binding({ book, cloth, small, aspect }: { book: Book; cloth?: string | 
   const { title, authors } = labelOf(book)
   useLayoutEffect(() => {
     const canvas = ref.current!
-    const jacket = cloth ? { ...jacketWithDesign(book), cloth } : jacketWithDesign(book)
+    const jacket = cloth ? { ...jacketOf(book), cloth } : jacketOf(book)
     const draw = (width: number) => paint(canvas, jacket, aspect, Math.min(1024, Math.ceil(width * Math.max(2, devicePixelRatio))), small)
     const observer = new ResizeObserver(([entry]) => {
       if (entry.contentRect.width) draw(entry.contentRect.width)
@@ -49,11 +49,11 @@ function Binding({ book, cloth, small, aspect }: { book: Book; cloth?: string | 
 export function Cover<T extends ElementType = 'span'>({ as, book, sizes, eager = false, small = false, shape, cloth, className = '', style, ref, ...rest }: Props<T>) {
   const Host: ElementType = as ?? 'span'
   const item = isArrival(book) ? null : book
-  const art = item?.file.cover ?? null
+  const art = item && artOf(item)
   const [failed, setFailed] = useState<string | null>(null)
   const hasArt = art !== null && failed !== art.version && !lost.has(art.version)
   const aspect = hasArt ? art.width / art.height : shape ?? USUAL_SHAPE
-  const look: CSSProperties & Record<`--${string}`, string | number> = { '--shape': aspect, ...(hasArt ? { '--tint': `#${art.tint}` } : { '--cloth': cloth ?? jacketWithDesign(book).cloth }), ...style }
+  const look: CSSProperties & Record<`--${string}`, string | number> = { '--shape': aspect, ...(hasArt ? { '--tint': `#${art.tint}` } : { '--cloth': cloth ?? jacketOf(book).cloth }), ...style }
   return (
     <Host
       ref={ref} className={`cover ${className}`} style={look} data-cover={book.id} data-kind={book.kind} data-small={small || undefined}
