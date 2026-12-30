@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
 const FAKES = {
-  '../js/text.js': 'export class Numbers { constructor(meta) { this.meta = meta } page() { return "theirs" } }; export const plain = (text) => text',
+  '../js/text.js': 'export class Numbers { constructor(meta) { this.meta = meta } page() { return "theirs" } name(n) { return this.meta.nums?.labels ? this.meta.nums.labels[n - 1] || `(${n})` : String(n) } }; export const plain = (text) => text',
   '../js/textbook.js': 'export const printOf = async () => "key"',
   '../js/icons.js': 'export const nameIt = () => {}',
   '../js/textmarks.js': 'export const notesOn = () => []',
@@ -170,6 +170,23 @@ test('a printed number leads to the page on which it begins', () => {
   assert.equal(pageWith(labels, 'rain'), null)
   const meta = { text: { prints: 1 }, nums: { labels } }
   assert.deepEqual([new Numbers(meta).page('5'), new Numbers({ ...meta, text: {} }).page('5')], [8, 'theirs'])
+})
+
+const namesOf = (labels, more = {}) => { const names = new Numbers({ nums: { v: 1, labels }, ...more }); return labels.map((_, k) => names.name(k + 1)) }
+
+test('the file names of a scanner are not the names of pages', () => {
+  assert.deepEqual(namesOf(['cov001.pdg', 'leg001.pdg', '!00001.pdg', '000001.pdg', '000106.pdg', 'An archive']), ['(1)', '(2)', '(3)', '1', '106', '(6)'])
+  assert.deepEqual(namesOf(['docu0333.JPG', 'docu0334.JPG', 'docu0334.JPG']), ['1', '2', '3'])
+})
+
+test('letters that a converter counted are not the names of pages', () => {
+  assert.deepEqual(namesOf(['A', 'B', 'AA', 'BBBB']), ['1', '2', '3', '4'])
+  assert.deepEqual(namesOf(['A', 'BB', 'CCCC', '7']), ['(1)', '(2)', '(3)', '7'])
+})
+
+test('the names that a publisher gave stay', () => {
+  for (const labels of [['Front Cover', 'i', 'ii', 'iii', '1', '2', 'Back Cover'], ['A', 'B', 'I', 'II', 'III', '1'], ['S. 12', 'A-3', '104–105']]) assert.deepEqual(namesOf(labels), labels)
+  assert.deepEqual(namesOf(['000001.pdg', 'x'], { text: { prints: 1 } }), ['000001.pdg', 'x'])
 })
 
 test('the names of the pages come with the book', () => {

@@ -1,5 +1,6 @@
 import { Numbers } from '../js/text.js'
 import { printOf } from '../js/textbook.js'
+import { namesIn } from './labels.js'
 import { EDITION, isPrinted, pageWith } from './printed.js'
 
 const SETTER = '/type/worker.js'
@@ -23,7 +24,12 @@ export async function inEdition(edition, blob, job) {
   try { return await job() } finally { older.delete(key) }
 }
 
-const { page } = Numbers.prototype
+const { name, page } = Numbers.prototype
+Numbers.prototype.name = function (n) {
+  const nums = isPrinted(this.meta) ? this.meta.nums : namesIn(this.meta.nums)
+  if (nums === this.meta.nums) return name.call(this, n)
+  return name.call(Object.create(this, { meta: { value: { ...this.meta, nums } } }), n)
+}
 Numbers.prototype.page = function (name, ...how) {
   const { nums, rtl } = this.meta
   return (isPrinted(this.meta) && nums?.labels && pageWith(nums.labels, name, rtl)) || page.call(this, name, ...how)

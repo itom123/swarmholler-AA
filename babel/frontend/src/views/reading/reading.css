@@ -336,6 +336,12 @@ button.line__mark {
   inset: 1px 10.5px 9px;
 }
 
+.stand__page {
+  overflow: hidden;
+  padding-block: 4px;
+  text-overflow: ellipsis;
+}
+
 .stand__pick {
   position: relative;
   display: grid;

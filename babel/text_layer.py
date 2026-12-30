@@ -12,6 +12,7 @@ _PART = re.compile(r"<\|det\|>\s*(\w+)?[^\[<\n]*\[(\d+),\s*(\d+),\s*(\d+),\s*(\d
 _TOKEN = re.compile(r"<[|｜][^<>]*[|｜]>")
 _MARKUP = re.compile(r"</?(?:table|tr|td|th|thead|tbody|br|b|i|u|sup|sub|center)\b[^>]*>", re.I)
 _UNREADABLE = re.compile(r"\[(?:unreadable|no text[^\]]*)\]", re.I)
+_INVENTED = re.compile(r"[^\n<]*关于使用部分(?:闲置|置闲)募集资金进行现金管理[^\n<]*")
 _RAISED = re.compile(r"\s*\\\(\s*(?:\{\})?\s*[\^_]\s*\{?([^{}\\]*)\}?\s*\\\)")
 _FORMULA = re.compile(r"\\[()\[\]]")
 _WIDE = "\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6"
@@ -60,7 +61,7 @@ def parts(answer: str) -> list[tuple[str, tuple[int, int, int, int], str]]:
     for number, head in enumerate(heads):
         end = heads[number + 1].start() if number + 1 < len(heads) else len(answer)
         text = _RAISED.sub(r"\1", answer[head.end():end])
-        text = _MARKUP.sub(" ", _TOKEN.sub(" ", _UNREADABLE.sub(" ", _FORMULA.sub(" ", text))))
+        text = _MARKUP.sub(" ", _TOKEN.sub(" ", _UNREADABLE.sub(" ", _INVENTED.sub(" ", _FORMULA.sub(" ", text)))))
         box = tuple(int(value) for value in head.groups()[1:])
         if text.strip() and box[2] > box[0] and box[3] > box[1] and (box, text) not in seen:
             seen.add((box, text))

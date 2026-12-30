@@ -42,6 +42,7 @@ _PLACE = re.compile(r"\[(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\](?=\s*<\|/det\|>)")
 _HEADER = re.compile(r"<\|det\|>\s*(\w+)?[^<\n]*<\|/det\|>")
 _TOKEN = re.compile(r"<[|｜][^<>]*[|｜]>")
 _MARKUP = re.compile(r"</?(?:table|tr|td|th|thead|tbody|br|b|i|u|sup|sub|center)\b[^>]*>", re.I)
+_INVENTED = re.compile(r"[^\n<]*关于使用部分(?:闲置|置闲)募集资金进行现金管理[^\n<]*")
 _UNREADABLE = re.compile(r"\[(?:unreadable|no text[^\]]*)\]", re.I)
 
 
@@ -209,7 +210,7 @@ def free_port() -> int:
 
 def plain_text(answer: str) -> str:
     text = _HEADER.sub("\n", answer).split(BLOCK)[0]
-    text = _MARKUP.sub(" ", _TOKEN.sub(" ", _UNREADABLE.sub(" ", text)))
+    text = _MARKUP.sub(" ", _TOKEN.sub(" ", _UNREADABLE.sub(" ", _INVENTED.sub(" ", text))))
     lines: list[str] = []
     for line in (re.sub(r"\s+", " ", raw).strip() for raw in text.splitlines()):
         if line and lines[-3:] != [line] * 3:
