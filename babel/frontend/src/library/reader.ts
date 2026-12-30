@@ -59,8 +59,6 @@ export type LightActs = {
 }
 export type Desk = {
   light: HTMLCanvasElement
-  lamps: HTMLCanvasElement
-  room(): { left: number; right: number; top: number }
   shown(isLit: boolean, ground: string): void
 }
 
@@ -76,7 +74,7 @@ export type Engine = {
   remove(names: readonly string[]): Promise<void>
   shelve(names: readonly string[], shelf: string | null): Promise<void>
   arrange(shelves: readonly Partial<ShelfName>[]): Promise<string[]>
-  desk?: { open(desk: Desk): void; close(): void; turn(step: number): void; moved(): void }
+  desk?: { open(desk: Desk): void; close(): void; turn(step: number): void }
   lights?: LightActs
 }
 
@@ -396,7 +394,6 @@ export function layDesk(next: Desk): () => void {
 
 export const lights = (): LightActs | undefined => engine?.lights
 export const deskTurned = (step: number) => engine?.desk?.turn(step)
-export const deskMoved = () => engine?.desk?.moved()
 
 export const tellReader = () => void engine?.news?.()
 

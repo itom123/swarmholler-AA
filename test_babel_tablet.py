@@ -321,13 +321,22 @@ class Sending(TabletCase):
         self.conn.commit()
         self.assertEqual((self.post(f"/notes/{self.name}.metadata", b"{}")[0], self.home_of_files.exists()), (401, False))
 
+    def test_the_list_of_documents_is_kept_and_checked(self):
+        listing = f"{self.name}\n{uuid.uuid4()}\n".encode()
+        self.assertEqual(self.post("/documents", listing)[:2], (200, "ok\n"))
+        for wrong in (b"", b"../x\n", f"{self.name} more\n".encode()):
+            self.assertEqual(self.post("/documents", wrong)[0], 400)
+        self.assertEqual(self.held()["documents.txt"], listing)
+        self.assertEqual(self.post("/documents", listing, key=self.reading)[0], 404)
+
     def test_only_known_names_are_kept(self):
-        good = (f"{self.name}.metadata", f"{self.name}.content", f"{self.name}.pagedata", f"{self.name}/{uuid.uuid4()}.rm", f"{self.name}/12-metadata.json", f"{self.name}.highlights/{uuid.uuid4()}.json")
+        good = (f"{self.name}.metadata", f"{self.name}.content", f"{self.name}.pagedata", f"{self.name}/{uuid.uuid4()}.rm", f"{self.name}/12-metadata.json", f"{self.name}.highlights/{uuid.uuid4()}.json", f"{self.name}/{uuid.uuid4()}/{uuid.uuid4()}.png")
         for name in good:
             self.assertEqual(self.post(f"/notes/{name}", b"x")[0], 200, name)
         for name in (
             "../../user-library.sqlite3", f"{self.name}/../../x.rm", f"{self.name}/%2e%2e/x.rm", f"{self.name}\\x.rm", f"{self.name}.pdf", f"{self.name}.metadata/", f"{self.name}.metadata%00", "C:/x.rm",
             f"{self.name}.metadata:stream", f"{self.name.upper()}.metadata", f"{self.name}/123456.rm", "", "con.metadata", f"{self.name}.metadata%0a",
+            f"{self.name}/{uuid.uuid4()}/{uuid.uuid4()}.svg", f"{self.name}/{uuid.uuid4()}/x.png", f"{self.name}/{uuid.uuid4()}/{uuid.uuid4()}/{uuid.uuid4()}.png",
         ):
             self.assertEqual(self.post(f"/notes/{name}", b"x")[0], 404, name)
         self.assertEqual(set(self.held()), {f"notes/{name}" for name in good})

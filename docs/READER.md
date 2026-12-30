@@ -429,16 +429,17 @@ A [notebook](PAPER.md#notebooks) is not a book of Folio. Its pages are usual ele
 
 1. The frame of the reader stays invisible and awake (`lend` in `realm.js`), and shows no book.
 2. `desk.js` lays a white plane in the scene of Folio. The lamps, the sun and the rain light it with the same program as the paper of a book.
-3. The picture of the plane goes to the canvas `.desk__light`. It lies over the table and the pages with `mix-blend-mode: multiply`. Thus white paper takes the light, and ink stays dark. The lamps themselves go to a second canvas above it.
+3. The picture of the plane goes to the canvas `.desk__light`. It lies over the table and the pages with `mix-blend-mode: multiply`. Thus white paper takes the light, and ink stays dark. The light is soft, so 0.4 points for each pixel of the page are enough (`FINE`).
 4. The controls (`LightPanel.tsx`) change the settings of Folio's `lighting`, which a book uses too.
 
 Rules:
 
-- **The engine draws only when the light changes.** A candle moves, so it draws about 30 frames in a second. By day and by a desk lamp it draws nothing while a page scrolls.
-- **A lamp stands beside the page** (`standOf` in `table.js`). `Reading.tsx` tells how much room is there. On a phone only a part of the lamp is in sight.
-- **Folio makes its lamps for a page that leans** by `READ_PITCH`. Each lamp has to lean by the same angle, or a candle does not stand in its holder.
+- **Only the light is in sight, never the lamp.** A book stays in its place, but the pages of a notebook move. A lamp on the table would lie on each page that goes by. So it stands just outside the table (`standOf` in `table.js`), as in a book, where the owner does not see it either. The arrows and the small copy of the page go away while a page moves.
+- **The engine draws only when the light changes.** A candle draws 30 frames in a second, and 20 on a phone. By day and by a desk lamp it draws nothing.
+- **The hidden reader rests.** While a notebook is open (`app.isElsewhere`), the reader does not colour or measure its own glass. It had done this for each flicker of a candle: a slow phone then showed 6 frames in a second.
+- **The colour of the table is set on the table itself, not as a variable.** A variable goes down to each element, so the browser calculates the style of all pages again. For the same reason `light.js` changes the colours of the buttons in larger steps here (`CALM`).
 - **The veil starts and ends without a step** (`shareOf`). By full day it is not there at all.
-- **`close` gives everything back:** the lamps, `lighting.app` and `lighting.at`. A book that opens next must not see a difference.
+- **`close` gives everything back:** the size of the picture, `lighting.app` and `lighting.at`. A book that opens next must not see a difference.
 - If the engine cannot start, the shelf's simple light stays on the table.
 
 **The checks.** `test_reader_desk.mjs` and the part `notebook` of `tools/reader_check.mjs` check the light on a notebook: each lamp, its side and its colour, dark pages, the day after the last lamp, and a book after the notebook. `test_reader_light.mjs` checks the calculation, and `test_reader_glass.mjs` checks the glass. The parts `lights` and `shelfLights` of `tools/reader_check.mjs` put on the lamps, the weather and the walls, in a book and on the shelf. It looks at the picture on the screen: light or dark, the colour of white, the colours of a slider, the contrast of all signs and words, and the edge below the header. A new lamp goes into `LAMPS` there. `--pictures <folder>` keeps the pictures. Look at them after each change to the light.

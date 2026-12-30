@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import http.client
@@ -81,6 +82,7 @@ LAYERS = """
 CREATE TABLE layers(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, format INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE sheets(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, template TEXT NOT NULL, left REAL NOT NULL, top REAL NOT NULL, wide REAL NOT NULL,
   high REAL NOT NULL, screen REAL NOT NULL, small BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE pictures(revision TEXT NOT NULL, name TEXT NOT NULL, owner TEXT NOT NULL, data BLOB, PRIMARY KEY(revision, name)) WITHOUT ROWID;
 PRAGMA application_id=1112558641;
 PRAGMA user_version=1;
 """
@@ -860,6 +862,34 @@ class Notebooks(PaperCase):
         _, first, second, _ = self.diary()
         self.assertEqual(self.ask("/paper/sheets", {"revisions": [first, second]}), {"sheets": {first: {"small": first}, second: {"small": second}}})
         self.assertEqual(self.ask("/paper/sheets", {"revisions": [second], "whole": True}), {"sheets": {second: {"whole": second}}})
+
+    def hang(self, revision: str, data: bytes | None, owner: int = OWNER, ending: str = "png") -> dict:
+        name = f"{uuid.uuid4()}.{ending}"
+        self.held.execute("INSERT INTO pictures VALUES(?,?,?,?)", (revision, name, str(owner), data))
+        return {"revision": revision, "name": name}
+
+    def test_only_the_owner_gets_a_picture_of_a_page(self):
+        _, first, second, _ = self.diary()
+        png, jpg = b"\x89PNG\r\n\x1a\nmade up", b"\xff\xd8\xffmade up"
+        asked = self.hang(first, png)
+        self.assertEqual(self.ask("/paper/picture", asked), {"type": "image/png", "data": base64.b64encode(png).decode()})
+        self.assertEqual(self.ask("/paper/picture", self.hang(second, jpg, ending="jpg"))["type"], "image/jpeg")
+        self.share(first)
+        for who in (ADMIN, MEMBER):
+            self.refused(404, "not_found", "/paper/picture", asked, who)
+        self.refused(401, "unauthenticated", "/paper/picture", asked, None)
+
+    def test_a_picture_that_waits_is_no_picture_or_belongs_elsewhere_is_not_there(self):
+        _, first, second, _ = self.diary()
+        theirs = self.notes.page(self.notes.document("Theirs", owner=MEMBER), ink=True)
+        self.drawn(theirs, owner=MEMBER)
+        png = b"\x89PNG\r\n\x1a\nmade up"
+        for asked in (self.hang(first, None), self.hang(first, b"<svg onload=x>"), self.hang(theirs, png, MEMBER), {**self.hang(first, png), "revision": second}):
+            self.refused(404, "not_found", "/paper/picture", asked)
+        for asked in ({"revision": first}, {"revision": first, "name": "../x.png"}, {"revision": first, "name": f"{uuid.uuid4()}.svg"}):
+            self.refused(400, "invalid_request", "/paper/picture", asked)
+        self.held.execute("DROP TABLE pictures")
+        self.refused(404, "not_found", "/paper/picture", {"revision": first, "name": f"{uuid.uuid4()}.png"})
 
     def test_a_found_word_leads_to_its_page_in_the_notebook(self):
         document, first, _, _ = self.diary()

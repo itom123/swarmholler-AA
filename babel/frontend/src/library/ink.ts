@@ -1,8 +1,9 @@
 import { COVERS, lightOf } from './lights.js'
+import type { Placed } from './pictures'
 import type { Lit, Row, SheetSize, Small, Whole } from './notebooks'
 
 type Mark = { isMarker: boolean; isPencil: boolean; paint: string; high: number; low: number; run: (path: (width: number) => Path2D) => void }
-export type Drawing = { marks: Mark[]; rows: Row[]; lit: Lit[] }
+export type Drawing = { marks: Mark[]; rows: Row[]; lit: Lit[]; placed: Placed[] }
 
 const STEP = 8
 const NIB = 0.951
@@ -11,6 +12,7 @@ const MARKERS = new Set([5, 18, 23])
 const PENCIL = 0.8
 const FINEST = 0.5
 const RULE = 'rgb(20 24 40 / 0.16)'
+const WAITING = 'rgb(20 24 40 / 0.07)'
 const DOT = 'rgb(20 24 40 / 0.3)'
 const INK = '#17171a'
 const PITCH = { small: 52, medium: 78, large: 104 }
@@ -19,6 +21,9 @@ const FIRST_LINE = 156
 const MARGIN = 209
 export const TYPE = "'Iowan Old Style', Charter, 'Bitstream Charter', Georgia, Cambria, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif"
 
+const CLEAR = 128
+const LIKE_INK = 0.1
+const DIM = 0.86
 const GLOW = 0.17
 const NIGHT = 0.0235
 const GAMMA = 2.2
@@ -32,6 +37,19 @@ export const turned = (colour: number[]) => {
 export function glowOf([r, g, b, a]: number[]): number[] {
   const glow = [r!, g!, b!].map((value) => 255 * (NIGHT + GLOW * (value / 255) ** (2 * GAMMA)) ** (1 / GAMMA))
   return [...turned(glow).map(Math.round), Math.sqrt(a!)]
+}
+
+export function isLikeInk(pixels: Uint8ClampedArray): boolean {
+  let clear = 0
+  for (let k = 3; k < pixels.length; k += 4) if (pixels[k]! < CLEAR) clear += 1
+  return clear > (LIKE_INK * pixels.length) / 4
+}
+
+export function forDarkPages(pixels: Uint8ClampedArray): void {
+  for (let k = 0; k < pixels.length; k += 4) {
+    const colour = turned([pixels[k]! * DIM, pixels[k + 1]! * DIM, pixels[k + 2]! * DIM])
+    for (let part = 0; part < 3; part += 1) pixels[k + part] = colour[part]!
+  }
 }
 
 const colourOf = ([r, g, b, a]: number[]) => `rgb(${r} ${g} ${b} / ${a})`
@@ -93,7 +111,7 @@ export function drawingOf(said: Small | Whole): Drawing {
       },
     }
   })
-  return { marks, rows: said.rows, lit: said.lit }
+  return { marks, rows: said.rows, lit: said.lit, placed: said.placed ?? [] }
 }
 
 function rule(pen: CanvasRenderingContext2D, { template, left, top, wide }: SheetSize, from: number, to: number, fine: number) {
@@ -141,7 +159,23 @@ function type(pen: CanvasRenderingContext2D, [x, y, size, style, text, wide]: Ro
   pen.stroke()
 }
 
-export function draw(canvas: HTMLCanvasElement, sheet: SheetSize, { marks, rows, lit }: Drawing, from: number, to: number, isDark = false) {
+function hang(pen: CanvasRenderingContext2D, { picture, corners: [left, top, overX, overY, downX, downY], part: [x, y, right, bottom] }: Placed, from: number, to: number, isDark: boolean) {
+  const heights = [top, overY, downY, overY + downY - top]
+  if (Math.max(...heights) < from || Math.min(...heights) > to) return
+  pen.save()
+  pen.transform(overX - left, overY - top, downX - left, downY - top, left, top)
+  if (picture) {
+    const { wide, high } = picture
+    pen.imageSmoothingQuality = 'high'
+    pen.drawImage(isDark ? picture.dark : picture.light, x * wide, y * high, (right - x) * wide, (bottom - y) * high, 0, 0, 1, 1)
+  } else {
+    pen.fillStyle = WAITING
+    pen.fillRect(0, 0, 1, 1)
+  }
+  pen.restore()
+}
+
+export function draw(canvas: HTMLCanvasElement, sheet: SheetSize, { marks, rows, lit, placed }: Drawing, from: number, to: number, isDark = false) {
   const pen = canvas.getContext('2d')
   if (!pen) return
   const scale = canvas.width / sheet.wide
@@ -150,6 +184,7 @@ export function draw(canvas: HTMLCanvasElement, sheet: SheetSize, { marks, rows,
   pen.clearRect(0, 0, canvas.width, canvas.height)
   pen.setTransform(scale, 0, 0, scale, -sheet.left * scale, -from * scale)
   rule(pen, sheet, from, to, Math.max(1.6, 0.8 / scale))
+  for (const one of placed) hang(pen, one, from, to, isDark)
   const here = marks.filter(({ high, low }) => low >= from && high <= to)
 
   for (const [colour, , boxes] of lit) {

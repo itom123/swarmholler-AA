@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { NOTEBOOK } from '@/copy/notebook'
 import { draw, drawingOf, TYPE, type Drawing } from '@/library/ink'
@@ -6,7 +6,7 @@ import { readingIn, sheetWidth, type Reading as View } from '@/library/notebook-
 import { smallOf, wholeOf, type Row, type SheetPage } from '@/library/notebooks'
 import { paintSoon } from '@/library/paint-soon'
 import { ArrowLeftIcon, ArrowRightIcon } from '@/ui/icons'
-import { isStill, NO_GAPS, type Gaps } from './motion'
+import { isStill } from './motion'
 import { useZoom } from './useZoom'
 
 const TILE = 720
@@ -15,12 +15,12 @@ const [HEAD, FOOT] = [84, 56]
 const [SHARPEST, MOST_PIXELS] = [3, 2400]
 const FLIGHT: KeyframeAnimationOptions = { duration: 440, easing: 'cubic-bezier(0.22, 0.9, 0.24, 1)' }
 const AWAY: KeyframeAnimationOptions = { duration: 340, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' }
+const MOVING_MS = 180
 const MINI = { high: 0.7, wide: 46 }
 const LINE = 90
 const REST_MS = 1400
 const ROOM = 92
 const NUMBER = 50
-const EMPTY: View = { room: 0, tall: 0, width: 0, edge: 0, gap: 0 }
 
 const heightOf = (page: SheetPage, view: View, zoom = 1) => (sheetWidth(page, view) * zoom * page.high) / page.wide
 const headOf = (page: SheetPage, view: View, zoom = 1) => Math.max(HEAD, (view.tall - heightOf(page, view, zoom)) / 2)
@@ -76,12 +76,12 @@ function Words({ rows, page, width }: { rows: readonly Row[]; page: SheetPage; w
   )
 }
 
-type LeafProps = { page: SheetPage; view: View; isDark: boolean; isHere: boolean; isNear: boolean; isHidden: boolean; onChoose: () => void; onMove: (top: number) => void; onZoom: (zoom: number) => void; onEdge: (step: number) => void }
+type LeafProps = { page: SheetPage; view: View; isDark: boolean; isHere: boolean; isNear: boolean; isHidden: boolean; at: number; onChoose: (at: number) => void; onMove: (at: number, top: number) => void; onZoom: (zoom: number) => void }
 
-function Leaf({ page, view, isDark, isHere, isNear, isHidden, onChoose, onMove, onZoom, onEdge }: LeafProps) {
+const Leaf = memo(function Leaf({ page, view, isDark, isHere, isNear, isHidden, at: place, onChoose, onMove, onZoom }: LeafProps) {
   const leaf = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
-  const zoom = useZoom(leaf, sheet, isHere, onEdge)
+  const zoom = useZoom(leaf, sheet, isHere, (step) => onChoose(place + step))
   useEffect(() => { if (isHere) onZoom(zoom) }, [isHere, zoom])
   const { drawing, isLost } = useDrawing(page, isNear)
   const [at, setAt] = useState(0)
@@ -89,7 +89,8 @@ function Leaf({ page, view, isDark, isHere, isNear, isHidden, onChoose, onMove, 
   const width = sheetWidth(page, view) * zoom
   const height = heightOf(page, view, zoom)
   const tiles = Math.ceil(height / TILE)
-  const seen = [Math.max(0, at - 1), Math.min(tiles - 1, at + Math.ceil(tall / TILE) + 1)] as const
+  const beyond = isHere ? 1 : 0
+  const seen = [Math.max(0, at - beyond), Math.min(tiles - 1, at + Math.ceil((tall - (at ? 0 : headOf(page, view, zoom))) / TILE) - 1 + beyond + (at ? 1 : 0))] as const
   return (
     <div
       ref={leaf}
@@ -101,10 +102,10 @@ function Leaf({ page, view, isDark, isHere, isNear, isHidden, onChoose, onMove, 
       role="group"
       aria-label={NOTEBOOK.page(page.number)}
       aria-hidden={!isHere}
-      onClick={isHere ? undefined : onChoose}
+      onClick={isHere ? undefined : () => onChoose(place)}
       onScroll={({ currentTarget: { scrollTop } }) => {
         setAt(Math.max(0, Math.floor((scrollTop - HEAD) / TILE)))
-        onMove(scrollTop)
+        onMove(place, scrollTop)
       }}
     >
       <div ref={sheet} className="sheet3" style={{ width, height, marginTop: headOf(page, view, zoom), marginBottom: FOOT, visibility: isHidden ? 'hidden' : undefined }}>
@@ -116,16 +117,15 @@ function Leaf({ page, view, isDark, isHere, isNear, isHidden, onChoose, onMove, 
       </div>
     </div>
   )
-}
+})
 
-function Mini({ page, view, isDark, top, zoom, isFloating, move }: { page: SheetPage; view: View; isDark: boolean; top: number; zoom: number; isFloating: boolean; move: (top: number) => void }) {
+type Scroll = { top: number; tell: Set<(top: number) => void> }
+
+function Mini({ page, view, isDark, scroll, zoom, isFloating, move }: { page: SheetPage; view: View; isDark: boolean; scroll: Scroll; zoom: number; isFloating: boolean; move: (top: number) => void }) {
   const [isHeld, setHeld] = useState(false)
   const [isMoving, setMoving] = useState(true)
-  useEffect(() => {
-    setMoving(true)
-    const timer = window.setTimeout(setMoving, REST_MS, false)
-    return () => window.clearTimeout(timer)
-  }, [top])
+  const bar = useRef<HTMLDivElement>(null)
+  const mark = useRef<HTMLSpanElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const ratio = page.high / page.wide
   const high = Math.min(view.tall * MINI.high, MINI.wide * ratio)
@@ -149,10 +149,26 @@ function Mini({ page, view, isDark, top, zoom, isFloating, move }: { page: Sheet
     const { top: edge } = event.currentTarget.getBoundingClientRect()
     move(Math.min(most, Math.max(0, (event.clientY - edge) / share + HEAD - view.tall / 2)))
   }
-  const from = Math.max(0, top - HEAD) * share
-  const to = Math.min(high, (top - HEAD + view.tall) * share)
+  useLayoutEffect(() => {
+    let timer = 0
+    const show = (top: number) => {
+      const from = Math.max(0, top - HEAD) * share
+      const to = Math.min(high, (top - HEAD + view.tall) * share)
+      Object.assign(mark.current!.style, { transform: `translateY(${from}px)`, height: `${Math.max(8, to - from)}px` })
+      window.clearTimeout(timer)
+      setMoving(true)
+      timer = window.setTimeout(() => {
+        setMoving(false)
+        bar.current?.setAttribute('aria-valuenow', `${Math.round((100 * top) / most)}`)
+      }, REST_MS)
+    }
+    show(scroll.top)
+    scroll.tell.add(show)
+    return () => { window.clearTimeout(timer); scroll.tell.delete(show) }
+  }, [scroll, share, high, most, view.tall])
   return (
     <div
+      ref={bar}
       className="mini"
       data-floating={isFloating || undefined}
       data-shown={isHeld || isMoving || undefined}
@@ -161,7 +177,7 @@ function Mini({ page, view, isDark, top, zoom, isFloating, move }: { page: Sheet
       aria-orientation="vertical"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round((100 * top) / most)}
+      aria-valuenow={Math.round((100 * scroll.top) / most)}
       style={{ width: wide, height: high }}
       onPointerDown={(event) => {
         event.preventDefault()
@@ -173,7 +189,7 @@ function Mini({ page, view, isDark, top, zoom, isFloating, move }: { page: Sheet
       onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) go(event) }}
     >
       <canvas ref={canvas} aria-hidden />
-      <span className="mini__here" style={{ top: from, height: Math.max(8, to - from) }} />
+      <span ref={mark} className="mini__here" />
     </div>
   )
 }
@@ -199,18 +215,28 @@ function useView(place: RefObject<HTMLElement | null>): View | null {
 
 export type Closing = { close: () => Promise<void> }
 
-export function Reading({ pages, isDark, at, onAt, onClose, onGaps, closing }: { pages: readonly SheetPage[]; isDark: boolean; at: number; onAt: (at: number) => void; onClose: () => void; onGaps: (gaps: Gaps) => void; closing: RefObject<Closing | null> }) {
+export const Reading = memo(function Reading({ pages, isDark, at, onAt, onClose, closing }: { pages: readonly SheetPage[]; isDark: boolean; at: number; onAt: (at: number) => void; onClose: () => void; closing: RefObject<Closing | null> }) {
   const place = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   const flyer = useRef<HTMLDivElement>(null)
+  const veil = useRef<HTMLElement>(null)
   const view = useView(place)
   const [isFlying, setFlying] = useState(() => !isStill())
-  const [top, setTop] = useState(0)
+  const scroll = useRef<Scroll>({ top: 0, tell: new Set() }).current
+  const number = useRef<HTMLParagraphElement>(null)
   const [zoom, setZoom] = useState(1)
   const now = useRef(at)
   const step = view ? view.width + view.gap : 0
   const page = pages[at]!
   const leafAt = useCallback((k: number) => strip.current?.children[k] as HTMLElement | undefined, [])
+
+  const head = view ? headOf(page, view, zoom) - NUMBER : 0
+  const moved = useCallback((k: number, top: number) => {
+    if (k !== now.current) return
+    scroll.top = top
+    number.current?.toggleAttribute('data-away', top > head)
+    for (const tell of scroll.tell) tell(top)
+  }, [scroll, head])
 
   useLayoutEffect(() => {
     if (!view || !strip.current) return
@@ -224,9 +250,9 @@ export function Reading({ pages, isDark, at, onAt, onClose, onGaps, closing }: {
   }, [at, view, step])
 
   useEffect(() => {
-    setTop(leafAt(at)?.scrollTop ?? 0)
+    moved(at, leafAt(at)?.scrollTop ?? 0)
     if (!isFlying) leafAt(at)?.focus({ preventScroll: true })
-  }, [at, isFlying, leafAt])
+  }, [at, isFlying, leafAt, moved])
 
   const fly = useCallback(async (isOpening: boolean) => {
     const { current: sheet } = flyer
@@ -258,6 +284,8 @@ export function Reading({ pages, isDark, at, onAt, onClose, onGaps, closing }: {
     await sheet.animate(frames, isOpening ? FLIGHT : AWAY).finished.catch(() => {})
   }, [leafAt, pages, view, isDark])
 
+  useLayoutEffect(() => { veil.current!.style.backgroundColor = document.querySelector<HTMLElement>('.desk')?.style.backgroundColor ?? '' }, [])
+
   const began = useRef(false)
   useLayoutEffect(() => {
     if (!view || began.current) return
@@ -270,20 +298,22 @@ export function Reading({ pages, isDark, at, onAt, onClose, onGaps, closing }: {
   }, [view, isFlying, fly])
 
   useEffect(() => {
-    closing.current = { close: async () => { setFlying(true); await fly(false) } }
+    closing.current = { close: async () => { place.current!.dataset.flying = ''; setFlying(true); await fly(false) } }
     return () => { closing.current = null }
   }, [closing, fly])
 
-  useEffect(() => {
-    if (!view) return
-    onGaps({ ...NO_GAPS, left: view.edge, right: view.edge })
-    return () => onGaps(NO_GAPS)
-  }, [view])
-
   const settle = useRef(0)
+  const resting = useRef(0)
   const onStrip = () => {
     if (!view || isFlying) return
     window.clearTimeout(settle.current)
+    window.clearTimeout(resting.current)
+    place.current!.dataset.moving = ''
+    const rest = () => {
+      const { current: row } = strip
+      if (row && Math.abs(row.scrollLeft - Math.round(row.scrollLeft / step) * step) < 2) delete place.current?.dataset.moving
+    }
+    resting.current = window.setTimeout(rest, MOVING_MS)
     const next = Math.min(pages.length - 1, Math.max(0, Math.round(strip.current!.scrollLeft / step)))
     settle.current = window.setTimeout(() => {
       if (next === now.current) return
@@ -291,9 +321,9 @@ export function Reading({ pages, isDark, at, onAt, onClose, onGaps, closing }: {
       onAt(next)
     }, 60)
   }
-  useEffect(() => () => window.clearTimeout(settle.current), [])
+  useEffect(() => () => { window.clearTimeout(settle.current); window.clearTimeout(resting.current) }, [])
 
-  const go = (to: number) => { if (to >= 0 && to < pages.length && to !== at) onAt(to) }
+  const go = useCallback((to: number) => { if (to >= 0 && to < pages.length && to !== now.current) onAt(to) }, [pages, onAt])
   const scrollBy = (by: number) => leafAt(at)?.scrollBy({ top: by, behavior: isStill() ? 'auto' : 'smooth' })
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -317,16 +347,17 @@ export function Reading({ pages, isDark, at, onAt, onClose, onGaps, closing }: {
   const spots = view && { '--edge': `${view.edge}px`, '--gap': `${view.gap}px`, '--beside': `${view.edge + (view.width - sheetWidth(page, view)) / 2}px` }
   return (
     <div ref={place} className="read" data-flying={isFlying || undefined} data-narrow={(view && view.edge < 190) || undefined} style={spots as CSSProperties} onKeyDown={onKeyDown}>
+      <i ref={veil} className="read__veil" aria-hidden />
       <div ref={strip} className="read__strip" onScroll={onStrip}>
         {view && pages.map((one, k) => (
-          <Leaf key={one.revision} page={one} view={view} isDark={isDark} isHere={k === at} isNear={Math.abs(k - at) <= NEAR} isHidden={isFlying && k === at} onChoose={() => go(k)} onMove={(next) => { if (k === now.current) setTop(next) }} onZoom={setZoom} onEdge={(step) => go(at + step)} />
+          <Leaf key={one.number} page={one} view={view} isDark={isDark} isHere={k === at} isNear={Math.abs(k - at) <= NEAR} isHidden={isFlying && k === at} at={k} onChoose={go} onMove={moved} onZoom={setZoom} />
         ))}
       </div>
       {at > 0 && <GlassButton size="lg" className="read__go w-12 !px-0" data-side="before" aria-label={NOTEBOOK.before} title={NOTEBOOK.before} onClick={() => go(at - 1)}><ArrowLeftIcon /></GlassButton>}
       {at < pages.length - 1 && <GlassButton size="lg" className="read__go w-12 !px-0" data-side="next" aria-label={NOTEBOOK.next} title={NOTEBOOK.next} onClick={() => go(at + 1)}><ArrowRightIcon /></GlassButton>}
-      {hasMini && !isFlying && <Mini key={page.revision} page={page} view={view} isDark={isDark} top={top} zoom={zoom} isFloating={isTight || zoom > 1} move={(next) => leafAt(at)?.scrollTo({ top: next })} />}
-      <p className="read__number" data-away={top > headOf(page, view ?? EMPTY, zoom) - NUMBER || undefined} aria-live="polite">{page.number}</p>
+      {hasMini && !isFlying && <Mini key={page.revision} page={page} view={view} isDark={isDark} scroll={scroll} zoom={zoom} isFloating={isTight || zoom > 1} move={(next) => leafAt(at)?.scrollTo({ top: next })} />}
+      <p ref={number} className="read__number" aria-live="polite">{page.number}</p>
       <div ref={flyer} className="read__flyer sheet3" aria-hidden><canvas /></div>
     </div>
   )
-}
+})

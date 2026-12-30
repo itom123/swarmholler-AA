@@ -172,20 +172,12 @@
   outline-offset: 4px;
 }
 
-.desk[data-live] {
-  background: var(--paint, var(--wall));
-}
-
-.desk__light,
-.desk__lamps {
+.desk__light {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-}
-
-.desk__light {
   z-index: 4;
   opacity: 0;
   mix-blend-mode: multiply;
@@ -194,10 +186,6 @@
 
 .desk__light[data-lit] {
   opacity: 1;
-}
-
-.desk__lamps {
-  z-index: 5;
 }
 
 :root[data-lit] .desk:not([data-live]) :is(.desk__table, .read__strip, .read__flyer, .mini) {
@@ -218,17 +206,16 @@
   overflow: hidden;
 }
 
-.read::before {
+.desk:has(.read:not([data-flying])) .desk__room {
+  content-visibility: hidden;
+}
+
+.read__veil {
   position: absolute;
   z-index: 2;
   inset: 0;
   background: var(--wall);
-  content: '';
   opacity: var(--veil);
-}
-
-.desk[data-live] .read::before {
-  background: var(--paint, var(--wall));
 }
 
 .read__strip {
@@ -341,6 +328,15 @@
   right: calc(var(--edge) - var(--gap) + 20px);
 }
 
+.read :is(.read__go, .mini) {
+  transition: opacity 0.2s ease;
+}
+
+.read[data-moving] :is(.read__go, .mini) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .mini {
   position: absolute;
   z-index: 3;
@@ -391,6 +387,7 @@
 
 .mini__here {
   position: absolute;
+  top: 0;
   right: -4px;
   left: -4px;
   border-radius: 4px;

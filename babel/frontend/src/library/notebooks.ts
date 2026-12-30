@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { placed, type Placed } from './pictures'
 import { ask, troubleOf, isOut, type Failure, type Trouble } from './useNotes'
 
 export type SheetSize = { template: string; left: number; top: number; wide: number; high: number; screen: number }
@@ -7,12 +8,16 @@ export type Notebook = { id: string; title: string; format: 'notebook' | 'pdf'; 
 export type OpenNotebook = { id: string; title: string; format: 'notebook' | 'pdf'; pages: SheetPage[] }
 export type Row = [x: number, y: number, size: number, style: string, text: string, wide: number]
 export type Lit = [colour: string, text: string, boxes: [number, number, number, number][]]
-export type Small = { rows: Row[]; strokes: [tool: number, paint: string, width: number, moves: number[]][]; lit: Lit[] }
-export type Whole = { old: boolean; rows: Row[]; strokes: [tool: number, paint: string, moves: number[]][]; lit: Lit[] }
+export type Hung = [name: string, corners: [number, number, number, number, number, number], part: [number, number, number, number]]
+type WithPictures = { pictures?: Hung[]; placed?: Placed[] }
+export type Small = WithPictures & { rows: Row[]; strokes: [tool: number, paint: string, width: number, moves: number[]][]; lit: Lit[] }
+export type Whole = WithPictures & { old: boolean; rows: Row[]; strokes: [tool: number, paint: string, moves: number[]][]; lit: Lit[] }
 
 const AT_ONCE = 24
 const LANES = 2
 const MOST_WHOLE = 10
+const AGAIN_MS = 60_000
+const SOON_MS = 5000
 
 export const notebookPath = (id: string, revision?: string) => `/notes/${id}${revision ? `/${revision}` : ''}`
 
@@ -39,15 +44,20 @@ function kept<T>(store: Map<string, Promise<T>>, revision: string, get: () => Pr
   return held
 }
 
+async function hung<T extends WithPictures>(revision: string, asked: Promise<T | null>): Promise<T | null> {
+  const said = await asked
+  return said?.pictures?.length ? { ...said, placed: await placed(revision, said.pictures) } : said
+}
+
 export function smallOf(revision: string): Promise<Small | null> {
-  return kept(small, revision, () => new Promise((done, fail) => {
+  return kept(small, revision, () => hung(revision, new Promise((done, fail) => {
     queue.push({ revision, done, fail })
     queueMicrotask(pump)
-  }))
+  })))
 }
 
 export function wholeOf(revision: string): Promise<Whole | null> {
-  const held = kept(whole, revision, () => ask<{ sheets: Record<string, Whole> }>('sheets', { revisions: [revision], whole: true }).then(({ sheets }) => sheets[revision] ?? null))
+  const held = kept(whole, revision, () => hung(revision, ask<{ sheets: Record<string, Whole> }>('sheets', { revisions: [revision], whole: true }).then(({ sheets }) => sheets[revision] ?? null)))
   for (const name of whole.keys()) {
     if (whole.size <= MOST_WHOLE) break
     whole.delete(name)
@@ -65,18 +75,40 @@ function useAsked<T>(what: 'notebooks' | 'notebook', body: object, key: string) 
   const [answer, setAnswer] = useState<T | null>(null)
   const [trouble, setTrouble] = useState<Trouble | null>(null)
   const [tries, setTries] = useState(0)
+  const told = useRef('')
   useEffect(() => {
     let over = false
+    let asked = 0
+    told.current = ''
+    const look = (isFirst: boolean) => {
+      asked = performance.now()
+      ask<T>(what, body).then(
+        (found) => {
+          const text = JSON.stringify(found)
+          if (over || text === told.current) return
+          told.current = text
+          setTrouble(null)
+          setAnswer(found)
+        },
+        (failure: Failure) => {
+          if (over) return
+          if (isOut(failure)) return forgetNotebooks()
+          const found = troubleOf(failure)
+          if (found.isGone) setAnswer(null)
+          if (isFirst || found.isGone) setTrouble(found)
+        },
+      )
+    }
+    const again = () => { if (!document.hidden && performance.now() - asked > SOON_MS) look(false) }
     setTrouble(null)
-    ask<T>(what, body).then(
-      (found) => { if (!over) setAnswer(found) },
-      (failure: Failure) => {
-        if (over) return
-        if (isOut(failure)) return forgetNotebooks()
-        setTrouble(troubleOf(failure))
-      },
-    )
-    return () => { over = true }
+    look(true)
+    const clock = window.setInterval(again, AGAIN_MS)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      over = true
+      window.clearInterval(clock)
+      document.removeEventListener('visibilitychange', again)
+    }
   }, [what, key, tries])
   return { answer, trouble, again: () => setTries((n) => n + 1) }
 }

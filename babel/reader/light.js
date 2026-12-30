@@ -20,7 +20,9 @@ const EARLY = { dark: 0.3, light: 0.18 }
 const INKS = { light: '#1a1917', dark: '#f3e8d3' }
 const TURN_MS = 480
 const REST_MS = 80
+const [FINE, CALM] = [1000, 12]
 const STEP_MS = 80
+const CALM_MS = 260
 const LOOK_MS = 240
 const ROWS = 4
 const COLUMNS = 24
@@ -120,6 +122,8 @@ export function followLight(app, room, host) {
   let again = 0
   let isSettled = false
   let told = ''
+  let toldAt = -Infinity
+  let telling = 0
   let keeping = 0
   let clock = 0
   easeTokens()
@@ -158,6 +162,7 @@ export function followLight(app, room, host) {
 
   const wear = (next) => {
     now = next
+    if (isDesk()) return
     dataset.tone = next.tone
     body.toggleAttribute('data-lit', next.shines || next.lit > 0.01)
     lamp.setAttribute('values', throughLamp(next.white))
@@ -167,8 +172,9 @@ export function followLight(app, room, host) {
 
   const tint = (turned) => {
     const color = written(turned < 1 ? now.tint.map((value, k) => before[k] + (value - before[k]) * turned) : now.tint)
-    style.setProperty('--glass-tint', color)
     host.light?.({ ...now, tint: color, turned })
+    if (isDesk()) return
+    style.setProperty('--glass-tint', color)
     for (const listener of listeners) listener()
   }
 
@@ -177,20 +183,21 @@ export function followLight(app, room, host) {
     if (isTurning) {
       const since = time - turnedAt
       isTurning = since < TURN_MS + REST_MS
-      body.toggleAttribute('data-turning', isTurning)
+      if (!isDesk()) body.toggleAttribute('data-turning', isTurning)
       tint(ease(clamp(since / TURN_MS)))
       if (isTurning) return
     }
     const paper = paperIn(room, lighting.active)
     const tone = toneNow(paper)
     const next = { ...glassIn({ paper, tone, cloth: clothOnWall() }), shines: isLit(), ...lampsNow() }
-    const key = `${tone} ${next.shines} ${JSON.stringify(lampsNow())} ${[...next.light, ...next.white, next.lit].map((value) => value.toFixed(3))}`
-    const turns = !!now && tone !== now.tone
+    const fine = isDesk() ? CALM : FINE
+    const key = `${tone} ${next.shines} ${JSON.stringify(lampsNow())} ${[...next.light, ...next.white, next.lit].map((value) => Math.round(value * fine))}`
+    const turns = !!now && tone !== now.tone && !isDesk()
     if (!turns && (key === shown || time - shownAt < STEP_MS)) return
     if (turns) [before, turnedAt, isTurning] = [now.tint, time, true]
     shown = key
     shownAt = time
-    body.toggleAttribute('data-turning', turns)
+    if (!isDesk()) body.toggleAttribute('data-turning', turns)
     wear(next)
     tint(turns ? 0 : 1)
     keepSoon()
@@ -214,16 +221,22 @@ export function followLight(app, room, host) {
   }
 
   const tell = () => {
+    const wait = isDesk() ? toldAt + CALM_MS - performance.now() : 0
+    if (wait > 0) {
+      telling ||= setTimeout(() => { telling = 0; if (now) tell() }, wait)
+      return
+    }
     const walls = [...wallShown(now.tone), ...groundShown()]
     if (`${walls}` === told) return
     told = `${walls}`
+    toldAt = performance.now()
     host.wall(...walls)
     keepSoon()
   }
 
   const look = () => {
     const { active, at } = lighting
-    const state = `${paperIn(room, active).map((value) => value.toFixed(2))} ${active.map(({ id, side }) => id + side)} ${style.getPropertyValue('--bg')} ${at.toFixed(1)} ${innerWidth}`
+    const state = `${paperIn(room, active).map((value) => (isDesk() ? Math.round(value * CALM) : value.toFixed(2)))} ${active.map(({ id, side }) => id + side)} ${style.getPropertyValue('--bg')} ${at.toFixed(1)} ${innerWidth}`
     if (state === wallOf) return
     const wait = wallAt + LOOK_MS - performance.now()
     if (wait > 0) {
@@ -287,6 +300,13 @@ export function followLight(app, room, host) {
     palette.update(1, lighting.evening)
   }
 
+  const comeBack = () => {
+    isTurning = false
+    shown = told = ''
+    shownAt = -Infinity
+    body.removeAttribute('data-turning')
+  }
+
   const choose = (id) => {
     for (const lamp of LAMPS) {
       const isOn = lamp === id
@@ -305,5 +325,5 @@ export function followLight(app, room, host) {
     run()
   }
 
-  return { listen: (listener) => { listeners.add(listener); return () => listeners.delete(listener) }, rest, choose, paint: paintWall }
+  return { listen: (listener) => { listeners.add(listener); return () => listeners.delete(listener) }, rest, comeBack, choose, paint: paintWall }
 }

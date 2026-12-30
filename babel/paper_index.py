@@ -18,6 +18,7 @@ SETTING = "BABEL_PAPER_INDEX"
 NOTES, LEDGER, LAYERS = (0x42504E31, 1), (0x42504931, 1), (0x42504C31, 1)
 LEDGER_NAME, LAYERS_NAME = "identity.sqlite3", "layers.sqlite3"
 MOST_LAYER = 32 * 1024 * 1024
+MOST_PICTURE = 24 * 1024 * 1024
 WAIT_SECONDS = 5
 MOST_LEADS = 50
 SAMPLE = 200
@@ -268,6 +269,17 @@ def drawings(owner: int | str, revisions: Iterable[str], is_whole: bool) -> dict
         for row in conn.execute(f"{query} WHERE s.owner = ? AND s.revision IN (SELECT value FROM json_each(?))", (str(owner), json.dumps(sorted(set(revisions))))):
             found[row["revision"]] = json.loads(zlib.decompressobj().decompress(row["data"], MOST_LAYER))
     return found
+
+
+def picture(owner: int | str, revision: str, name: str) -> bytes | None:
+    place = path()
+    if place is None:
+        return None
+    with contextlib.suppress(Unreadable), _opened(place.with_name(LAYERS_NAME), LAYERS) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pictures'").fetchone():
+            row = conn.execute("SELECT data FROM pictures WHERE owner = ? AND revision = ? AND name = ? AND length(data) <= ?", (str(owner), revision, name, MOST_PICTURE)).fetchone()
+            return row and row["data"]
+    return None
 
 
 def layers(owner: int | str, revisions: Iterable[str], with_data: bool = True) -> dict[str, dict]:
