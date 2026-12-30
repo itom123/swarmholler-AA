@@ -647,7 +647,6 @@ class ZlibJobTests(unittest.TestCase):
         self.flags.write_text(json.dumps({
             "search_enabled": True,
             "downloads_enabled": True,
-            "auto_fallback": False,
             "per_client_daily_downloads": 5,
         }), encoding="utf-8")
 

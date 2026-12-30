@@ -105,6 +105,16 @@ class ManyCopiesServiceTests(unittest.TestCase):
                         live.download("book", BOOK, self.stage)
                     self.assertEqual(caught.exception.code, "verification_failed")
 
+    def test_a_check_tells_if_the_source_answers(self):
+        live = self.service()
+        self.assertEqual(live.admin_status()["health"], {"checked_at": None, "error": None})
+        self.assertIsNone(live.admin_check()["health"]["error"])
+        self.api.fail = mc.ManyCopiesError("network", "away")
+        told = live.admin_check()
+        self.assertEqual((told["health"]["error"], [event["op"] for event in told["events"]]), ("network", ["check", "check"]))
+        self.api.fail = None
+        self.assertIsNone(live.admin_check()["health"]["error"])
+
     def test_a_download_that_crawls_ends(self):
         live = self.service()
         live.search("test")

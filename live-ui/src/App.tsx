@@ -44,7 +44,7 @@ export function App() {
           </A>
           {host && (
             <div className="gh__end">
-              <GlassButton size="md" className="w-10 !px-0" aria-label={LZ.host.lookup} title={LZ.host.lookup} onClick={() => setOpen(true)}><GearIcon /></GlassButton>
+              <GlassButton size="md" className="w-10 !px-0" aria-label={LZ.host.sources} title={LZ.host.sources} onClick={() => setOpen(true)}><GearIcon /></GlassButton>
             </div>
           )}
         </header>

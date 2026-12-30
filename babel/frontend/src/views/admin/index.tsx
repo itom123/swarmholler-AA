@@ -1,19 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import { navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
-import { AD } from '@/copy/admin'
+import { activityOf, AD } from '@/copy/admin'
 import { FILES } from '@/copy/files'
 import { copyWithToast } from '@/library/clipboard'
 import { restoreItems, runEach, useSelection, type Selection } from '@/library/file-actions'
 import { usePaged } from '@/library/paging'
 import { dayStamp, monthStamp, stamp } from '@/library/time'
 import { needsPerson } from '@/library/backlog'
-import { isBusy, WORKER_LOOK } from '@/library/worker-state'
-import { actions, formatSize, send, useStore, type Item, type Mail, type MailTemplate, type Settings, type User, type WaitlistRequest, type WorkerState } from '@/proto/store'
-import { ActionButton } from '@/ui/ActionButton'
+import { WORKER_LOOK } from '@/library/worker-state'
+import { actions, formatSize, useStore, type Item, type User, type WaitlistRequest, type WorkerState } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions, type Moderation } from '@/ui/FileActions'
 import { SearchField } from '@/ui/GlassField'
@@ -21,46 +19,62 @@ import { GlassStrip } from '@/ui/GlassStrip'
 import { ItemCell } from '@/ui/ItemCell'
 import { Thumb } from '@/ui/Cover'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder } from '@/ui/ItemFinder'
-import { Avatar, Chip, Empty, Facts, Notice, NumberRow, PageHead, Panel, Rows, Stamp, Stat, SwitchRow, TextArea, TextField, VisibilityChip } from '@/ui/kit'
+import { Avatar, Chip, Empty, Facts, Notice, PageHead, Panel, Stamp, Stat, TextArea, TextField, VisibilityChip } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
 import { INK } from '@/ui/tones'
 import { DatabaseStudio } from '@/views/studio'
-import { LiveAdminPage } from './LiveAdmin'
+import { MailPage, TransportChip } from './mail'
 import { Repositories } from './repositories'
+import { SettingsPage } from './settings'
+import { SourcesPage } from './sources'
+import { TroubleRow, useTroubles } from './troubles'
 import { OnlineChip, Reasons, WorkerPage } from './worker'
 import './admin.css'
 
 const NAV = [
   { value: 'overview', path: '/admin' },
-  { value: 'waitlist', path: '/admin/waitlist' },
-  { value: 'members', path: '/admin/users' },
+  { value: 'people', path: '/admin/users', also: ['waitlist'] },
   { value: 'items', path: '/admin/items' },
+  { value: 'sources', path: '/admin/sources', also: ['sourcez'] },
+  { value: 'worker', path: '/admin/worker' },
   { value: 'repositories', path: '/admin/repositories', feature: 'repositories' },
   { value: 'database', path: '/admin/database' },
-  { value: 'worker', path: '/admin/worker' },
-  { value: 'sourcez', path: '/admin/sourcez' },
+  { value: 'mail', path: '/admin/mail' },
   { value: 'settings', path: '/admin/settings' },
-] as const satisfies readonly { value: string; path: string; feature?: string }[]
+] as const satisfies readonly { value: string; path: string; also?: readonly string[]; feature?: string }[]
 
 type Section = (typeof NAV)[number]['value']
 
 const PAGE: Record<Exclude<Section, 'repositories'>, () => React.ReactNode> = {
   overview: () => <Overview />,
-  waitlist: () => <WaitlistPage />,
-  members: () => <MembersPage />,
+  people: () => <PeoplePage />,
   items: () => <ItemsPage />,
   database: () => <DatabaseStudio />,
   worker: () => <WorkerPage />,
-  sourcez: () => <LiveAdminPage />,
+  sources: () => <SourcesPage />,
+  mail: () => <MailPage />,
   settings: () => <SettingsPage />,
 }
 
 const ASIDE: Partial<Record<Section, () => React.ReactNode>> = {
-  waitlist: () => <Invite />,
-  items: () => <ItemsView />,
+  people: () => <Invite />,
   worker: () => <OnlineChip />,
+  mail: () => <TransportChip />,
 }
+
+const VIEWS: Partial<Record<Section, () => React.ReactNode>> = {
+  people: () => <PeopleView />,
+  items: () => <ItemsView />,
+}
+
+const NARROW = '(max-width: 639px)'
+const watchWidth = (changed: () => void) => {
+  const media = matchMedia(NARROW)
+  media.addEventListener('change', changed)
+  return () => media.removeEventListener('change', changed)
+}
+const useNarrow = () => useSyncExternalStore(watchWidth, () => matchMedia(NARROW).matches)
 
 const isPending = (request: WaitlistRequest) => request.status === 'pending'
 const isLive = (item: Item) => item.deletedAt === null
@@ -69,8 +83,9 @@ const nameOf = (users: User[], id: number) => users.find((user) => user.id === i
 export function AdminArea({ section }: { section: string }) {
   const pending = useStore((s) => s.waitlist.filter(isPending).length)
   const beta = useStore((s) => s.beta)
+  const isNarrow = useNarrow()
   const nav = useMemo(() => NAV.filter((item) => !('feature' in item) || beta?.includes(item.feature)), [beta])
-  const active = nav.find((item) => item.path === `/admin/${section}` || item.value === section)?.value ?? 'overview'
+  const active = nav.find((item) => item.path === `/admin/${section}` || item.value === section || ('also' in item && (item.also as readonly string[]).includes(section)))?.value ?? 'overview'
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const wrap = document.querySelector<HTMLElement>('.librarian-tabs')
@@ -88,16 +103,20 @@ export function AdminArea({ section }: { section: string }) {
         aria-label={AD.nav.aria}
         value={active}
         onValueChange={(value: Section) => navigate(NAV.find((item) => item.value === value)?.path ?? '/admin')}
-        options={nav.map(({ value }) => ({ value, label: value === 'waitlist' ? AD.nav.count(AD.nav.waitlist, pending) : AD.nav[value] }))}
+        options={nav.map(({ value }) => ({ value, label: value === 'people' ? AD.nav.count(AD.nav.people, pending) : AD.nav[value] }))}
         size="md"
       />
     </div>
   )
   if (active === 'repositories') return <Repositories tabs={tabs} />
+  const views = VIEWS[active]?.()
+  const aside = ASIDE[active]?.()
+  const beside = isNarrow ? null : views
   return (
     <>
-      <PageHead title={AD.nav[active]} aside={ASIDE[active]?.()} />
+      <PageHead title={AD.nav[active]} aside={(beside || aside) && <div className="librarian-aside">{beside}{aside}</div>} />
       {tabs}
+      {isNarrow && views && <div className="librarian-views">{views}</div>}
       {PAGE[active]()}
     </>
   )
@@ -113,6 +132,7 @@ function Overview() {
   const live = useMemo(() => items.filter(isLive), [items])
   const inState = (...states: WorkerState[]) => live.filter((item) => states.includes(item.job.state))
   const stuck = live.filter(needsPerson)
+  const troubles = useTroubles()
   const backlog = live.filter((item) => item.attention).length
   const publicCount = live.filter((item) => item.visibility === 'public').length
   const used = live.reduce((sum, item) => sum + item.file.size, 0)
@@ -146,9 +166,10 @@ function Overview() {
           )}
         </Panel>
         <Panel title={AD.overview.failedJobs} to="/admin/worker">
-          {stuck.length === 0 ? <Empty title={AD.overview.noFailedJobs} /> : (
+          {stuck.length + troubles.length === 0 ? <Empty title={AD.overview.noFailedJobs} /> : (
             <div className="librarian-list">
-              {stuck.slice(0, 3).map((item) => (
+              {troubles.map((trouble) => <TroubleRow key={trouble.to} trouble={trouble} />)}
+              {stuck.slice(0, Math.max(1, 3 - troubles.length)).map((item) => (
                 <div className="librarian-list__row" key={item.id}>
                   <Thumb book={item} size={28} />
                   <strong>{item.meta.title}</strong>
@@ -172,7 +193,7 @@ function Overview() {
             <div className="librarian-activity">
               {audit.slice(0, 4).map((entry) => (
                 <div className="librarian-activity__row" key={entry.id}>
-                  <strong title={entry.target}>{AD.activity[entry.action] ?? entry.action}</strong>
+                  <strong title={entry.target}>{activityOf(entry)}</strong>
                   <span>{entry.actor}</span>
                   <Stamp at={entry.at} />
                 </div>
@@ -199,6 +220,22 @@ function announce(result: Sent | { libraryAccess: 'granted' }) {
 
 async function guard<T>(work: Promise<T>, message: string): Promise<T> {
   try { return await work } catch (failure) { toast.error(message); throw failure }
+}
+
+const useWaitlistView = () => useRoute().parts[1] === 'waitlist'
+const PeoplePage = () => (useWaitlistView() ? <WaitlistPage /> : <MembersPage />)
+
+function PeopleView() {
+  const pending = useStore((s) => s.waitlist.filter(isPending).length)
+  return (
+    <GlassStrip
+      aria-label={AD.nav.people}
+      value={useWaitlistView() ? 'waitlist' : 'members'}
+      onValueChange={(next: 'members' | 'waitlist') => navigate(next === 'waitlist' ? '/admin/waitlist' : '/admin/users', { keep: true })}
+      options={[{ value: 'members', label: AD.nav.members }, { value: 'waitlist', label: AD.nav.count(AD.nav.waitlist, pending) }]}
+      size="md"
+    />
+  )
 }
 
 function Invite() {
@@ -508,119 +545,5 @@ function ItemRow({ item, owner, selection, onModerate }: { item: Item; owner: st
       <td><Stamp at={item.deletedAt ?? item.createdAt} /></td>
       <td>{files.menu}{files.dialogs}</td>
     </tr>
-  )
-}
-
-type NumberKey = 'maxFileMiB' | 'quotaGiB' | 'coverMaxMiB' | 'inviteDays' | 'resetMinutes' | 'softDeleteDays' | 'rejectCooldownDays' | 'workerConcurrency'
-
-const LIMITS: { key: NumberKey; label: string; unit: string }[] = [
-  { key: 'maxFileMiB', label: AD.settings.uploadLimit, unit: 'MiB' },
-  { key: 'quotaGiB', label: AD.settings.memberQuota, unit: 'GiB' },
-  { key: 'coverMaxMiB', label: AD.settings.coverLimit, unit: 'MiB' },
-  { key: 'inviteDays', label: AD.settings.invitationExpiry, unit: 'days' },
-  { key: 'resetMinutes', label: AD.settings.resetExpiry, unit: 'min' },
-  { key: 'softDeleteDays', label: AD.settings.softDelete, unit: 'days' },
-  { key: 'rejectCooldownDays', label: AD.settings.cooldown, unit: 'days' },
-]
-const NUMBERS: NumberKey[] = [...LIMITS.map(({ key }) => key), 'workerConcurrency']
-const ZERO_ALLOWED = new Set<NumberKey>(['softDeleteDays', 'rejectCooldownDays'])
-
-function SettingsPage() {
-  const saved = useStore((s) => s.settings)
-  const [changes, setChanges] = useState<Partial<Settings>>({})
-  const [done, setDone] = useState('')
-  const draft = { ...saved, ...changes }
-  const current = JSON.stringify(draft)
-  const set = (patch: Partial<Settings>) => setChanges((before) => ({ ...before, ...patch }))
-  const wrong = (key: NumberKey) => !Number.isInteger(draft[key]) || draft[key] < (ZERO_ALLOWED.has(key) ? 0 : 1)
-  const save = async () => {
-    await actions.saveSettings(changes)
-    setChanges({})
-    setDone(current)
-  }
-  const number = (key: NumberKey, label: string, unit?: string) => (
-    <NumberRow key={key} name={key} label={label} unit={key === 'softDeleteDays' && draft[key] === 0 ? AD.settings.never : unit} value={String(draft[key])} onChange={(value) => set({ [key]: Number(value) })} error={wrong(key) ? AD.settings.invalid : null} />
-  )
-  return (
-    <>
-      <div className="pair pair--top">
-        <Panel title={AD.settings.limits}><Rows>{LIMITS.map(({ key, label, unit }) => number(key, label, unit))}</Rows></Panel>
-        <div>
-          <Panel title={AD.settings.access}>
-            <Rows>
-              <SwitchRow label={AD.settings.registrationOpen} checked={draft.registrationOpen} onChange={(registrationOpen) => set({ registrationOpen })} />
-              <SwitchRow label={AD.settings.emailVerification} checked={draft.emailVerification} onChange={(emailVerification) => set({ emailVerification })} />
-            </Rows>
-          </Panel>
-          <Panel title={AD.settings.worker}>
-            <Rows>
-              <SwitchRow label={AD.settings.modelCalls} checked={draft.llmEnabled} onChange={(llmEnabled) => set({ llmEnabled })} />
-              {number('workerConcurrency', AD.settings.concurrency)}
-            </Rows>
-          </Panel>
-          <div className="librarian-save">
-            <ActionButton size="lg" material="tinted" className={INK} resetKey={current} disabled={NUMBERS.some(wrong) || (current === JSON.stringify(saved) && current !== done)} onAction={save} pendingLabel={AD.settings.saving} successLabel={AD.settings.saved} errorLabel={AD.settings.notSaved}>
-              {AD.settings.save}
-            </ActionButton>
-          </div>
-        </div>
-      </div>
-      <Outbox transport={saved.mailTransport} />
-    </>
-  )
-}
-
-const TEMPLATE_NAMES: Record<MailTemplate, string> = {
-  email_verification: 'Email verification',
-  waitlist_received: 'Request received',
-  admin_new_request: 'New request',
-  waitlist_approved: 'Invitation',
-  waitlist_rejected: 'Request rejected',
-  password_reset: 'Password reset',
-  welcome: 'Welcome',
-}
-
-const MAIL_TONE: Record<Mail['status'], 'neutral' | 'good' | 'crit'> = { queued: 'neutral', sending: 'neutral', sent: 'good', failed: 'crit', cancelled: 'neutral' }
-
-type Letter = Mail & { subject: string; body: string }
-
-function Outbox({ transport }: { transport: Settings['mailTransport'] }) {
-  const outbox = useStore((s) => s.outbox)
-  const mails = usePaged(outbox)
-  const [open, setOpen] = useState<Letter | null>(null)
-  const read = (mail: Mail) => void send(`/api/v2/admin/outbox/${mail.id}`, 'GET').then((letter) => setOpen({ ...mail, ...letter }), (failure: Error) => toast.error(failure.message))
-  return (
-    <Panel title={AD.settings.mail} actions={<Chip tone={transport ? 'neutral' : 'warn'}>{transport ?? AD.settings.mailOff}</Chip>}>
-      {outbox.length === 0 ? <Empty title={AD.settings.noMail} /> : (
-        <div data-paged="">
-          <div className="librarian-table-scroll">
-            <table className="librarian-table">
-              <thead><tr><th scope="col">{AD.settings.message}</th><th scope="col">{AD.settings.recipient}</th><th scope="col">{AD.settings.status}</th><th scope="col">{AD.settings.time}</th></tr></thead>
-              <tbody>
-                {mails.items.map((mail) => (
-                  <tr key={mail.id}>
-                    <td><button type="button" className="item-cell__title" onClick={() => read(mail)}>{TEMPLATE_NAMES[mail.template]}</button></td>
-                    <td>{mail.recipient}</td>
-                    <td><Chip tone={MAIL_TONE[mail.status]}>{AD.settings[mail.status]}</Chip></td>
-                    <td><Stamp at={mail.createdAt} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <ListPager page={mails.page} pages={mails.pages} step={mails.step} label="Mail pages" />
-        </div>
-      )}
-      {open && (
-        <GlassDialog open onOpenChange={(next: boolean) => !next && setOpen(null)}>
-          <GlassDialogContent>
-            <GlassDialogTitle>{TEMPLATE_NAMES[open.template]}</GlassDialogTitle>
-            <Facts rows={[[AD.settings.recipient, open.recipient], [AD.settings.subject, open.subject]]} />
-            <pre className="librarian-mail">{open.body}</pre>
-            <GlassDialogFooter><GlassDialogClose>{AD.common.close}</GlassDialogClose></GlassDialogFooter>
-          </GlassDialogContent>
-        </GlassDialog>
-      )}
-    </Panel>
   )
 }

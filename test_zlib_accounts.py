@@ -422,7 +422,7 @@ class ZlibLivePoolTests(unittest.TestCase):
         self.flags = self.root / "flags.json"
         self.cache_path = self.root / "live.db"
         self.stage = self.root / "downloads" / ".zlive-staging"
-        self.flags.write_text(json.dumps({"search_enabled": True, "downloads_enabled": True, "auto_fallback": False, "per_client_daily_downloads": 50}), encoding="utf-8")
+        self.flags.write_text(json.dumps({"search_enabled": True, "downloads_enabled": True, "per_client_daily_downloads": 50}), encoding="utf-8")
         self.config = zlib_live.Config(
             root=self.root / "project",
             flags_path=self.flags,

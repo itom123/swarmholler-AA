@@ -554,11 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                 except (TypeError, ValueError, OSError) as exc:
                     return self._json_error(400, manycopies_live.member_message("bad_output"))
             if path == "/api/admin/manycopies/check":
-                try:
-                    self.app.manycopies.summary(refresh=True)
-                except ManyCopiesError as exc:
-                    return self._json({"error": {"code": exc.code, "message": exc.message}}, status=_manycopies_http_status(exc.code))
-                return self._json(self.app.manycopies.admin_status())
+                return self._json(self.app.manycopies.admin_check())
             if path == "/api/admin/manycopies/clear-cache":
                 self.app.manycopies.cache.clear()
                 return self._json({"ok": True})

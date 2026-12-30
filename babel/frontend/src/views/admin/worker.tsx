@@ -13,9 +13,10 @@ import { SelectBox } from '@/ui/FileActions'
 import { CloseIcon } from '@/ui/icons'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder, type ItemFinderState } from '@/ui/ItemFinder'
 import { ItemCell } from '@/ui/ItemCell'
-import { Chip, Empty, Facts, Panel, Stamp } from '@/ui/kit'
+import { Chip, Empty, Facts, Panel, Rows, Stamp } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
+import { NumberOf, SwitchOf } from './settings'
 
 const MOST_SHOWN = 3
 const count = (n: number) => n.toLocaleString('en-GB')
@@ -112,7 +113,7 @@ function Backlog({ items }: { items: readonly Item[] }) {
 }
 
 function Working({ items }: { items: readonly Item[] }) {
-  if (!items.length) return null
+  if (!items.length) return <Panel title={AD.worker.working}><Empty title={AD.worker.nothingRunning} /></Panel>
   const rest = items.length - MOST_SHOWN
   return (
     <Panel title={`${AD.worker.working} (${count(items.length)})`}>
@@ -141,17 +142,21 @@ export function WorkerPage() {
   const waiting = useMemo(() => live.filter((item) => item.attention), [live])
   return (
     <>
-      <Working items={working} />
+      <div className="pair">
+        <Working items={working} />
+        <Panel title={AD.nav.settings}>
+          <Rows>
+            <SwitchOf name="llmEnabled" label={AD.settings.modelCalls} disabled={!settings.hasModel} />
+            <NumberOf name="workerConcurrency" />
+          </Rows>
+          <Facts rows={[
+            [AD.worker.model, settings.hasModel ? worker.model : AD.worker.noKey],
+            [AD.worker.version, worker.version],
+            ...(worker.online ? [] : [[AD.worker.heartbeat, <Stamp at={worker.lastHeartbeat} />] as const]),
+          ]} />
+        </Panel>
+      </div>
       <Backlog items={waiting} />
-      <Panel title={AD.nav.worker}>
-        <Facts rows={[
-          [AD.worker.model, worker.model],
-          [AD.worker.version, worker.version],
-          [AD.worker.mode, settings.llmEnabled ? AD.worker.modeModel : AD.worker.modeLocal],
-          [AD.worker.concurrency, settings.workerConcurrency],
-          ...(worker.online ? [] : [[AD.worker.heartbeat, <Stamp at={worker.lastHeartbeat} />] as const]),
-        ]} />
-      </Panel>
     </>
   )
 }
