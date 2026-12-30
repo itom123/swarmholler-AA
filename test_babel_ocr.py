@@ -160,6 +160,17 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.job(scan)["status"], "needs_review")
         self.assertIn("no_extractable_text", self.warnings(scan))
 
+    def test_a_scan_without_text_keeps_a_complete_listing_and_asks_nobody(self):
+        listed, bare = self.add(), self.add()
+        self.conn.execute("UPDATE items SET title='A Made-Up Atlas', authors='[\"Ann Writer\"]', year=1960, publisher='Made Press' WHERE id=?", (listed,))
+        self.conn.commit()
+        with mock.patch.object(worker, "OCR", None), mock.patch.object(worker.catalogue, "ask", return_value=None):
+            self.work()
+        self.assertEqual([self.job(item)["status"] for item in (listed, bare)], ["succeeded", "needs_review"])
+        item = self.conn.execute("SELECT * FROM items WHERE id=?", (listed,)).fetchone()
+        self.assertEqual((item["title"], item["authors"], item["metadata_state"]), ("A Made-Up Atlas", '["Ann Writer"]', "ready"))
+        self.assertIsNone(worker.backlog.attention(item, "succeeded", None, None))
+
     def test_a_busy_graphics_card_costs_no_attempt(self):
         scan = self.add()
         self.work()

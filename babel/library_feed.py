@@ -13,9 +13,10 @@ import covers
 import jackets
 import original_pages
 
+OF_FILES = "SELECT f.*, s.md5 FROM item_files f LEFT JOIN file_sums s USING (sha256)"
 OF_ITEMS = (
     "SELECT * FROM items",
-    "SELECT * FROM item_files",
+    OF_FILES,
     "SELECT * FROM enrichment_jobs WHERE id IN (SELECT MAX(id) FROM enrichment_jobs GROUP BY item_id)",
     "SELECT * FROM enrichment_suggestions",
     original_pages.OF_ITEMS,

@@ -60,6 +60,9 @@
   --pad: 20px;
   --inset: 12px;
   --col: 1120px;
+  --icon-gap: 6px;
+  --icon-gap-lg: 8px;
+  --icon-gap-under: 6px;
   --radius-panel: 28px;
   --radius-card: 22px;
 }
@@ -124,7 +127,8 @@ html {
 }
 
 body,
-.bar {
+.bar,
+.rail {
   background-color: var(--page);
   background-image:
     radial-gradient(56rem 38rem at 6% -8%, var(--aurora-a), transparent 62%),
@@ -354,6 +358,50 @@ input[type='search']::-webkit-search-cancel-button {
 
 .bar__go {
   display: flex;
+}
+
+.action.action[data-state='pending'],
+.action.action[data-state='success'] {
+  cursor: default;
+  opacity: 1;
+}
+
+@media (max-width: 767px) {
+  .bar__go .action {
+    padding-inline: 18px;
+  }
+}
+
+.action:not(.border) {
+  border: 1px solid transparent;
+}
+
+.action__faces {
+  display: grid;
+  place-items: center;
+}
+
+.action__face {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--icon-gap-lg);
+}
+
+.action__face[data-room] {
+  visibility: hidden;
+}
+
+[data-glass-host].gap-2.h-10 {
+  gap: var(--icon-gap);
+}
+
+.section-chip__word,
+.lens-tab__label,
+.lens-tab__count {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
 
 .bar__fields {

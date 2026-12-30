@@ -116,7 +116,7 @@ class ManyCopiesAPI:
         self.timeout = float(timeout)
         self.connect_timeout = float(connect_timeout)
         self.retry_delay = float(retry_delay)
-        self.user_agent = "Swarmholler/1.0 (+local library client)"
+        self.user_agent = "Mozilla/5.0 (compatible; library client)"
         self._opener = opener or urllib.request.build_opener(_SameOriginRedirect(self.base_url))
 
     def _get(self, path: str, accept: str) -> bytes:

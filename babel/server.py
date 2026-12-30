@@ -42,7 +42,7 @@ import beta  # noqa: E402
 import covers  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
-from library_feed import LibraryFeed, as_kept  # noqa: E402
+from library_feed import OF_FILES, LibraryFeed, as_kept  # noqa: E402
 import jackets
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
@@ -1007,7 +1007,7 @@ def uploaded_bytes(conn: sqlite3.Connection, owner_id: int) -> int:
 def item_from_row(conn: sqlite3.Connection, row) -> dict:
     return item_object(
         row,
-        conn.execute("SELECT * FROM item_files WHERE item_id=?", (row["id"],)).fetchone(),
+        conn.execute(f"{OF_FILES} WHERE f.item_id=?", (row["id"],)).fetchone(),
         conn.execute("SELECT * FROM enrichment_jobs WHERE item_id=? ORDER BY id DESC LIMIT 1", (row["id"],)).fetchone(),
         conn.execute("SELECT * FROM enrichment_suggestions WHERE item_id=?", (row["id"],)).fetchone(),
         conn.execute(f"{original_pages.OF_ITEMS} WHERE f.item_id=?", (row["id"],)).fetchone(),
@@ -1043,7 +1043,7 @@ def meta_of(row) -> dict:
 
 
 def item_object(row, frow, jobrow, srow, prow, crow) -> dict:
-    file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "pages": frow["page_count"] if frow else None, "designed": original_pages.designed(frow["extension"] if frow else "", prow), "cover": covers.shown(crow), "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
+    file_obj = {"name": frow["original_filename"] if frow else "", "ext": frow["extension"] if frow else "", "mime": frow["mime_type"] if frow else "application/octet-stream", "size": frow["size_bytes"] if frow else 0, "sha256": frow["sha256"] if frow else "0" * 64, "md5": frow["md5"] if frow else None, "pages": frow["page_count"] if frow else None, "designed": original_pages.designed(frow["extension"] if frow else "", prow), "cover": covers.shown(crow), "countsTowardQuota": bool(frow and frow["storage_key"].startswith(UPLOAD_KEY_PREFIX))}
     if jobrow:
         state = backlog.state_of(row, jobrow)
         job = {"id": jobrow["id"], "state": state, "progress": int(jobrow["progress"] or 0), "attempts": int(jobrow["attempts"] or 0), "maxAttempts": int(jobrow["max_attempts"] or 3), "errorCode": jobrow["last_error_code"], "startedAt": ms(jobrow["started_at"]), "finishedAt": ms(jobrow["finished_at"])}

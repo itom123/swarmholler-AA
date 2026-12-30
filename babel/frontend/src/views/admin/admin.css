@@ -39,6 +39,7 @@
 .librarian-list,
 .librarian-activity {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .librarian-list__row,
@@ -70,6 +71,7 @@
 .librarian-list__row strong,
 .librarian-list__row > .item-cell {
   flex: 1;
+  min-width: 0;
 }
 
 .librarian-list__row .mono {

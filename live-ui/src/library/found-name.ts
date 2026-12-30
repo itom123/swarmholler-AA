@@ -10,6 +10,7 @@ export type FoundDetails = {
   authors: readonly string[]
   year?: number | null
   publisher?: string
+  journal?: string
   isbn?: string
   language?: string
   doi?: string

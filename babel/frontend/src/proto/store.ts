@@ -86,6 +86,7 @@ export type ItemFile = {
   mime: string
   size: number
   sha256: string
+  md5?: string | null
   countsTowardQuota?: boolean
   pages: number | null
   designed?: boolean | null

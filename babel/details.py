@@ -77,6 +77,13 @@ def of_the_listing(conn: sqlite3.Connection, item: sqlite3.Row, payload: dict, s
     }
 
 
+def of_an_unread_file(item: sqlite3.Row, filename: str) -> dict | None:
+    known = {field: json.loads(item[field] or "[]") if field in LISTS else item[field] for field in FIELDS}
+    if is_placeholder(item["title"], filename) or not known["authors"]:
+        return None
+    return {**{field: value for field, value in known.items() if value}, "detected_kind": item["kind"], "confidence": {}}
+
+
 def use(conn: sqlite3.Connection, item_id: str, payload: dict, sources: dict[str, str]) -> None:
     item = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
     stored = conn.execute("SELECT * FROM item_files WHERE item_id=?", (item_id,)).fetchone()

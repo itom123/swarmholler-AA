@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
-import { GlassActionButton, GlassButton } from '@/components/liquid-glass'
+import { GlassButton } from '@/components/liquid-glass'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { A, navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
@@ -17,6 +17,7 @@ import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
 import { canAdd, isKept, isMine, onTheWay } from '@/library/user-library'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Arrival, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
+import { ActionButton } from '@/ui/ActionButton'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { SelectBox, SelectionBar, useFileActions } from '@/ui/FileActions'
 import { useKeptFocus } from '@/ui/FoundActions'
@@ -265,6 +266,7 @@ export function ProfileHome() {
         title={MB.profile.vault}
         actions={(
           <GlassStrip
+            className="glass-strip--fill"
             aria-label={MB.profile.vaultFilter}
             value={filter}
             onValueChange={(next: Shown) => { setFilter(next); selection.clear() }}
@@ -441,7 +443,7 @@ export function UploadPage() {
             <div className="mb-actions">
               <VisibilityChoice visibility={visibility} onChange={setVisibility} />
               <GlassButton size="lg" onClick={() => setDiscarding(true)}>{MB.common.cancel}</GlassButton>
-              <GlassActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{visibility === 'public' ? MB.upload.publish : MB.upload.save}</GlassActionButton>
+              <ActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{visibility === 'public' ? MB.upload.publish : MB.upload.save}</ActionButton>
             </div>
           </>
         )}
@@ -499,7 +501,7 @@ function KeptEditor({ item }: { item: Item }) {
         <Editor item={plain} kind={item.kind} draft={draft} />
         <div className="mb-actions">
           <GlassButton size="lg" onClick={() => navigate(`/item/${item.id}`)}>{MB.common.cancel}</GlassButton>
-          <GlassActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{MB.edit.save}</GlassActionButton>
+          <ActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{MB.edit.save}</ActionButton>
         </div>
       </Panel>
       {files.dialogs}
@@ -528,7 +530,7 @@ function ItemEditor({ item }: { item: Item }) {
         <div className="mb-actions">
           <VisibilityChoice visibility={visibility} onChange={setVisibility} />
           <GlassButton size="lg" onClick={() => navigate(`/item/${item.id}`)}>{MB.common.cancel}</GlassButton>
-          <GlassActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{MB.edit.save}</GlassActionButton>
+          <ActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{MB.edit.save}</ActionButton>
         </div>
       </Panel>
       {files.dialogs}

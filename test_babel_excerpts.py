@@ -140,6 +140,18 @@ class Excerpts(unittest.TestCase):
         self.conn.execute("DELETE FROM text_marks WHERE sha256=(SELECT sha256 FROM item_files WHERE item_id=?)", (upload,))
         self.assertEqual(self.work(), [])
 
+    def test_the_result_that_brought_a_second_copy_leads_to_the_copy_that_stays(self):
+        first = self.add("The Whole Book", BOOK, year=1960)
+        self.work()
+        second = self.add("The Whole Book", BOOK, year=1960)
+        self.conn.execute("DELETE FROM arrivals")
+        self.conn.execute(
+            "INSERT INTO arrivals(id,user_id,found,result,details,state,item_id,created_at,changed_at) VALUES('a',1,'zlive:1:abcd','{}','{}','ready',?,?,?)", (second, server.now_iso(), server.now_iso()))
+        self.conn.commit()
+        self.assertEqual(self.work(), ["The Whole Book"])
+        self.assertEqual(self.left(), {first})
+        self.assertEqual(self.conn.execute("SELECT item_id FROM arrivals").fetchone()[0], first)
+
     def test_the_printed_number_decides_and_not_the_entry(self):
         first = "All rights reserved. ISBN 978-0-306-40615-7"
         self.add("The Whole Book", [first, *BOOK], year=1960, publisher="Made Press")

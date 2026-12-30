@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+import library_files
 from data_home import data_root
 from manycopies_api import GROUPS, ManyCopiesAPI, ManyCopiesError, member_message
 
@@ -26,6 +27,7 @@ LEGACY_EXTENSIONS = {"mobi", "azw", "azw3", "azw", "fb2"}
 MAX_QUERY_LENGTH = 180
 MAX_ROWS = 20
 MOST_DOWNLOADS = 2
+SLOW_SECONDS, SLOW_BYTES = 120.0, 512 * 1024
 MAX_OFFSET = 10_000_000
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 KEY_PATTERNS = {
@@ -500,6 +502,7 @@ class ManyCopiesLive:
             "status": row.get("status") or "",
             "btih": row.get("btih") or "",
         }
+        output["md5"] = library_files.md5_of(f"manycopies:{output['kind']}:{output['key']}")
         output["local"] = self._local_state(output)
         return output
 
@@ -667,9 +670,7 @@ class ManyCopiesLive:
             return None
         if self.library is None:
             return None
-        row = self.cache.get_row(kind, key) or {}
-        sha = None
-        return self.library.find(found=f"manycopies:{kind}:{key}", sha256=sha)
+        return self.library.find(found=f"manycopies:{kind}:{key}")
 
     def _acquire_slot(self, wait: float = 30.0, should_stop: Callable[[], bool] | None = None) -> bool:
         deadline = time.monotonic() + max(0.0, wait)
@@ -730,6 +731,7 @@ class ManyCopiesLive:
                 digest_md5 = hashlib.md5()
                 written = 0
                 next_report = 0
+                looked_at, seen = time.monotonic(), 0
                 with target.open("wb") as sink:
                     while True:
                         if should_stop is not None and should_stop():
@@ -738,6 +740,10 @@ class ManyCopiesLive:
                         if not chunk:
                             break
                         written += len(chunk)
+                        if time.monotonic() - looked_at >= SLOW_SECONDS:
+                            if written - seen < SLOW_BYTES:
+                                raise ManyCopiesError("timeout")
+                            looked_at, seen = time.monotonic(), written
                         if written > max_bytes:
                             raise ManyCopiesError("too_large")
                         sink.write(chunk)
@@ -748,7 +754,8 @@ class ManyCopiesLive:
                             progress_cb(written, int(expected or 0))
                 if expected and written != int(expected):
                     raise ManyCopiesError("size_mismatch")
-                if written <= 0 or not valid_magic(target, extension):
+                known_md5 = library_files.md5_of(f"manycopies:{kind}:{key}")
+                if written <= 0 or not valid_magic(target, extension) or known_md5 not in (None, digest_md5.hexdigest()):
                     raise ManyCopiesError("verification_failed")
                 name = _safe_name(row.get("title") or "", (row.get("author") or "") if kind == "book" else "", extension, key)
                 target = target.replace(stage / name)

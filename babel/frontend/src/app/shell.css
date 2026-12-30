@@ -72,9 +72,9 @@
 @media (max-width: 899px) {
   .lens-tabs--places .lens-tab {
     flex-direction: column;
-    gap: 3px;
+    gap: var(--icon-gap-under);
     width: 58px;
-    min-height: 44px;
+    min-height: 48px;
     padding: 0 4px;
     font-size: 10.5px;
   }
@@ -139,6 +139,17 @@
   }
 }
 
+@media (max-width: 359px) {
+  [data-tabs='5'] .lens-tabs--places {
+    gap: 0;
+  }
+
+  [data-tabs='5'] .lens-tabs--places .lens-tab {
+    min-height: 44px;
+    font-size: 10px;
+  }
+}
+
 .stats,
 .pair {
   display: grid;
@@ -191,6 +202,13 @@
   font: 600 30px/1 var(--font-sans);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+@media (max-width: 359px) {
+  .stat__value {
+    font-size: 24px;
+  }
 }
 
 .stat[data-tone='warn'] .stat__value {
