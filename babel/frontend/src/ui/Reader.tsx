@@ -5,11 +5,12 @@ import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
 import { leaveFullScreen } from '@/library/full-screen'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
-import { byline, go, leaveBook, READABLE, readAsText, readPath, startReader, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
+import { byline, go, leaveBook, READABLE, readAsText, readPath, startReader, stay, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
 import { useStore } from '@/proto/store'
 import { Cover } from './Cover'
 import { ChevronRightIcon, DownloadIcon } from './icons'
+import { Leaving } from './Leaving'
 import { useTitle } from './kit'
 import { INK } from './tones'
 import { useRetry } from './useRetry'
@@ -57,6 +58,7 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
     <section className="reader" data-shown={shown || undefined} data-room="" data-theme={view.room?.tone} inert={!shown}>
       {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!open} />}
       {shown && book && <Opening book={book} view={view} open={open} />}
+      {shown && view.leaving && <Leaving address={view.leaving} onClose={() => { stay(); frame.current?.contentWindow?.focus() }} />}
     </section>
   )
 }

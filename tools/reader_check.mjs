@@ -814,6 +814,115 @@ async function printedPages() {
   return page.close()
 }
 
+async function links() {
+  const { linked, linkedPdf } = items
+  const page = await Page.open()
+  const outside = 'https://example.org/tide?day=1'
+  const wordsAt = (words) => page.until(`the words “${words}”`, (_window, { reader }, words) => {
+    for (const n of Object.values(reader.spreadPages())) {
+      const text = n && reader.text.words(n)
+      const a = text ? text.str.indexOf(words) : -1
+      const line = a < 0 ? null : text.lines.find((one) => a >= one.a && a < one.b)
+      const place = line && reader.pagePx(n, (text.xs[a] + text.xe[a + words.length - 1]) / 2, (line.y0 + line.y1) / 2)
+      if (place) return place
+    }
+    return null
+  }, { ms: SLOW_MS, inside: true, values: [words] })
+  const lit = async ([x, y]) => {
+    const end = Date.now() + SLOW_MS
+    for (let far = 1; Date.now() < end; far = -far) {
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + far, y })
+      if (await page.inside((window) => window.document.getElementById('link-mark').classList.contains('on') && window.folio.canvas.style.cursor === 'pointer')) return true
+      await wait(LOOK_AGAIN_MS)
+    }
+    return false
+  }
+  const press = async ([x, y]) => { for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }) }
+  const box = () => page.until('the box', () => { const el = document.querySelector('[role="alertdialog"]'); return el?.checkVisibility() && el.innerText }, { ms: SLOW_MS })
+  const answer = async (name) => {
+    await page.tap(`the button ${name}`, (name) => [...document.querySelectorAll('[role="alertdialog"] button')].find((el) => el.innerText.trim() === name), { values: [name] })
+    await page.until('the book without the box', () => !document.querySelector('[role="alertdialog"]'))
+  }
+  const hereNow = () => page.inside((_window, { reader }) => Object.values(reader.spreadPages()))
+  await page.visit(`/read/${linked.id}`)
+  await page.reading(linked.id)
+  await page.inside((_window, { reader }) => reader.goToPage(reader.meta.outline[0].page))
+  await atRest(page)
+  await check('a link in an EPUB shows itself under the pointer and leads to its words, and Back leads to the link', async () => {
+    const from = await hereNow()
+    const at = await wordsAt('the far lantern')
+    const isLit = await lit(at)
+    await page.picture('link')
+    await press(at)
+    await page.until('the way back', (window) => !window.document.getElementById('rb-back').hidden, { ms: SLOW_MS, inside: true })
+    await atRest(page)
+    await wordsAt('Here stands it')
+    await page.picture('link-target')
+    await page.inside((_window, folio) => folio.ui.pokeChrome())
+    await page.tap('the way back', (window) => window.document.getElementById('rb-back'), { inside: true })
+    await page.until('the page with the link', (_window, { reader }, from) => Object.values(reader.spreadPages()).join() === from && !reader.flights.length, { ms: SLOW_MS, inside: true, values: [from.join()] })
+    return is('the link is not lit', isLit)
+  })
+  await check('an address outside is shown in full before it opens, and only Open opens it', async () => {
+    await page.run(() => {
+      window.opened = []
+      document.addEventListener('click', (event) => { const link = event.target.closest?.('a[target="_blank"]'); if (!link) return; event.preventDefault(); window.opened.push(`${link.href} ${link.rel}`) }, true)
+    })
+    const from = await hereNow()
+    const at = await wordsAt('the tide of today')
+    const isLit = await lit(at)
+    await press(at)
+    const said = await box()
+    await wait(400)
+    await page.picture('link-outside')
+    await answer('Cancel')
+    const kept = await page.run(() => window.opened)
+    await wait(500)
+    await lit(at)
+    await press(at)
+    await box()
+    await answer('Open')
+    return [is('the link is not lit', isLit), is(`the box says ${said}`, said.replace(/\s/g, '').includes(outside)), same('after Cancel', kept, []), same('after Open', await page.run(() => window.opened), [`${outside} noopener noreferrer`]), same('the pages', await hereNow(), from)]
+  })
+  tell('no errors with links', page.problems.filter((text) => !EXPECTED.test(text)))
+  await page.close()
+  const phone = await Page.open({ width: 390, height: 780, phone: true })
+  await check('a finger follows the links of a PDF, and a dead address is no link', async () => {
+    await phone.visit(`/read/${linkedPdf.id}`)
+    await phone.reading(linkedPdf.id)
+    const show = async () => {
+      await phone.inside((_window, { reader }) => reader.goToPage(3))
+      await atRest(phone)
+      await phone.until('page 3', (_window, { reader }) => reader.pageHere() === 3 && !!reader.pagePx(3, 0.25, 0.44), { ms: SLOW_MS, inside: true })
+      await wait(1000)
+    }
+    const touch = async (u) => {
+      const [x, y] = await phone.inside((_window, { reader }, u) => reader.pagePx(3, u, 1 - 360 / 648), u)
+      return Promise.all([phone.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }), phone.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })])
+    }
+    await show()
+    await touch(110 / 432)
+    await phone.until('page 20', (_window, { reader }) => reader.pageHere() === 20 && !reader.flights.length, { ms: SLOW_MS, inside: true })
+    await atRest(phone)
+    const isBackThere = await phone.inside((window) => window.document.getElementById('rb-back').checkVisibility())
+    await phone.picture('phone-link-target')
+    await show()
+    await touch(230 / 432)
+    const said = await phone.until('the box', () => { const el = document.querySelector('[role="alertdialog"]'); return el?.checkVisibility() && el.innerText }, { ms: SLOW_MS })
+    await wait(400)
+    await phone.picture('phone-link-outside')
+    const fits = await phone.run(() => { const box = document.querySelector('[role="alertdialog"]').getBoundingClientRect(); return box.left >= 8 && box.right <= innerWidth - 8 && [...document.querySelectorAll('[role="alertdialog"] button')].every((el) => el.getBoundingClientRect().height >= 44) })
+    await phone.tap('Cancel', () => [...document.querySelectorAll('[role="alertdialog"] button')].find((el) => el.innerText.trim() === 'Cancel'))
+    await phone.until('the book without the box', () => !document.querySelector('[role="alertdialog"]'))
+    await wait(600)
+    await touch(350 / 432)
+    await wait(600)
+    return [is('no way back', isBackThere), is(`the box says ${said}`, said.replace(/\s/g, '').includes(outside)), is('the box or its buttons do not fit a finger', fits), same('boxes for a dead address', await phone.run(() => document.querySelectorAll('[role="alertdialog"]').length), 0)]
+  })
+  tell('no errors with links on a phone', phone.problems.filter((text) => !EXPECTED.test(text)))
+  return phone.close()
+}
+
 async function samePage() {
   const { pdf, txt } = items
   const page = await Page.open(SMALL)
@@ -1488,7 +1597,7 @@ async function notebook() {
   return page.close()
 }
 
-const STEPS = { desktop, printedPages, samePage, twoForms, phone, shelfLights, lights, tablet, notebook }
+const STEPS = { desktop, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook }
 const began = Date.now()
 await run(parts.map((part) => STEPS[part]))
 await within(STEP_MS, 'Chrome (end)', send('Browser.close')).catch(() => {})

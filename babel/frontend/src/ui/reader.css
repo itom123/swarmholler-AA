@@ -262,6 +262,65 @@
   gap: 10px;
 }
 
+.leaving {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-inline: -8px;
+  padding: 4px 4px 4px 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.leaving__address {
+  flex: 1;
+  min-width: 0;
+  max-height: 126px;
+  margin: 0;
+  padding: 12px 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  color: color-mix(in srgb, currentColor 66%, transparent);
+  font-size: 15px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+  user-select: text;
+}
+
+.leaving__address b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+[data-glass-tone='light'] .leaving__address b {
+  color: #0b0b0d;
+}
+
+[data-glass-tone='dark'] .leaving__address b {
+  color: #fff;
+}
+
+.leaving__copy {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font-size: 20px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.leaving__copy:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  opacity: 1;
+}
+
 @media (max-height: 480px) {
   .reader__book {
     gap: 18px;

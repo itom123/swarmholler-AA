@@ -10,5 +10,11 @@ export const READER = {
   open: 'Open file',
   download: 'Download',
   tooMuch: 'Your notes in this book are too large for your account. They stay in this browser.',
+  leave: 'Leave the library?',
+  write: 'Write an email?',
+  visit: 'Open',
+  mail: 'Write',
+  copyAddress: 'Copy the address',
+  copied: 'Address copied',
   read: (title: string) => `Read ${title}`,
 }
