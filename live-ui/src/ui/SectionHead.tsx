@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { pad } from '@/library/copy'
 
-type Props = { tone: 'local' | 'notes' | 'github' | 'zlib' | 'index'; icon: ReactNode; title: string; from?: number; count?: number; id?: string; children?: ReactNode }
+type Props = { tone: 'local' | 'notes' | 'github' | 'zlib' | 'copies' | 'index'; icon: ReactNode; title: string; from?: number; count?: number; id?: string; children?: ReactNode }
 
 export function SectionHead({ tone, icon, title, from = 0, count = 0, id, children }: Props) {
   const width = from + count > 99 ? 3 : 2

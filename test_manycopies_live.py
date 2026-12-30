@@ -103,7 +103,7 @@ class ManyCopiesServiceTests(unittest.TestCase):
         self.assertEqual(first["state"], "fresh")
         self.assertEqual(first["rows"][0]["title"], "A Test Book")
         self.assertEqual(first["rows"][0]["source"], "manycopies")
-        self.assertEqual(first["next_offset"], 2)
+        self.assertEqual(first["next_offset"], 20)
         self.assertEqual(self.api.search_calls, [("books", "frankenstein", 0)])
         second = live.search("FRANKENSTEIN", "books", 0, client="member")
         self.assertEqual(second["state"], "cached")
@@ -161,6 +161,56 @@ class ManyCopiesServiceTests(unittest.TestCase):
         with self.assertRaises(mc.ManyCopiesError) as caught:
             live.check_download_admission("book", BOOK, confirm=True)
         self.assertEqual(caught.exception.code, "too_large")
+
+    def test_a_row_that_is_skipped_does_not_shift_the_next_page(self):
+        live = self.service()
+        self.api.page = {"rows": [*self.api.page["rows"], {"kind": "film", "key": "x"}], "more": True}
+        page = live.search("test", "books", 20)
+        self.assertEqual((len(page["rows"]), page["next_offset"]), (2, 40))
+
+    def test_refresh_over_the_limit_shows_the_saved_page_and_asks_nobody(self):
+        live = self.service(per_client_searches_per_minute=1)
+        live.search("test", "books", 0, client="member")
+        page = live.search("test", "books", 0, client="member", refresh=True)
+        self.assertEqual((page["state"], page["notice"], len(self.api.search_calls)), ("stale", "rate_limited", 1))
+        with self.assertRaises(mc.ManyCopiesError) as caught:
+            live.search("other", "books", 0, client="member")
+        self.assertEqual(caught.exception.code, "rate_limited")
+
+    def test_a_line_that_breaks_has_its_own_error(self):
+        import http.client
+        import manycopies_api
+
+        class Response:
+            status, headers = 200, {}
+
+            def __init__(self, error):
+                self.error = error
+
+            def geturl(self):
+                return "https://made.up/download/1"
+
+            def read(self, size):
+                raise self.error
+
+        for error, code in ((TimeoutError(), "timeout"), (ConnectionResetError(), "network"), (http.client.IncompleteRead(b""), "network")):
+            with self.subTest(code=code), self.assertRaises(mc.ManyCopiesError) as caught:
+                manycopies_api.DownloadStream(Response(error), "https://made.up").read()
+            self.assertEqual(caught.exception.code, code)
+
+    def test_an_fb2_file_is_known_by_its_first_element(self):
+        for body, known in ((b'<?xml version="1.0"?><FictionBook>', True), (b"<html>", False)):
+            path = self.root / "book.fb2"
+            path.write_bytes(body)
+            self.assertEqual(mc.valid_magic(path, "fb2"), known)
+
+    def test_progress_counts_bytes(self):
+        live = self.service()
+        live.search("test", "books", 0)
+        seen = []
+        result = live.download("book", BOOK, self.stage, progress_cb=lambda *counts: seen.append(counts))
+        self.assertEqual(seen, [(24, 24)])
+        self.assertEqual(Path(result["path"]).name, "A Test Book - A Writer.epub")
 
     def test_missing_download_is_not_found(self):
         live = self.service()
@@ -253,7 +303,32 @@ class ManyCopiesWebTests(unittest.TestCase):
         self.assertEqual(job["status"], "ready", job)
         self.assertEqual(job["mode"], "manycopies")
         status, body = self.request("GET", f"/api/jobs/{job_id}")
-        self.assertTrue(job["filename"].endswith(".epub"))
+        self.assertEqual(job["filename"], "A Test Book - A Writer.epub")
+        self.assertEqual(sorted(path.name for path in (self.root / "downloads").iterdir() if path.is_file()), ["A Test Book - A Writer.epub"])
+        self.assertEqual(list((self.root / "downloads" / ".manycopies-staging").iterdir()), [])
+
+    def end_of(self, key):
+        status, body = self.request("POST", "/api/jobs", {"mode": "manycopies", "kind": "book", "key": key, "confirm": True})
+        self.assertEqual(status, 202, body)
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            job = self.request("GET", f"/api/jobs/{body['job']['id']}")[1]["job"]
+            if job["status"] in ("ready", "failed"):
+                return job
+            time.sleep(0.05)
+        self.fail("The job did not end")
+
+    def test_two_editions_with_one_title_keep_two_files(self):
+        other = BOOK + "1"
+        self.api.page["rows"].append({**self.api.page["rows"][0], "key": other})
+        self.request("GET", "/api/live/manycopies/search?q=test&group=books&offset=0")
+        self.assertEqual([self.end_of(key)["filename"] for key in (BOOK, other)], ["A Test Book - A Writer.epub", "A Test Book - A Writer (2).epub"])
+
+    def test_a_failed_download_leaves_no_folder(self):
+        self.api.stream = FakeStream(b"not a book", total=24)
+        self.request("GET", "/api/live/manycopies/search?q=test&group=books&offset=0")
+        self.assertEqual(self.end_of(BOOK)["status"], "failed")
+        self.assertEqual(list((self.root / "downloads" / ".manycopies-staging").iterdir()), [])
 
     def test_job_requires_confirmation(self):
         self.request("GET", "/api/live/manycopies/search?q=test&group=books&offset=0")

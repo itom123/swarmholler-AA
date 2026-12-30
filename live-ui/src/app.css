@@ -269,44 +269,27 @@ body {
   margin-top: 8px;
 }
 
-.sources {
-  display: flex;
+.search-top .phead__row {
   align-items: center;
-  gap: 8px;
-  margin-top: var(--gap);
 }
 
-.sources__tabs {
-  display: none;
-  align-items: center;
-  gap: 8px;
-}
-
-.sources__select {
-  flex: 1;
-  width: auto !important;
-  min-width: 0;
-}
-
-.sources__select [data-slot='select-label'],
-.finder [data-slot='select-label'] {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+.fields-toggle.fields-toggle {
+  margin-left: auto;
 }
 
 @media (min-width: 768px) {
-  .sources__tabs {
-    display: flex;
-  }
-
-  .sources__select,
-  .sources__fields.sources__fields {
+  .fields-toggle.fields-toggle {
     display: none;
   }
+}
+
+.remote__head {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
 }
 
 .remote {
@@ -728,13 +711,6 @@ input[type='search']::-webkit-search-cancel-button {
   color: var(--good-ink);
 }
 
-.chip--source {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--ink-3);
-  font: 500 11px/1 var(--font-mono);
-}
-
 .chip--long {
   display: block;
   max-width: 17rem;
@@ -842,26 +818,6 @@ input[type='search']::-webkit-search-cancel-button {
   width: 12px;
   height: 12px;
   border-width: 1.5px;
-}
-
-.src-soon {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
-  padding: 0 12px 0 14px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 999px;
-  color: var(--ink-3);
-  font: 600 13px/1 var(--font-sans);
-  cursor: not-allowed;
-  user-select: none;
-}
-
-.src-soon svg {
-  width: 16px;
-  height: 16px;
-  color: var(--warn);
 }
 
 .didyou {

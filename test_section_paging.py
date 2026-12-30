@@ -23,7 +23,7 @@ class SectionPagingTests(unittest.TestCase):
 
     def test_rail_targets_exist_on_the_page(self):
         targets = set(re.findall(r"'(sec-[a-z]+)'", read("library/section-spy.ts")))
-        self.assertEqual(targets, {"sec-library", "sec-notes", "sec-github", "sec-zlib", "sec-index"})
+        self.assertEqual(targets, {"sec-library", "sec-notes", "sec-github", "sec-zlib", "sec-copies", "sec-index"})
         markup = read("ui/Results.tsx")
         for target in targets:
             self.assertIn('id="%s"' % target, markup)

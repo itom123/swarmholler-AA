@@ -31,8 +31,9 @@ Attribution and update steps: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTIC
 | `clearJobs(ids)` | `DELETE /api/jobs?client=…&ids=a,b,c` |
 | `cancelJob(id)` | `DELETE /api/jobs/<id>?client=…` |
 | live lookup | `GET /api/live/status`, `/api/live/search`, `/api/live/book` |
+| Many Copies | `GET /api/live/manycopies/status`, `/api/live/manycopies/search` |
 
-Public labels stay anonymous: `All local`, `D1` to `D5`, `D6 · Remote`, and the optional `D7`.
+The page always searches all local indexes together. It shows no `D` codes. The remote index `D6` has one button, `Search remote`, at the Index section.
 
 ## Build
 

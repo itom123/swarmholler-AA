@@ -61,15 +61,20 @@ REFUSALS = {
     "disabled": "off",
     "invalid_id": "not_found",
     "unknown_book": "not_found",
+    "invalid_key": "not_found",
+    "not_found": "not_found",
+    "unsupported_format": "not_found",
+    "too_large": "too_large",
 }
 VERDICTS = tuple((re.compile(pattern, re.I), verdict) for pattern, verdict in (
     (r"^cancelled$|^the server restarted", BROKEN),
-    (r"live download is already in progress", BUSY),
+    (r"download is already in progress", BUSY),
     (r"outcome (is )?uncertain|request was cancelled", "interrupted"),
     (r"allowance is used up|today's live download limit", "no_downloads_left"),
     (r"disabled by the operator", "off"),
-    (r"no seeds|waiting for seeds|no unique|no (usable )?open pdf|no pdf matched|missing or ambiguous|doi mismatch|reference is not valid|search for this live book again", "not_found"),
-    (r"mismatch|no longer matches|did not yield|file verification|pdfinfo|expected a pdf|incomplete pdf|unreadable scimag|wrong size|converted (epub|file)|calibre (could|did) not", "unreadable"),
+    (r"no seeds|waiting for seeds|no unique|no (usable )?open pdf|no pdf matched|missing or ambiguous|doi mismatch|reference is not valid|search for this live book again|does not have a file|does not offer a download", "not_found"),
+    (r"larger than the live download limit", "too_large"),
+    (r"mismatch|did not pass verification|size does not match|no longer matches|did not yield|file verification|pdfinfo|expected a pdf|incomplete pdf|unreadable scimag|wrong size|converted (epub|file)|calibre (could|did) not", "unreadable"),
 ))
 
 COMING = (
@@ -649,9 +654,10 @@ class Follower:
             raise Wait(full)
         result, details = json.loads(row["result"]), json.loads(row["details"])
         costs = result["mode"] == "zlive"
+        is_live = costs or result["mode"] == "manycopies"
         sent = row["sent_at"] or time.time()
         asked = self.api.job_request(client, self.api.live_limit_of(conn, user), {
-            **result, "title": details.get("title", ""), "authors": "; ".join(details.get("authors", [])), **({"confirm": True} if costs else {}),
+            **result, "title": details.get("title", ""), "authors": "; ".join(details.get("authors", [])), **({"confirm": True} if is_live else {}),
         })
         answer = {"job": self._unheard(conn, user, client, row["found"], sent) if row["sent_at"] else None}
         if not answer["job"]:
@@ -661,7 +667,7 @@ class Follower:
             status, answer = self.service.call(client, "POST", "/api/jobs", asked, ASK_SECONDS)
             if status >= 300 or not isinstance(answer.get("job"), dict):
                 self._refused(user["id"], status, answer)
-        if costs:
+        if is_live:
             self.api.audit_live_request(user["id"], asked, answer)
         job = answer["job"]
         started = float(job.get("created_at") or 0) >= sent - 1

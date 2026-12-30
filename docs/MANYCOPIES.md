@@ -12,9 +12,10 @@ The source is off by default. Search and downloads are separate flags.
 | `manycopies_live.py` | `Config`, `ManyCopiesCache` (SQLite WAL), `ManyCopiesLive`: flags, fresh/stale cache, single-flight, rate limits, circuit, key validation, verified download. |
 | `webapp.py` | `/api/live/manycopies/{status,summary,search,book}`; `POST /api/jobs` mode `manycopies`; loopback admin routes. |
 | `download_jobs.py` | `JobManager` mode `manycopies`: staging, verification, atomic publish, normal file delivery. |
-| `babel/server.py` | Forwards `mode:"manycopies"` jobs, writes `live.manycopies.request` and `.ready` audit rows. |
+| `babel/server.py` | Forwards `mode:"manycopies"` jobs, writes `live.fetch.request` and `.ready` audit rows, as for Source Z. Gives the librarian the two switches at `/api/v2/admin/manycopies`. |
 | `babel/arrivals.py` | Accepts `manycopies:<kind>:<key>` as an arrival identity. |
-| `babel/frontend/src/ui/ManyCopies.tsx` | Current library lane. Source of truth; `live-ui` receives a copy through `tools/shared_ui.py`. |
+| `babel/frontend/src/library/copies.ts`, `useManyCopies.ts` | Calls, and the state of one search. |
+| `babel/frontend/src/ui/ManyCopies.tsx` | The section. `live-ui` receives a copy through `tools/shared_ui.py`. |
 
 ## Upstream contract observed on 2026-12-30
 
@@ -59,7 +60,7 @@ Defaults are all off where a flag is a switch. `search_enabled` and `downloads_e
 
 Environment overrides: `SWARMHOLLER_MANYCOPIES_FLAGS`, `SWARMHOLLER_MANYCOPIES_CACHE`, `SWARMHOLLER_MANYCOPIES_STAGE`, `SWARMHOLLER_MANYCOPIES_URL`.
 
-Enable on a local instance:
+The librarian switches the source on in **Admin → Source Z**, or on the direct page behind the gear. The same from a terminal of the library PC:
 
 ```powershell
 $headers = @{ 'X-Swarmholler-Admin' = '1' }
@@ -70,10 +71,21 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8743/api/admin/manycopies -
 
 - Key validation: `book` → `^libgenrs:[a-z0-9_-]{1,32}:[0-9]{1,12}$`; `article` → `^PMC[0-9]{4,12}$`; `pg` is read-only and refused for download.
 - Staging: `downloads/.manycopies-staging/<job id>/download.<ext>`.
-- Limits: 2 active downloads total, 1 active download per member (client id). A waiting job returns `busy` after 30 s.
+- Limits: 2 active downloads. The two workers of the queue already keep this limit, so a second download of one member waits in the queue and does not fail.
 - Verification: expected size from the row, else the response total; `Content-Range` total must agree with `bytes`; extension allowlist `epub|pdf|mobi|azw3|azw|fb2|djvu|txt`; magic bytes for PDF, EPUB, MOBI family, DjVu and TXT; SHA-256 and MD5 recorded.
-- A partial transfer is never retried automatically. The job fails and the stage stays for inspection.
+- A partial transfer is never retried automatically. The job fails, and its stage folder is deleted.
+- The file gets the name `<title> - <author>.<ext>`. If another edition has that name, the new file gets a number.
 - A verified file goes through the normal `downloads/` publish and `/api/jobs/<id>/file` delivery. Babel offers the job to the member's arrivals; the vault path is unchanged.
+
+## The section
+
+- It has its own chip in the source bar and its own rail tab. It shows only if `search_enabled` is on; if not, the page asks only for the status.
+- A search starts when the reader presses Search. It asks for Books. Gutenberg and Articles ask when the reader selects them. Typing sends nothing.
+- A page that the reader saw stays in the browser until the next search or Refresh.
+- Read, Add to vault and Download are the same buttons as for the other sources. A download costs nothing, so there is no question before it ([UI.md](UI.md#10-design-rules)).
+- A Gutenberg text has no file. Its one button opens the text at Project Gutenberg, because the key is the number of the text there.
+- An article gives authors, journal and date in one line. `creditsOf` splits it. If the line is only a citation, the authors stay empty.
+- `library/useManyCopies.ts` must not start a search in an effect that only looks at "is on": when the glass is ready on a first visit, the page is hidden and shown again, and all effects run a second time.
 
 ## Tests
 
@@ -84,11 +96,9 @@ cd live-ui; npm run typecheck
 cd ..\babel\frontend; npm run typecheck
 ```
 
-`test_manycopies_live.py` uses a fake upstream. It covers disabled flags, cache hit and stale fallback, bad groups and keys, verified download, size mismatch, Gutenberg refusal, size limit, missing file, HTTP routes, confirmation gate, job-to-ready file flow and the loopback admin gate.
+`test_manycopies_live.py` uses a fake upstream. It covers disabled flags, cache hit and stale fallback, bad groups and keys, verified download, size mismatch, Gutenberg refusal, size limit, missing file, HTTP routes, confirmation gate, job-to-ready file flow and the loopback admin gate. `test_babel_vault.py` covers the way into the vault, and `test_found_books.mjs` the rows.
 
 ## Current limits
 
 - Search results have no local `verified` state yet; articles with a matching DOI become `catalogue`. Book local matching is future work because rows have no ISBN or MD5.
 - No `/chapters` or `/scan` support. The UI links to Many Copies for Gutenberg texts and does not embed them.
-- No admin page yet. Flags are set by the route above or the JSON file.
-- The presented lane is a functional baseline. Its UX handover is [MANYCOPIES_UXUI.md](MANYCOPIES_UXUI.md).

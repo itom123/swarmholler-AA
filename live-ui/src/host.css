@@ -4,3 +4,9 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+.host-copies {
+  display: grid;
+  gap: 8px;
+  padding-top: 20px;
+}

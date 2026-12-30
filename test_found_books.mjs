@@ -6,6 +6,7 @@ const { arrivesAs, asksFirst, deedsFor, detailsOfRecord, detailsOfRow, hasFile, 
 const { createLiveAdapter } = await from('live-adapter')
 const { createLiveApi } = await from('live-api')
 const { languageCode, languageName } = await from('names')
+const { addressOfCopy, bylineOf, copiesApi, creditsOf, deedsOfCopy, detailsOfCopy, hasCopy, namesOfCopy, rowOf } = await from('copies')
 
 const MD5 = 'AB'.repeat(16)
 const FILE = `md5:${MD5.toLowerCase()}`
@@ -259,4 +260,37 @@ test('a file that is already there comes back with its address', async () => {
   assert.deepEqual(await createLiveAdapter().queue(record(), file), there)
   service({ job: { id: 'job', status: 'downloading', file_url: null } })
   assert.deepEqual(await createLiveApi().queueLive(row()), { job_id: 'job', already: false })
+})
+
+const copy = (said = {}) => rowOf({ kind: 'book', key: 'libgenrs:nonfiction:77', title: 'On <i>Tides</i>', author: 'Cy Three (auth.); Dee Four', year: '1987', lang: 'en', format: 'mobi', bytes: 2097152, doi: '', ...said })
+const article = (author, said = {}) => copy({ kind: 'article', key: 'PMC100', author, year: '', lang: '', format: 'PDF', doi: '10.5555/Made.Up', ...said })
+
+test('an article of Many Copies gives its authors, journal and year, and nothing is invented', () => {
+  assert.deepEqual(creditsOf('article', 'One A; Two B · Made-up Journal · 2023 Feb 15'), { authors: ['One A', 'Two B'], journal: 'Made-up Journal', year: '2023' })
+  assert.deepEqual(creditsOf('article', 'Made-up J. 2022 Mar 10;22:91. doi: 10.5555/x'), { authors: [], journal: 'Made-up J. 2022 Mar 10;22:91.', year: '2022' })
+  assert.deepEqual(creditsOf('article', 'Made-up Journal · 2021 May'), { authors: [], journal: 'Made-up Journal', year: '2021' })
+  assert.deepEqual(creditsOf('article', ''), { authors: [], journal: '', year: '' })
+  assert.equal(bylineOf(article('A; B; C; D; E · Made-up Journal · 2023'), []), 'A; B; C; et al. · Made-up Journal')
+})
+
+test('a copy has one name for the vault, and an article is also known by its DOI', () => {
+  assert.deepEqual(namesOfCopy(copy()), { own: ['manycopies:book:libgenrs:nonfiction:77'], also: [] })
+  assert.deepEqual(namesOfCopy(article('')), { own: ['manycopies:article:PMC100'], also: ['doi:10.5555/made.up'] })
+  assert.deepEqual(detailsOfCopy(copy()), { title: 'On Tides', authors: ['Cy Three', 'Dee Four'], year: 1987, language: 'en', doi: '', size: 2097152, kind: 'book' })
+  assert.deepEqual([deedsOfCopy(copy(), withReader), deedsOfCopy(article('', { format: 'djvu' }), withReader)], [['read', 'add', 'download'], ['download']])
+})
+
+test('a Gutenberg text has no file and opens at its own address', () => {
+  const text = copy({ kind: 'pg', key: '46', bytes: 0, format: '' })
+  assert.deepEqual([hasCopy(text), addressOfCopy(text)], [false, 'https://www.gutenberg.org/ebooks/46'])
+  assert.deepEqual([hasCopy(copy()), hasCopy(copy({ bytes: 0 })), rowOf({ kind: 'film', key: '1' }), rowOf(null)], [true, false, null, null])
+})
+
+test('a refusal of Many Copies keeps its code, and an old page says when it was saved', async () => {
+  const answers = [[404, { error: { code: 'not_found' } }], [429, { error: 'Too many' }], [200, { rows: [{ kind: 'pg', key: '1' }], more: true, next_offset: 20, state: 'stale', cached_at: '2026-12-30T10:00:00Z' }]]
+  globalThis.fetch = async () => { const [status, body] = answers.shift(); return new Response(JSON.stringify(body), { status }) }
+  await assert.rejects(() => copiesApi.queue(copy()), { code: 'not_found' })
+  await assert.rejects(() => copiesApi.queue(copy()), { code: 'busy' })
+  const page = await copiesApi.search({ q: 'tides', group: 'books', offset: 0 })
+  assert.deepEqual([page.rows.length, page.next, page.savedAt], [1, 20, Date.parse('2026-12-30T10:00:00Z')])
 })

@@ -199,7 +199,7 @@ class MadeUpJobs:
         self.files[self.key(result)] = {"data": data, "name": name, "held": held, "error": error}
 
     def key(self, asked):
-        return ":".join(str(asked[field]) for field in ("mode", "doi", "md5", "id") if asked.get(field))
+        return ":".join(str(asked[field]) for field in ("mode", "doi", "md5", "id", "kind", "key") if asked.get(field))
 
     def let_go(self, *results):
         for result in results:
@@ -781,7 +781,24 @@ class VaultTests(unittest.TestCase):
         self.jobs.files[self.jobs.key(result)]["error"] = None
         self.arrived(arrival)
 
+    def test_a_book_of_many_copies_comes_into_the_vault_and_is_confirmed(self):
+        result = {"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:77"}
+        self.jobs.has(result, epub("copies"), "made-up.epub")
+        arrival = self.ask(result, title="A Made-up Book")
+        self.assertEqual(arrival["found"], "manycopies:book:libgenrs:nonfiction:77")
+        self.arrived(arrival)
+        self.assertIs(self.jobs.posts[-1]["confirm"], True)
+
+    def test_a_book_that_many_copies_does_not_have_is_not_asked_for_again(self):
+        for status, code, error in ((404, "not_found", "not_found"), (413, "too_large", "too_large"), (403, "disabled", "off")):
+            with self.subTest(code=code):
+                result = {"mode": "manycopies", "kind": "article", "key": f"PMC{status}1"}
+                self.jobs.has(result, pdf(code), "made-up.pdf")
+                self.jobs.refusals = [(status, {"error": {"code": code, "message": "Made up"}})]
+                self.assertEqual(self.end(self.ask(result)), ("failed", error))
+
     def test_every_message_of_the_download_code_has_its_error(self):
+        import manycopies_api
         import zlib_live
 
         def verdict(text):
@@ -791,6 +808,13 @@ class VaultTests(unittest.TestCase):
             "disabled": "off", "quota_exhausted": "no_downloads_left", "client_cap": "no_downloads_left", "busy": "busy", "ambiguous": "interrupted", "cancelled": "interrupted",
             "invalid_id": "not_found", "unknown_book": "not_found", "verification_failed": "unreadable",
         }
+        copies = {
+            "disabled": "off", "busy": "busy", "cancelled": "interrupted", "invalid_key": "not_found", "not_found": "not_found", "unsupported_format": "not_found",
+            "too_large": "too_large", "verification_failed": "unreadable", "size_mismatch": "unreadable",
+        }
+        for code in ("network", "upstream", "timeout", "bad_output", "rate_limited", "circuit_open", *copies):
+            with self.subTest(source="Many Copies", code=code):
+                self.assertEqual(verdict(manycopies_api.member_message(code)), copies.get(code, "unavailable"))
         for code in ("network", "upstream", "signed_out", "not_installed", "timeout", "bad_output", "rate_limited", "circuit_open", "download_failed", "nothing_known", *live):
             with self.subTest(code=code):
                 self.assertEqual(verdict(zlib_live.member_message(code)), live.get(code, "unavailable"))

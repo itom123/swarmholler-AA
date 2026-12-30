@@ -107,10 +107,11 @@ DATABASES = {
     "download_jobs.py": "swarmholler-jobs.db",
     "zlib_accounts.py": "data/zlib-accounts/account_pool.db",
     "zlib_live.py": "zlib_live.db",
+    "manycopies_live.py": "manycopies_live.db",
     "babel/repositories.py": "babel/data/repositories.sqlite3",
 }
 
-MADE_BY_SERVICES = ("babel/data/repositories.sqlite3",)
+MADE_BY_SERVICES = ("babel/data/repositories.sqlite3", "manycopies_live.db")
 
 
 @dataclass(frozen=True)

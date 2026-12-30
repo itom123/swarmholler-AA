@@ -43,6 +43,33 @@
   margin-left: auto;
 }
 
+.lane-head .copies-groups {
+  margin-block: 4px;
+}
+
+@media (max-width: 767px) {
+  .lane-head:has(.copies-groups) {
+    flex-wrap: wrap;
+  }
+
+  .lane-head__end:has(.copies-groups) {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .copies-groups.copies-groups {
+    flex: 1 0 100%;
+  }
+
+  .copies-groups > :last-child {
+    width: 100%;
+  }
+
+  .copies-groups [data-slot='segmented-control-item'] {
+    flex: 1;
+  }
+}
+
 .lane-head__none {
   color: var(--ink-3);
   font: 500 13px/1.3 var(--font-sans);
@@ -110,6 +137,16 @@
 .rec.rec--github {
   border-color: rgba(125, 77, 240, 0.2);
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.66), rgba(236, 228, 255, 0.46));
+}
+
+[data-theme='dark'] .rec.rec--copies {
+  border-color: rgba(255, 138, 190, 0.24);
+  background: linear-gradient(145deg, rgba(84, 24, 54, 0.5), rgba(60, 18, 40, 0.38));
+}
+
+.rec.rec--copies {
+  border-color: rgba(207, 47, 123, 0.2);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.66), rgba(255, 229, 241, 0.46));
 }
 
 [data-theme='dark'] .rec.rec--github {
@@ -336,6 +373,10 @@
 
 .sz-btn-glow {
   box-shadow: 0 6px 20px rgba(10, 132, 255, 0.38), 0 0 16px rgba(60, 170, 255, 0.22);
+}
+
+.copies-glow {
+  box-shadow: 0 6px 20px rgba(207, 47, 123, 0.3), 0 0 16px rgba(255, 110, 175, 0.18);
 }
 
 .sz-privacy {

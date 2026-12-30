@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import { toast } from '@/app/toast'
-import { LZ } from '@/library/live-copy'
-import type { LiveFlags, LiveHost } from '@/library/live-types'
-import { hostFacts, LiveSwitches } from '@/ui/LiveControls'
+import { LZ, MC } from '@/library/live-copy'
+import type { CopiesFlags, CopiesHost, LiveFlags, LiveHost } from '@/library/live-types'
+import { CopiesSwitches, hostFacts, LiveSwitches } from '@/ui/LiveControls'
 import { Empty, Facts } from '@/ui/parts'
 
 const H = LZ.host
 const PATH = '/api/admin/live'
+const COPIES_PATH = '/api/admin/manycopies'
 
 async function ask<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -25,10 +26,12 @@ async function ask<T>(path: string, body?: unknown): Promise<T> {
 
 export function HostSettings({ onClose }: { onClose: () => void }) {
   const [host, setHost] = useState<LiveHost | null>(null)
+  const [copies, setCopies] = useState<CopiesHost | null>(null)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => { void ask<LiveHost>(PATH).then(setHost, () => setFailed(true)) }, [])
+  useEffect(() => { void ask<CopiesHost>(COPIES_PATH).then(setCopies, () => {}) }, [])
 
   const run = async <T,>(work: Promise<T>, done: string, show?: (answer: T) => void) => {
     setBusy(true)
@@ -39,6 +42,7 @@ export function HostSettings({ onClose }: { onClose: () => void }) {
     } catch (failure) { toast.error((failure as Error).message) } finally { setBusy(false) }
   }
   const save = (patch: Partial<LiveFlags>) => void run(ask<LiveFlags>(PATH, patch), H.saved, (flags) => setHost((current) => current && { ...current, flags }))
+  const saveCopies = (patch: Partial<CopiesFlags>) => void run(ask<CopiesFlags>(COPIES_PATH, patch), H.saved, (flags) => setCopies({ flags }))
 
   return (
     <GlassDialog open onOpenChange={(open: boolean) => !open && onClose()}>
@@ -52,6 +56,12 @@ export function HostSettings({ onClose }: { onClose: () => void }) {
               <GlassButton size="md" disabled={busy} onClick={() => void run(ask<LiveHost>(`${PATH}/check`, {}), H.checked, setHost)}>{H.check}</GlassButton>
               <GlassButton size="md" disabled={busy} onClick={() => void run(ask(`${PATH}/clear-cache`, {}).then(() => ask<LiveHost>(PATH)), H.cleared, setHost)}>{H.clearCache}</GlassButton>
             </div>
+            {copies && (
+              <section className="host-copies" aria-labelledby="host-copies">
+                <h3 id="host-copies" className="lane-head__title">{MC.title}</h3>
+                <CopiesSwitches flags={copies.flags} busy={busy} onSave={saveCopies} />
+              </section>
+            )}
           </>
         ) : <Empty title={failed ? H.unavailable : H.loading} />}
         <GlassDialogFooter><GlassDialogClose>{LZ.close}</GlassDialogClose></GlassDialogFooter>
