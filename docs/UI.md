@@ -162,6 +162,27 @@ The Library of Babel (`babel/frontend/`) and the direct page (`live-ui/`) use th
 | Source list | If it does not load, the page tries again after 1 s, 2 s, 4 s, and then up to 15 s. | `library/useLibrary.ts` |
 | Clear | It asks first only when a ready file was never saved. | `ui/Downloads.tsx` |
 
+### The Admin pages
+
+Each switch is on the page of the thing that it changes. The page **Settings** holds only the rules for people and for storage.
+
+| Page | Holds |
+|---|---|
+| Overview | Figures, new requests, and "Needs you": a worker that is offline, mail that did not go out, a source that does not answer, and books that need a person. |
+| People | Members and the waiting list, with Invite. |
+| Items | The library and its trash. |
+| Sources | Source Z and Many Copies, each with its own switches, check and saved searches. The accounts of Source Z. One list of activity for the two. |
+| Worker | Work in progress, model calls, jobs at the same time, and the backlog. |
+| Mail | The way that mail goes out, and each message. A failed message can be sent again. A message that waits can be cancelled. |
+| Settings | Access (registration, invitations, waiting time, password reset) and Storage (upload size, storage per member, trash). |
+
+- A switch acts at once. A number is saved when the reader leaves the field or presses Enter, and Escape brings the saved number back. There is no Save button.
+- `babel/admin_settings.py` holds the names and the limits. A value outside its limits changes nothing (400).
+- The audit log gets one row for each setting, with its name and its new value.
+- 0 days for the trash means never. 0 days for rejected applicants means at once.
+- The old addresses `/admin/sourcez` and `/admin/waitlist` still open their page.
+- The key of the model and the way that mail goes out come from `.env`, thus the pages only show them.
+
 ### The first visit
 
 The glass kit compiles a large graphics program when the page starts. On Windows, a browser that has not seen

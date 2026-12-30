@@ -179,7 +179,6 @@ export type MailTransport = 'console' | 'file' | 'smtp' | 'cloudflare'
 export type Settings = {
   maxFileMiB: number
   quotaGiB: number
-  coverMaxMiB: number
   inviteDays: number
   resetMinutes: number
   softDeleteDays: number
@@ -189,6 +188,7 @@ export type Settings = {
   mailTransport: MailTransport | null
   llmEnabled: boolean
   workerConcurrency: number
+  hasModel?: boolean
   reader?: string | null
   originalPages?: boolean
 }
@@ -260,7 +260,7 @@ export function formatSize(bytes: number): string {
 }
 
 const DEFAULT_SETTINGS: Settings = {
-  maxFileMiB: 1024, quotaGiB: 20, coverMaxMiB: 50, inviteDays: 7, resetMinutes: 60, softDeleteDays: 7,
+  maxFileMiB: 1024, quotaGiB: 20, inviteDays: 7, resetMinutes: 60, softDeleteDays: 7,
   rejectCooldownDays: 30, registrationOpen: true, emailVerification: true, mailTransport: null, llmEnabled: false, workerConcurrency: 1,
 }
 
@@ -605,5 +605,6 @@ export const actions = {
   setUserLiveLimit: (id: number, daily_limit: number | null) => write(() => send(`/api/v2/admin/users/${id}/live-limit`, 'PATCH', { daily_limit })),
   moderateItem: (id: string, action: 'unpublish' | 'restore_public' | 'remove') => write(() => send(`/api/v2/admin/items/${id}/moderate`, 'POST', { action })),
   saveSettings: (patch: Partial<Settings>) => write(() => send('/api/v2/admin/settings', 'PUT', patch), (s) => ({ ...s, settings: { ...s.settings, ...patch } })),
+  changeMail: (id: number, action: 'retry' | 'cancel') => write(() => send('/api/v2/admin/outbox', 'POST', { id, action })),
   backupNow: async (): Promise<Backup> => (await write(() => send('/api/v2/admin/backup', 'POST', {}))).backup,
 }

@@ -9,7 +9,7 @@ Real-name companion to the sanitised pack `incognito-zlib-handover-20261221/` (s
 | Scope | Integrate into the **current** service (`webapp.py`, `download_jobs.py`, `live-ui`). All live logic lives in the self-contained module `zlib_live.py` so the Library of Babel server (`babel/`) can reuse it later. |
 | Upstream | `heartleo/zlib` CLI (MIT, external dependency), installed with winget: v0.0.17 at Phase 0, upgraded to **v0.0.18** on 2026-12-21 after the release contract check. Binary resolved from `SWARMHOLLER_ZLIB_BIN`, else `PATH`, else `%LOCALAPPDATA%\Microsoft\WinGet\Links\zlib.exe`. Non-interactive JSON commands only. The Library never handles a password: the operator runs `zlib login` in a terminal as the same Windows user the scheduled task runs as. Pin and update runbook: [UPSTREAMS.md](UPSTREAMS.md). |
 | Trigger | Explicit only. "Search Z-Library live" action under local results and in the local empty state. Auto-fallback exists as a flag, default **off**. |
-| Flags | `search_enabled`, `downloads_enabled`, `auto_fallback` in `zlib_live.json` (runtime, admin-editable). Code defaults are all **off**; the operator approved enabling search and downloads on 2026-12-21, so the deployed `zlib_live.json` turns both on after Phase 0 passes. |
+| Flags | `search_enabled`, `downloads_enabled` in `zlib_live.json` (runtime, admin-editable). Code defaults are all **off**; the operator approved enabling search and downloads on 2026-12-21, so the deployed `zlib_live.json` turns both on after Phase 0 passes. |
 | Covers | **None in this version** (operator decision 2026-12-21). No image fields are sent to the browser; no monogram either — rows are text only. |
 | Detail | CLI has no detail command (v0.0.17). Detail drawer shows list fields only (Q1). |
 | Provenance badges | `LIVE`, `LIVE · CACHED`, plus a separate local chip: `In your library` (verified local file / already fetched), `In local catalogue · no verified file` (strong-ID match without verified mapping), `Possible local edition` (weak match). Freshness is separate text: `just now`, `cached 2 h ago`, `may be stale`. |
@@ -52,7 +52,7 @@ Creates or reuses a job. A download already running is not an error: the job is 
 
 ### Admin (loopback only; 403 otherwise)
 - `GET /api/admin/live` → flags, `version`, `binary_found`, `signed_in`, `last_doctor` summary (count of working domains, checked_at — no domain names), quota `{known, remaining, limit}`, cache stats (books, queries, size_bytes), circuit state, last 20 events (no raw queries).
-- `POST /api/admin/live` `{"search_enabled"?, "downloads_enabled"?, "auto_fallback"?, "per_client_daily_downloads"?}` → saved flags. Turning downloads on requires `search_enabled`.
+- `POST /api/admin/live` `{"search_enabled"?, "downloads_enabled"?, "per_client_daily_downloads"?}` → saved flags. Turning downloads on requires `search_enabled`.
 - `POST /api/admin/live/check` → runs version + profile + doctor now.
 - `POST /api/admin/live/clear-cache` → empties metadata tables (keeps `live_fetches`).
 
@@ -136,7 +136,7 @@ The handover's `WHAT-TO-CHANGE.md` M1–M6 are now implemented in `babel/server.
 | M5 | `audit_log` allows and records `live.fetch.request` (accepted zlive POST), `live.fetch.ready` / `live.fetch.failed` (first observation while the member polls `/api/jobs`, or by the follower of the [vault](VAULT.md)), `live.settings.update` (admin POST, keys only) and `live.cache.clear`. `init_db` rebuilds the CHECK constraint on existing databases in place, preserving rows; backup `babel/data/backups/pre-live-integration-20261221-205832.sqlite3` taken first. |
 | M6 | zlive jobs belong to the member's opaque client id and appear in the existing Downloads polling, except the jobs that only the [vault](VAULT.md) started; `mapJob` labels mode `Source Z live`. Ready files are served through the existing forwarded `/api/jobs/<id>/file` range endpoint. |
 
-Also done (SHOULD): exact quota only in the admin console; member status carries the coarse quota already provided by the current service; admin tab `Source Z` in `views/admin/LiveAdmin.tsx` shows flags, sign-in, version, doctor, quota, cache, circuit, recent classified events, Check now and Clear cache.
+Also done (SHOULD): exact quota only in the admin console; member status carries the coarse quota already provided by the current service; **Admin → Sources** (`views/admin/sources.tsx`) shows the switches, the version, the last check, the saved searches, the accounts and the recent events, with Check now and Clear saved searches.
 
 Verification:
 

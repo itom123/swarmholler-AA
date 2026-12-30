@@ -308,7 +308,6 @@ class Config:
     DEFAULTS = {
         "search_enabled": False,
         "downloads_enabled": False,
-        "auto_fallback": False,
         "per_client_daily_downloads": 10,
     }
 

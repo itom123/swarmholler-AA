@@ -1,12 +1,28 @@
-.host-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+.host-sources {
+  min-height: 0;
+  margin-inline: -16px;
+  padding-inline: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.host-copies {
+.host-source {
   display: grid;
   gap: 8px;
-  padding-top: 20px;
+}
+
+.host-source + .host-source {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.host-source__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.host-source__head h3 {
+  flex: 1;
 }

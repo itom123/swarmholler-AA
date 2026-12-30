@@ -99,10 +99,10 @@ def choose(conn: sqlite3.Connection, one: sqlite3.Row, two: sqlite3.Row, words: 
 
 
 def merge(conn: sqlite3.Connection, kept: sqlite3.Row, spare: sqlite3.Row) -> bool:
-    now, days = server.now_iso(), int(server.setting(conn, "delete_grace_days", 7) or 7)
+    now = server.now_iso()
     with vault.writing(conn):
         moved = conn.execute(
-            "UPDATE items SET deleted_at=?, deleted_by=owner_id, visibility='private', purge_after=?, updated_at=? WHERE id=? AND deleted_at IS NULL", (now, server.iso_after(days=days), now, spare["id"])).rowcount
+            "UPDATE items SET deleted_at=?, deleted_by=owner_id, visibility='private', purge_after=?, updated_at=? WHERE id=? AND deleted_at IS NULL", (now, server.purge_moment(conn), now, spare["id"])).rowcount
         if not moved:
             return False
         taken = {field: spare[field] for field in FILLED if kept[field] in (None, "", "[]") and spare[field] not in (None, "", "[]")} if kept["kind"] == spare["kind"] else {}

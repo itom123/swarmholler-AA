@@ -14,8 +14,8 @@ same code path; auto-aliases run `acct01` through `acct999`.
 
 Two front ends sit on this pool:
 
-- **Librarian admin console (built into Babel):** **Admin → Source Z → Account
-  pool & downloads left**. Add one or many e-mail/password pairs, see usable
+- **Librarian admin console (built into Babel):** **Admin → Sources → Source Z
+  accounts**. Add one or many e-mail/password pairs, see usable
   downloads left for every account, probe/reset/re-login/remove slots, and the
   existing automatic switch runs inside each download job.
 - **Standalone Account Desk:** a small loopback-only browser app for working
@@ -249,15 +249,15 @@ unchanged.
 
 ### Librarian admin console
 
-The same account pool is built into **Admin → Source Z** in `LiveAdmin.tsx`
+The same account pool is built into **Admin → Sources** in `sources.tsx`
 (no separate app needed):
 
-- **Account pool & downloads left** panel: add one e-mail/password (alias
+- **Source Z accounts** panel: add one e-mail/password (alias
   optional) or paste many `email,password` lines; no account-count limit.
 - per-account table: alias, e-mail, status chip, **downloads left** (usable),
   reported used/limit, block boundary/last error, and Probe / Reset / Re-login /
   Remove actions; global Probe all and Reset all.
-- top **Total downloads left** stat aggregates usable quota across the pool.
+- the figures above the table show ready accounts and usable quota across the pool.
 - the same download path rotates automatically on server-limit wording or
   signed-out exit; the admin table updates on the next refresh/probe.
 
@@ -280,7 +280,7 @@ No change to `zlib_live.json` flags is needed: `search_enabled` and
 per-member rolling-day cap still apply; rotation changes which account spends
 quota, not those limits. The default cap is **10 per member per day** (Source Z
 admin can change it). Each member can have a personal override in Admin →
-Members; the row shows only `Downloads used / limit used` (e.g. `Downloads 0 /
+People; the row shows only `Downloads used / limit used` (e.g. `Downloads 0 /
 10 used`), with remaining and refresh time in the tooltip/dialog, and the
 member menu can set 0–1000 or reset to default. Admin-role users are unlimited:
 their row shows `∞` instead of the limit, and the member search shows an `∞`

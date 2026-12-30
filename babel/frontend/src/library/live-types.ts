@@ -77,10 +77,16 @@ export type LiveApi = {
   openSaved(row: LiveRow): Promise<boolean>
 }
 
-export type LiveFlags = { search_enabled: boolean; downloads_enabled: boolean; auto_fallback: boolean; per_client_daily_downloads: number }
+export type LiveFlags = { search_enabled: boolean; downloads_enabled: boolean; per_client_daily_downloads: number }
 
 export type CopiesFlags = { search_enabled: boolean; downloads_enabled: boolean }
-export type CopiesHost = { flags: CopiesFlags }
+export type CopiesHost = {
+  flags: CopiesFlags
+  cache?: { books?: number; queries?: number; size_bytes?: number }
+  circuit?: { state?: string }
+  health?: { checked_at?: number | null; error?: string | null }
+  events?: { at: number; op?: string; rows?: number | null; duration_ms?: number | null; exit_class?: string }[]
+}
 
 export type LiveHost = {
   flags: LiveFlags
