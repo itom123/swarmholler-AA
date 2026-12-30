@@ -32,6 +32,8 @@ from download_jobs import (
 from request_activity import RequestActivity
 import zlib_live
 import zlib_accounts
+import manycopies_live
+from manycopies_live import ManyCopiesError
 
 ROOT = data_root()
 ACTIVITY = RequestActivity()
@@ -40,6 +42,19 @@ LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa")
 DEFAULT_ALL_STATUS_OFFSET = 2000
 SINGLE_CATALOG_MAX_OFFSET = 100000
 LOG = logging.getLogger(__name__)
+
+
+def _manycopies_http_status(code):
+    return {
+        "disabled": 403,
+        "invalid_key": 400,
+        "confirm_required": 412,
+        "not_found": 404,
+        "too_large": 413,
+        "unsupported_format": 400,
+        "rate_limited": 429,
+        "busy": 409,
+    }.get(code, 503)
 
 
 def _host_header(value):
@@ -201,6 +216,7 @@ class Application:
         allow_nets=None,
         status_ttl=600.0,
         live=None,
+        manycopies=None,
         library=None,
     ):
         self.search = search
@@ -210,6 +226,7 @@ class Application:
         self.timeout = int(timeout)
         self.workers = int(workers)
         self.live = live or zlib_live.ZlibLive(local_search=search, library=library)
+        self.manycopies = manycopies or manycopies_live.ManyCopiesLive(local_search=search, library=library)
         start_auto_probe = getattr(self.live, "start_auto_probe", None)
         if callable(start_auto_probe):
             start_auto_probe()
@@ -224,6 +241,7 @@ class Application:
             retention_seconds=retention_seconds,
             cleanup_interval=cleanup_interval,
             live=self.live,
+            manycopies=self.manycopies,
             library=library,
         )
         self.local_url = ""
@@ -520,12 +538,31 @@ class Handler(BaseHTTPRequestHandler):
         if content_type.lower() != "application/json":
             return self._json_error(415, "Expected application/json")
         path = urlsplit(self.path).path
-        if path not in ("/api/jobs", "/archive") and not path.startswith("/api/admin/live"):
+        if path not in ("/api/jobs", "/archive") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies"):
             return self._json_error(404, "Not found")
         try:
             args = self._read_json()
         except ValueError as exc:
             return self._json_error(400, str(exc))
+
+        if path.startswith("/api/admin/manycopies"):
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/manycopies":
+                try:
+                    return self._json(self.app.manycopies.config.save_flags(args))
+                except (TypeError, ValueError, OSError) as exc:
+                    return self._json_error(400, manycopies_live.member_message("bad_output"))
+            if path == "/api/admin/manycopies/check":
+                try:
+                    self.app.manycopies.summary(refresh=True)
+                except ManyCopiesError as exc:
+                    return self._json({"error": {"code": exc.code, "message": exc.message}}, status=_manycopies_http_status(exc.code))
+                return self._json(self.app.manycopies.admin_status())
+            if path == "/api/admin/manycopies/clear-cache":
+                self.app.manycopies.cache.clear()
+                return self._json({"ok": True})
+            return self._json_error(404, "Not found")
 
         if path.startswith("/api/admin/live"):
             if not self._is_live_admin_client():
@@ -575,6 +612,9 @@ class Handler(BaseHTTPRequestHandler):
                 or ""
             )
             try:
+                if args.get("mode") == "manycopies":
+                    client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
+                    self.app.manycopies.check_download_admission(args.get("kind"), args.get("key"), confirm=bool(args.get("confirm")))
                 if args.get("mode") == "zlive":
                     client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
                     try:
@@ -600,6 +640,11 @@ class Handler(BaseHTTPRequestHandler):
                 job = self.app.jobs.submit(args, client)
             except JobLimitExceeded as exc:
                 return self._json_error(429, str(exc))
+            except ManyCopiesError as exc:
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=_manycopies_http_status(exc.code))
             except zlib_live.LiveError as exc:
                 status = 412 if exc.code == "confirm_required" else 409 if exc.code == "busy" else 429 if exc.code in ("quota_exhausted", "client_cap") else 403 if exc.code == "disabled" else 400 if exc.code in ("invalid_id", "unknown_book") else 503
                 payload = {"error": {"code": exc.code, "message": exc.message}}
@@ -728,6 +773,41 @@ class Handler(BaseHTTPRequestHandler):
                 "active": ACTIVITY.others(),
             })
 
+        if path == "/api/live/manycopies/status":
+            return self._json(self.app.manycopies.status())
+        if path == "/api/live/manycopies/summary":
+            try:
+                return self._json(self.app.manycopies.summary(refresh=param("refresh", "0") in ("1", "true", "yes")))
+            except ManyCopiesError as exc:
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=_manycopies_http_status(exc.code))
+        if path == "/api/live/manycopies/search":
+            try:
+                return self._json(
+                    self.app.manycopies.search(
+                        param("q"),
+                        group=param("group", "books") or "books",
+                        offset=int(param("offset", "0") or "0"),
+                        client=(self.headers.get("X-Swarmholler-Client") or param("client") or self.client_address[0])[:128],
+                        refresh=param("refresh", "0") in ("1", "true", "yes"),
+                    )
+                )
+            except ManyCopiesError as exc:
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=_manycopies_http_status(exc.code))
+            except (TypeError, ValueError) as exc:
+                return self._json_error(400, str(exc))
+        if path == "/api/live/manycopies/book":
+            try:
+                row = self.app.manycopies.book(param("kind"), param("key"))
+            except ManyCopiesError as exc:
+                return self._json({"error": {"code": exc.code, "message": exc.message}}, status=_manycopies_http_status(exc.code))
+            return self._json(row) if row is not None else self._json_error(404, "Record not found in Many Copies cache")
+
         if path == "/api/live/status":
             live_client = (self.headers.get("X-Swarmholler-Client") or param("client") or "").strip()[:128]
             raw_limit = (self.headers.get("X-Swarmholler-Live-Limit") or "").strip()
@@ -765,6 +845,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_error(400, "invalid_id")
             book = self.app.live.book(book_id)
             return self._json(book) if book is not None else self._json_error(404, "Book not found in live cache")
+
+        if path.startswith("/api/admin/manycopies"):
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/manycopies":
+                return self._json(self.app.manycopies.admin_status())
+            return self._json_error(404, "Not found")
 
         if path.startswith("/api/admin/live"):
             if not self._is_live_admin_client():
@@ -1037,6 +1124,7 @@ def build_server(
     allow_nets=None,
     status_ttl=600.0,
     live=None,
+    manycopies=None,
     library=None,
 ):
     downloads = Path(downloads_dir or ROOT / "downloads").resolve()
@@ -1055,6 +1143,7 @@ def build_server(
             allow_nets=allow_nets,
             status_ttl=status_ttl,
             live=live,
+            manycopies=manycopies,
             library=library,
         )
     except BaseException:

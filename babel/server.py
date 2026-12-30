@@ -679,6 +679,32 @@ def audit_live_request(user_id: int, request_body: dict, response_payload) -> No
         conn.close()
 
 
+def audit_manycopies_request(user_id: int, request_body: dict, response_payload) -> None:
+    job = response_payload.get("job") if isinstance(response_payload, dict) else None
+    if not isinstance(job, dict) or not job.get("id"):
+        return
+    job_id = str(job["id"])
+    conn = db()
+    try:
+        exists = conn.execute(
+            "SELECT 1 FROM audit_log WHERE action='live.manycopies.request' AND target_id=? AND actor_user_id=? LIMIT 1",
+            (job_id, user_id),
+        ).fetchone()
+        if not exists:
+            key_ref = f"{request_body.get('kind') or ''}:{request_body.get('key') or ''}"
+            audit(conn, user_id, "live.manycopies.request", "live_job", job_id, {"key_ref": sha256_hex(key_ref)[:16], "reused": bool(response_payload.get("reused"))})
+            conn.commit()
+        if job.get("status") == "ready":
+            exists = conn.execute("SELECT 1 FROM audit_log WHERE action='live.manycopies.ready' AND target_id=? LIMIT 1", (job_id,)).fetchone()
+            if not exists:
+                audit(conn, user_id, "live.manycopies.ready", "live_job", job_id, {"status": "ready", "reused": True})
+                conn.commit()
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+
+
 def mail_configured(conn: sqlite3.Connection) -> bool:
     transport = os.environ.get("BABEL_MAIL_TRANSPORT") or setting(conn, "mail_transport", "console")
     if transport in ("console", "file"):
@@ -1632,7 +1658,7 @@ class Handler(BaseHTTPRequestHandler):
                 parsed = None
             if isinstance(parsed, dict):
                 details = parsed.pop("details", None)
-                if "client" in parsed or parsed.get("mode") in ("file", "open", "scimag", "zlive"):
+                if "client" in parsed or parsed.get("mode") in ("file", "open", "scimag", "zlive", "manycopies"):
                     asked = job_request(member_client, member_live_limit, parsed)
                     body = json.dumps(asked, separators=(",", ":")).encode("utf-8")
         target = LEGACY_ORIGIN.rstrip("/") + target_path + (("?" + target_query) if target_query else "")
@@ -1704,6 +1730,8 @@ class Handler(BaseHTTPRequestHandler):
             job = answer["job"]
             if asked.get("mode") == "zlive":
                 audit_live_request(user_id, asked, answer)
+            elif asked.get("mode") == "manycopies":
+                audit_manycopies_request(user_id, asked, answer)
             if job["id"]:
                 self.with_db(functools.partial(arrivals.offer, HERE), user_id, asked, details, job)
         except (KeyError, TypeError, ValueError, sqlite3.Error) as error:

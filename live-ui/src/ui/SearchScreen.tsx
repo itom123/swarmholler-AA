@@ -17,6 +17,7 @@ import { useSections } from '@/library/useSections'
 import { Downloads } from './Downloads'
 import { CheckIcon, DownloadIcon } from './icons'
 import { LiveZ } from './LiveZ'
+import { ManyCopies } from './ManyCopies'
 import { useTitle } from './parts'
 import { Results } from './Results'
 import { SectionFilter } from './SectionFilter'
@@ -54,6 +55,10 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
   const lib = useLibrary(adapter)
   const { params, view, fill: fillForm } = lib
   const live = useLiveZ(liveApi, params.q || [params.title, params.author].filter(Boolean).join(' '))
+  const [mcCount, setMcCount] = useState(0)
+  useEffect(() => {
+    if (!hasZ) setMcCount(0)
+  }, [hasZ])
   const route = useRoute()
   const [fieldsOpen, setFieldsOpen] = useState(false)
   const [jobsOpen, setJobsOpen] = useState(false)
@@ -343,8 +348,15 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
             hasIndex={hasIndex}
             notesSlot={notes && (noteMatches > 0 && notes.list)}
             githubSlot={repositories && (repositoryMatches > 0 && repositories.list)}
-            othersShown={matches > 0 || noteMatches > 0 || repositoryMatches > 0 || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
-            liveSlot={hasZ && <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !noteMatches && !repositoryMatches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
+            othersShown={matches > 0 || noteMatches > 0 || repositoryMatches > 0 || mcCount > 0 || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
+            liveSlot={
+              hasZ && (
+                <>
+                  <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !noteMatches && !repositoryMatches} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />
+                  <ManyCopies query={params.q || [params.title, params.author].filter(Boolean).join(' ')} onQueued={onLiveQueued} onCount={setMcCount} />
+                </>
+              )
+            }
             onPage={onPage}
             onRefresh={onRefresh}
             refreshing={view.paging || live.refreshing || live.paging}

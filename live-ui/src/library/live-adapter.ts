@@ -304,6 +304,7 @@ function jobMode(value: unknown): JobMode {
   if (mode === 'scimag') return 'Alternate'
   if (mode === 'open') return 'Open file'
   if (mode === 'zlive') return 'Source Z live'
+  if (mode === 'manycopies') return 'Many Copies'
   return 'File'
 }
 
