@@ -699,6 +699,8 @@ def _run_job(conn, job, item, f, path: Path):
             payload = catalogue.check_against_book(payload, f"{on_paper}\n{text}", on_paper)
             try:
                 payload, more = catalogue.complete(payload, last_try=job["attempts"] + 1 >= job["max_attempts"], filename=f["original_filename"])
+                if "authors" in more and not catalogue.are_named(payload["authors"], f"{on_paper}\n{text}\n{f['original_filename'].replace('_', ' ')}"):
+                    payload, more = {**payload, "authors": []}, {field: source for field, source in more.items() if field != "authors"}
                 sources = {**sources, **more}
             except catalogue.Unreachable:
                 if retry_later(conn, job, item_id):
