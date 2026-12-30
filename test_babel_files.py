@@ -101,7 +101,7 @@ class FileActionTests(unittest.TestCase):
         ids = [self.make_item()[0] for _ in range(3)]
         self.conn.executemany("UPDATE items SET metadata_state='ready' WHERE id=?", [(one,) for one in ids])
         self.conn.execute("UPDATE items SET year=2001, publisher='Made Press' WHERE id=?", (ids[0],))
-        self.conn.execute("UPDATE items SET kind='journal', title='Made Studies, Issue 4', journal_name='Made Studies', year=2001 WHERE id=?", (ids[1],))
+        self.conn.execute("UPDATE items SET kind='journal', title='Made & Studied, Issue 4', journal_name='The Made & Studied', year=2001 WHERE id=?", (ids[1],))
         self.conn.execute("INSERT INTO enrichment_jobs(item_id,status) VALUES(?,'needs_review')", (ids[2],))
         self.conn.commit()
 
@@ -121,6 +121,15 @@ class FileActionTests(unittest.TestCase):
         self.assertEqual(send("retry", [ids[0], ids[2], ids[2]])[1]["done"], [ids[0], ids[2]])
         self.assertEqual([seen(ids[0]), seen(ids[2])], [("queued", None)] * 2)
         self.assertEqual((send("retry", ids[:1])[1]["done"], send("complete", ids[:1])[1]["done"]), ([], []))
+
+    def test_two_people_in_a_file_name_stay_two_people(self):
+        import reading_room
+        for name, wanted in (
+            ("Writer, Ada_ Ben Maker (eds.)", ["Ada Writer", "Ben Maker"]), ("Writer, Ada_ Maker, Ben", ["Ada Writer", "Ben Maker"]), ("Writer, Ada; Ben Maker", ["Ada Writer", "Ben Maker"]),
+            ("D_Atelier, Ada", ["Ada D'Atelier"]), ("Writer, Ada", ["Ada Writer"]),
+        ):
+            with self.subTest(name):
+                self.assertEqual(reading_room.parse_people(name), wanted)
 
     def test_a_title_from_a_person_settles_the_review(self):
         item_id, _ = self.make_item()
