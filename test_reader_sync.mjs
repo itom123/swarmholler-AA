@@ -60,7 +60,7 @@ const FAKES = {
       book.bookmarks = book.bookmarks?.map(other).sort((a, b) => a - b)
       book.flagNames = Object.fromEntries(Object.entries(book.flagNames ?? {}).map(([leaf, name]) => [other(leaf), name]))
     }`,
-  realm: 'export const host = { account: 7, holds: (file) => !!w.browser.account.holds?.(file), tooMuch: () => { w.told += 1 } }',
+  realm: 'export const host = { account: 7, holds: (file) => !!w.browser.account.holds?.(file), tooMuch: () => { w.told += 1 } }; export const wait = (ms) => new Promise((done) => setTimeout(done, ms))',
   files: `
     export const ids = async () => [...w.files.keys()]
     export const asFilesOrBytes = async (parts, job) => { for (let k = 0; k < 30; k += 1) await null; return job(...parts) }

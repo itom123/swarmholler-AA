@@ -346,7 +346,7 @@ The worker designs a jacket for each book and paper that is on the Reading shelf
 - **What the designer can do.** It can only read its own empty folder, and it gets no key of the library. `cleaned` keeps only type on one plain ground, and refuses each letter that is not in the title or the author. A Chrome that reaches nothing outside makes the pictures.
 - **The picture** is the same on each device, with the typefaces of this PC. The key is a checksum of the file, the title and the authors. Members with the same edition share one jacket, a new title gets a new one, and nobody else can load it.
 - **A finished drawing** is in `data/jackets/<key>.svg`. If it is there before the design starts, the worker uses it and does not ask the designer. If a file there is newer than its pictures, it takes the place of the jacket that is shown.
-- **It is not shown** if the book gets a real cover, or if the member chose a cloth or a cover.
+- **It is not shown** if the book gets a real cover, or if the member chose the stamped cover or a picture of their own. A member who selects the cover picture in the reader gets the jacket. [The 3D book](../docs/READER.md#the-cover-of-the-book) takes a new jacket and its colour by itself.
 - **Failures** are in the log and in the column `error`. There are 3 attempts, 10 and 20 minutes apart, and at most 12 books in a day. A missing login or a usage limit costs no attempt: the worker waits 30 minutes.
 
 No setting is necessary. The log of the worker says at its start if the design is on, and with which model. `BABEL_JACKETS=0` sets it to off. `BABEL_JACKET_MODEL` selects another model than `claude-opus-5-6`.
