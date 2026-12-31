@@ -778,8 +778,8 @@ class WorkerRunTests(unittest.TestCase):
             self.tool.step()
         self.assertEqual((json.loads((self.work / "runs.json").read_text(encoding="utf-8"))["errors"], self.alert.call_count), (1, 1))
 
-    def test_the_coding_agent_does_not_get_the_github_login(self):
-        with patch.dict(os.environ, SWARMHOLLER_GH_TOKEN="made-up-login", GH_TOKEN="made-up-login"):
+    def test_the_coding_agent_does_not_get_the_github_login_or_the_scry_key(self):
+        with patch.dict(os.environ, SWARMHOLLER_GH_TOKEN="made-up-login", GH_TOKEN="made-up-login", SCRY_API_KEY="made-up-login"):
             tool = load_tool()
             with patch.object(tool.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b'{"subtype": "success", "result": "done"}', b"")) as run:
                 tool.run_agent("fix it")

@@ -31,6 +31,41 @@ class Routing(unittest.TestCase):
             self.assertEqual(request.call_count, 1)
             self.assertEqual(request.call_args.args[4], "journals")
 
+    def test_an_isbn_is_not_looked_for_in_journals(self):
+        with patch.object(scry_lookup, "lookup", return_value=[]) as request:
+            federation.remote("0262033844", "", "", 10)
+        self.assertEqual({x.args[4] for x in request.call_args_list}, {"files", "metadata"})
+
+    def remote_hit(self, number, title, author="", family="files", closeness=3):
+        return {"source_id": "Scry", "record_id": str(number), "title": title, "author": author, "year": 2001, "family": family, "has_file": family == "files", "closeness": closeness}
+
+    def test_remote_files_come_first_and_library_cards_come_once(self):
+        found = {
+            "files": [self.remote_hit(1, "Glass Towns"), self.remote_hit(2, "Elsewhere", closeness=1)],
+            "journals": [],
+            "metadata": [
+                self.remote_hit(3, "Ada Maker: Glass Towns", closeness=7, family="metadata"),
+                self.remote_hit(4, "Glass towns.", "Maker, Ada", family="metadata"),
+                self.remote_hit(5, "Glass Towns", "Ada Maker", family="metadata"),
+            ],
+        }
+        with patch.object(scry_lookup, "lookup", side_effect=lambda *a: found[a[4]]):
+            rows = federation.remote("Ada Maker Glass Towns", "", "", 10)
+        self.assertEqual([hit["record_id"] for hit in rows], ["1", "3", "5", "2"])
+
+    def test_one_silent_part_does_not_hide_the_others(self):
+        def lookup(*asked):
+            if asked[4] == "metadata" or silent:
+                raise scry_lookup.ScryError("query_exposure_exhausted")
+            return [self.remote_hit(1, "Glass Towns")]
+
+        silent = False
+        with patch.object(scry_lookup, "lookup", side_effect=lookup):
+            self.assertEqual(len(federation.remote("glass", "", "", 10)), 1)
+            silent = True
+            with self.assertRaisesRegex(scry_lookup.ScryError, "too wide"):
+                federation.remote("glass", "", "", 10)
+
     def test_local_doi_without_fulltext(self):
         with (
             patch.object(federation, "installed", return_value=[]),

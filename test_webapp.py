@@ -17,6 +17,7 @@ import ebook_convert
 import instance_lock
 import job_progress
 import retrieval
+import scry_lookup
 import webapp
 
 CLIENT = "testclient0123456789"
@@ -101,6 +102,22 @@ class WebAppTests(unittest.TestCase):
             webapp.ACTIVITY._change(-1)
         self.assertEqual((health["ok"], health["release"]), (True, "abc"))
         self.assertGreaterEqual(health["active"], 1)
+
+    def test_the_remote_index_is_offered_only_with_a_key(self):
+        for key, offered in (("made-up", True), ("", False)):
+            with patch.object(scry_lookup, "scry_key", return_value=key):
+                self.assertEqual("archive" in json.loads(self.request("GET", "/catalogs")[2]), offered)
+
+    def test_the_remote_index_says_why_it_refuses(self):
+        for number, (failure, status, words) in enumerate((
+            (scry_lookup.ScryError("insufficient_credits"), 402, "no credit"),
+            (ValueError("Use two or more characters."), 400, "two or more"),
+            (KeyError("title"), 502, "did not answer"),
+        )):
+            with patch.object(webapp.fed, "remote", side_effect=failure), patch.object(self.server.app, "allow_lookup", return_value=True):
+                answer = self.request("POST", "/archive", {"q": "glass"})
+            self.assertEqual(answer[0], status, number)
+            self.assertIn(words, json.loads(answer[2])["error"])
 
     def test_safari_icon_addresses_answer_with_images(self):
         for path, kind in (("/favicon.ico", "image/x-icon"), ("/favicon.svg", "image/svg+xml"), ("/apple-touch-icon.png?v=2", "image/png")):

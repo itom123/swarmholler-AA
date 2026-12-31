@@ -2,29 +2,91 @@ import json
 import os
 import re
 import sys
+import unicodedata
+import urllib.error
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from urllib.parse import quote, unquote
 
 
+DOWN = (502, "The remote index did not answer.")
+KEY = (403, "The remote index does not accept the key.")
+WIDE = (400, "This search is too wide for the remote index. Add a word.")
+BUSY = (429, "The remote index is busy. Try again in a minute.")
+REFUSALS = {
+    "unauthorized": KEY,
+    "forbidden": KEY,
+    "insufficient_credits": (402, "The account of the remote index has no credit."),
+    "query_exposure_exhausted": WIDE,
+    "runtime_deadline_exceeded": WIDE,
+    "rate_limited": BUSY,
+    "query_capacity_exhausted": BUSY,
+    "query_preempted": BUSY,
+    "priced_out": BUSY,
+}
+BUDGET_NANODOLLARS = 20_000_000
+SAME_ANSWER_SECONDS = 86_400
+
+
 class ScryError(ValueError):
-    pass
+    def __init__(self, code=""):
+        self.code = code
+        self.status, message = REFUSALS.get(code, DOWN)
+        super().__init__(message)
 
 
-def scry_sql(sql, max_seconds):
+class NoKey(ScryError):
+    def __init__(self):
+        super().__init__("unauthorized")
+        self.args = ("Set SCRY_API_KEY for online lookup.",)
+
+
+def scry_key():
     key = os.environ.get("SCRY_API_KEY", "").strip()
+    if not key and sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as settings:
+                key = str(winreg.QueryValueEx(settings, "SCRY_API_KEY")[0]).strip()
+        except OSError:
+            pass
     path = Path.home() / ".scry-key"
     if not key and path.is_file():
         key = path.read_text().strip()
+    return key
+
+
+def read_answer(raw):
+    if not raw.lstrip().startswith("{"):
+        raw = next(
+            line[5:].strip() for line in raw.splitlines() if line.startswith("data:")
+        )
+    result = json.loads(raw)["result"]
+    text = result["content"][0]["text"]
+    if result.get("isError") or text.startswith('{"error"'):
+        body, _ = json.JSONDecoder().raw_decode(text)
+        raise ScryError(body["error"]["code"])
+    return text
+
+
+def scry_sql(sql, max_seconds):
+    key = scry_key()
     if not key:
-        raise ScryError("Set SCRY_API_KEY for online lookup.")
+        raise NoKey()
     payload = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
         "params": {
             "name": "sql",
-            "arguments": {"sql": sql, "max_seconds": max_seconds},
+            "arguments": {
+                "sql": sql,
+                "max_seconds": max_seconds,
+                "budget_nanodollars": BUDGET_NANODOLLARS,
+                "max_staleness_seconds": SAME_ANSWER_SECONDS,
+            },
         },
     }
     req = urllib.request.Request(
@@ -37,25 +99,21 @@ def scry_sql(sql, max_seconds):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            raw = response.read().decode()
-        if not raw.lstrip().startswith("{"):
-            raw = next(
-                line[5:].strip() for line in raw.splitlines() if line.startswith("data:")
-            )
-        obj = json.loads(raw)
-        if "error" in obj or obj["result"].get("isError"):
-            raise ScryError(
-                "Scry rejected the query. Check your account and search terms."
-            )
-        return obj["result"]["content"][0]["text"]
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return read_answer(response.read().decode())
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return read_answer(refused.read().decode())
     except ScryError:
         raise
     except (OSError, ValueError, KeyError, IndexError, TypeError, StopIteration) as exc:
-        raise ScryError("Scry returned an unusable response") from exc
+        raise ScryError() from exc
 
 
 FAMILIES = ("files", "journals", "metadata")
+CONSIDERED = 2000
+ALL_WORDS = 2
 
 
 def parse_doi(value):
@@ -66,6 +124,61 @@ def parse_doi(value):
     if re.fullmatch(r"10\.[0-9]{4,9}/[^\s\x00-\x1f]+", value):
         return value
     return None
+
+
+def parse_isbn(value):
+    value = re.sub(r"^isbn(?:-1[03])?:?\s*", "", value.strip(), flags=re.I)
+    value = re.sub(r"[- ]", "", value).upper()
+    if re.fullmatch(r"97[89][0-9]{10}", value):
+        return value
+    if not re.fullmatch(r"[0-9]{9}[0-9X]", value):
+        return None
+    body = "978" + value[:9]
+    total = sum(int(digit) * (3 if place % 2 else 1) for place, digit in enumerate(body))
+    return body + str(-total % 10)
+
+
+def words_of(text):
+    text = unicodedata.normalize("NFC", text).lower()
+    return [word for word in re.findall(r"[^\W_]+", text)[:16] if word.isalnum()]
+
+
+def spellings(word):
+    plain = "".join(
+        mark for mark in unicodedata.normalize("NFD", word) if unicodedata.category(mark) != "Mn"
+    )
+    plain = unicodedata.normalize("NFC", plain)
+    forms = [form for base in (word, plain) for form in (base, base.capitalize(), base.upper())]
+    return list(dict.fromkeys(re.sub("[A-Z]", lambda m: m[0].lower(), form) for form in forms))
+
+
+def quoted(values):
+    return "[" + ",".join(f"'{value}'" for value in values) + "]"
+
+
+def within(field, word):
+    return f"multiSearchAnyCaseInsensitiveUTF8({field},{quoted(spellings(word))})"
+
+
+def closeness(phrase, words):
+    if not words:
+        return "0"
+    bare_title = "trimBoth(replaceRegexpAll(lowerUTF8(title),'[^\\\\p{L}\\\\p{N}]+',' '))"
+    names = "leftUTF8(author,100)"
+    everywhere = " AND ".join(within(f"concat(title,' ',{names})", word) for word in words)
+    named = " OR ".join(within("title", word) for word in words)
+    if len(words) > 1:
+        named += " OR (" + " AND ".join(within(names, word) for word in words) + ")"
+    return f"4*({bare_title}='{' '.join(phrase)}')+{ALL_WORDS}*({everywhere})+({named})"
+
+
+def agreeing_first(hits):
+    titles = [set(words_of(hit["title"])) for hit in hits]
+    shared = Counter(word for title in titles for word in title)
+    for hit, title in zip(hits, titles):
+        share = sum(shared[word] for word in title) / (len(title) * len(hits)) if title else 0
+        hit["closeness"] = ALL_WORDS * (share >= 1 / 3)
+    return sorted(hits, key=lambda hit: -hit["closeness"])
 
 
 def record(row, requested_doi):
@@ -81,12 +194,13 @@ def record(row, requested_doi):
     )
     hit = dict(zip(keys, row))
     hit["source_id"] = "Scry"
-    snapshot, has_file, has_paper_fulltext, filesize, md5, sha1, sha256 = row[9:]
+    snapshot, has_file, has_paper_fulltext, filesize, md5, sha1, sha256, close = row[9:]
     hit.update(
         snapshot=snapshot,
         has_file=bool(has_file),
         has_paper_fulltext=bool(has_paper_fulltext),
         filesize=filesize,
+        closeness=close,
     )
     for algorithm, values, length in (
         ("md5", md5, 32),
@@ -130,51 +244,59 @@ def lookup(q, title, author, limit, family="files", content_type=None):
     if doi:
         conditions.append(f"has(doi, unhex('{doi.encode().hex()}'))")
         q = ""
-    isbn = re.sub(
-        r"[- ]", "", re.sub(r"^isbn(?:-1[03])?:?\s*", "", q, flags=re.I)
-    ).upper()
-    if re.fullmatch(r"97[89][0-9]{10}", isbn):
+    isbn = parse_isbn(q)
+    if isbn:
         conditions.append(f"has(isbn13,'{isbn}')")
-        q = ""
-    elif re.fullmatch(r"[0-9]{9}[0-9X]", isbn):
-        conditions.append(f"has(identifiers['isbn10'],'{isbn}')")
         q = ""
     if q.lower().startswith("md5:"):
         q = q[4:]
     if re.fullmatch("[0-9a-fA-F]{32}", q):
         conditions.append(f"record_id='md5:{q.lower()}'")
         q = ""
-    tokens = []
-    for field, text in [("search_text_lc", q), ("title", title), ("author", author)]:
-        for word in re.findall(r"[^\W_]+", text.lower())[:16]:
-            if not word.isalnum():
+    asked, tokens, short = {}, [], []
+    for field, text in [("", q), ("title", title), ("author", author)]:
+        asked[field] = words_of(text)
+        for word in asked[field]:
+            if len(word) < 2 and re.search("[\u3040-\u30ff\u3400-\u9fff]", word):
+                short.append(within(field or "concat(title,' ',author)", word))
                 continue
-            if re.search("[\u3040-\u30ff\u3400-\u9fff]", word):
-                if len(word) < 2:
-                    raise ValueError("Use at least two CJK characters")
+            if len(word) > 1 and re.search("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]", word):
                 conditions.append(f"search_text_cjk LIKE '%{word}%'")
-            else:
+            elif word.isascii():
                 tokens.append(word)
-            if field != "search_text_lc":
-                conditions.append(f"positionCaseInsensitiveUTF8({field},'{word}')>0")
+            else:
+                conditions.append(f"hasAnyTokens(search_text_lc,{quoted(spellings(word))})")
+            if field:
+                conditions.append(within(field, word))
     if tokens:
         conditions.append(
             "hasAllTokens(search_text_lc,tokens('" + " ".join(tokens) + "'))"
         )
     if len(conditions) == 1:
+        if short:
+            raise ValueError("Use two or more characters.")
         return []
+    conditions += short
+    words = [word for field in asked.values() for word in field]
     if content_type:
         if not re.fullmatch("[a-z_]{1,64}", content_type):
             raise ValueError("Invalid content type")
         conditions.append(f"content_type='{content_type}'")
     sql = (
-        """SELECT title, author, year, arrayStringConcat(language_codes,','), extension, record_id, content_type, family, doi,
-    snapshot, has_file, has_paper_fulltext, filesize, identifiers['md5'], identifiers['sha1'], identifiers['sha256']
+        """SELECT title, author, year, languages, extension, record_id, content_type, family, doi,
+    snapshot, has_file, has_paper_fulltext, filesize, md5s, sha1s, sha256s, """
+        + closeness(asked["title"] or asked[""], words)
+        + """ AS closeness
+    FROM (SELECT title, author, year, arrayStringConcat(language_codes,',') AS languages, extension, record_id,
+    content_type, family, doi, snapshot, has_file, has_paper_fulltext, filesize,
+    identifiers['md5'] AS md5s, identifiers['sha1'] AS sha1s, identifiers['sha256'] AS sha256s
     FROM books.catalog WHERE """
         + " AND ".join(conditions)
-        + f" LIMIT {max(1, min(int(limit), 100))}"
+        + f""" LIMIT {CONSIDERED})
+    ORDER BY closeness DESC, title='' ASC, lengthUTF8(title) ASC, record_id ASC LIMIT {max(1, min(int(limit), 100))}"""
     )
     result = json.loads(scry_sql(sql, max_seconds=10))
     if result.get("deadline_partial"):
         print("Scry timed out. Results may be incomplete.", file=sys.stderr)
-    return [record(row, doi) for row in result["rows"]]
+    hits = [record(row, doi) for row in result["rows"]]
+    return agreeing_first(hits) if isbn and not words else hits
