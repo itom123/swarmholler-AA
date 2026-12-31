@@ -40,6 +40,11 @@ export function connect(app) {
     for (const listener of xray.listeners) listener()
   }
 
+  function start() {
+    reader.text?.hurry()
+    void bring()
+  }
+
   async function bring(tries = 0) {
     clearTimeout(timer)
     const mine = book
@@ -51,12 +56,15 @@ export function connect(app) {
       if (!isHere(mine) || direction() !== to) return
       Object.assign(mine, { share: said.share, isWhole: said.whole, about: said.about, isOver: said.state === 'ready' || STOPPED.has(said.trouble) })
       if (said.items) take(mine, said, to)
+      const isFull = said.state === 'ready' && said.whole
+      if (isFull && mine.isReading) translation.renew()
+      mine.isReading = !isFull
       if (said.message && Date.now() - told > 20_000) {
         told = Date.now()
         ui.toast(said.message, 5000)
       }
       wear()
-      if ((said.state !== 'ready' || !said.whole) && !STOPPED.has(said.trouble)) timer = setTimeout(bring, said.trouble ? AGAIN_MS : LOOK_MS[Math.min(tries, LOOK_MS.length - 1)], tries + 1)
+      if (!isFull && !STOPPED.has(said.trouble)) timer = setTimeout(bring, said.trouble ? AGAIN_MS : LOOK_MS[Math.min(tries, LOOK_MS.length - 1)], tries + 1)
     } catch (failure) {
       if (!isHere(mine)) return
       console.warn('x-ray', failure.message)
@@ -157,8 +165,7 @@ export function connect(app) {
     translation.keepName({ on: isNow })
     card.close()
     if (isNow) {
-      reader.text?.hurry()
-      void bring()
+      start()
       tellOnce(ui)
     } else clearTimeout(timer)
     translation.repaint(isNow ? [...reader.pages.keys()].filter(isMarked) : shown)
@@ -220,8 +227,7 @@ export function connect(app) {
     wear()
     void translation.begin().then(() => {
       if (!isOn()) return wear()
-      reader.text?.hurry()
-      void bring()
+      start()
     })
   }
   const close = reader.close.bind(reader)
@@ -240,7 +246,7 @@ export function connect(app) {
     if (now === state) return
     state = now
     card.close()
-    if (isOn() && book.to !== direction()) void bring()
+    if (isOn() && book.to !== direction()) start()
     void look()
     wear()
   })

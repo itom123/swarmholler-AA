@@ -193,9 +193,15 @@ def translate_text(user: dict) -> dict:
     return {"paragraphs": [{"id": row["id"], "sentences": [[" ".join(text.split()[:3]), backwards(text)] for text in row["sentences"]]} for row in user["paragraphs"]], "terms": []}
 
 
+def hear_echoes(user: dict[str, object]) -> dict[str, object]:
+    if rows := user.get("rows: id, times, words, some places"):
+        return {"echoes": [[number, words, "refrain", 3] for number, _, words, _ in rows[:1]]}
+    return {"echoes": [[number, backwards(words)] for number, words, _ in user["rows: id, words, some places"]]}
+
+
 def answer_backwards(said: list[dict[str, str]], _warmth: float) -> str:
     system, user = said[0]["content"], json.loads(said[1]["content"])
-    tasks = (('"manner"', carry_names), ('"ids"', settle_names), ('"notes"', lambda user: {"notes": [[number, backwards(text)] for number, text in user["notes"]]}), ('"gist"', read_names))
+    tasks = (('"keep"', lambda user: {"keep": [row[0] for row in user["rows: id, term, mentions, is"]]}), ('"echoes"', hear_echoes), ('"manner"', carry_names), ('"ids"', settle_names), ('"notes"', lambda user: {"notes": [[number, backwards(text)] for number, text in user["notes"]]}), ('"gist"', read_names))
     return json.dumps(next((task for sign, task in tasks if sign in system), translate_text)(user))
 
 

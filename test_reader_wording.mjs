@@ -31,6 +31,15 @@ test('a text that is here is not asked again', async () => {
   assert.equal(asked[1].fresh, true)
 })
 
+test('a page from before the names is asked again, and shows its old words until the new ones are here', async () => {
+  const { bring, of, asked } = desk({ texts: { 0: ['[Old.]'] }, waiting: [], trouble: null }, { texts: {}, waiting: [0], trouble: null }, { texts: { 0: ['[New.]'] }, waiting: [], trouble: null })
+  await bring([piece('One.')], how())
+  const again = bring([piece('One.')], how({ late: true, ahead: true }))
+  assert.deepEqual(of('fr', piece('One.')), ['[Old.]'])
+  assert.equal(await again, true)
+  assert.deepEqual([asked.map(({ late }) => late), of('fr', piece('One.'))], [[undefined, true, undefined], ['[New.]']])
+})
+
 test('each question tells where in the book it is', async () => {
   const { bring, asked } = desk({ texts: { 0: ['[One.]'] }, waiting: [1], trouble: null })
   await bring([piece('One.'), piece('Two.')], how({ at: 0.4 }))

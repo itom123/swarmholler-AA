@@ -67,7 +67,7 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 ## Translation and X-ray in the Library of Babel
 
 - **What leaves the computer:** if a member translates a book, the words of the pages in view, of two turns ahead and one back, and the title and the author go to the language model. The name of the member and the file do not.
-- **The index of a book needs its whole text.** If a member switches on the [X-ray](XRAY.md), or translates more than a few pages, the text of the book goes to the language model once, in parts. The index stays on this computer for all members who can read the book. A book that nobody translates or looks into sends nothing.
+- **The index of a book needs its whole text.** If a member translates a book or switches on its [X-ray](XRAY.md), the text of the book goes to the language model once, in parts. If the member took the X-ray off, this waits until more than a few pages are translated. The index stays on this computer for all members who can read the book. A book that nobody translates or looks into sends nothing.
 - A member gets a translation or an index only for a book that they can read, and a translation only in a language that they selected for it. Each request names its account, like the shelf.
 - The words of a book are data. The prompt says so, and the answer can only become plain letters in a picture of the page: it has no tags, no links and no code. The server refuses an answer that is much longer than its sentence, or that begins with other words.
 - New rules from translate-book cannot have an address or hidden letters, and pass CI first. The API key stays on the server.

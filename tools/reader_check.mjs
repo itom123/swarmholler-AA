@@ -1916,6 +1916,45 @@ async function translation() {
     await page.picture('translation-epub')
     return [wrong, is('nothing stands on the page', lines > 10)]
   })
+  await check('the first translation switches the X-ray on, and a member who takes it off keeps it off', async () => {
+    const isOn = (what, isWanted) => page.until(what, (window, { xray }, isWanted) => window.document.getElementById('rb-xray').getAttribute('aria-pressed') === String(isWanted) && xray.isOn() === isWanted, { ms: SLOW_MS, inside: true, values: [isWanted] })
+    const visit = async (id) => { await wait(1200); await page.visit(`/read/${id}`); await page.reading(id) }
+    await isOn('the X-ray of the EPUB', true)
+    await page.until('names in the language of the page', (_window, { reader, xray }) => xray.isSaid() && Object.values(reader.spreadPages()).filter(Boolean).some((n) => xray.linksOn(n).length), { ms: SLOW_MS, inside: true })
+    await page.picture('translation-xray')
+    await press()
+    await shown('the original', null)
+    await isOn('the X-ray of the original', true)
+    await pressSign(page, 'rb-xray')
+    await isOn('no X-ray', false)
+    await press()
+    await shown('the translation', 'fr')
+    await isOn('still no X-ray', false)
+    await visit(txt.id)
+    await atRest(page)
+    await page.until('the text of the next book', (_window, { translation }) => translation.isHere(), { ms: SLOW_MS, inside: true })
+    await page.inside(async (window, folio) => {
+      const { reader, translation } = folio
+      const send = window.fetch
+      window.fetch = async (path, ...how) => {
+        const answer = await send.call(window, path, ...how)
+        if (String(path).endsWith('/translation/direction')) await folio.resetText(reader.meta.id, reader.meta.text?.choice ?? {})
+        return answer
+      }
+      await translation.begin()
+      await translation.direct('fr')
+      window.fetch = send
+    })
+    await page.until('another book in French, set again while the language was saved', (window, { translation }) => window.document.getElementById('rb-translate').getAttribute('aria-pressed') === 'true' && translation.bookChoice().to === 'fr', { ms: SLOW_MS, inside: true })
+    await isOn('no X-ray in the next book', false)
+    await visit(pdf.id)
+    await isOn('the X-ray of the first book', true)
+    await pressSign(page, 'rb-xray')
+    await isOn('no X-ray in the first book', false)
+    await pressSign(page, 'rb-xray')
+    await isOn('the X-ray again', true)
+    return []
+  })
   tell('no errors in a translated book', page.problems.filter((text) => !EXPECTED.test(text)))
   await page.close()
   const small = await Page.open({ width: 360, height: 740, phone: true, theme: 'dark' })
@@ -1967,6 +2006,10 @@ async function xray() {
     return [is(`${name} is no name of the book`, !!known), same('the name in the book', first, isTold ? known : ''), same('who it is', said, named(NAMES[known] ?? '', isTold)), is(`${ties} ties and ${facts} places`, ties === 1 && facts > 0), is('the card leaves the screen', isInside)].flat()
   }
   const spread = () => page.inside((_window, { reader }) => Object.values(reader.spreadPages()).filter(Boolean).join())
+  const unmarked = async (on = page) => {
+    if (await on.inside((_window, { xray }) => xray.isOn())) await pressSign(on, 'rb-xray')
+    await on.until('no marks', (window, { reader, xray }) => window.document.getElementById('rb-xray').getAttribute('aria-pressed') === 'false' && Object.values(reader.spreadPages()).filter(Boolean).every((n) => !xray.linksOn(n).length), { inside: true })
+  }
   let marks = null
   const opened = await check('one press marks the names of the book on its pages', async () => {
     await page.visit(`/read/${pdf.id}`)
@@ -1974,6 +2017,7 @@ async function xray() {
     await inTheOriginal(page)
     await page.inside((_window, { reader }) => reader.goToPage(12))
     await atRest(page)
+    await unmarked()
     await pressSign(page, 'rb-xray')
     marks = await marked('the marks', false)
     await wait(600)
@@ -2032,13 +2076,13 @@ async function xray() {
     return wrong
   })
   await check('the next press takes the marks away, and an EPUB has its own', async () => {
-    await pressSign(page, 'rb-xray')
-    await page.until('no marks', (window, { reader, xray }) => window.document.getElementById('rb-xray').getAttribute('aria-pressed') === 'false' && Object.values(reader.spreadPages()).filter(Boolean).every((n) => !xray.linksOn(n).length), { inside: true })
+    await unmarked()
     await page.visit(`/read/${epub.id}`)
     await page.reading(epub.id)
     await inTheOriginal(page)
     await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.meta.pages * 0.5)))
     await atRest(page)
+    await unmarked()
     await pressSign(page, 'rb-xray')
     const own = await marked('the marks in the EPUB', false)
     await wait(600)

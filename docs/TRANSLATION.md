@@ -20,7 +20,7 @@ A translation costs work and money. Thus a book is translated only into the lang
 - **Three changes.** Each member can change the language of each book three times. The first selection does not count. The dots beside the language show what is left.
 - **A change needs a second press,** and the button says which language comes. A language that the book already had costs nothing, so the member can go back at once.
 - **The server counts** (`Choices.direct` in `babel/translation_api.py`), and it refuses the words of a language that the member did not select for the book. `BABEL_TRANSLATION_CHANGES` sets the number.
-- **The [X-ray](XRAY.md) has no direction of its own.** It always speaks the language of the page.
+- **The [X-ray](XRAY.md) has no direction of its own.** It always speaks the language of the page. It goes on with the first translation of a book.
 
 ## How a page is made
 
@@ -118,13 +118,27 @@ Arabic, Hebrew, Hindi, Persian and Thai use the typefaces of the device. If a ty
 `babel/translator.py` asks the language model of the library (`BABEL_LLM_BASE_URL`, `BABEL_LLM_MODEL`, `BABEL_LLM_API_KEY`).
 
 - **The rules are those of [translate-book](https://github.com/deusyu/translate-book).** They are in `babel/translate_book/rules.md`: faithful, plain, complete, and one translation for each term. [Newer versions](#newer-versions-of-translate-book) come by themselves.
-- **Each sentence goes there and back as a pair** with its opening words. If the model joins, splits or leaves out sentences, the server sees it and puts them in order again. An answer that does not fit is asked again: first paragraph by paragraph, and then twice more as one piece. If it still does not fit, the original stays.
+- **Each sentence goes there and back as a pair** with its opening words. If the model joins, splits or leaves out sentences, the server sees it and puts them in order again. If it gives the same text again with the next sentence, the text stands only once (`unrepeated`). This also puts right what was stored before. An answer that does not fit is asked again: first paragraph by paragraph, and then twice more as one piece. If it still does not fit, the original stays.
 - **Speech has one kind of marks in the whole book.** Quotation marks stay quotation marks, in the form of the language: « » in Spanish and French, „ “ in German, 「 」 in Japanese. A dash stays a dash. The question says so with an example, and `evened` puts other marks right.
-- **The translator knows the book.** Before the first page, the [X-ray](XRAY.md#one-reading-for-both) reads the beginning and the pages around the member. After that it reads the rest. So each question has: what kind of book it is, how it speaks, what happened just before, who is on the page, and which form of address people use for each other.
+- **The translator knows the book.** The [X-ray](XRAY.md#one-reading-for-both) reads the beginning and the pages around the member first, and then at once the rest. If the member took the X-ray off, the rest waits until 160 paragraphs of the book are translated. So each question has: what kind of book it is, how it speaks, what happened just before, who is on the page, and which form of address people use for each other.
 - **Names stay the same in the whole book.** The server keeps a glossary for each book and language, in the form of translate-book. The X-ray fills it first, with one form for each name. Each question has the terms that are in it.
-- **A page is corrected when the reading knows more.** If the first pages were translated before the names were clear, they are asked again once, in the background (`_renew`).
+- **Words that return get the same translation each time.** See [Echoes](#echoes).
+- **A page is corrected when the reading knows more.** If the first pages were translated before the names were clear, they are asked again once, in the background (`_renew`). The same is true for a paragraph with an echo that was translated before the echoes were known. Each row of the store has the level that it was made with: `x` is 1 with the names, and 2 with the echoes. When the reading ends while the book is open, the reader asks again for the pages that are not in view (`renew` in `translate.js`). So a page does not change while somebody reads it, and the next page is already right.
 - **Everything is asked once.** A translated sentence is kept in `babel/data/translations/<file>/<language>.jsonl` for all members. A second reader waits for nothing. When no book has the file any more, its translations go too.
 - **"Translate again"** asks for the pages in view once more, and keeps the new answer.
+
+### Echoes
+
+An author repeats words on purpose: a refrain, the saying of one person, a sentence that somebody remembers 300 pages later. The pages are translated one by one, so each place would get other words, and the reader would not hear the echo. `babel/echoes.py` prevents this. It works on the text of the whole book, so the pages can be read and translated in any order.
+
+| Step | Where | Result |
+| --- | --- | --- |
+| **Find** | On this computer, in about a second | All word groups that stand in the book more than once and at least 500 letters apart. Capitals, line breaks and apostrophes make no difference. Rare words count more than usual ones, names count nothing, and a whole sentence that returns counts extra. The best ones go on, 600 at most |
+| **Choose** | The language model, twice, with the rows in another order, and a third time for the rows in doubt | Which of them are echoes, and how much is lost if they change. A group needs two votes for it, and one of them must be a clear yes. 120 stay at most |
+| **Say** | The language model, once for each language | One wording for each echo. It sees some of the places, so that the wording fits there. A verse, a proverb or a slogan gets its established form, and a motto in another language stays |
+| **Use** | In each question to the translator | The echoes that stand on this page, with their wording. Only the grammar and the capital letters can change |
+
+Measured on six novels in English, German and French, into four languages, with 3 to 16 echoes each: without this step, two places of an echo had the same words in 22 to 56 of 100 cases, and with it in 50 to 100. The model also compared 111 passages without knowing which was which: 30 were better with the echoes, 28 without them, and the rest equal. Two translations without echoes differ as much from each other. One novel costs about 0.02 US dollars for the search, and about 0.001 for each language.
 
 | API | Task |
 | --- | --- |
@@ -181,14 +195,15 @@ A picture that comes late must not replace a newer one. Each page thus has a tur
 
 ## Tests
 
-- `test_babel_translation.py`: the server, with a made-up model. `test_translate_upstream.py` and `test_issues.py`: the fork.
+- `test_babel_translation.py`: the server, with a made-up model. `test_babel_echoes.py` and `test_babel_xray.py`: the echoes. `test_translate_upstream.py` and `test_issues.py`: the fork.
 - `test_reader_flow.mjs`, `test_reader_fit.mjs`, `test_reader_straight.mjs`, `test_reader_wording.mjs`: the page.
-- `tools/reader_check.py --parts translation`: the sign, the direction and its three changes, the settings, the long press, the marker, an EPUB and a phone, in Chrome. The made-up model writes each word backwards, so the check can compare each paragraph.
+- `tools/reader_check.py --parts translation`: the sign, the direction and its three changes, the settings, the long press, the marker, an EPUB, the X-ray that comes with the first translation, and a phone, in Chrome. The made-up model writes each word backwards, so the check can compare each paragraph.
 
 ## Limits
 
 - A scan without a text layer has no words. The library [reads each scan](../babel/README.md#full-text-of-a-scan) and puts them in. Until then the page says that it has no text.
 - The words inside a picture stay original.
+- An echo of one word, or of two or three very usual words, is not always found. If the grammar needs another form, the wording changes a little from place to place.
 - A bad text layer gives a bad translation. The model repairs broken words, not missing lines.
 - Bold or italic words inside a paragraph lose their style. A whole bold or italic paragraph keeps it.
 - With the original between the lines, long texts make small letters. A vertical page has no such layout.

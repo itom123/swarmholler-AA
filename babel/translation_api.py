@@ -29,6 +29,7 @@ MESSAGES = {
     "refused": "The translation does not answer at the moment.", "unavailable": "The translation does not answer at the moment.",
     "no_text": "This book has no text.",
 }
+XRAY_MESSAGES = MESSAGES | {"limit": "The X-ray goes on tomorrow."}
 
 
 def changes() -> int:
@@ -51,8 +52,7 @@ def clean_book(said: Any, to: str | None) -> dict[str, Any] | None:
 
 def clean_xray(said: dict[str, Any]) -> dict[str, Any]:
     clean: dict[str, Any] = {name: said[name] for name, values in {"mentions": MENTIONS, "ink": INKS}.items() if isinstance(said.get(name), str) and said[name] in values}
-    if isinstance(said.get("ahead"), bool):
-        clean["ahead"] = said["ahead"]
+    clean |= {name: said[name] for name in ("on", "ahead") if isinstance(said.get(name), bool)}
     if isinstance(said.get("kinds"), list):
         clean["kinds"] = [kind for kind in xray.KINDS if kind in said["kinds"]]
     return clean
@@ -90,6 +90,14 @@ def merged(before: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     return before | patch | {"pairs": before.get("pairs", {}) | patch.get("pairs", {}), "xray": before.get("xray", {}) | patch.get("xray", {}), "books": trimmed(books)}
 
 
+def with_xray(choice: dict[str, Any]) -> dict[str, Any]:
+    is_on = choice.get("xray", {}).get("on", True)
+    for book in choice.get("books", {}).values():
+        if book.get("used"):
+            book.setdefault("xray", is_on)
+    return choice
+
+
 def left(book: dict[str, Any]) -> int:
     return max(0, changes() - max(0, len(book.get("used", [])) - 1))
 
@@ -109,7 +117,7 @@ class Choices:
 
     def _read(self, member: int) -> dict[str, Any]:
         try:
-            return clean_choice(json.loads(self._file(member).read_text(encoding="utf-8"))) or {}
+            return with_xray(clean_choice(json.loads(self._file(member).read_text(encoding="utf-8"))) or {})
         except (OSError, ValueError):
             return {}
 
@@ -136,7 +144,7 @@ class Choices:
             choice["to"] = to
             if source:
                 choice["pairs"] = {**choice.get("pairs", {}), source: to}
-            return self._keep(member, choice)["books"][name]
+            return self._keep(member, with_xray(choice))["books"][name]
 
 
 def about(conn: sqlite3.Connection, item_id: str) -> About:
@@ -215,7 +223,8 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
             raise context.ApiError(409, "no_changes_left", "This book has no language changes left.")
         handler.send_json(200, {"book": made | {"left": left(made)}})
         return
-    if to and to not in choices.read(user["id"]).get("books", {}).get(book, {}).get("used", []):
+    own = choices.read(user["id"]).get("books", {}).get(book, {})
+    if to and to not in own.get("used", []):
         raise context.ApiError(409, "no_direction", "Choose this language for the book first.")
     details, share = about(conn, file["item_id"]), share_of(said.get("at"))
     stored = xray.Stored(file["sha256"], Path(context._long_path(context.resolve_storage_path(file["storage_key"]))), (file["extension"] or "").lower().lstrip("."))
@@ -224,15 +233,15 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
         if path == "/xray":
             stage = said.get("stage") if said.get("stage") in xray.STAGES else xray.STAGES[0]
             answer = context.XRAYS.see(xray.Job(user["id"], stored, details, to, stage, share or 0.0), have=str(said.get("have") or "")[:16])
-            handler.send_json(200, {**answer, "message": MESSAGES.get(answer["trouble"] or "")})
+            handler.send_json(200, {**answer, "message": XRAY_MESSAGES.get(answer["trouble"] or "")})
             return
         if path == "/xray/more":
             handler.send_json(200, {"more": context.XRAYS.more(user["id"], stored, to, ids)})
             return
         if share is not None:
-            is_long = len(context.TRANSLATOR.book(file["sha256"], to).texts) > MANY_PIECES
-            context.XRAYS.warm(xray.Job(user["id"], stored, details, to, xray.STAGES[is_long], share))
-        made = context.TRANSLATOR.ask(user["id"], file["sha256"], to, pieces, details, ahead=said.get("ahead") is True, fresh=said.get("fresh") is True, share=share)
+            is_whole = own["xray"] or len(context.TRANSLATOR.book(file["sha256"], to).texts) > MANY_PIECES
+            context.XRAYS.warm(xray.Job(user["id"], stored, details, to, xray.STAGES[is_whole], share))
+        made = context.TRANSLATOR.ask(user["id"], file["sha256"], to, pieces, details, ahead=said.get("ahead") is True, fresh=said.get("fresh") is True, share=share, late=said.get("late") is True)
     except translator.Trouble as trouble:
         raise context.ApiError(503, trouble.code, MESSAGES.get(trouble.code, MESSAGES["unavailable"])) from None
     handler.send_json(200, {
