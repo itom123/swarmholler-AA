@@ -95,9 +95,8 @@ def pdf(text):
 def epub(text):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
-        archive.writestr("mimetype", "application/epub+zip")
-        archive.writestr("META-INF/container.xml", "<container/>")
-        archive.writestr("text.xhtml", f"<p>{text}</p>")
+        for name, body in (("mimetype", "application/epub+zip"), ("META-INF/container.xml", "<container/>"), ("text.xhtml", f"<p>{text}</p>")):
+            archive.writestr(zipfile.ZipInfo(name), body)
     return data.getvalue()
 
 
