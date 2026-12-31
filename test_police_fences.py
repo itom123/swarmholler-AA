@@ -82,11 +82,11 @@ class FenceTests(unittest.TestCase):
         answer = bench.call("run_tests", {})[0]["text"]
         self.assertIn("not allowed", answer)
 
-    def mend_with(self, verdict, whole=True):
+    def mend_with(self, verdict, whole=True, sent=None):
         repo, base = self.repository()
         case = self.case()
         ledger.save(case)
-        pushed = mock.Mock()
+        pushed = mock.Mock(side_effect=sent)
 
         def answer(*args, **kwargs):
             (repo / "babel" / "reader" / "flow.js").write_text('export const value = "new";\n', encoding="utf-8")
@@ -116,6 +116,43 @@ class FenceTests(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertEqual(result["cost"], 0.1)
         pushed.assert_called_once()
+
+    def test_a_repair_that_was_not_sent_goes_out_later_without_a_new_agent(self):
+        passed = {"healed": [0], "moved": 0, "files": ["babel/reader/flow.js"]}
+        with self.assertRaises(claude.Away):
+            self.mend_with(passed, sent=claude.Away("no way out"))
+        repo = self.home / "repo"
+        self.git(repo, "checkout", "--force", "--quiet", ".")
+        repair.claude.ask.reset_mock()
+        repair.put_out.side_effect = None
+        repair.put_out.return_value = 7
+        result = repair.mend(self.case())
+        self.assertEqual((result["pull"], result["cost"], result["passed"]), (7, 0.0, True))
+        repair.claude.ask.assert_not_called()
+        self.assertIn("new", (repo / "babel" / "reader" / "flow.js").read_text("utf-8"))
+        self.assertFalse(list((self.home / "police" / "work").glob("*.patch")))
+
+    def test_an_agent_that_is_too_late_counts_with_its_whole_budget(self):
+        with mock.patch.object(repair.claude, "ask", side_effect=claude.Late("late")), mock.patch.object(repair, "set_up"), self.assertRaises(claude.Late):
+            repair.ask(self.case(), "", self.home, "base", self.home)
+        self.assertEqual(ledger.spent(ledger.today(), "agent"), repair.BUDGET)
+
+    def test_a_repair_reaches_the_other_side_with_a_name(self):
+        repo, _ = self.repository()
+        self.git(repo, "branch", "-M", "main")
+        far = self.home / "far.git"
+        subprocess.run(["git", "clone", "--quiet", "--bare", str(repo), str(far)], check=True, capture_output=True)
+        tool = mock.Mock(REPO="made/up", base=repair.issue_tool().base)
+        tool.gh.side_effect = lambda *args, **_: "[]" if args[1] == "list" else "https://github.com/made/up/pull/4"
+        with mock.patch.object(repair, "ROOT", repo), mock.patch.object(repair, "address", return_value=str(far)), mock.patch.object(repair, "issue_tool", return_value=tool), mock.patch.object(repair, "rules_say_no", return_value=""):
+            clone = repair.workshop()
+            base = repair.fresh(clone, "police/a-case", "origin/main")
+            (clone / "babel" / "reader" / "flow.js").write_text('export const value = "new";\n', encoding="utf-8")
+            self.assertEqual(repair.put_out(clone, base, "police/a-case", self.case(), {"healed": [0], "moved": 0, "files": ["babel/reader/flow.js"]}), 4)
+        self.assertEqual(self.git(far, "log", "-1", "--format=%an", "police/a-case"), "Made Up Tester")
+        self.assertEqual(self.git(far, "for-each-ref", "--format=%(refname:short)", "refs/heads").split(), ["main", "police/a-case"])
+        tool.set_to_merge.assert_called_once_with(4, "police/a-case", self.git(far, "rev-parse", "police/a-case"))
+
     def test_stop_never_pushes(self):
         (self.home / "police").mkdir(parents=True, exist_ok=True)
         (self.home / "police" / "STOP").write_text("stop\n", encoding="utf-8")

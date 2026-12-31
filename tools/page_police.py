@@ -47,7 +47,7 @@ def done_today(act: str) -> int:
 
 
 def has_money(reserve: float) -> bool:
-    return ledger.spent(ledger.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0), "judge", "repair", "coach") + reserve <= MONTHLY
+    return ledger.spent(ledger.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0), "judge", "agent", "coach") + reserve <= MONTHLY
 
 
 def inbox() -> Path:
@@ -241,12 +241,12 @@ def mend() -> str:
     try:
         made = repair.mend(case)
     except Exception as trouble:
-        case["tries"] -= 1
+        case.update(tries=case["tries"] - 1, tried="")
         ledger.save(case)
         ledger.log("repair", case["id"], ok=False, seconds=time.monotonic() - began, trouble=f"{type(trouble).__name__}: {trouble}"[:400])
         return "the repair could not run"
     case["cost"] += made["cost"]
-    ledger.log("repair", case["id"], cost=made["cost"], seconds=time.monotonic() - began, passed=made["passed"], rounds=made["rounds"], healed=len(made["healed"]), playbook=coach.version("playbook"))
+    ledger.log("repair", case["id"], paid=made["cost"], seconds=time.monotonic() - began, passed=made["passed"], rounds=made["rounds"], healed=len(made["healed"]), playbook=coach.version("playbook"))
     if made["pull"]:
         case["pull"] = made["pull"]
         ledger.move(case, ledger.PROPOSED, f"pull request {made['pull']}")

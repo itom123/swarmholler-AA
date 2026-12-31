@@ -63,12 +63,12 @@ class PoliceLifeTests(unittest.TestCase):
 
     def test_monthly_limit_reserves_a_full_repair_attempt(self):
         self.case()
-        ledger.log("repair", cost=59.0)
+        ledger.log("agent", cost=59.0)
         answer = {"cost": 8.0, "passed": False, "rounds": 2, "healed": [], "pull": 0, "why": "no change"}
         with mock.patch.object(police.repair, "mend", return_value=answer) as mend:
             self.assertEqual(police.mend(), "enough repairs for now")
         mend.assert_not_called()
-        ledger.log("repair", cost=0.6)
+        ledger.log("agent", cost=0.6)
         picture = self.home / "page.jpg"
         picture.write_bytes(b"picture")
         police.doubt(self.page(), {"broken": True, "harm": 3}, "typed", "reader-one", picture, False)
@@ -141,6 +141,21 @@ class PoliceLifeTests(unittest.TestCase):
         with mock.patch.object(police.repair, "issue_tool", return_value=tool), mock.patch.object(police.release, "reader_of", return_value="reader-one"), mock.patch.object(police.release, "live_tree", return_value=self.home), mock.patch.object(police.release, "is_live", return_value=True), mock.patch.object(police.patrol, "is_watched", return_value=set()):
             police.follow()
         self.assertEqual(ledger.cases()[0]["state"], ledger.CLOSED)
+
+    def test_a_repair_that_could_not_be_sent_is_the_first_one_later(self):
+        self.case()
+        with mock.patch.object(police.repair, "mend", side_effect=police.repair.claude.Away("git push: no way")):
+            self.assertEqual(police.mend(), "the repair could not run")
+        found = ledger.cases()[0]
+        self.assertEqual((found["tries"], found["tried"], found["state"]), (0, "", ledger.OPEN))
+
+    def test_old_proofs_are_cleared_and_new_ones_stay(self):
+        old, new = self.home / "work" / "one-proofs", self.home / "work" / "two-proofs"
+        for folder in (old, new):
+            folder.mkdir(parents=True)
+        os.utime(old, (0, 0))
+        ledger.tidy()
+        self.assertEqual((old.is_dir(), new.is_dir()), (False, True))
 
     def test_stop_is_checked_before_each_stage(self):
         names = ("follow", "look", "confirm", "mend", "learn", "tell")
