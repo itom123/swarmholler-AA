@@ -1,5 +1,5 @@
 import * as engine from '../vendor/pdfjs/pdf.min.mjs?engine'
-import { PIECE } from './source.js'
+import { Borrowed } from './source.js'
 
 export * from '../vendor/pdfjs/pdf.min.mjs?engine'
 
@@ -11,6 +11,16 @@ export function ticketOf(id, source) {
   sources.set(MARK + id, source)
   return new TextEncoder().encode(MARK + id).buffer
 }
+
+export const inPieces = (id, source) => ({ id, source, size: source.size, type: 'application/pdf', arrayBuffer: async () => ticketOf(id, source) })
+
+function borrow(event) {
+  if (!event.data?.lent) return
+  event.stopImmediatePropagation()
+  ticketOf(event.data.lent, new Borrowed(event.data))
+}
+
+if (typeof document === 'undefined') self.addEventListener('message', borrow)
 
 class Pieces extends engine.PDFDataRangeTransport {
   constructor(source) {
@@ -36,5 +46,5 @@ class Pieces extends engine.PDFDataRangeTransport {
 export function getDocument(options) {
   const { data, ...rest } = options
   const source = data && data.length <= LONGEST_TICKET ? sources.get(new TextDecoder().decode(data)) : null
-  return source ? engine.getDocument({ ...rest, range: new Pieces(source), rangeChunkSize: PIECE, disableStream: true }) : engine.getDocument(options)
+  return source ? engine.getDocument({ ...rest, range: new Pieces(source), rangeChunkSize: source.piece, disableStream: true }) : engine.getDocument(options)
 }

@@ -1,4 +1,5 @@
 export const PIECE = 256 * 1024
+const LENT_PIECE = 32 * 1024
 const RUN = 16
 const PAUSES = [300, 1000, 3000, 8000]
 
@@ -24,6 +25,7 @@ async function part(url, begin, end, priority) {
 export class Source {
   constructor({ size, url = null, blob = null }) {
     this.size = size
+    this.piece = PIECE
     this.url = url
     this.blob = blob
     this.pieces = new Map()
@@ -64,6 +66,42 @@ export class Source {
   arrive(blob) {
     this.blob = blob
     this.pieces.clear()
+  }
+}
+
+export function lend(source) {
+  const { port1, port2 } = new MessageChannel()
+  let over = false
+  port1.onmessage = async ({ data: { n, begin, end } }) => {
+    const bytes = await source.read(begin, end).catch((failure) => {
+      if (over) return
+      console.warn('book', failure.message)
+      source.refuse(failure)
+    })
+    if (!over) port1.postMessage({ n, bytes }, bytes ? [bytes.buffer] : [])
+  }
+  return { port: port2, stop: () => { over = true; port1.close() } }
+}
+
+export class Borrowed {
+  constructor({ size, port }) {
+    this.size = size
+    this.piece = LENT_PIECE
+    this.port = port
+    this.asked = new Map()
+    this.count = 0
+    port.onmessage = ({ data: { n, bytes } }) => {
+      this.asked.get(n)(bytes)
+      this.asked.delete(n)
+    }
+  }
+
+  read(begin, end) {
+    return new Promise((done) => {
+      this.count += 1
+      this.asked.set(this.count, done)
+      this.port.postMessage({ n: this.count, begin, end })
+    })
   }
 }
 

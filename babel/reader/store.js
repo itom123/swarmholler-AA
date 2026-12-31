@@ -6,7 +6,7 @@ import { isPages, itemOf } from './forms.js'
 import { isSetLike } from './merge.js'
 import { pictureOf } from './jacket.js'
 import { fileOf, noteFile } from './ledger.js'
-import { ticketOf } from './pdf.js'
+import { inPieces } from './pdf.js'
 import { allOf, alone, begin, bookOf, dropFileWith, gone, inFront, isOffSince, know, note, noteMarks } from './place.js'
 import { number } from './printed.js'
 import { host } from './realm.js'
@@ -95,8 +95,7 @@ export async function getFile(id) {
   if (plain || blob && blob.size <= READ_IN_PIECES) return blob
   if (!blob && !isHere(id)) return undefined
   if (!sources.has(id)) sources.set(id, new Source({ size: blob?.size ?? bookOf(id).size, url: addressOf(id), blob: blob ?? null }))
-  const source = sources.get(id)
-  return { size: source.size, type: 'application/pdf', arrayBuffer: async () => ticketOf(id, source) }
+  return inPieces(id, sources.get(id))
 }
 
 export const getCover = async (id) => await pictureOf(id, bookOf(id)) ?? files.blobOf(await engine.getCover(id), 'image/jpeg')

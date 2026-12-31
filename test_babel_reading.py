@@ -206,6 +206,19 @@ class EngineTests(unittest.TestCase):
             self.assertIn(name, preloads)
         self.assertNotIn("js/later.js", preloads)
 
+    def test_a_worker_gets_our_pdf_module_too(self):
+        reader = self.served()
+        name = "vendor/pdfjs/pdf.min.mjs"
+        for headers in ({}, {"Accept-Encoding": "gzip"}):
+            answer = reader.answer(f"{reader.version}/{name}", headers)
+            body = gzip.decompress(answer.body) if headers else answer.body
+            self.assertEqual((body, answer.headers["Content-Type"]), (b"export * from '../../library/pdf.js'\n", "text/javascript; charset=utf-8"))
+        older = f"{self.engine.COMMIT[:7]}-0000000000"
+        for address in (f"{reader.version}/{name}?engine", f"{older}/{name}", f"{older}/{name}?engine"):
+            with self.subTest(address=address):
+                self.assertEqual(reader.answer(address, {}).body.decode(), ENGINE[name])
+        self.assertEqual(reader.answer(f"{reader.version}/js/store.js", {}).body, reader.answer(f"{reader.version}/js/store.js?engine", {}).body)
+
     def test_our_styles_win_over_every_style_of_the_engine(self):
         reader = self.served()
         page = reader.answer(f"{reader.version}/", {}).body.decode()
@@ -1209,11 +1222,12 @@ class ShelfTests(unittest.TestCase):
 
     def test_the_reader_is_for_members_and_named_in_the_settings(self):
         def answer(address, headers):
-            found = address == "made-up/js/a.js"
+            found = address.partition("?")[0] == "made-up/js/a.js"
             return sys.modules["reader_engine"].Answer(200, address.encode(), {"Content-Type": "text/plain"}) if found else None
 
         with mock.patch.object(self.mod, "READER", mock.Mock(version="made-up", answer=answer)):
             self.assertEqual(self.req("GET", "/made-up/js/a.js", prefix="/reader"), (200, b"made-up/js/a.js"))
+            self.assertEqual(self.req("GET", "/made-up/js/a.js?engine", prefix="/reader"), (200, b"made-up/js/a.js?engine"))
             self.assertEqual(self.req("GET", "/made-up/js/b.js", prefix="/reader")[0], 404)
             self.assertEqual(self.req("GET", "/made-up/js/a.js", None, prefix="/reader", account=MEMBER)[0], 401)
             self.assertEqual(self.req("GET", "", prefix="/api/v2/client-state")[1]["state"]["settings"]["reader"], "made-up")
