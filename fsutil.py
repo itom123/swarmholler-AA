@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 try:
@@ -65,6 +66,22 @@ def cleanup_stale_temp(parent, prefix=".swarmholler-build-", max_age=86400.0):
         except OSError:
             continue
     return removed
+
+
+def new_staging(parent, prefix):
+    place = Path(parent).resolve() / f"{prefix}{secrets.token_hex(6)}"
+    place.mkdir()
+    return place
+
+
+@contextmanager
+def staging(parent, prefix):
+    place = new_staging(parent, prefix)
+    try:
+        yield place
+    finally:
+        with suppress(OSError):
+            remove_with_retry(place, total_seconds=5.0)
 
 
 def publish(staged, target):

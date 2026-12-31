@@ -2,7 +2,6 @@ import hashlib
 import os
 import re
 import shutil
-import tempfile
 import time
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -156,9 +155,7 @@ def download(doi, folder, timeout=600):
     budget = retrieval.torrent_timeout(size, timeout)
     job_progress.emit("prepared", 0, size, "SciMag archive selected")
     target.parent.mkdir(parents=True, exist_ok=True)
-    stage = Path(
-        tempfile.mkdtemp(dir=target.parent, prefix=".swarmholler-")
-    ).resolve()
+    stage = fsutil.new_staging(target.parent, ".swarmholler-")
     try:
         if sg_tunnel.enabled() and os.environ.get("SWARMHOLLER_RANGE_FETCH", "1") != "0":
             job_progress.emit("downloading", 0, size, "Checking byte-offset map")

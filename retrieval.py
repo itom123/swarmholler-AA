@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 
@@ -219,8 +218,7 @@ def download(path, hit, folder, timeout=600, *, local=False):
         folder.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(folder).free < size + 512 * 1024**2:
             raise OSError("Insufficient space for this file and 512 MiB of headroom")
-        with tempfile.TemporaryDirectory(dir=folder, prefix=".swarmholler-") as tmp:
-            stage = Path(tmp).resolve()
+        with fsutil.staging(folder, ".swarmholler-") as stage:
             import byteoffset_fetch
 
             published = byteoffset_fetch.fetch_file(
@@ -243,8 +241,7 @@ def download(path, hit, folder, timeout=600, *, local=False):
     folder.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(folder).free < size + 512 * 1024**2:
         raise OSError("Insufficient space for this file and 512 MiB of headroom")
-    with tempfile.TemporaryDirectory(dir=folder, prefix=".swarmholler-") as tmp:
-        stage = Path(tmp).resolve()
+    with fsutil.staging(folder, ".swarmholler-") as stage:
         payload = transfer(path, index, stage, budget, local, expected_size=size)
         job_progress.emit("verifying", size, size, "Checking size and catalog hash")
         if (

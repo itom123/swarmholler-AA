@@ -8,7 +8,6 @@ import os
 import posixpath
 import re
 import shutil
-import tempfile
 import threading
 import time
 import urllib.request
@@ -16,6 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple
 
+import fsutil
 from served_page import accepts_gzip
 
 ROOT = Path(__file__).resolve().parent
@@ -113,8 +113,8 @@ def install(home: Path, get: Callable[[Path, str], None] = fetch, commit: str = 
     if ready.is_dir():
         return ready
     home.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".incoming-", dir=home) as folder:
-        archive, staged = Path(folder) / "engine.zip", Path(folder) / "engine"
+    with fsutil.staging(home, ".incoming-") as folder:
+        archive, staged = folder / "engine.zip", folder / "engine"
         get(archive, commit)
         unpack(archive, staged)
         if content_of(staged) != content:
