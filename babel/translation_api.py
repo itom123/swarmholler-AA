@@ -73,15 +73,21 @@ def clean_choice(said: Any) -> dict[str, Any] | None:
         choice["pairs"] = dict([(source, to) for source, to in said["pairs"].items() if TONGUE.fullmatch(source) and isinstance(to, str) and to in LANGUAGES][-MOST_PAIRS:])
     if isinstance(said.get("books"), dict):
         kept = [(name, book) for name, one in said["books"].items() if BOOK.fullmatch(name) and (book := clean_book(one, choice.get("to"))) is not None]
-        choice["books"] = dict(kept[-MOST_KEPT:])
+        choice["books"] = trimmed(dict(kept))
     return choice
+
+
+def trimmed(books: dict[str, Any]) -> dict[str, Any]:
+    more = len(books) - MOST_KEPT
+    old = {name for name in [name for name, book in books.items() if not book.get("used")][:max(0, more)]}
+    return {name: book for name, book in books.items() if name not in old}
 
 
 def merged(before: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     books = dict(before.get("books", {}))
     for name, said in patch.get("books", {}).items():
         books[name] = books.pop(name, {}) | {flag: said[flag] for flag in FLAGS if flag in said}
-    return before | patch | {"pairs": before.get("pairs", {}) | patch.get("pairs", {}), "xray": before.get("xray", {}) | patch.get("xray", {}), "books": dict(list(books.items())[-MOST_KEPT:])}
+    return before | patch | {"pairs": before.get("pairs", {}) | patch.get("pairs", {}), "xray": before.get("xray", {}) | patch.get("xray", {}), "books": trimmed(books)}
 
 
 def left(book: dict[str, Any]) -> int:
@@ -183,6 +189,8 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
         patch = clean_choice(handler.read_json(MOST_CHOICE))
         if patch is None:
             raise wrong
+        if new := set(patch.get("books", {})) - set(choices.read(user["id"]).get("books", {})):
+            patch["books"] = {name: book for name, book in patch["books"].items() if name not in new or reading_shelf.file_named(conn, user, name)}
         handler.send_json(200, {"choice": shown(choices.change(user["id"], patch))})
         return
     if method != "POST" or path not in ("/direction", "/text", "/xray", "/xray/more"):

@@ -961,7 +961,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "engine":
         return work(lambda state: engine_step(state, [], True, args.accept) or ("The reader already has the newest version of its engine", None))
     if args.command == "rules":
-        return work(lambda state: rules_step(state, [], True) or names_step(state, True) or ("The translation and X-ray already have the newest rules", None))
+        return max(work(lambda state: step(state) or (f"{name} already has the newest rules", None)) for name, step in (
+            ("The translation", lambda state: rules_step(state, [], True)), ("The X-ray", lambda state: names_step(state, True))))
     return work()
 
 

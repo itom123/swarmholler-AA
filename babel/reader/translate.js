@@ -60,10 +60,9 @@ export function connect(folio) {
   folio.translation = translation
   const app = folio
   const { reader, ui } = app
-  const own = sign({ id: 'rb-translate', icon: ICON, before: document.getElementById('rb-bookmark'), press: () => void press(), settings: () => translation.open?.() })
+  const own = sign({ id: 'rb-translate', icon: ICON, before: document.getElementById('rb-bookmark'), press, settings: () => translation.open?.() })
   let book = null
   let isAsleep = false
-  let isPressed = false
   let saving = null
   let told = 0
   const dressing = new WeakMap()
@@ -123,7 +122,7 @@ export function connect(folio) {
   }
 
   function wear() {
-    const isBusy = isPressed || isWanted() && visible().some((n) => { const leaf = book.pages.get(n); return !leaf || !leaf.isReady && !leaf.isOver })
+    const isBusy = isWanted() && visible().some((n) => { const leaf = book.pages.get(n); return !leaf || !leaf.isReady && !leaf.isOver })
     own.show({ isHidden: !book || !isEnabled(), isOn: isWanted(), isBusy, name: isWanted() ? 'Show the original' : 'Translate' })
     heard()
   }
@@ -477,6 +476,7 @@ export function connect(folio) {
     book.isNew = isOn
     save({ books: { [book.item]: { on: isOn } } })
     slip.close()
+    wear()
     repaintAll()
     lookAround()
   }
@@ -494,8 +494,9 @@ export function connect(folio) {
       return false
     }
     if (!isHere(mine)) return true
-    if (before.to !== to) for (const leaf of mine.pages.values()) Object.assign(leaf, { isReady: false, isOver: false, sheet: null, to: null, busy: null })
+    if (before.to !== to) for (const leaf of mine.pages.values()) Object.assign(leaf, { isReady: false, isOver: false, sheet: null, placed: null, to: null, busy: null })
     toggle(true)
+    tellOnce(ui)
     return true
   }
 
@@ -554,18 +555,11 @@ export function connect(folio) {
     }
   }
 
-  async function press() {
-    if (!book || !isEnabled() || isPressed) return
+  function press() {
+    if (!book || !isEnabled()) return
     if (isWanted()) return toggle(false)
-    isPressed = true
-    wear()
-    await learnTheTongue()
-    isPressed = false
-    wear()
-    const to = target() ?? translation.choice.pairs[book?.tongue]
-    if (!to || sameTongue(to, book?.tongue)) return translation.open?.()
-    if (to === target()) toggle(true)
-    else if (!await direct(to)) return
+    if (!target() || sameTongue(target(), book.tongue)) return translation.open?.()
+    toggle(true)
     tellOnce(ui)
   }
 

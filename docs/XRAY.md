@@ -10,7 +10,7 @@ The idea and the rules for names come from the plugin [Dynamic X-ray](https://gi
 - **A right-click on the sign, or a long press, opens its settings:** the list of all names, the kinds to mark, once a page or every time, the ink, and "Show what comes later".
 - **The marks are printed on the page.** They are fine lines below the name, in the ink of the book. People, places and groups have a line, works a wave, and terms dots. They turn with the page and get sharp when the member zooms.
 - **The card** has the name, one sentence, up to three things that the book said until now with their pages, a row of bars for the whole book, and the people and things it belongs to. A tap on a page number, on a bar or on an arrow goes there. A tap on another name opens its card, with a way back.
-- **It never tells what comes later.** The card, the bars and the list end at the open page. "Show what comes later" opens the rest.
+- **It never tells what comes later.** The card, the bars and the list end at the open page, and a name comes into the list on the page that mentions it first. "Show what comes later" opens the rest.
 
 ### With a translation
 
@@ -38,7 +38,7 @@ The index is in `babel/data/translations/<file>/xray.json`, and its names in a l
 | `POST /api/v2/translation/xray` | The index of a book that the member can read, as far as it is there. It starts the reading |
 | `POST /api/v2/translation/xray/more` | The sentences of up to 24 cards in the language of the book's direction |
 
-The letters that it reads count for the [daily limit](TRANSLATION.md#where-the-words-come-from) of the member who starts it. The switch `BABEL_TRANSLATION=0` also switches off the X-ray. [SECURITY.md](SECURITY.md#translation-and-x-ray-in-the-library-of-babel) tells what leaves the computer.
+The letters that it reads count for the [daily limit](TRANSLATION.md#where-the-words-come-from) of the member who starts it. A part that fails does not count. At the limit, all names that are read stay, and the rest follows when a member with letters left opens the book. At most four questions go to the model at the same time, so that a translation does not wait for a long book. The switch `BABEL_TRANSLATION=0` also switches off the X-ray. [SECURITY.md](SECURITY.md#translation-and-x-ray-in-the-library-of-babel) tells what leaves the computer.
 
 ## How a name is found on the page
 
@@ -85,5 +85,7 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) does this 
 
 - The index is as good as the text of the book. A bad scan gives fewer names.
 - A book gets at most 180 names, the most important ones first.
+- If the model gives no good form of a name twice, the name stays as the book prints it.
+- A book without text gets no X-ray. The library looks again after six hours.
 - The model can take two people for one, or the other way round. The card then has the facts of both.
 - A name that the translation does not use in its settled form gets no mark there. The card still opens from the list.

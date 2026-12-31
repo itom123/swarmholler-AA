@@ -91,10 +91,13 @@ function shapeOf(form, { kind, language }) {
   const tail = isPlural && !BENDS.has(language) && !isEastern && /\p{Script=Latin}$/u.test(form) && form.length >= LEAST_PLURAL ? (/s$/i.test(form) ? '' : '(?:e?s)?') : ''
   const single = tail === '' && isPlural && /[^s]s$/i.test(form) && form.length > LEAST_PLURAL && !BENDS.has(language) ? own.replace(/[sS]$/, 's?') : own
   const capitals = CASED.test(form) && form.length > 1 ? `|${words.map((word) => letters(word.toUpperCase())).join(' ')}` : ''
-  const inner = `(?:${single}${tail}${capitals})`
-  if (isEastern) return inner
+  return { side: isEastern ? 'han' : HANGUL.test(form) ? 'hangul' : 'other', shape: `${single}${tail}${capitals}` }
+}
+
+function sourceOf(shapes, language) {
+  const [han, hangul, other] = ['han', 'hangul', 'other'].map((side) => shapes.filter((one) => one.side === side).map(({ shape }) => shape).join('|'))
   const before = LEANS.has(language) ? '(?<=(?:^|[^\\p{L}\\p{N}])\\p{L}{0,3})' : '(?<![\\p{L}\\p{N}])'
-  return `${before}${inner}${HANGUL.test(form) ? '' : '(?![\\p{L}\\p{N}])'}`
+  return [han, hangul && `${before}(?:${hangul})`, other && `${before}(?:${other})(?![\\p{L}\\p{N}])`].filter(Boolean).join('|')
 }
 
 function turnedRound(name) {
@@ -129,8 +132,8 @@ export function finderOf(items, { language = '', isSaid = false } = {}) {
     const known = list.find(({ id }) => id === item.id)
     if (known) known.isWhole ||= isWhole
     else list.push({ id: item.id, isWhole })
-    const shape = shapeOf(form, { kind: item.kind, language })
-    if (!shapes.has(shape)) shapes.set(shape, { long: form.length, key })
+    const made = shapeOf(form, { kind: item.kind, language })
+    if (!shapes.has(made.shape)) shapes.set(made.shape, { ...made, long: form.length, key })
   }
   const families = new Map()
   for (const item of items) {
@@ -145,9 +148,9 @@ export function finderOf(items, { language = '', isSaid = false } = {}) {
   const lastWords = new Map()
   for (const item of items) for (const word of new Set(formsOf(item, isSaid).flatMap((form) => form.split(/[ ·・‧]/)).map(keyOf))) lastWords.set(word, (lastWords.get(word) ?? new Set()).add(item.id))
   for (const [key, found] of families) if (found && !owners.has(key) && lastWords.get(key)?.size === 1) claim(found.family, found.item, false)
-  const sorted = [...shapes].sort(([, one], [, other]) => other.long - one.long)
-  const all = sorted.length ? new RegExp(sorted.map(([shape]) => shape).join('|'), 'gu') : null
-  const singles = sorted.map(([shape, { key }]) => ({ key, own: new RegExp(`^(?:${shape.replace(/^\(\?<[=!](?:[^()]|\([^()]*\))*\)/, '').replace(/\(\?!\[\\p\{L\}\\p\{N\}\]\)$/, '')})$`, 'u') }))
+  const sorted = [...shapes.values()].sort((one, other) => other.long - one.long)
+  const all = sorted.length ? new RegExp(sourceOf(sorted, language), 'gu') : null
+  const singles = sorted.map(({ shape, key }) => ({ key, own: new RegExp(`^(?:${shape})$`, 'u') }))
   const known = new Map()
   const claimed = (found) => {
     if (!known.has(found)) known.set(found, owners.get(keyOf(found)) ?? owners.get(singles.find(({ own }) => own.test(found))?.key) ?? [])
@@ -174,15 +177,11 @@ export function finderOf(items, { language = '', isSaid = false } = {}) {
 }
 
 export function countsOf(item, pages) {
-  const { source } = finderShape(item)
-  if (!source) return pages.map(() => 0)
+  const forms = formsOf(item, false).sort((one, other) => other.length - one.length)
+  if (!forms.length) return pages.map(() => 0)
+  const source = sourceOf(forms.map((form) => shapeOf(form, { kind: item.kind, language: '' })), '')
   const all = new RegExp(source.replaceAll(' ?', '\\s*').replaceAll(' ', '\\s+'), 'gu')
   return pages.map((text) => (text ? [...text.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC').matchAll(all)].length : 0))
-}
-
-function finderShape(item) {
-  const forms = [...formsOf(item, false)].sort((one, other) => other.length - one.length)
-  return { source: forms.map((form) => shapeOf(form, { kind: item.kind, language: '' })).join('|') }
 }
 
 export function chosen(found, { kinds, mentions = 'first', most = { term: 6, name: 14 }, isNew = () => false }) {

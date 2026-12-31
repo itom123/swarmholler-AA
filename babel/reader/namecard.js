@@ -1,5 +1,6 @@
 import { ICON } from '../js/icons.js'
 import { isEast } from './fit.js'
+import { tied } from './lines.js'
 import { countsOf } from './names.js'
 import { endHint } from './signs.js'
 
@@ -139,7 +140,7 @@ function fill() {
   }
   head.append(names)
   parts.push(head)
-  const is = element('p', 'is', isSaid ? item.said.is || item.is : item.is)
+  const is = element('p', 'is', tied(isSaid ? item.said.is || item.is : item.is, language))
   is.lang = language
   if (is.textContent) parts.push(is)
   const more = isSaid ? item.more : null
@@ -150,7 +151,7 @@ function fill() {
     const list = element('ul', 'rows facts')
     for (const { page, text } of near) {
       const row = element('li')
-      const words = element('span', isWaiting ? 'waits' : '', isWaiting ? '\u00a0' : text)
+      const words = element('span', isWaiting ? 'waits' : '', isWaiting ? '\u00a0' : tied(text, language))
       words.lang = language
       row.append(button('', '', [words, element('span', 'n', nameOfPage(page))], () => leap(page)))
       list.append(row)
@@ -167,7 +168,7 @@ function fill() {
       const word = element('b', '', isSaid && other.said ? other.said.name : other.name)
       word.lang = language
       const inside = [word]
-      if (how) { const said = element('span', '', how); said.lang = language; inside.push(said) }
+      if (how) { const said = element('span', '', tied(how, language)); said.lang = language; inside.push(said) }
       entry.append(button('', '', inside, () => { trail.push(shown.item); turnTo(other) }))
       list.append(entry)
     }
@@ -223,6 +224,7 @@ export function refresh() {
   const item = xray.item(shown.item.id)
   if (!item) return void close()
   shown.item = item
+  if (xray.isSaid()) void xray.warm(item.id)
   fill()
   lay()
 }

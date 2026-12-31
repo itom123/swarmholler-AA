@@ -146,9 +146,23 @@ class Reading(Case):
 
     def test_accents_and_broken_lines_do_not_hide_a_name(self):
         self.assertEqual(xray.joined(["Ha-\nrbour and Se\u0301gur"]), "Harbour and Se\u0301gur")
-        found = xray.matcher(["Ségur"])
-        self.assertTrue(found.search(xray.unmarked("near Se\u0301gur, and SÉGUR")))
-        self.assertIsNone(found.search(xray.unmarked("Ségurian")))
+        self.assertEqual(xray.places_of(["Ségur"], xray.plainly("near Se\u0301gur, and SÉGUR")), [5])
+        self.assertEqual(xray.places_of(["Ségur"], xray.plainly("Ségurian or Vaségur")), [])
+
+    def test_each_mention_counts_once_under_its_longest_form(self):
+        plain = xray.plainly("Ada\nVerrell met Ada. Adam saw Ada Verrell's house, and 김아다는 아다를.")
+        self.assertEqual(len(xray.places_of(["Ada", "Ada Verrell"], plain)), 3)
+        self.assertEqual(len(xray.places_of(["아다"], plain)), 2)
+        self.assertTrue(xray.is_in(["Verrell"], plain))
+        self.assertFalse(xray.is_in(["Verr", "", "House"], plain))
+
+    def test_a_name_knows_where_it_is_first_met(self):
+        xrays = self.made()
+        xrays.make(self.job())
+        items = self.index(xrays)
+        self.assertEqual(items["Ada Verrell"]["first"], 0)
+        self.assertGreater(items["Miss Pike"]["first"], 0.7)
+        self.assertLess(items["Harbour House"]["first"], 0.1)
 
     def test_running_titles_are_not_text(self):
         pages = [f"HARBOUR HOUSE\nPage {number} has its own words.\n{number}" for number in range(1, 9)]
@@ -170,6 +184,54 @@ class Reading(Case):
     def tearDownModel(self):
         for file in self.home.rglob("*.json"):
             file.unlink()
+
+
+class Costs(Case):
+    def spent(self):
+        return sum(self.crew._spent.values())
+
+    def test_a_part_that_was_not_read_costs_nothing(self):
+        xrays = self.made(Reader(read=Trouble("unavailable")))
+        for _ in range(3):
+            with self.assertRaises(Trouble):
+                xrays.make(self.job())
+        self.assertEqual(self.spent(), 0)
+
+    def test_the_limit_of_the_day_leaves_what_was_read(self):
+        xrays, whole = self.made(), len(xray.joined(BOOK))
+        with patch.dict("os.environ", {"BABEL_TRANSLATION_DAILY_LETTERS": str(PART * 3)}):
+            with self.assertRaises(Trouble) as raised:
+                xrays.make(self.job())
+            self.assertEqual(raised.exception.code, "limit")
+            self.assertLess(self.spent(), whole)
+            self.assertTrue(self.index(xrays))
+            reads = len(self.reader.tasks("read"))
+            xrays.pages = None
+            with self.assertRaises(Trouble):
+                xrays.make(self.job())
+            self.assertEqual(len(self.reader.tasks("read")), reads)
+
+    def test_the_limit_of_one_member_does_not_stop_another(self):
+        xrays = self.made()
+        xrays._trouble[FILE] = (time.monotonic(), "limit", 1)
+        self.assertEqual(xrays._begin(self.job()), "limit")
+        self.assertIsNone(xrays._begin(self.job()._replace(member=2)))
+
+    def test_a_book_without_text_is_not_opened_again_and_again(self):
+        xrays = self.made(pages=[""])
+        xrays._trouble[FILE] = (time.monotonic() - 3600, "no_text", 1)
+        self.assertEqual(xrays._begin(self.job()), "no_text")
+
+    def test_a_name_that_is_always_refused_keeps_its_printed_form(self):
+        def refusing(user):
+            made = Reader().carry(user)
+            return {**made, "items": [[*row[:1], "www.example.invalid", *row[2:]] if row[1].startswith("Harbour") else row for row in made["items"]]}
+
+        xrays = self.made(Reader(carry=refusing))
+        xrays.make(self.job("ko"))
+        house = self.index(xrays, "ko")["Harbour House"]
+        self.assertEqual(house["said"], {"name": "Harbour House", "also": {}, "is": "An inn."})
+        self.assertEqual(xrays.core(FILE).unnamed("ko"), [])
 
 
 class Carrying(Case):
@@ -237,9 +299,21 @@ class Carrying(Case):
         ada = self.index(xrays)["Ada Verrell"]["id"]
         self.assertEqual(self.reader.tasks("more"), [])
         made = xrays.more(1, STORED, "ko", [ada])
-        self.assertEqual(made[ada], {"facts": ["She keeps the house. KO", "She meets the group. KO"], "with": ["brother KO"]})
+        self.assertEqual(made[ada], {"mark": self.index(xrays, "ko")["Ada Verrell"]["mark"], "facts": ["She keeps the house. KO", "She meets the group. KO"], "with": ["brother KO"]})
         self.assertEqual(xrays.more(1, STORED, "ko", [ada, "00000000"]), made)
         self.assertEqual(len(self.reader.tasks("more")), 1)
+
+    def test_the_notes_of_a_card_go_when_the_book_told_more(self):
+        xrays = self.made()
+        xrays.make(self.job("ko", stage="opening"))
+        ada = self.index(xrays)["Ada Verrell"]["id"]
+        first = xrays.more(1, STORED, "ko", [ada])
+        core = xrays.core(FILE)
+        one = next(item for item in core.items if item["id"] == ada)
+        one["facts"].append({"at": 0.9, "quote": "Ada wept", "text": "She weeps."})
+        self.assertNotIn("more", self.index(xrays, "ko")["Ada Verrell"])
+        again = xrays.more(1, STORED, "ko", [ada])
+        self.assertEqual(again[ada]["facts"], [*first[ada]["facts"], "She weeps. KO"])
 
     def test_an_answer_with_an_address_is_left_out(self):
         group = [{"id": "a", "name": "Ada", "also": ["Mrs. Ada"]}]

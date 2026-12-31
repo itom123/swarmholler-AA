@@ -50,6 +50,12 @@ export const isRightFirst = (to) => RIGHT_FIRST.has(to)
 const glue = (kind, extra) => ({ glue: true, ...kind, ...extra })
 const lights = new Map(Object.entries(LIGHT).map(([to, words]) => [to, new Set(words.split(' '))]))
 const segmenters = new Map()
+export function tied(text, to = '') {
+  const light = lights.get(to.split('-')[0])
+  if (!light) return text
+  const isLight = (word) => light.has(word.toLowerCase())
+  return text.replace(/(?<![^\s“„«(])(\p{L}{1,3}) (?=([\p{L}\p{N}]+))/gu, (whole, word, next) => (isLight(word) && !isLight(next) ? `${word}\u00a0` : whole))
+}
 
 function wordsBy(to) {
   if (typeof Intl.Segmenter !== 'function') return null

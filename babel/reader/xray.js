@@ -11,6 +11,7 @@ export const KINDS = [['person', 'People'], ['place', 'Places'], ['group', 'Grou
 const START = { kinds: KINDS.map(([kind]) => kind), mentions: 'first', ink: 'print', ahead: false }
 const LOOK_MS = [900, 1800, 2600, 4000, 6000]
 const AGAIN_MS = 20_000
+const STOPPED = new Set(['no_text', 'limit'])
 const HOVER_MS = 160
 const AHEAD = [1, 2]
 
@@ -32,8 +33,10 @@ export function connect(app) {
   const direction = () => { const { to } = translation.bookChoice(); return to ?? null }
   const isSaid = () => translation.isShown() && !!direction()
 
+  const hasNames = () => (isSaid() ? book.items.some(({ said }) => said) : !!book.items.length)
+
   function wear() {
-    own.show({ isHidden: !book || !translation.isEnabled(), isOn: isOn(), isBusy: isOn() && !book.items.length && !book.isOver, name: isOn() ? 'Hide the X-ray' : 'X-ray' })
+    own.show({ isHidden: !book || !translation.isEnabled(), isOn: isOn(), isBusy: isOn() && !book.isOver && !hasNames(), name: isOn() ? 'Hide the X-ray' : 'X-ray' })
     for (const listener of xray.listeners) listener()
   }
 
@@ -46,14 +49,14 @@ export function connect(app) {
       const [here = 1] = translation.visible()
       const said = await call('POST', '/translation/xray', { book: mine.item, to, stage: 'whole', at: translation.shareOf(here), have: mine.to === to ? mine.version : '' })
       if (!isHere(mine) || direction() !== to) return
-      Object.assign(mine, { share: said.share, isWhole: said.whole, about: said.about, isOver: said.state === 'ready' })
+      Object.assign(mine, { share: said.share, isWhole: said.whole, about: said.about, isOver: said.state === 'ready' || STOPPED.has(said.trouble) })
       if (said.items) take(mine, said, to)
       if (said.message && Date.now() - told > 20_000) {
         told = Date.now()
         ui.toast(said.message, 5000)
       }
       wear()
-      if (said.state !== 'ready' || !said.whole) timer = setTimeout(bring, said.trouble ? AGAIN_MS : LOOK_MS[Math.min(tries, LOOK_MS.length - 1)], tries + 1)
+      if ((said.state !== 'ready' || !said.whole) && !STOPPED.has(said.trouble)) timer = setTimeout(bring, said.trouble ? AGAIN_MS : LOOK_MS[Math.min(tries, LOOK_MS.length - 1)], tries + 1)
     } catch (failure) {
       if (!isHere(mine)) return
       console.warn('x-ray', failure.message)
@@ -77,7 +80,7 @@ export function connect(app) {
     return (book.finders[side] ??= finderOf(book.items, side === 'said' ? { isSaid: true, language: book.to } : { language: translation.tongue() ?? '' }))
   }
 
-  const pick = (found) => { const { kinds, mentions } = choice(); return chosen(found, { kinds: new Set(kinds), mentions, isNew: (id) => (book.byId.get(id)?.facts[0]?.at ?? 0) > translation.shareOf(translation.visible()[0] ?? 1) - 0.002 }) }
+  const pick = (found) => { const { kinds, mentions } = choice(); return chosen(found, { kinds: new Set(kinds), mentions, isNew: (id) => (book.byId.get(id)?.first ?? 0) > translation.shareOf(translation.visible()[0] ?? 1) - 0.002 }) }
 
   function pageOf(n) {
     if (!book.pages.has(n)) book.pages.set(n, { print: null, touch: [], sign: '' })
@@ -175,18 +178,18 @@ export function connect(app) {
   async function warm(id) {
     const mine = book
     const item = mine?.byId.get(id)
-    if (!item?.said || item.more || item.asked === mine.to || !item.facts.length && !item.with.length) return item
-    item.asked = mine.to
+    if (!item?.said || item.more || item.asked === mine.to || !item.facts.length && !item.with.length) return
+    const { to } = mine
+    item.asked = to
+    let said = null
     try {
-      const { more } = await call('POST', '/translation/xray/more', { book: mine.item, to: mine.to, ids: [id] })
-      if (more[id]) item.more = more[id]
-      item.isAlone = !more[id]
-    } catch (failure) {
-      item.isAlone = true
-      console.warn('x-ray', failure.message)
-    }
+      said = (await call('POST', '/translation/xray/more', { book: mine.item, to, ids: [id] })).more[id]
+    } catch (failure) { console.warn('x-ray', failure.message) }
+    const now = mine.byId.get(id)
+    if (!now || mine.to !== to) return
+    if (said?.mark === now.mark) now.more = said
+    else if (now === item) now.isAlone = true
     if (isHere(mine)) card.refresh()
-    return item
   }
 
   function show(id, spot) {

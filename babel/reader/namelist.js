@@ -9,6 +9,11 @@ const MENTIONS = [['first', 'Once a page'], ['all', 'Every time']]
 const MANY = 12
 
 const shown = () => (xray.app?.ui.panelMode === MODE ? document.getElementById('panel-body') : null)
+const met = () => {
+  const { kinds, ahead } = xray.choice()
+  const upTo = ahead ? 1 : xray.shareHere()
+  return xray.items().filter(({ kind, first }) => kinds.includes(kind) && (first ?? 0) <= upTo)
+}
 let isListOpen = false
 let drawn = ''
 
@@ -16,7 +21,7 @@ function draw() {
   const body = shown()
   if (!body) return
   const choice = xray.choice()
-  const items = xray.items()
+  const count = met().length
   tick(body.querySelector('[data-switch="on"]'), xray.isOn())
   for (const [kind] of KINDS) tick(body.querySelector(`[data-switch="${kind}"]`), choice.kinds.includes(kind))
   tick(body.querySelector('[data-switch="ahead"]'), choice.ahead)
@@ -25,8 +30,8 @@ function draw() {
   for (const part of body.querySelectorAll('[data-part="look"]')) part.hidden = !xray.isOn()
   const book = xray.book()
   const way = body.querySelector('.way')
-  way.disabled = !items.length
-  way.querySelector('.n').textContent = items.length || ''
+  way.disabled = !count
+  way.querySelector('.n').textContent = count || ''
   const meter = body.querySelector('.reading')
   meter.hidden = !xray.isOn() || !book || book.isWhole
   meter.style.setProperty('--done', book?.share ?? 0)
@@ -35,11 +40,10 @@ function draw() {
 
 function fillList(list) {
   const isSaid = xray.isSaid()
-  const { kinds, ahead } = xray.choice()
-  const upTo = ahead ? 1 : xray.shareHere()
-  const items = xray.items().filter(({ kind, facts }) => kinds.includes(kind) && (facts[0]?.at ?? 0) <= upTo)
+  const items = met()
   const wanted = list.parentElement.querySelector('input').value.trim().toLowerCase()
-  const now = [isSaid, upTo.toFixed(2), wanted, items.map(({ id }) => id).join()].join('|')
+  const { version, to } = xray.book() ?? {}
+  const now = [version, to, isSaid, wanted, items.map(({ id }) => id).join()].join('|')
   if (now === drawn && list.childElementCount) return
   drawn = now
   const rows = items.map((item) => ({ item, name: isSaid && item.said ? item.said.name : item.name, first: item.name, is: isSaid && item.said?.is || item.is })).filter(({ name, first }) => !wanted || name.toLowerCase().includes(wanted) || first.toLowerCase().includes(wanted))
@@ -90,7 +94,7 @@ function open() {
   const list = Object.assign(document.createElement('ul'), { className: 'rows names' })
   list.dataset.list = ''
   find.querySelector('input').addEventListener('input', () => fillList(list))
-  const into = levels(xray.book().item).add({ name: 'Names', parts: [find, list], opened: () => { isListOpen = true; find.hidden = xray.items().length < MANY; fillList(list) } })
+  const into = levels(xray.book().item).add({ name: 'Names', parts: [find, list], opened: () => { isListOpen = true; find.hidden = met().length < MANY; fillList(list) } })
   body.querySelector('.way').addEventListener('click', into)
   draw()
 }

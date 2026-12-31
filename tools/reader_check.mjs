@@ -1938,7 +1938,7 @@ async function xray() {
     const pages = Object.values(reader.solo ? [reader.pageHere()] : reader.spreadPages()).filter(Boolean)
     const isDrawn = ({ h, pending, tex } = {}) => !!tex && !!h && !pending
     if (button.getAttribute('aria-pressed') !== 'true' || button.hasAttribute('aria-busy') || !pages.every((n) => isDrawn(reader.pages.get(n)))) return null
-    if (isTold !== xray.isSaid() || isTold && (xray.book().to !== xray.direction() || !pages.every((n) => translation.leaf(n)?.placed))) return null
+    if (isTold !== xray.isSaid() || isTold && (xray.book().to !== xray.direction() || !xray.items().every(({ said }) => said) || !pages.every((n) => translation.leaf(n)?.placed))) return null
     const marks = pages.flatMap((n) => xray.linksOn(n).map(({ boxes: [box] }) => reader.pagePx(n, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)))
     return marks.length ? marks : null
   }, { ms: SLOW_MS, inside: true, values: [isTold] })
@@ -1994,6 +1994,7 @@ async function xray() {
     await setIn(page, '[data-switch="place"]')
     await page.until('one kind of names', (_window, { reader, xray }, most) => { const seen = Object.values(reader.spreadPages()).filter(Boolean).flatMap((n) => xray.linksOn(n)); return seen.length > 0 && seen.length < most }, { ms: SLOW_MS, inside: true, values: [marks.length] })
     await setIn(page, '[data-switch="place"]')
+    const count = await page.inside((window) => window.document.querySelector('#panel .way .n').textContent)
     await setIn(page, '.way')
     const names = await page.until('the list', (window) => { const rows = [...window.document.querySelectorAll('#panel [data-list] b')]; return rows.length && rows.map(({ textContent }) => textContent).sort() }, { inside: true })
     await page.picture('xray-names')
@@ -2001,7 +2002,7 @@ async function xray() {
     await page.tap('the way back', (window) => window.document.getElementById('panel-back'), { inside: true })
     const title = await page.inside((window) => window.document.getElementById('panel-name').textContent)
     await page.inside((_window, { ui }) => ui.closePanel())
-    return [...wrong, same('the names', names, ['Orchard', 'lantern']), same('the titles', [inList[0], title], ['Names', 'X-ray']), ...inList.slice(1)]
+    return [...wrong, same('the names', names, ['Orchard', 'lantern']), same('the number of names', count, String(names.length)), same('the titles', [inList[0], title], ['Names', 'X-ray']), ...inList.slice(1)]
   })
   await check('with a translation, the marks and the card speak its language, and a change brings the next one', async () => {
     const wrong = []

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { blocksOf, chain, sharesOf } from './babel/reader/flow.js'
 import { breakLines, placeLine, regionsOf, setPage, tokensOf } from './babel/reader/fit.js'
+import { tied } from './babel/reader/lines.js'
 import { movedTo, sentenceAt, wordsIn } from './babel/reader/placed.js'
 import { page } from './tools/made_up_page.mjs'
 
@@ -22,6 +23,13 @@ const setting = (rows, text, to, more = {}) => {
   for (const block of blocks) block.said = { block, shares: sharesOf(block, typeof text === 'string' ? block.sentences.map((_, k) => (k ? 'Personne.' : text)) : block.sentences.length === 1 ? [text] : text) }
   return { W, H, words, blocks, ...setPage(blocks, { W, H, to, size: 1, layout: 'place', words, others: [], hyphens: null, ruler: () => measure, ...more }) }
 }
+
+test('a small word on a card stays with the word that follows', () => {
+  assert.equal(tied('Редактор, сведущий в каббале и в нумерологии', 'ru'), 'Редактор, сведущий в\u00a0каббале и в\u00a0нумерологии')
+  assert.equal(tied('The keeper of the house', 'en'), 'The\u00a0keeper of the\u00a0house')
+  assert.equal(tied('A casa à beira do mar', 'pt-BR'), 'A\u00a0casa à\u00a0beira do\u00a0mar')
+  for (const [text, to] of [['灯塔的看守人', 'zh-Hans'], ['항구의 집', 'ko'], ['as is', undefined]]) assert.equal(tied(text, to), text)
+})
 
 test('a line starts with no closing sign and ends with no opening sign', () => {
   const lines = lay('港口很安静，船只（两艘）靠墙停着：“谁来了？”没有人回答，《灯》亮了。'.repeat(3), 'zh-Hans', 9).map(said)

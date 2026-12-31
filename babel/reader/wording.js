@@ -30,7 +30,7 @@ export function wording({ ask, pause, say = () => {} }) {
     return known.get(to)
   }
 
-  async function bringParcel(all, { book, to, ahead, fresh, isWanted }) {
+  async function bringParcel(all, { book, to, at, ahead, fresh, isWanted }) {
     const texts = under(to)
     let left = all
     let isFresh = fresh
@@ -38,7 +38,7 @@ export function wording({ ask, pause, say = () => {} }) {
     while (left.length && isWanted()) {
       let answer = null
       try {
-        answer = await ask({ book, to, ahead, pieces: left, ...(isFresh ? { fresh: true } : {}) })
+        answer = await ask({ book, to, at, ahead, pieces: left, ...(isFresh ? { fresh: true } : {}) })
       } catch (failure) {
         if (failure.status && failure.status < 500 && failure.status !== 429) throw failure
         if (failure.code === 'disabled' || lost >= LOST_MS.length) throw failure
