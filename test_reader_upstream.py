@@ -243,7 +243,8 @@ class ContractTests(unittest.TestCase):
             source = upstream.read(path)
             files = dict(upstream.taken(source))
             self.assertEqual(set(re.findall(r"""['"`](?:\.\.)?/((?:js|vendor|assets)/[^'"`?]+)""", source)), set(files), path.name)
-            watched |= files
+            for name, taken in files.items():
+                watched[name] = sorted({*watched.get(name, ()), *taken})
         self.assertIn("js/main.js", watched)
         self.assertIn("assets/type/scenes.txt", watched)
         self.assertEqual(watched["js/type/epub.js"], ["readEpub"])
