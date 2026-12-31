@@ -372,6 +372,24 @@ class Reading(unittest.TestCase):
         self.work(engine)
         self.assertEqual((self.row()["status"], engine.asked), ("done", [0, 1, 2]))
 
+    def test_looking_for_new_books_never_compares_each_book_with_each_book(self):
+        import sqlite3
+
+        class Watched(sqlite3.Connection):
+            asked = []
+
+            def execute(self, sql, *values):
+                self.asked.append((sql, *values))
+                return super().execute(sql, *values)
+
+        with contextlib.closing(sqlite3.connect(server.DB_PATH, factory=Watched)) as conn:
+            cut_lane.fill(conn)
+            full_text.fill(conn)
+            for sql, *values in list(conn.asked):
+                steps = [row[3] for row in sqlite3.Connection.execute(conn, "EXPLAIN QUERY PLAN " + sql, *values)]
+                self.assertEqual([step for step in steps if step.startswith(("SCAN c", "SCAN t"))], [], steps)
+        self.assertEqual(len(Watched.asked), 2)
+
     def test_uploads_and_the_cut_go_first(self):
         self.add(state="queued")
         full_text.fill(self.conn)
@@ -412,6 +430,25 @@ class RealFile(unittest.TestCase):
             answer = text_layer.main(LIBRARY, "write", str(source), str(target), str(said))
         self.assertEqual((answer["pages"], answer["written"], len(PdfReader(target).pages)), (3, 1, 3))
         self.assertIn("amber birch", " ".join(PdfReader(target).pages[2].extract_text().split()))
+
+    def test_a_file_with_an_object_that_only_names_another_is_repaired_first(self):
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        source, target, said = scan(folder / "a.pdf"), folder / "b.pdf", folder / "said.jsonl"
+        said.write_text(json.dumps([0, SAID]), encoding="utf-8")
+        writer = PdfWriter(clone_from=str(source))
+        named = writer._add_object(DictionaryObject())
+        writer.root_object[NameObject("/Made")] = named
+        writer.write(str(source))
+        data = source.read_bytes()
+        number = str(PdfReader(source).trailer["/Root"].raw_get("/Made").idnum).encode()
+        body = data[data.index(b"\n" + number + b" 0 obj"):]
+        body = body[:body.index(b"endobj")]
+        source.write_bytes(data.replace(body, (b"\n" + number + b" 0 obj\n1 0 R").ljust(len(body) - 1) + b"\n"))
+        self.assertFalse(text_layer.can_be_written(source, 3))
+        with mock.patch.object(sys, "path", list(sys.path)):
+            answer = text_layer.main(LIBRARY, "write", str(source), str(target), str(said))
+        self.assertEqual((answer["pages"], answer["written"]), (3, 1))
+        self.assertIn("amber birch", " ".join(PdfReader(target).pages[0].extract_text().split()))
 
     def test_a_page_that_loses_letters_is_left_out(self):
         folder = Path(tempfile.mkdtemp(dir=_TMP))

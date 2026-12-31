@@ -9,7 +9,7 @@ A book comes into the vault in four ways:
 
 | Way | Route in `/api/v2` | File |
 | --- | --- | --- |
-| Upload | `POST /items/upload` | From the browser |
+| Upload | `POST /items/uploads`, then [pieces](#an-upload-comes-in-pieces) | From the browser |
 | Found book: **Read** or **Add to vault** | `POST /arrivals` with `result` | The server gets it from the job service |
 | Download, then **Add to vault** | `POST /arrivals` with `job` | The file of the download. No second download |
 | Public book of another member: **Add to vault** | `POST /items/<id>/keep` | None. The vault refers to the book |
@@ -19,6 +19,7 @@ A book comes into the vault in four ways:
 | Part | Task |
 | --- | --- |
 | `babel/vault.py` | Stores one file as one item (`store`, `restore`, `sweep`), and refers to public books (`keep`, `let_go`, `tidy`) |
+| `babel/upload_pieces.py` | Collects the pieces of an upload and gives the whole file to `vault.store` |
 | `babel/editions.py` | Compares two editions of a file before the Reading Room sync replaces one |
 | `babel/arrivals.py` | The rows of the found books, and the follower that brings them |
 | `babel/server.py` | The routes, and the proxy to the job service on port 8743 |
@@ -43,6 +44,26 @@ A book comes into the vault in four ways:
 The file comes from the network before the transaction starts. A slow network does not lock the database.
 
 **A stop at any moment leaves nothing half done.** The folder of a new item has an empty file `.incoming-…`, the mark, until the transaction is complete. At the start of the server, `vault.sweep` looks for marks that are older than the start. If there is no item, it deletes the folder. If there is one, it deletes only the mark. It does not touch a folder that has files but no mark.
+
+## An upload comes in pieces
+
+Cloudflare refuses each request of more than 100 MB before it reaches the server. The page then showed "The upload did not finish" for each larger book, and the server log had no line about it (31 December 2026). Thus the page sends each file in pieces of 16 MB.
+
+| Step | Route in `/api/v2` | Answer |
+| --- | --- | --- |
+| Start | `POST /items/uploads` with `kind`, `filename`, `size`, `visibility`, `title` | `id`, and `piece`: the size of a piece |
+| Each piece | `PUT /items/uploads/<id>?at=<first byte>` | `received`: the bytes that the server has |
+| End | `POST /items/uploads/<id>/finish` | The item, the same as from `POST /items/upload` |
+
+- **Each step can come again.** A piece that the server has already, or that comes too early, changes nothing. The answer tells the page where to continue. A second end gives the same item. If the first end still runs, the answer is 503.
+- **The page tries again** if there is no answer, or the answer is 408, 429 or 5xx. It makes 8 pauses of 1 to 30 seconds, 2 minutes in total, for each step. Thus a restart of the service, a change of the network or a locked database does not stop an upload.
+- **The state is on the disk:** a row in `upload_sessions` and the file `data/vault/pieces/<id>.part`. It survives a restart. The sweep removes it 24 hours after the last piece.
+- **Limits:** the start compares the size with `upload_max_bytes` and with the space that is left. Open uploads of the same member count. A new start with the same name and size replaces the old one.
+- The `id` of the upload is the `id` of the new item.
+
+`POST /items/upload` takes a whole file in one request. It stays for pages that were open before the change.
+
+If a connection breaks before the answer, the access log has a line with "ended before the answer".
 
 ## Arrivals
 
