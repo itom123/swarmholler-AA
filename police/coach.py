@@ -175,7 +175,7 @@ def attempt(teacher: str) -> dict[str, Any]:
         return {"text": name, "kept": False, "cost": cost, "why": "no change: " + record["failure"][:300]}
     trial = try_eye(new) if name == "eye" else try_playbook(new, goal, goal is not case)
     put(name, new, {"kept": trial["proof"], "trial": trial, **record})
-    return {"text": name, "kept": trial["proof"], "cost": cost + trial.get("cost", 0.0), "why": record["failure"][:300]}
+    return {"text": name, "kept": trial["proof"], "cost": cost, "why": record["failure"][:300]}
 
 
 def share(rows: Sequence[dict[str, Any]], name: str) -> float:
@@ -213,7 +213,7 @@ def run() -> str:
 def report() -> str:
     repairs = [row for row in ledger.runs(ledger.ago(days=400), "repair") if row["ok"]]
     healed = sum(int(row.get("healed") or 0) for row in repairs if row.get("passed"))
-    lines = [f"task gain: {healed} pages repaired in {sum(bool(row.get('passed')) for row in repairs)} of {len(repairs)} repairs, ${sum(row['cost'] for row in repairs):.2f}"]
+    lines = [f"task gain: {healed} pages repaired in {sum(bool(row.get('passed')) for row in repairs)} of {len(repairs)} repairs, ${sum(row.get('paid', 0) for row in repairs):.2f}"]
     kept = [one for one in archive() if one["kept"] and not one.get("back")]
     for one in (one for one in kept if one["text"] == "eye"):
         trial = one["trial"]

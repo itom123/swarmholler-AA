@@ -33,15 +33,22 @@ def git(folder: Path, *arguments: str, minutes: float = 5) -> str:
     return done.stdout.decode("utf-8", "replace").strip()
 
 
+def address() -> str:
+    return f"https://github.com/{issue_tool().REPO}.git"
+
+
 def workshop() -> Path:
-    clone, address = ledger.HOME / "clone", f"https://github.com/{issue_tool().REPO}.git"
+    clone = ledger.HOME / "clone"
     if not (clone / ".git").is_dir():
         shutil.rmtree(clone, ignore_errors=True)
         clone.parent.mkdir(parents=True, exist_ok=True)
-        git(clone.parent, "clone", "--quiet", "--no-checkout", "--single-branch", "--branch", "main", address, str(clone), minutes=20)
-    git(clone, "remote", "set-url", "origin", address)
+        git(clone.parent, "clone", "--quiet", "--no-checkout", "--single-branch", "--branch", "main", address(), str(clone), minutes=20)
+    git(clone, "remote", "set-url", "origin", address())
+    for key in ("user.name", "user.email"):
+        git(clone, "config", key, git(ROOT, "config", "--get", key))
     git(clone, "worktree", "prune")
     git(clone, "fetch", "--quiet", "--prune", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    git(clone, "push", "--quiet", "--dry-run", "--force", "origin", "refs/remotes/origin/main:refs/heads/police/login-check")
     return clone
 
 
@@ -76,8 +83,28 @@ def photograph(tree: Path, case: dict[str, Any], folder: Path) -> list[dict[str,
     return [pages[at] for at in seen[:SHOWN]]
 
 
+def ask(case: dict[str, Any], words: str, clone: Path, base: str, folder: Path) -> claude.Answer:
+    try:
+        made = claude.ask(words, clone, BUDGET, MINUTES, tools=TOOLS, beside=folder, workbench=set_up(clone, base, folder), bench_tools=BENCH)
+    except claude.Late:
+        ledger.log("agent", case["id"], ok=False, cost=BUDGET, trouble="it did not finish in time")
+        raise
+    ledger.log("agent", case["id"], cost=made.cost, seconds=made.seconds)
+    return made
+
+
+def takes(clone: Path, patch: Path) -> bool:
+    try:
+        git(clone, "apply", "--3way", str(patch))
+        return True
+    except claude.Away:
+        git(clone, "reset", "--quiet", "--hard")
+        return False
+
+
 def mend(case: dict[str, Any], playbook: str = "", publish: bool = True) -> dict[str, Any]:
     folder, proofs = ledger.HOME / "work" / case["id"], ledger.HOME / "work" / f"{case['id']}-proofs"
+    unsent = ledger.HOME / "work" / f"{case['id']}.patch"
     for one in (folder, proofs):
         shutil.rmtree(one, ignore_errors=True)
         one.mkdir(parents=True)
@@ -93,11 +120,13 @@ def mend(case: dict[str, Any], playbook: str = "", publish: bool = True) -> dict
         for turn in range(ROUNDS):
             if ledger.is_stopped():
                 return answer | {"why": "stopped"}
-            made = claude.ask(prompt(case, folder, pages, before, playbook or ledger.text("playbook")), clone, BUDGET, MINUTES, tools=TOOLS, beside=folder, workbench=set_up(clone, base, folder), bench_tools=BENCH)
-            answer.update(cost=answer["cost"] + made.cost, rounds=turn + 1)
-            (folder / f"said-{turn}.md").write_text(made.text, "utf-8")
-            if not workbench.changed(clone, base):
-                return answer | {"why": "no change: " + made.text[-1200:]}
+            if turn or playbook or not unsent.is_file() or not takes(clone, unsent):
+                made = ask(case, prompt(case, folder, pages, before, playbook or ledger.text("playbook")), clone, base, folder)
+                answer.update(cost=answer["cost"] + made.cost)
+                (folder / f"said-{turn}.md").write_text(made.text, "utf-8")
+                if not workbench.changed(clone, base):
+                    return answer | {"why": "no change: " + made.text[-1200:]}
+            answer.update(rounds=turn + 1)
             try:
                 passed = gate.check(clone, old, base, case, proofs)
             except gate.Refused as refused:
@@ -106,9 +135,10 @@ def mend(case: dict[str, Any], playbook: str = "", publish: bool = True) -> dict
                 continue
             ledger.log("gate", case["id"], healed=len(passed["healed"]), moved=passed["moved"])
             answer.update(passed=True, healed=passed["healed"], why="")
-            (folder / "change.patch").write_text(workbench.git(clone, "diff", base, "--", *passed["files"]), "utf-8", newline="\n")
+            unsent.write_text(workbench.git(clone, "diff", base, "--", *passed["files"]), "utf-8", newline="\n")
             if publish and not ledger.is_stopped():
                 answer["pull"] = put_out(clone, base, branch, case, passed)
+                unsent.unlink()
             return answer
     return answer | {"why": before}
 

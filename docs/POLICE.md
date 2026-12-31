@@ -30,6 +30,8 @@ Then the gate decides (`police/gate.py`). It is fixed code, and the agent cannot
 
 The agent hears why the gate refused, and has one more try. A repair that passes becomes a pull request. From there it takes the same way as each other change: CI, merge, live. Its text has only fixed sentences and counts.
 
+If a repair passed but could not be sent, it is kept. The next round checks it again and sends it, without a new agent.
+
 After two tries a case is `stuck` and waits for a person or a session of Claude.
 
 ## It improves itself

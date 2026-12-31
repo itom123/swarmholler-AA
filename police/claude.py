@@ -18,6 +18,10 @@ class Away(RuntimeError):
     pass
 
 
+class Late(Away):
+    pass
+
+
 @dataclass(frozen=True)
 class Answer:
     text: str
@@ -48,7 +52,9 @@ def ask(prompt: str, folder: Path, budget: float, minutes: float, *, tools: Sequ
     began = time.monotonic()
     try:
         done = subprocess.run(command, cwd=folder, env=environment(), input=prompt.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=minutes * 60, check=False, **HIDDEN)
-    except (OSError, subprocess.TimeoutExpired) as trouble:
+    except subprocess.TimeoutExpired as trouble:
+        raise Late("claude did not finish in time") from trouble
+    except OSError as trouble:
         raise Away(f"claude: {type(trouble).__name__}") from trouble
     try:
         said = json.loads(done.stdout.decode("utf-8", "replace"))

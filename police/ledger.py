@@ -17,7 +17,7 @@ HOME = Path(os.environ.get("SWARMHOLLER_POLICE_DIR") or ROOT.parent / "swarmholl
 OPEN, PROPOSED, MERGED, CLOSED, STUCK = STATES = ("open", "proposed", "merged", "closed", "stuck")
 PAGE = ("item", "sha256", "page", "to", "layout", "shape")
 MOST_PAGES, MOST_LABELS = 12, 600
-KEPT_MONTHS = 13
+KEPT_MONTHS, PROOF_DAYS = 13, 3
 
 
 def now() -> datetime:
@@ -200,3 +200,7 @@ def tidy() -> None:
     for case in cases(CLOSED):
         if case["history"][-1]["at"] < stamp(ago(days=90)):
             shutil.rmtree(folder_of(case), ignore_errors=True)
+            shutil.rmtree(HOME / "work" / case["id"], ignore_errors=True)
+    for proofs in (HOME / "work").glob("*-proofs"):
+        if proofs.stat().st_mtime < time.time() - PROOF_DAYS * 86400:
+            shutil.rmtree(proofs, ignore_errors=True)
