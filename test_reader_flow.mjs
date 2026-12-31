@@ -179,6 +179,35 @@ test('the number of a page above a text is not a part of it', () => {
   assert.deepEqual(texts([{ text: '131', x0: 0.1, x1: 0.14, base: 0.095 }, ...LONG]), [LONG.join(' ')])
 })
 
+const withMark = (rows, marks, x0 = 0.89) => {
+  const words = page(rows.map((text, k) => ({ text: marks[k] ? `${text} ${marks[k]}` : text, x1: 0.84 })))
+  words.lines.forEach((line, k) => {
+    if (!marks[k]) return
+    const long = rows[k].length
+    const edge = (i) => (i <= long ? 0.1 + (0.74 * i) / long : x0 + 0.01 * (i - long - 1))
+    for (let i = 0; i < line.b - line.a; i += 1) [words.xs[line.a + i], words.xe[line.a + i]] = [edge(i), edge(i + 1)]
+    line.x1 = words.xe[line.b - 1]
+  })
+  return words
+}
+
+test('a letter in the margin is no part of the text, as a number there, and the column ends before both', () => {
+  const rows = [...LONG, ...NEXT]
+  const [block] = blocksOf(withMark(rows, { 1: 'b', 4: '310' }))
+  assert.equal(block.text, rows.join(' '))
+  assert.ok(block.x1 < 0.85 && block.column.right < 0.85)
+  assert.match(blocksOf(withMark(rows, { 1: 'I' }, 0.855))[0].text, /moved a I little/)
+})
+
+test('a number that starts a paragraph stays in it if the next line starts below the number', () => {
+  const inset = [...LONG, ...NEXT, ...LONG].map((text, k) => ({ text, x0: 0.16, base: 0.1 + 0.022 * k }))
+  const under = (x0, h = HIGH) => ['31. The lamps on the wall were lit again that evening', 'and nobody in the town could say who had done it.'].map((text, k) => ({ text, x0: k ? x0 : 0.1, base: 0.36 + 0.022 * k, h }))
+  const told = (rows) => texts([...inset, ...rows]).join(' ')
+  assert.match(told(under(0.1)), /31\. The lamps/)
+  assert.doesNotMatch(told(under(0.16)), /31\./)
+  assert.doesNotMatch(told(under(0.1, 0.012)), /31\./)
+})
+
 test('type that is higher than its lines gets a size that fits', () => {
   const [block] = blocksOf(page(LONG.map((text, k) => ({ text, h: 0.03, base: 0.2 + 0.02 * k }))))
   assert.ok(block.h < 0.02 && block.h > 0.014)

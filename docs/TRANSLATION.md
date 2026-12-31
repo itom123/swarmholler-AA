@@ -35,6 +35,7 @@ The translation is painted **into the picture of the page**. It is not a layer a
 | `fit.js` | Sets the translation: one size and one leading for the running text, headings, contents pages, quotations and poems. Then it [checks the finished page](#the-last-check-of-each-page) |
 | `lines.js` | [Breaks the lines](#the-lines-and-the-ragged-edge) |
 | `typeface.js` | [Finds the typeface](#the-typeface) |
+| `visible.js` | Says if a page is type or a scan |
 | `straight.js` | Measures how crooked a scan is, and how far its text lies from its ink |
 | `overprint.js` | Lifts the old ink off the paper, and prints the new lines |
 | `placed.js` | Knows where each sentence stands, for marks, finds and the long press |
@@ -100,6 +101,13 @@ Three rules in `flow.js` help here too:
 - A number alone at the top of a page is the page number, not the start of the text.
 - Words far apart in one row are one row of a table or a drawing, not columns. Columns start on the same edge in more than one row.
 
+### Numbers and letters in the margin
+
+Some books have numbers or single letters in the margin, and the engine joins them with the line beside them. `withoutMargins` in `flow.js` cuts them off. They stay in the original at their place, and the column ends before them.
+
+- **A single letter at the right** is in the margin only if the space before it is wider than the type is high. If the letter stays in the line, the column is too wide, and the translation goes over the other marks in the margin.
+- **A number at the left** is a part of its paragraph if the next line starts below the number and has no number of its own. If it is cut off, it stays at its old place while the paragraph moves. This does not apply to small type: the number of a note stays where it is.
+
 ### The last check of each page
 
 No rule knows every book. Thus `fit.js` looks at each page after it is set, before anybody sees it (`apart`):
@@ -116,6 +124,8 @@ The layout with the original between the lines has no such check, because there 
 **Measure a change of the page over many books.** A rule that repairs one book can break another. Before and after each change of `flow.js`, `fit.js`, `lines.js` or `caps.js`, set some pages of every book in the library with the old and the new code, and count the lines that lie on each other, the very large ones and the very small ones. The layout audit in `browser-checks/reader/audit` does this in about a minute. It uses made-up translations, so it needs no model. Then look at some of the changed pages in the real reader, old beside new: the audit does not see the typeface, the ink or the eraser. For this change, with 2,439 pages of 852 books: 1,715 lines touched other lines before, 52 after. 90 of 100 pages stayed exactly as they were, and no page got worse.
 
 ### Scans
+
+`visible.js` reads the drawing steps of the page itself. A page is type only if most of its letters can be seen: letters that are drawn without ink, or that lie under a picture of the page, belong to a scan. A stamp at the foot does not count. The answer must not come from the picture of the page: that is often not there yet when the translation starts, and a guess gives a scan the wrong typeface and leaves old print between the new lines.
 
 The text layer of a scan is often crooked, or beside its ink. `straight.js` measures both on the picture. The page is made straight for the work, and turned back after it. A text that is spaced out (`S I X T E E N`), printed twice to look bold, in pieces, or with its right half first, becomes one line again. The number of a note becomes a raised number.
 

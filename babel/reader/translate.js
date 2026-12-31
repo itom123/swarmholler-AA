@@ -3,6 +3,7 @@ import { PageTextures } from '../js/pagetex.js'
 import { renderQueue } from '../js/pdfdoc.js'
 import { hyphensFor } from '../js/type/hyphen.js'
 import { alongLine } from '../js/words.js'
+import { OPS } from '../vendor/pdfjs/pdf.min.mjs'
 import { call } from './account.js'
 import { isEast, setPage } from './fit.js'
 import { evenSizes, isUneven, spotsOf } from './caps.js'
@@ -15,6 +16,7 @@ import * as slip from './slip.js'
 import { faceFor, fontsOf, heightOf, isHeavy, load, recognise, remember, remembered, rulerFor, styleBlocks, styleInPrint, wordShapes } from './typeface.js'
 import { closest, isTranslated, movedTo, ownWords, sentenceAt } from './placed.js'
 import { inkMap, offsetsOf, straightened, tiltOf } from './straight.js'
+import { isTypeSeen } from './visible.js'
 import { wording } from './wording.js'
 
 const HIGH = 1000
@@ -138,7 +140,7 @@ export function connect(folio) {
     if (words) tell(words)
   })
 
-  const isPrintedType = (n) => reader.pages.get(n)?.words ?? !!reader.press
+  const isPrintedType = (sheet) => sheet.getOperatorList().then((steps) => isTypeSeen(steps, OPS, sheet.view), () => !!reader.press)
 
   async function linesOn(n) {
     const words = await wordsOn(n)
@@ -151,7 +153,7 @@ export function connect(folio) {
     const [before, words, after] = await Promise.all([linesOn(n - 1), linesOn(n), linesOn(n + 1)])
     if (!isHere(mine) || !words) return null
     const sheet = await reader.doc.getPage(n)
-    const isTyped = isPrintedType(n)
+    const isTyped = await isPrintedType(sheet)
     const fonts = await fontsOf(sheet, { isTyped })
     const blocks = chain(blocksOf(words), before && blocksOf(before), after && blocksOf(after))
     const measure = isTyped ? (text, font) => ruler(faceFor(font.id ? font : { ...font, id: 'times' }, 'en', 'auto', translation.said.faces.ready))(text) : null

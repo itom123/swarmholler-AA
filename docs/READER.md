@@ -65,7 +65,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `tablet.js` | The [notes of the tablet](PAPER.md#in-the-reader) as a layer of the pages |
 | `lights.js` | The colours of highlighters, for the reader and for [notebooks](PAPER.md#notebooks) |
 | `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large, or the original of a translated sentence |
-| `translate.js`, `caps.js`, `flow.js`, `wording.js`, `fit.js`, `lines.js`, `typeface.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js` | [The translation](TRANSLATION.md) in the lines of a page |
+| `translate.js`, `caps.js`, `flow.js`, `wording.js`, `fit.js`, `lines.js`, `typeface.js`, `visible.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js` | [The translation](TRANSLATION.md) in the lines of a page |
 | `xray.js`, `names.js`, `marking.js`, `nameline.js`, `namecard.js`, `namelist.js` | [The X-ray](XRAY.md): the names on a page, their marks and their cards |
 | `signs.js`, `knobs.js` | A sign with two presses, and the parts of its settings |
 | `about.js`, `deeper.js` | [The window "i"](#the-window-i) in levels |
