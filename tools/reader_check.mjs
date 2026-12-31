@@ -1932,8 +1932,20 @@ async function translation() {
     await isOn('still no X-ray', false)
     await visit(txt.id)
     await atRest(page)
-    await page.inside((_window, { translation }) => translation.begin().then(() => translation.direct('fr')))
-    await page.until('another book in French', (window, { translation }) => window.document.getElementById('rb-translate').getAttribute('aria-pressed') === 'true' && translation.bookChoice().to === 'fr', { ms: SLOW_MS, inside: true })
+    await page.until('the text of the next book', (_window, { translation }) => translation.isHere(), { ms: SLOW_MS, inside: true })
+    await page.inside(async (window, folio) => {
+      const { reader, translation } = folio
+      const send = window.fetch
+      window.fetch = async (path, ...how) => {
+        const answer = await send.call(window, path, ...how)
+        if (String(path).endsWith('/translation/direction')) await folio.resetText(reader.meta.id, reader.meta.text?.choice ?? {})
+        return answer
+      }
+      await translation.begin()
+      await translation.direct('fr')
+      window.fetch = send
+    })
+    await page.until('another book in French, set again while the language was saved', (window, { translation }) => window.document.getElementById('rb-translate').getAttribute('aria-pressed') === 'true' && translation.bookChoice().to === 'fr', { ms: SLOW_MS, inside: true })
     await isOn('no X-ray in the next book', false)
     await visit(pdf.id)
     await isOn('the X-ray of the first book', true)

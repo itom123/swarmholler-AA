@@ -497,8 +497,9 @@ export function connect(folio) {
       ui.toast(failure.message, 5000)
       return false
     }
-    if (!isHere(mine)) return true
-    if (before.to !== to) for (const leaf of mine.pages.values()) Object.assign(leaf, { isReady: false, isOver: false, sheet: null, placed: null, to: null, busy: null })
+    if (book?.item !== mine.item) return true
+    book.tongue ??= mine.tongue
+    if (before.to !== to) for (const leaf of book.pages.values()) Object.assign(leaf, { isReady: false, isOver: false, sheet: null, placed: null, to: null, busy: null })
     toggle(true)
     tellOnce(ui)
     return true
