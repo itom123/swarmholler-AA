@@ -101,6 +101,14 @@ Three rules in `flow.js` help here too:
 - A number alone at the top of a page is the page number, not the start of the text.
 - Words far apart in one row are one row of a table or a drawing, not columns. Columns start on the same edge in more than one row.
 
+### Lists in two columns
+
+In a list with a name at the left and a text at the right, a long name comes near the text. The engine then gives the two cells as one line. This line joined the texts above and below it into one paragraph over both columns, and that paragraph lay on the names. `inColumns` in `flow.js` cuts such a line, if all of these are true:
+
+- The space is at least as wide as the type is high (`COLUMNS.gap`).
+- At least three rows that the engine gives in two pieces have them at the same two edges (`COLUMNS.rows`), and there are more of these rows than lines that go over the second edge.
+- Each cell has a real word and is not only a number. Thus a contents page keeps its entries.
+
 ### Numbers and letters in the margin
 
 Some books have numbers or single letters in the margin, and the engine joins them with the line beside them. `withoutMargins` in `flow.js` cuts them off. They stay in the original at their place, and the column ends before them.
@@ -128,6 +136,8 @@ The layout with the original between the lines has no such check, because there 
 `visible.js` reads the drawing steps of the page itself. A page is type only if most of its letters can be seen: letters that are drawn without ink, or that lie under a picture of the page, belong to a scan. A stamp at the foot does not count. The answer must not come from the picture of the page: that is often not there yet when the translation starts, and a guess gives a scan the wrong typeface and leaves old print between the new lines.
 
 The text layer of a scan is often crooked, or beside its ink. `straight.js` measures both on the picture. The page is made straight for the work, and turned back after it. A text that is spaced out (`S I X T E E N`), printed twice to look bold, in pieces, or with its right half first, becomes one line again. The number of a note becomes a raised number.
+
+Some text layers give each word of a crooked row at its own height. `onOneRow` in `flow.js` thus compares a word with the word before it, and not only with the start of the row. If not, the end of a long row becomes a paragraph of its own, and old print stays between the new lines.
 
 A page of a scan shows its translation about 0.4 seconds after the words are there. Work is cut into parts of 7 ms, so the book still moves.
 
