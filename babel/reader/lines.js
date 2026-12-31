@@ -31,7 +31,12 @@ const LIGHT = {
   es: 'el la los las un una de del al a en y e o u ni se que su sus con por si no lo le', de: 'der die das den dem des ein eine zu in im am an auf und oder von vom er es sie ich wie als so um', it: 'il lo la i gli le un una uno di da in a e o ed che con per su si non al del',
   pt: 'o a os as um uma de do da dos das em no na e ou que se por com ao à não', nl: 'de het een en van in te op om er ik hij dat die zo', sv: 'en ett och i på av att som den det de om', da: 'en et og i på af at som den det de om', nb: 'en et og i på av at som den det de om',
   pl: 'i w z o u a na do od że nie się za po', cs: 'a i k s v z o u na do od se si že ne za po', ru: 'в к с о у и а я не на по из за от до но же бы то он', uk: 'в у к з о і а й я не на по із за від до та же би то',
+  hu: 'a az egy és vagy de hogy nem', ro: 'un o niște al a ai ale de la în din pe cu pentru prin spre fără sub peste între și sau dar că nu se este sunt să', fi: 'ja tai mutta että ei on',
+  el: 'ο η το οι τα τον την τη του της των τους τις ένας μια μία ένα σε στο στη στην στον στους στις στα από με για προς χωρίς κατά μετά και ή αλλά που ότι να θα δεν μην είναι', tr: 'bir bu şu ve veya ama',
+  vi: 'các những một mỗi của ở tại với cho từ trong trên dưới và hoặc nhưng là không', id: 'para sebuah seorang di ke dari pada untuk dengan oleh tanpa dalam dan atau tetapi yang tidak adalah',
+  he: 'של על אל עם את בין לפני אחרי בלי או אבל כי לא גם הוא היא', ar: 'في من إلى على عن مع بين بعد قبل تحت فوق أو لا لم لن ما هو هي أن', fa: 'به از در با برای تا بر و یا اما که این آن', hi: 'और या कि लेकिन',
 }
+const FOLLOWS = { hi: 'में से को का की के ने पर तक भी ही तो' }
 const SINGLES = new Set(['pl', 'cs', 'ru', 'uk'])
 const TITLE = /^(?:[“"‘'«(]*)(?:mr|mrs|ms|dr|prof|st|ste|mme|mlle|m|mm|sr|sra|srta|dña|d|frl|hr|fr|no|nr|n|vol|pp?|s|fig|ch|cf|ca|г|св|им|стр?)\.?$/iu
 const INITIAL = /^[“"‘'«(]*\p{Lu}\.$/u
@@ -48,7 +53,9 @@ export const isEast = (to) => EAST.has(to)
 export const isRightFirst = (to) => RIGHT_FIRST.has(to)
 
 const glue = (kind, extra) => ({ glue: true, ...kind, ...extra })
-const lights = new Map(Object.entries(LIGHT).map(([to, words]) => [to, new Set(words.split(' '))]))
+const setsOf = (lists) => new Map(Object.entries(lists).map(([to, words]) => [to, new Set(words.split(' '))]))
+const lights = setsOf(LIGHT)
+const followers = setsOf(FOLLOWS)
 const segmenters = new Map()
 export function tied(text, to = '') {
   const light = lights.get(to.split('-')[0])
@@ -91,13 +98,15 @@ function cutsOf(text, hyphens, isKorean) {
   return cuts.sort((one, other) => one.at - other.at)
 }
 
-function bindOf(before, next, { to, isFirst }) {
+function bindOf(before, next, { to: whole, isFirst }) {
+  const to = whole.split('-')[0]
   const word = before.replace(/^[“"‘'«([]+/u, '')
   if (TITLE.test(before) || INITIAL.test(before)) return BIND.title
   if (/\d[.,\d]*$/.test(before) && /^[\p{L}%°]{1,3}\b/u.test(next)) return BIND.number
   if (SINGLES.has(to) && /^\p{L}$/u.test(word)) return BIND.single
   if (isFirst && word.length < 4 && /\p{L}$/u.test(word)) return BIND.first
   if (lights.get(to)?.has(word.toLowerCase())) return BIND.light
+  if (followers.get(to)?.has(next.replace(/\p{P}+$/u, '')) && !/\p{P}$/u.test(before)) return BIND.light
   return 0
 }
 

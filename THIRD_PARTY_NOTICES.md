@@ -169,6 +169,34 @@ These files are not in this repository. The server downloads them when it starts
 - Copyright: the authors of Dynamic X-ray
 - Use here: the idea of the [X-ray](docs/XRAY.md), and its rules for the forms of a name. They are written again for the browser in `babel/reader/names.js`, which is under GPL-3.0 like all of `babel/reader/`. No file of the plugin is in this repository. `babel/dynamic_xray/pin.json` has the commit and checksums of the functions that we compare.
 
+### jeanxcrj/good-rag
+
+- Upstream: <https://github.com/jeanxcrj/good-rag>, version 0.4.5, read through the fork <https://github.com/itom123/good-rag>
+- Licence: MIT
+- Use here: its lists of small words for 11 languages are in `babel/reader/lines.js`. [docs/TRANSLATION.md](docs/TRANSLATION.md#what-we-took-from-good-rag) tells what we compared. No other part of the project is in this repository.
+
+```text
+Copyright (c) 2026 Jean Chen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Typefaces
 
 These files are not in this repository. The server downloads them from npm when it starts for the first time, and gives each one its licence. All of them are under the SIL Open Font License 1.1. The package of LXGW WenKai itself is under MIT.
