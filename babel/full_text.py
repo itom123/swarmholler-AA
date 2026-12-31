@@ -21,7 +21,7 @@ WRITER = server.ROOT / "text_layer.py"
 WORK = ".full-text"
 ANSWERS = "full-text-answers"
 REASON = "text added to a scan"
-RECIPE = "recipe 3: "
+RECIPE = "recipe 4: "
 PAGES_AT_ONCE = 12
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 60
@@ -46,8 +46,8 @@ def fill(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO full_texts(sha256,available_at,created_at) "
         "SELECT f.sha256, ?, ? FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.extension='pdf' AND i.deleted_at IS NULL "
-        f"{'AND EXISTS (SELECT 1 FROM page_cuts c WHERE f.sha256 IN (c.sha256, c.made))' if cut_lane.is_on() else ''} "
-        "AND NOT EXISTS (SELECT 1 FROM full_texts t WHERE f.sha256 IN (t.sha256, t.made)) GROUP BY f.sha256", (now, now))
+        f"{'AND ' + cut_lane.IS_KNOWN if cut_lane.is_on() else ''} "
+        "AND NOT EXISTS (SELECT 1 FROM full_texts t WHERE t.sha256=f.sha256) AND NOT EXISTS (SELECT 1 FROM full_texts t WHERE t.made=f.sha256) GROUP BY f.sha256", (now, now))
     conn.commit()
 
 

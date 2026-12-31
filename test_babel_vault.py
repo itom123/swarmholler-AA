@@ -9,6 +9,7 @@ import json
 import os
 import random
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -335,11 +336,12 @@ class VaultTests(unittest.TestCase):
         try:
             self.assert_tidy()
         finally:
-            for table in ("items", "arrivals", "member_jobs", "audit_log", "settings"):
+            for table in ("items", "arrivals", "member_jobs", "audit_log", "settings", "upload_sessions"):
                 self.conn.execute(f"DELETE FROM {table}")
             self.conn.commit()
             for folder in self.mod.UPLOADS.iterdir():
                 shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(self.mod.upload_pieces.folder_of(self.mod.HERE), ignore_errors=True)
 
     def start_follower(self, sums=False):
         self.mod.FOLLOWER = self.arrivals.Follower(self.mod.HERE)
@@ -973,6 +975,131 @@ class VaultTests(unittest.TestCase):
             answers = list(uploads.map(lambda sign: self.req("POST", f"/items/upload?kind=book&filename={sign}.pdf", body=pdf(sign * 150)), "ab"))
         self.assertEqual(sorted(status for status, _ in answers), [201, 413])
         self.assertEqual(next(answer for status, answer in answers if status == 413), {"error": "quota", "ok": False})
+
+    def begin_upload(self, data, name="long.pdf", uid=MEMBER, **wishes):
+        return self.req("POST", "/items/uploads", uid, {"kind": "book", "filename": name, "size": len(data), **wishes})
+
+    def send_pieces(self, upload_id, data, size, start=0, uid=MEMBER):
+        for at in range(start, len(data), size):
+            self.assertEqual(self.req("PUT", f"/items/uploads/{upload_id}?at={at}", uid, data[at:at + size]), (200, {"received": min(at + size, len(data))}))
+
+    def pieces(self):
+        return sorted(path.stem for path in self.mod.upload_pieces.folder_of(self.mod.HERE).glob("*"))
+
+    def test_a_long_file_arrives_in_pieces(self):
+        data = pdf("piece" * 3000)
+        status, begun = self.begin_upload(data, title="My Long Book", visibility="public")
+        self.assertEqual((status, begun["received"], begun["piece"]), (201, 0, self.mod.upload_pieces.PIECE_BYTES))
+        self.send_pieces(begun["id"], data, 4096)
+        self.assertEqual(self.pieces(), [begun["id"]])
+        status, answer = self.req("POST", f"/items/uploads/{begun['id']}/finish", body={})
+        self.assertEqual((status, answer["item"]["id"], answer["item"]["visibility"]), (201, begun["id"], "public"))
+        stored = self.item(begun["id"])
+        self.assertEqual((stored["title"], stored["sha256"], stored["original_filename"]), ("My Long Book", hashlib.sha256(data).hexdigest(), "long.pdf"))
+        self.assertEqual(self.path_of(stored).read_bytes(), data)
+        self.assertEqual(self.pieces(), [])
+        self.assertEqual(self.req("POST", f"/items/uploads/{begun['id']}/finish", body={}), (status, answer))
+        self.assertEqual(len(self.rows("SELECT 1 FROM items")), 1)
+
+    def test_a_piece_that_comes_again_or_too_early_changes_nothing(self):
+        data = pdf("again" * 400)
+        upload_id = self.begin_upload(data)[1]["id"]
+        address = f"/items/uploads/{upload_id}"
+        self.send_pieces(upload_id, data[:1000], 500)
+        for at in (0, 500, 1500, len(data)):
+            self.assertEqual(self.req("PUT", f"{address}?at={at}", body=b"x" * 500), (200, {"received": 1000}))
+        self.assertEqual(self.req("PUT", f"{address}?at=1000", body=b"x" * len(data)), (200, {"received": 1000}))
+        for query in ("", "?at=-1", "?at=x"):
+            self.assertEqual(self.req("PUT", address + query, body=b"x")[0], 400)
+        self.assertEqual(self.req("POST", f"{address}/finish", body={})[0], 400)
+        self.send_pieces(upload_id, data, 500, 1000)
+        self.assertEqual(self.req("POST", f"{address}/finish", body={})[0], 201)
+        self.assertEqual(self.path_of(self.item(upload_id)).read_bytes(), data)
+
+    def test_a_piece_that_breaks_off_is_sent_again(self):
+        data = pdf("broken" * 300)
+        upload_id = self.begin_upload(data)[1]["id"]
+        with socket.create_connection(("127.0.0.1", self.httpd.server_address[1]), timeout=10) as line:
+            line.sendall((
+                f"PUT /api/v2/items/uploads/{upload_id}?at=0 HTTP/1.1\r\nHost: x\r\nContent-Length: {len(data)}\r\n"
+                f"X-CSRF-Token: {TOKEN}\r\nCookie: babel_session={self.tokens[MEMBER]}; babel_csrf={TOKEN}\r\n\r\n").encode() + data[:700])
+            line.shutdown(socket.SHUT_WR)
+            self.assertIn(b" 400 ", line.recv(200))
+        self.assertEqual(self.rows("SELECT received_bytes FROM upload_sessions WHERE id=?", upload_id)[0][0], 0)
+        self.send_pieces(upload_id, data, 900)
+        self.assertEqual(self.req("POST", f"/items/uploads/{upload_id}/finish", body={})[0], 201)
+
+    def test_an_upload_goes_on_after_a_restart_and_after_a_locked_database(self):
+        data = pdf("restart" * 300)
+        upload_id = self.begin_upload(data)[1]["id"]
+        self.send_pieces(upload_id, data[:1000], 500)
+        self.mod.FOLLOWER.stop()
+        with patch.object(self.arrivals, "STARTED", time.time() + 60):
+            self.start_follower()
+            self.wait(lambda: len(self.mod.FOLLOWER._threads) > 1)
+        self.send_pieces(upload_id, data, 500, 1000)
+        with patch.object(self.vault, "store", side_effect=sqlite3.OperationalError("database is locked")), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.req("POST", f"/items/uploads/{upload_id}/finish", body={})[0], 500)
+        self.assertEqual(self.pieces(), [upload_id])
+        self.assertEqual(self.req("POST", f"/items/uploads/{upload_id}/finish", body={})[0], 201)
+        self.assertEqual(self.path_of(self.item(upload_id)).read_bytes(), data)
+
+    def test_two_ends_of_one_upload_store_one_book(self):
+        data = pdf("twice" * 300)
+        upload_id = self.begin_upload(data)[1]["id"]
+        self.send_pieces(upload_id, data, 5000)
+        inside, go_on, plain = threading.Event(), threading.Event(), self.vault.write
+
+        def write(path, blocks):
+            inside.set()
+            go_on.wait(20)
+            return plain(path, blocks)
+
+        finish = lambda: self.req("POST", f"/items/uploads/{upload_id}/finish", body={})
+        with patch.object(self.vault, "write", write), ThreadPoolExecutor(1) as other:
+            first = other.submit(finish)
+            self.assertTrue(inside.wait(20))
+            self.assertEqual(finish()[0], 503)
+            go_on.set()
+            self.assertEqual(first.result(20)[0], 201)
+        self.assertEqual((finish()[0], self.path_of(self.item(upload_id)).read_bytes()), (201, data))
+
+    def test_pieces_belong_to_one_member_and_keep_the_limits(self):
+        data = pdf("limits" * 20)
+        upload_id = self.begin_upload(data)[1]["id"]
+        for method, address, body in (("PUT", f"/items/uploads/{upload_id}?at=0", data), ("POST", f"/items/uploads/{upload_id}/finish", {})):
+            self.assertEqual(self.req(method, address, OTHER, body)[0], 404)
+        for wishes, status, error in (
+            ({"name": "a.exe"}, 415, "bad_type"), ({"name": "a.txt", "kind": "journal"}, 415, "bad_type"), ({"size": 0}, 400, "bad_type"),
+            ({"size": "9"}, 400, "bad_type"), ({"size": True}, 400, "bad_type"), ({"size": 2 * 1024 ** 3}, 413, "too_large"),
+        ):
+            answer = self.begin_upload(data, **wishes)
+            self.assertEqual((answer[0], answer[1]["error"]), (status, error), wishes)
+        self.setting("user_quota_bytes", 2 * len(data) + 10)
+        self.assertEqual(self.begin_upload(data, "second.pdf")[0], 201)
+        self.assertEqual(self.begin_upload(data, "third.pdf")[1]["error"], "quota")
+        self.assertEqual(self.begin_upload(data, "second.pdf")[0], 201)
+        self.assertEqual(len(self.pieces()), 2)
+
+    def test_a_file_that_is_no_book_and_a_file_that_is_there_are_refused_at_the_end(self):
+        def send(data):
+            upload_id = self.begin_upload(data)[1]["id"]
+            self.send_pieces(upload_id, data, 5000)
+            return self.req("POST", f"/items/uploads/{upload_id}/finish", body={})
+
+        self.assertEqual(send(b"no book at all"), (415, {"error": "bad_type", "ok": False}))
+        first = send(pdf("there"))
+        self.assertEqual(first[0], 201)
+        status, answer = send(pdf("there"))
+        self.assertEqual((status, answer["error"], answer["existingId"]), (409, "duplicate", first[1]["item"]["id"]))
+        self.assertEqual(self.pieces(), [])
+
+    def test_a_forgotten_upload_leaves_nothing(self):
+        upload_id = self.begin_upload(pdf("forgotten"))[1]["id"]
+        self.change("UPDATE upload_sessions SET expires_at='2020-01-01T00:00:00.000Z'")
+        self.mod.upload_pieces.sweep(self.mod.HERE, self.conn)
+        self.assertEqual((self.pieces(), self.rows("SELECT * FROM upload_sessions")), ([], []))
+        self.assertEqual(self.req("PUT", f"/items/uploads/{upload_id}?at=0", body=b"x")[0], 404)
 
     def test_only_a_hundred_books_can_be_on_their_way(self):
         self.mod.FOLLOWER.stop()

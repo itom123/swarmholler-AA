@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { FoundDetails, FoundResult } from '@/library/found-name'
 import { applyAnswer, putIn, singleFlight, type Answer } from '@/library/sync'
+import { sendInPieces, type Reply } from '@/library/upload-pieces'
 import { uploadRefusal } from '@/library/upload-refusal'
 import type { Attention } from '@/library/backlog'
 import { isBusy } from '@/library/worker-state'
@@ -300,6 +301,7 @@ type ApiFailure = Error & { status?: number; code?: string; data?: any; fields?:
 
 const SILENT = 'The library service is offline.'
 const LIMIT_MS = 30_000
+const SILENT_MS = 120_000
 const TAKES_LONG = /^\/api\/v2\/(admin\/|items\/[^/]+\/copy$)/
 
 async function api(path: string, options: { method?: string; body?: any; raw?: Blob; headers?: Record<string, string> } = {}): Promise<any> {
@@ -396,6 +398,32 @@ export function canSee(s: State, item: Item | undefined | null): item is Item {
 }
 export function usedBytes(items: readonly Item[], userId: number): number {
   return items.reduce((sum, item) => (item.ownerId === userId && item.deletedAt === null && item.file.countsTowardQuota !== false ? sum + item.file.size : sum), 0)
+}
+
+function carry(method: string, path: string, body: Blob | object, onSent?: (bytes: number) => void): Promise<Reply> {
+  return new Promise((resolve) => {
+    const request = new XMLHttpRequest()
+    const end = () => {
+      window.clearTimeout(timer)
+      let data: any = null
+      try { data = JSON.parse(request.responseText) } catch { data = null }
+      resolve({ status: request.status, data })
+    }
+    let timer = 0
+    const listen = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => request.abort(), SILENT_MS)
+    }
+    const isFile = body instanceof Blob
+    const token = readCookie('babel_csrf') || csrfToken
+    request.open(method, path)
+    if (token) request.setRequestHeader('X-CSRF-Token', token)
+    request.setRequestHeader('Content-Type', isFile ? 'application/octet-stream' : 'application/json')
+    request.upload.onprogress = ({ loaded }) => { listen(); if (isFile) onSent?.(loaded) }
+    request.onloadend = end
+    listen()
+    request.send(isFile ? body : JSON.stringify(body))
+  })
 }
 
 export type UploadInput = { kind: Kind; file: { name: string; size: number; raw: Blob }; meta?: Partial<ItemMeta>; visibility?: Visibility }
@@ -515,32 +543,17 @@ export const actions = {
     if (!FORMATS[input.kind].includes(ext)) return { ok: false, error: 'bad_type' }
     if (input.file.size > state.settings.maxFileMiB * MiB) return { ok: false, error: 'too_large' }
     if (state.viewerId !== null && usedBytes(state.items, state.viewerId) + input.file.size > state.settings.quotaGiB * GiB) return { ok: false, error: 'quota' }
-    const token = readCookie('babel_csrf') || csrfToken
-    const query = new URLSearchParams({ kind: input.kind, filename: input.file.name, visibility: input.visibility ?? 'private' })
-    if (input.meta?.title) query.set('title', input.meta.title)
-    return new Promise<UploadResult>((resolve) => {
-      const request = new XMLHttpRequest()
-      request.open('POST', `/api/v2/items/upload?${query}`)
-      request.withCredentials = true
-      if (token) request.setRequestHeader('X-CSRF-Token', token)
-      request.setRequestHeader('Content-Type', 'application/octet-stream')
-      request.upload.onprogress = (event) => { if (event.lengthComputable && event.total > 0) onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100))) }
-      request.onerror = () => resolve({ ok: false, error: 'network' })
-      request.onload = () => {
-        let data: any = null
-        try { data = JSON.parse(request.responseText) } catch { data = null }
-        if (request.status >= 200 && request.status < 300 && data?.item) {
-          onProgress?.(100)
-          void refreshState()
-          return resolve({ ok: true, item: data.item as Item })
-        }
-        const refusal = uploadRefusal(data)
-        if (refusal === 'duplicate') return resolve({ ok: false, error: 'duplicate', existingId: data.existingId ?? data.existing_id })
-        if (refusal === 'too_large' || refusal === 'quota' || refusal === 'bad_type') return resolve({ ok: false, error: refusal })
-        resolve({ ok: false, error: request.status === 415 ? 'bad_type' : 'network' })
-      }
-      request.send(input.file.raw)
-    })
+    const { status, data } = await sendInPieces(
+      input.file.raw, { kind: input.kind, filename: input.file.name, visibility: input.visibility ?? 'private', title: input.meta?.title }, carry,
+      (share) => onProgress?.(Math.round(share * 100)))
+    if (status === 201 && data?.item) {
+      void refreshState()
+      return { ok: true, item: data.item as Item }
+    }
+    const refusal = uploadRefusal(data)
+    if (refusal === 'duplicate') return { ok: false, error: 'duplicate', existingId: data.existingId ?? data.existing_id }
+    if (refusal === 'too_large' || refusal === 'quota' || refusal === 'bad_type') return { ok: false, error: refusal }
+    return { ok: false, error: 'network' }
   },
 
   addFound: (result: FoundResult, details: FoundDetails) => arrive({ result, details }),

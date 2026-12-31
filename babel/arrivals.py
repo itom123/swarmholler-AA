@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 import doi_form
 import library_files
+import upload_pieces
 import vault
 
 STARTED = time.time()
@@ -469,6 +470,7 @@ class Follower:
         try:
             with contextlib.closing(self.api.db()) as conn:
                 vault.sweep(self.api, conn, STARTED)
+                upload_pieces.sweep(self.api, conn)
                 conn.execute("DELETE FROM arrivals WHERE state='offered' AND changed_at<=?", (self.api.moment(-JOB_HOURS * 3_600_000),))
                 conn.commit()
         except Exception:

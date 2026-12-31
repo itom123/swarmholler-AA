@@ -369,10 +369,10 @@ def repaired(library, document, target: Path) -> Path:
 
 
 def can_be_written(source: Path, count: int) -> bool:
-    from pypdf import PdfReader
+    from pypdf import PdfWriter
 
     try:
-        return len(PdfReader(source).pages) == count
+        return len(PdfWriter(clone_from=str(source)).pages) == count
     except Exception:
         return False
 

@@ -41,6 +41,7 @@ No visitor features. Anonymous visitors can only see the invitation/sign-in entr
 
 - Approved members upload a book or journal from `/me` → uploader.
 - Supported books: PDF, EPUB, MOBI, AZW, AZW3, FB2, DjVu, TXT. Journals: PDF, EPUB or DjVu. The library makes a file that the reader opens from [each other form](#books-in-other-forms).
+- The page sends a file [in pieces of 16 MB](../docs/VAULT.md#an-upload-comes-in-pieces), because Cloudflare refuses requests of more than 100 MB.
 - Bytes stream to `data/vault/uploads/<item-uuid>/original.<ext>` on the library host; metadata is stored in `data/user-library.sqlite3` (SQLite WAL + FTS5, `schema.sql` from the final design).
 - Uploaded items never enter the legacy torrent/transfer pipeline. They have no auto-clear timer.
 - New uploads are private by default; owner can switch to public (all approved members) at any time. Delete is soft delete with 7-day grace; public access ends immediately.
@@ -496,6 +497,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | Path | Role |
 |---|---|
 | `server.py` | HTTP server, API, auth, waitlist, uploads, admin, legacy proxy |
+| `upload_pieces.py` | Uploads that come in pieces |
 | `vault.py`, `arrivals.py` | [The vault](../docs/VAULT.md): one function that stores each file, the references to public books, and the follower that brings found books |
 | `editions.py` | Compares two editions of a file, so that [notes keep their pages](../docs/READER.md#a-new-edition-of-a-file) |
 | `library_feed.py` | The items in memory, and what changed since a cursor |
