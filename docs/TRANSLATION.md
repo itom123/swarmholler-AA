@@ -52,10 +52,20 @@ The translation is painted **into the picture of the page**. It is not a layer a
 - **A justified text** gets even spaces: no very loose line, no loose line beside a tight one, no three hyphens on top of each other, and no short last line. The letters can move apart or together by a very small part.
 - **A ragged text gets a shape.** Its edge moves in and out by about one letter to three, without steps, wedges, blocks or holes, and almost without hyphens. A narrow column, a caption and a text that is ragged in the original get this edge.
 - **A heading is balanced.** Its lines have about the same length, and it breaks at the sense.
-- **Words that belong together stay together:** "Dr. Ferrand", "12 km", initials, and small words such as *a*, *de* and *в* at the end of a line.
+- **Words that belong together stay together:** "Dr. Ferrand", "12 km", initials, and small words such as *a*, *de* and *в* at the end of a line. `LIGHT` in `lines.js` has the small words of each language. In Hindi, a small word belongs to the word before it (`FOLLOWS`), so it does not start a line. The lists of Hungarian, Romanian, Finnish, Greek, Turkish, Vietnamese, Indonesian, Hebrew, Arabic, Persian and Hindi come from [good-rag](#what-we-took-from-good-rag).
 - **A poem stays a poem.** Each verse keeps its line. If it is too long, the rest goes to a new line with a deeper indent.
 - **A contents page stays one.** Its entries have one size, the dots are set again, and the page numbers stay in their column.
 - **Signs hang out** of the edge a little, so that the edge looks straight.
+
+### What we took from good-rag
+
+[good-rag](https://github.com/jeanxcrj/good-rag) breaks the ragged lines of web pages. We compared version 0.4.5 with `lines.js` on 31 December 2026, with the same made-up paragraphs, typeface and widths.
+
+- **We took its word lists** for the 11 languages that had none here. Lines that end with a word that belongs to the next line, or start with one that belongs to the line before, went from 19.6 % to 1.0 %. Of 144 ragged paragraphs, 7 became one line longer. Justified text kept its length.
+- **We did not take its engine.** Its edge is more even (3 % of the width between the longest and the shortest line, ours 11 %), because it changes the space between letters and words in each line. A book has one spacing, so here they stay natural. Without these changes, 30 % of its lines end with a small word, and 8 % of ours do.
+- **We did not make our edge more even.** Each step in this direction brought lines back that end with a small word.
+
+The lists are a copy. Nothing follows newer versions of the project.
 
 ### Scans
 

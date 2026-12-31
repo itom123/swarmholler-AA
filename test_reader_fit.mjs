@@ -149,6 +149,41 @@ test('a title stays with its name, a number with its measure, and a paragraph en
   }
 })
 
+const LIGHTHOUSE = {
+  hu: ['a az egy és hogy nem', 'Az őr minden este felment a keskeny lépcsőn, és meggyújtotta a lámpát, aztán sokáig állt az ablaknál, és nézte a tengert. Ismerte az összes hajót, és tudta, hogy egy közülük nem tért vissza.'],
+  ro: ['pe la și de care nu', 'Paznicul urca în fiecare seară pe scara îngustă și aprindea lampa, apoi stătea mult timp la fereastră și privea marea. Vorbea cu sora lui despre prețul de la piață și despre drumul de la oraș.'],
+  fi: ['ja tai mutta että', 'Vartija nousi joka ilta portaita ylös ja sytytti lampun, ja sitten hän seisoi kauan ikkunan ääressä ja katsoi merelle. Hän tiesi, että yksi laiva ei palannut, mutta ei puhunut siitä.'],
+  el: ['το τη την ο η στο και για των', 'Ο φύλακας ανέβαινε κάθε βράδυ τη στενή σκάλα και άναβε τη λάμπα, και μετά στεκόταν πολλή ώρα στο παράθυρο και κοίταζε τη θάλασσα. Μιλούσαν για τον καιρό και για την τιμή των ψαριών.'],
+  tr: ['ve bir ama', 'Bekçi her akşam dar merdivenden çıkar ve lambayı yakar, sonra uzun süre bir pencerenin önünde durup denize bakardı. Çay içer ve havadan ya da yeni bir yoldan konuşurlardı, ama kimse sormazdı.'],
+  vi: ['và của ở về những', 'Người gác hải đăng mỗi tối đều leo lên cầu thang hẹp và thắp đèn, rồi đứng rất lâu bên cửa sổ và nhìn ra biển. Khi em gái của ông đến, họ nói những chuyện ở chợ và trong thành phố.'],
+  id: ['di dan ke yang dari', 'Penjaga itu setiap malam naik tangga yang sempit dan menyalakan lampu, lalu berdiri lama di dekat jendela dan memandang ke laut. Ia ingat kapal yang tidak kembali dari perjalanan yang jauh.'],
+  he: ['של על אל את', 'השומר עלה בכל ערב במדרגות הצרות והדליק את המנורה, ואחר כך עמד זמן רב ליד החלון והביט אל הים. הם דיברו על מחיר הדגים ועל הדרך החדשה של העיר ושתו את התה.'],
+  ar: ['في من إلى على عن', 'كان الحارس يصعد كل مساء على الدرج الضيق ويشعل المصباح، ثم يقف طويلا قرب النافذة وينظر إلى البحر. ويتحدثان عن الطقس وعن ثمن السمك في المدينة، وعن سفينة لم تعد من البحر.'],
+  fa: ['از به و را که', 'نگهبان هر شب از پله های باریک بالا می رفت و چراغ را روشن می کرد و بعد کنار پنجره می ایستاد و به دریا نگاه می کرد. با هم از هوا و قیمت ماهی و راه تازه ای که در شهر بود حرف می زدند.'],
+}
+
+test('a small word stays with the word that follows in the other languages too', () => {
+  const whole = { ends: 0, alone: 0 }
+  for (const [to, [small, text]] of Object.entries(LIGHTHOUSE)) {
+    const all = [16, 18, 20, 22, 24, 26, 28, 30].flatMap((wide) => rows(text, to, wide, { isRag: true }).slice(0, -1).map((line) => joined(line).trim().split(/\s+/).at(-1).toLowerCase()))
+    const alone = all.filter((word) => small.split(' ').includes(word))
+    assert.ok(alone.length <= 0.15 * all.length, `${to}: ${alone.length} of ${all.length}: ${alone}`)
+    whole.ends += all.length
+    whole.alone += alone.length
+  }
+  assert.ok(whole.alone <= 0.05 * whole.ends, `${whole.alone} of ${whole.ends}`)
+})
+
+test('a Hindi line starts with no word that belongs to the one before', () => {
+  const text = 'गाँव के लोग कहते थे कि नदी के उस पार एक पुराना घर है जिसमें कोई नहीं रहता। लड़के ने अपनी बहन से कहा कि वह सुबह होते ही वहाँ जाएगा और दोपहर तक लौट आएगा। माँ को यह बात अच्छी नहीं लगी।'
+  for (let wide = 14; wide < 31; wide += 1) for (const line of rows(text, 'hi', wide, { isRag: true }).slice(1)) assert.doesNotMatch(joined(line).trim(), /^(?:के|से|ने|को|तक|ही)(?:\s|$)/, `${wide}`)
+})
+
+test('Portuguese of Brazil keeps its small words like Portuguese', () => {
+  const text = 'O guarda do farol subia todas as noites a escada estreita e acendia a lâmpada, e depois ficava muito tempo à janela a olhar para o mar.'
+  for (const wide of [16, 20, 25, 30]) assert.deepEqual(rows(text, 'pt-BR', wide, { isRag: true }).map(joined), rows(text, 'pt', wide, { isRag: true }).map(joined))
+})
+
 test('ragged lines have no steps, no hole and no block', () => {
   for (const wide of [16, 20, 25, 30]) {
     const lines = rows(FRENCH.repeat(4), 'fr', wide, { isRag: true }).slice(0, -1)
