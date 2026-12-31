@@ -80,6 +80,7 @@ export type Engine = {
 
 type Host = {
   account: number
+  police: boolean
   theme: Theme
   item(name: string): Guest | null
   quote(name: string, page: string): Citation | null
@@ -228,6 +229,7 @@ const sameRoom = (one: Room, other: Room | null) => sceneOf(one) === sceneOf(oth
 function hostFor(account: number): Host {
   return {
     account,
+    police: current().settings.police?.enabled === true,
     theme: themeNow(),
     item: (name) => {
       const item = itemNamed(name, current())

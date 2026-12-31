@@ -192,6 +192,7 @@ export type Settings = {
   hasModel?: boolean
   reader?: string | null
   originalPages?: boolean
+  police?: { enabled: boolean }
 }
 
 export type WorkerHealth = {
@@ -263,6 +264,7 @@ export function formatSize(bytes: number): string {
 const DEFAULT_SETTINGS: Settings = {
   maxFileMiB: 1024, quotaGiB: 20, inviteDays: 7, resetMinutes: 60, softDeleteDays: 7,
   rejectCooldownDays: 30, registrationOpen: true, emailVerification: true, mailTransport: null, llmEnabled: false, workerConcurrency: 1,
+  police: { enabled: false },
 }
 
 const EMPTY_STATE: State = {

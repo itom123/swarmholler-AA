@@ -12,6 +12,8 @@ import { itemOf } from './forms.js'
 import { drawMarks } from './nameline.js'
 import { letGo, lineInk, overprint } from './overprint.js'
 import { sign, tellOnce } from './signs.js'
+import * as witness from './witness.js'
+import { host } from './realm.js'
 import * as slip from './slip.js'
 import { faceFor, fontsOf, heightOf, isHeavy, load, recognise, remember, remembered, rulerFor, styleBlocks, styleInPrint, wordShapes } from './typeface.js'
 import { closest, isTranslated, movedTo, ownWords, sentenceAt } from './placed.js'
@@ -69,6 +71,7 @@ export function connect(folio) {
   let saving = null
   let told = 0
   const dressing = new WeakMap()
+  witness.connect(() => book && { item: book.item, visit: book.visit, to: target(), layout: translation.choice.layout, shape: witness.pageShape() }, { enabled: host?.police === true })
   const texts = wording({
     ask: (body) => call('POST', '/translation/text', body),
     pause: wait,
@@ -382,6 +385,7 @@ export function connect(folio) {
     const made = isPlaced(n) ? await print(mine, picture, n, isStale) : { picture, isOriginal: true }
     if (!made || isStale()) return null
     await mark(mine, picture, n, made.isOriginal)
+    if (!made.isOriginal && !picture.piece) witness.saw({ n, sheet: made, blocks: made.blocks, picture })
     return isStale() ? null : made
   }
 

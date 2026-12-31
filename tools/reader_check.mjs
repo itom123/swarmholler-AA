@@ -793,7 +793,7 @@ const dressOf = (page, id) => page.inside((window, { shelf, reader }, id) => {
     wanted: window.parent.libraryReader.item(id).cover?.cloth,
     book: look.cloth, mode: look.coverMode, sides: `#${mats.back.color.getHexString()}`, open: `#${reader.entry.mats.back.color.getHexString()}`,
     cover: panel.querySelector('[data-cover][aria-pressed="true"]')?.dataset.cover, cloth: panel.querySelector('[data-cloth][aria-checked="true"]')?.dataset.cloth,
-    top: seen(panel.querySelector('#d-cover canvas'), 0.5, 0.9), spine: seen(spine, 0.5, 0.08), record: reader.meta.look,
+    from: window.parent.libraryReader.item(id).cover?.url ?? 'print', top: seen(panel.querySelector('#d-cover canvas'), 0.5, 0.9), spine: seen(spine, 0.5, 0.08), record: reader.meta.look,
   }
 }, id)
 const isNear = (seen, hex, most) => !!seen && [1, 3, 5].every((at, k) => Math.abs(parseInt(hex.slice(at, at + 2), 16) - seen[k]) <= most)
@@ -856,8 +856,8 @@ async function covers() {
   await check('a cloth on the cover of the library changes only the spine', async () => {
     const { wanted, top } = await dressOf(page, txt.id)
     await pick('[data-cloth]:not([aria-checked="true"])')
-    const dress = await settled('spine', (dress) => dress.cloth !== wanted && isBound(dress))
-    return [same('the cover', dress.cover, 'image'), same('the top cover', dress.top, top), is('the cloth did not change', dress.cloth !== wanted), is(`the spine is ${dress.spine}, not ${dress.cloth}`, isNear(dress.spine, dress.cloth, 60))]
+    const dress = await settled('spine', (dress) => dress.cloth !== wanted && isBound(dress) && !same('the top cover', dress.top, top).length)
+    return [same('the cover', dress.cover, 'image'), same(`the top cover from ${dress.from}`, dress.top, top), is('the cloth did not change', dress.cloth !== wanted), is(`the spine is ${dress.spine}, not ${dress.cloth}`, isNear(dress.spine, dress.cloth, 60))]
   })
   tell('no errors with new covers', page.problems.filter((text) => !EXPECTED.test(text)))
   return page.close()

@@ -49,6 +49,7 @@ import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import paper_api  # noqa: E402
 import paper_index  # noqa: E402
+import page_reports  # noqa: E402
 import reading_shelf  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
@@ -1169,7 +1170,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
             "inviteDays": st.get("invite_ttl_hours", 168) / 24, "resetMinutes": st.get("reset_ttl_minutes", 60),
             "softDeleteDays": st.get("delete_grace_days", 7), "rejectCooldownDays": st.get("reject_cooldown_days", 30),
             "registrationOpen": bool(st.get("registration_open", True)), "emailVerification": bool(st.get("email_verification", True)),
-            "mailTransport": mail_transport_name(conn), "llmEnabled": bool(st.get("llm_enabled", True)) and bool(os.environ.get("BABEL_LLM_API_KEY")), "hasModel": bool(os.environ.get("BABEL_LLM_API_KEY")), "workerConcurrency": int(st.get("worker_concurrency", 1) or 1),
+            "mailTransport": mail_transport_name(conn), "llmEnabled": bool(st.get("llm_enabled", True)) and bool(os.environ.get("BABEL_LLM_API_KEY")), "hasModel": bool(os.environ.get("BABEL_LLM_API_KEY")), "workerConcurrency": int(st.get("worker_concurrency", 1) or 1), "police": {"enabled": page_reports.enabled()},
             "reader": READER.version if user else None,
             "originalPages": bool(user) and original_pages.is_on(),
         },
@@ -1846,6 +1847,27 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/auth/csrf":
             csrf = self.ensure_csrf()
             self.send_json(200, {"csrf_token": csrf}, {"Set-Cookie": self._csrf_set} if self._csrf_set else None)
+            return
+
+        if path in ("/police/pages", "/police/picture") and method == "POST":
+            user = self.require_user(conn)
+            if not page_reports.enabled():
+                raise ApiError(503, "disabled", "Page checks are switched off.")
+            is_picture = path.endswith("/picture")
+            try:
+                rows = [json.loads(urllib.parse.unquote(self.headers.get("X-Page-Report") or ""))] if is_picture else self.read_json(page_reports.MAX_PAGES_BYTES).get("pages")
+                picture = self.read_body(page_reports.MAX_PICTURE_BYTES) if is_picture else b""
+                if not isinstance(rows, list) or not 1 <= len(rows) <= page_reports.MAX_PAGES or not all(isinstance(row, dict) and isinstance(row.get("item"), str) for row in rows):
+                    raise ValueError("invalid_sighting")
+                known = {item: reading_shelf.file_named(conn, user, item) for item in {row["item"] for row in rows}}
+                if not all(known.values()):
+                    raise ApiError(404, "not_found", "Nothing here.")
+                watched = [{**row, "sha256": known[row["item"]]["sha256"]} for row in rows if page_reports.watch_of(conn, known[row["item"]]["item_id"]) == "full"]
+                if watched:
+                    page_reports.accept_picture(DATA_DIR, user["id"], watched[0], picture) if is_picture else page_reports.accept_pages(DATA_DIR, user["id"], watched)
+            except ValueError as error:
+                raise ApiError(429 if str(error).endswith("_rate") else 400, "invalid_request", "The page report is not valid.") from None
+            self.send_json(202, {"accepted": len(watched)})
             return
 
         if method == "POST" and path in ("/auth/account/start", "/auth/account/finish"):

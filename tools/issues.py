@@ -38,7 +38,7 @@ PAUSE_NOTE = "Paused for the owner."
 ISSUE_FIELDS = "number,title,body,author,labels,comments"
 KINDS = {"bug": "bug", "feature": "enhancement", "chore": "documentation"}
 
-MODEL = os.environ.get("SWARMHOLLER_AGENT_MODEL") or "opus"
+MODEL = "claude-opus-5-6"
 BUDGET_USD = "5"
 AGENT_TIMEOUT = 40 * 60
 MAX_ROUNDS = 3

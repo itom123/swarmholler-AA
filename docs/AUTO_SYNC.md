@@ -120,3 +120,7 @@ Limits:
 **Retry a stopped issue without an answer:** remove `needs-owner`.
 
 **Pause:** `Disable-ScheduledTask 'Swarmholler AA - fixing agent'`. Resume with `Enable-ScheduledTask`.
+
+## Page police
+
+The page police (`tools/page_police.py work`) has its own task, every ten minutes, with a low priority. Its repairs are pull requests on branches `police/…` and take the same way as each other change. `ops/windows/install-police.ps1` installs the task. [POLICE.md](POLICE.md) explains it.

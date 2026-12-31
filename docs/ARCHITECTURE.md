@@ -56,3 +56,7 @@ Browser → HTTP edge (host, origin, client allowlist) → federation search/hyd
 7. Workstation → `zlib` CLI → Z-Library mirrors (the operator's signed-in account; untrusted JSON and files; members never see account data, hosts or upstream URLs).
 8. Workstation → GitHub, only reading commands, with the login of this PC. Repository contents are data: nothing in a copy is checked out or started.
 9. EPUB files and the code of the reading engine → a closed Chrome on the workstation (no network, a new profile each time, each request answered or refused by our code).
+
+## Page police
+
+The page police looks at translated pages in the real reader, and repairs the reader through a pull request when a page is damaged. It runs on the PC of the library, one round every ten minutes. [POLICE.md](POLICE.md) explains it.
