@@ -17,6 +17,7 @@ OWNER_ONLY = (
     "babel/requirements.txt", "babel/worker-system-prompt.md", "upstreams.lock.json",
     "*package.json", "*package-lock.json", "*vite.config.ts", "*.cmd", "*.command", "*.ps1",
     "index.html", "babel/frontend/dist-live/*",
+    "police/*", "tools/page_police.py", "test_police_*.py", "babel/reader/measure.js", "babel/reader/witness.js", "test_reader_measure.mjs", "test_reader_witness.mjs",
 )
 SCHEMA = re.compile(
     r"\bcreate\s+(?:unique\s+|virtual\s+)?(?:table|index|trigger|view)\b|\balter\s+table\b"

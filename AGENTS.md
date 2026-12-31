@@ -18,3 +18,4 @@
   - Keep `browser-checks`, the live folder, the data folders, all backups and the release folder. Do not remove the worktree of a different session: give the owner its path and size.
 - **To hand off a problem** instead of fixing it: `python tools/issues.py new --title "…"` with the body on standard input. It is fixed through a pull request.
 - `docs/AUTO_SYNC.md` explains the sync, CI and the issue pipeline.
+- **The page police** finds damaged translated pages and repairs the reader by itself ([docs/POLICE.md](docs/POLICE.md)). Before you work on the reader of translations, run `python tools/page_police.py status`. A case that is `stuck` waits for you.

@@ -64,6 +64,12 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Each request for the shelf names its account. The server refuses it if another member is signed in.
 - The database shows which books a member reads. [READER.md](READER.md) has the details.
 
+The page police watches public books and the private books of an administrator. Of a private book of another member it keeps nothing: no picture, no number.
+
+The server accepts a report only from a member who can read the book. It checks each number, writes each picture anew, and stops at 300 pages and 40 pictures for each member a day. A report never says who read the page. Reports, pictures and cases stay on the PC. The gate refuses a repair that has words, titles or names of a book in it.
+
+The agents of the police get an environment without keys and tokens. The repair agent has no shell and no network: it can read and change its own copy of the repository, run the tests of the reader, and photograph the pages of its case.
+
 ## Translation and X-ray in the Library of Babel
 
 - **What leaves the computer:** if a member translates a book, the words of the pages in view, of two turns ahead and one back, and the title and the author go to the language model. The name of the member and the file do not.
