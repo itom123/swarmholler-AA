@@ -184,7 +184,7 @@ export function connect(folio) {
     return leaf.reading
   }
 
-  async function bring(mine, n, { ahead = false, fresh = false } = {}) {
+  async function bring(mine, n, { ahead = false, fresh = false, late = false } = {}) {
     const leaf = leafOf(mine, n)
     const to = target()
     if (leaf.busy === to && !fresh) {
@@ -192,6 +192,7 @@ export function connect(folio) {
       return leaf.done
     }
     leaf.busy = to
+    leaf.isOld = false
     leaf.done = (async () => {
       try {
         await read(mine, n)
@@ -199,8 +200,8 @@ export function connect(folio) {
         leaf.isEmpty = !leaf.read.blocks.length
         const blocks = leaf.read.blocks.filter(takesPart)
         const wanted = () => isHere(mine) && isWanted(mine) && target() === to && mine.pages.get(n) === leaf
-        const isWhole = await texts.bring(blocks.map(pieceOf), { book: mine.item, to, ahead, fresh, at: shareOf(n), isWanted: wanted })
-        if (!wanted()) return
+        const isWhole = await texts.bring(blocks.map(pieceOf), { book: mine.item, to, ahead, fresh, late, at: shareOf(n), isWanted: wanted })
+        if (!wanted() || late && !isWhole) return
         leaf.isReady = isWhole
         leaf.isOver = !isWhole
         leaf.sheet = null
@@ -241,7 +242,10 @@ export function connect(folio) {
         if (!isHere(mine) || !isWanted()) return
         if (mine.isNew && here.every((n) => mine.pages.get(n)?.isEmpty)) ui.toast(here.length > 1 ? 'These pages have no text.' : 'This page has no text.')
         mine.isNew = false
-        for (const n of [...later, ...back]) if (n > 0 && n <= reader.meta.pages && !isDone(mine.pages.get(n))) void bring(mine, n, { ahead: true })
+        for (const n of [...later, ...back]) {
+          const leaf = mine.pages.get(n)
+          if (n > 0 && n <= reader.meta.pages && (!isDone(leaf) || leaf.isOld)) void bring(mine, n, { ahead: true, late: !!leaf?.isOld })
+        }
       })
     }, TURN_MS)
   }
@@ -523,6 +527,12 @@ export function connect(folio) {
     wear()
   }
 
+  function renew() {
+    if (!book) return
+    for (const leaf of book.pages.values()) leaf.isOld = leaf.isReady && leaf.to === target()
+    lookAround()
+  }
+
   function suggested() {
     const { languages } = translation.said
     const wanted = navigator.languages?.length ? navigator.languages : [navigator.language]
@@ -533,14 +543,15 @@ export function connect(folio) {
   function keepName(patch) {
     if ('on' in patch) {
       translation.choice.books = { ...translation.choice.books, [book.item]: { ...bookChoice(), xray: patch.on } }
-      return save({ books: { [book.item]: { xray: patch.on } } })
+      translation.choice.xray = { ...translation.choice.xray, ...patch }
+      return save({ books: { [book.item]: { xray: patch.on } }, xray: patch })
     }
     translation.choice.xray = { ...translation.choice.xray, ...patch }
     save({ xray: patch })
   }
 
   Object.assign(translation, {
-    target, toggle, direct, change, again, suggested, begin, visible, repaint, keepName, learnTheTongue, shareOf, isEnabled, isPlaced,
+    target, toggle, direct, change, again, renew, suggested, begin, visible, repaint, keepName, learnTheTongue, shareOf, isEnabled, isPlaced,
     isWanted: () => isWanted(), isShown: () => isShown(), tongue: () => book?.tongue ?? null, isHere: () => !!book && isEnabled(), leaf: (n) => book?.pages.get(n) ?? null,
     book: () => book, bookChoice: () => bookChoice(), read: (n) => (book ? read(book, n) : Promise.resolve(null)), refine: (leaf, lines, dots) => ownWords({ words: leaf.read.words, blocks: [{ lines }] }, dots),
   })

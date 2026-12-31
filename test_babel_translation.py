@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -157,6 +158,13 @@ class Asking(Case):
             self.assertEqual(self.ask(crew, Piece("body", ("It was late.",))).texts, {0: ["[It was late.]"]})
             self.assertIsNone(self.ask(crew, Piece("body", ("He left.",)), member=2).trouble)
 
+    def test_a_stored_text_that_came_twice_is_put_right(self):
+        crew, _ = self.made()
+        piece = Piece("body", ("You have said enough.", "I understand your feelings."))
+        whole = "Vous avez assez parlé. Je comprends vos sentiments."
+        crew.book(FILE, "fr").keep({piece.key: [whole, whole]})
+        self.assertEqual(self.ask(crew, piece).texts, {0: [whole, ""]})
+
     def test_a_new_translation_replaces_the_old_one(self):
         crew, model = self.made(faithful, lambda said: faithful(said).replace("[It", "[Then it"))
         piece = Piece("body", ("It was late.",))
@@ -187,6 +195,18 @@ class Answers(unittest.TestCase):
     def test_a_split_sentence_is_joined_again(self):
         said = [["It was late", "Il était tard."], ["He left the", "Il quitta la maison."], ["by the harbour", "près du port."], ["Nobody saw him", "Personne ne le vit partir."]]
         self.assertEqual(translator.checked(self.piece, said), ["Il était tard.", "Il quitta la maison. près du port.", "Personne ne le vit partir."])
+
+    def test_a_text_that_comes_twice_stands_once(self):
+        whole = "Vous avez assez parlé. Je comprends vos sentiments."
+        piece = Piece("body", ("You have said enough.", "I understand your feelings.", "Go."))
+        for said, stays in (
+            ([whole, whole, "Partez."], [whole, "", "Partez."]), ([whole, "Je comprends vos sentiments !", "Partez."], [whole, "", "Partez."]),
+            (["Vous avez assez parlé.", "Je comprends vos sentiments.", "Partez."], ["Vous avez assez parlé.", "Je comprends vos sentiments.", "Partez."]),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(translator.checked(piece, [list(pair) for pair in zip(piece.sentences, said)]), stays)
+        twice = Piece("body", ("He made shoes, he made shoes.", "He made shoes, he made shoes."))
+        self.assertEqual(translator.unrepeated(twice, ["Il faisait des souliers, il faisait des souliers."] * 2), ["Il faisait des souliers, il faisait des souliers."] * 2)
 
     def test_joined_sentences_keep_their_place(self):
         said = [["It was late", "Il était tard dans la soirée et il quitta la maison du port."], ["Nobody saw him", "Personne ne le vit partir."]]
@@ -262,6 +282,7 @@ class Service(test_babel_tablet.TabletCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, ON))
+        shutil.rmtree(self.server.DATA_DIR / "translations", ignore_errors=True)
         self.model = Model()
         crew = Translator(self.model, hands=2)
         crew.start(self.server.DATA_DIR / "translations")
@@ -314,7 +335,7 @@ class Service(test_babel_tablet.TabletCase):
         return self.ask("/translation/choice", patch_said or None, who=who, method="PUT" if patch_said else "GET")["choice"]
 
     def test_each_member_has_their_own_settings(self):
-        book = {"to": "fr", "used": ["fr"], "left": 3}
+        book = {"to": "fr", "used": ["fr"], "left": 3, "xray": True}
         self.assertEqual(self.choice(books={self.book: {"on": True, "xray": True}})["books"][self.book], {**book, "on": True, "xray": True})
         second = self.choice(size=9, ink="blue", layout="nonsense", xray={"kinds": ["place", "nonsense", "person"], "mentions": "all", "ahead": 1})
         self.assertEqual((second["size"], second["ink"], second["xray"]), (1.3, "blue", {"kinds": ["person", "place"], "mentions": "all"}))
@@ -324,24 +345,50 @@ class Service(test_babel_tablet.TabletCase):
         self.assertEqual((other["books"][self.book], other.get("size"), other.get("xray") or None), (book, None, None))
         self.refused(400, "invalid_request", "/translation/choice", ["to"], method="PUT")
 
+    def test_the_first_translation_of_a_book_switches_its_xray_on(self):
+        second, _ = self.file("Second", b"%PDF second", visibility="public")
+        third, _ = self.file("Third", b"%PDF third", visibility="public")
+        self.assertNotIn("xray", self.choice(books={second: {"on": False}})["books"][second])
+        self.assertTrue(self.direct("fr", book=second)["book"]["xray"])
+        self.assertEqual(self.choice(books={second: {"xray": False}}, xray={"on": False})["books"][second]["xray"], False)
+        self.assertEqual(self.direct("ko", book=second)["book"]["xray"], False)
+        self.assertEqual(self.direct("fr", book=third)["book"]["xray"], False)
+        self.assertTrue(self.choice()["books"][self.book]["xray"])
+        self.assertTrue(self.direct("fr", book=third, who=MEMBER)["book"]["xray"])
+
+    def test_a_translation_from_before_has_its_xray_too(self):
+        file = self.server.DATA_DIR / "translations" / "members" / "1.json"
+        others = {"aaaaaaaa": {"on": True, "to": "fr", "used": ["fr"]}, "bbbbbbbb": {"on": True, "xray": False, "to": "fr", "used": ["fr"]}, "cccccccc": {"on": False}}
+        file.write_text(json.dumps({"to": "fr", "books": others}), encoding="utf-8")
+        self.assertEqual([self.choice()["books"][name].get("xray") for name in others], [True, False, None])
+        self.choice(xray={"on": False})
+        self.assertEqual([self.choice()["books"][name].get("xray") for name in others], [True, False, None])
+
+    def test_the_whole_book_is_read_at_once_if_its_xray_is_on(self):
+        with patch.object(self.xrays, "warm") as warm:
+            self.text("It was late.", at=0.1)
+            self.choice(books={self.book: {"xray": False}}, xray={"on": False})
+            self.text("It was very late.", at=0.1)
+        self.assertEqual([call.args[0].stage for call in warm.call_args_list], ["whole", "opening"])
+
     def test_a_book_is_translated_only_into_the_language_that_its_reader_chose(self):
         self.assertEqual(self.text("It was late.", to="ko", status=409)["error"]["code"], "no_direction")
         self.assertEqual(self.model.asked, [])
-        self.assertEqual(self.direct("ko")["book"], {"to": "ko", "used": ["fr", "ko"], "left": 2})
+        self.assertEqual(self.direct("ko")["book"], {"to": "ko", "used": ["fr", "ko"], "left": 2, "xray": True})
         self.assertEqual(self.text("It was late.", to="ko")["texts"], {"0": ["[It was late.]"]})
         self.assertEqual(self.text("It was late.", to="ko", who=MEMBER, status=409)["error"]["code"], "no_direction")
 
     def test_each_reader_changes_the_language_of_a_book_three_times(self):
         self.assertEqual([self.direct(to)["book"]["left"] for to in ("ko", "de", "ja")], [2, 1, 0])
         self.assertEqual(self.direct("es", status=409)["error"]["code"], "no_changes_left")
-        self.assertEqual(self.direct("ko")["book"], {"to": "ko", "used": ["fr", "ko", "de", "ja"], "left": 0})
+        self.assertEqual(self.direct("ko")["book"], {"to": "ko", "used": ["fr", "ko", "de", "ja"], "left": 0, "xray": True})
         self.assertEqual(self.direct("es", who=MEMBER)["book"]["left"], 2)
         with patch.dict(os.environ, {"BABEL_TRANSLATION_CHANGES": "4"}):
             self.assertEqual(self.direct("es")["book"]["left"], 0)
 
     def test_settings_cannot_add_a_language_or_a_change(self):
         said = self.choice(books={self.book: {"on": True, "to": "es", "used": ["es"], "left": 9}})
-        self.assertEqual(said["books"][self.book], {"to": "fr", "used": ["fr"], "on": True, "left": 3})
+        self.assertEqual(said["books"][self.book], {"to": "fr", "used": ["fr"], "on": True, "left": 3, "xray": True})
         self.assertEqual(self.text("It was late.", to="es", status=409)["error"]["code"], "no_direction")
 
     def test_a_book_with_a_direction_never_leaves_the_settings(self):
@@ -363,7 +410,7 @@ class Service(test_babel_tablet.TabletCase):
     def test_settings_of_the_first_version_still_count(self):
         home = self.server.DATA_DIR / "translations" / "members"
         (home / f"{MEMBER}.json").write_text(json.dumps({"to": "de", "always": ["en"], "books": {self.book: True}}), encoding="utf-8")
-        self.assertEqual(self.choice(who=MEMBER), {"to": "de", "books": {self.book: {"on": True, "to": "de", "used": ["de"], "left": 3}}})
+        self.assertEqual(self.choice(who=MEMBER), {"to": "de", "books": {self.book: {"on": True, "to": "de", "used": ["de"], "left": 3, "xray": True}}})
         self.assertEqual(self.text("It was late.", to="de", who=MEMBER)["texts"], {"0": ["[It was late.]"]})
 
     def test_the_index_of_a_book_is_for_those_who_can_read_it(self):

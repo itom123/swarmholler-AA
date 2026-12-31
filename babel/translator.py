@@ -19,6 +19,8 @@ from typing import Any, NamedTuple
 
 import httpx
 
+import echoes
+
 ROOT = Path(__file__).resolve().parent
 RULES = ROOT / "translate_book" / "rules.md"
 KINDS = {"body": "running text", "head": "heading", "note": "footnote", "caption": "caption", "verse": "verse"}
@@ -44,6 +46,7 @@ MOST_TERMS, MOST_IN_TABLE, MOST_NEW_TERMS, LONGEST_TERM = 3000, 60, 14, 80
 LONGEST_ANSWER = (7, 120)
 ECHO_LETTERS, ECHO_LIKE = 24, 0.6
 SHORT_SENTENCE = (40, 14)
+SHORT_REPEAT = (16, 6)
 LENGTHS = {(False, False): (0.35, 2.8), (False, True): (0.11, 1.3), (True, False): (0.8, 9.0), (True, True): (0.35, 2.8)}
 SWEEP_SECONDS = 24 * 3600
 FILE = re.compile(r"[0-9a-f]{64}")
@@ -124,6 +127,12 @@ class Context(NamedTuple):
     manner: str = ""
     before: tuple[str, ...] = ()
     who: tuple[str, ...] = ()
+    echoes: tuple[tuple[str, str], ...] = ()
+    is_complete: bool = False
+
+    @property
+    def level(self) -> int:
+        return 0 if not self.manner else 2 if self.is_complete else 1
 
 
 class Answer(NamedTuple):
@@ -162,7 +171,7 @@ class Book:
         self.folder, self.to = folder, to
         self.texts: dict[str, list[str]] = {}
         self.terms: dict[str, dict[str, Any]] = {}
-        self.early: set[str] = set()
+        self.levels: dict[str, int] = {}
         self.lock = threading.RLock()
         self._read()
 
@@ -180,7 +189,7 @@ class Book:
                 try:
                     row = json.loads(line)
                     self.texts[row["k"]] = [str(one) for one in row["s"]]
-                    self.early.discard(row["k"]) if row.get("x") else self.early.add(row["k"])
+                    self.levels[row["k"]] = int(row.get("x", 0))
                 except (ValueError, KeyError, TypeError):
                     continue
         try:
@@ -189,16 +198,16 @@ class Book:
         except (OSError, ValueError, KeyError, TypeError):
             self.terms = {}
 
-    def keep(self, rows: dict[str, list[str]], is_early: bool = True) -> None:
+    def keep(self, rows: dict[str, list[str]], level: int = 0) -> None:
         if not rows:
             return
         with self.lock:
             self.folder.mkdir(parents=True, exist_ok=True)
-            lines = "".join(json.dumps({"k": key, "s": sentences} | ({} if is_early else {"x": 1}), ensure_ascii=False, separators=(",", ":")) + "\n" for key, sentences in rows.items())
+            lines = "".join(json.dumps({"k": key, "s": sentences} | ({"x": level} if level else {}), ensure_ascii=False, separators=(",", ":")) + "\n" for key, sentences in rows.items())
             with self.file.open("a", encoding="utf-8", newline="") as out:
                 out.write("\n" + lines)
             self.texts.update(rows)
-            self.early = self.early | set(rows) if is_early else self.early - set(rows)
+            self.levels.update(dict.fromkeys(rows, level))
 
     def learn(self, found: Iterable[tuple[str, str]], text: str) -> None:
         with self.lock:
@@ -267,6 +276,8 @@ def messages(chunk: Chunk, context: Context = Context(), is_last: bool = False) 
         said["what this part of the book is about, only to understand"] = context.before
     if context.who:
         said["who and what is on this page, only to understand"] = context.who
+    if context.echoes:
+        said["words that return in the book on purpose. Where a sentence has them in this sense, use this wording, so that the reader knows them again, and fit only its grammar and its capital letters"] = context.echoes
     if chunk.before or chunk.after:
         said["context, only to understand, never to translate"] = {"before": chunk.before, "after": chunk.after}
     if is_last:
@@ -324,6 +335,18 @@ def placed(piece: Piece, pairs: list[tuple[str, str]]) -> list[str] | None:
     return [space.join(texts) for texts in found]
 
 
+def unrepeated(piece: Piece, texts: list[str]) -> list[str]:
+    if len(texts) != len(piece.sentences):
+        return texts
+    kept, before, source_before = [], "", ""
+    for source, text in zip(piece.sentences, texts):
+        said, own = bare(text), bare(source)
+        is_again = len(said) >= SHORT_REPEAT[1 if CJK.search(said) else 0] and said in before and own not in source_before
+        kept.append("" if is_again else text)
+        before, source_before = before if is_again else said, source_before + own
+    return kept
+
+
 def is_whole(piece: Piece, texts: list[str]) -> bool:
     times, more = LONGEST_ANSWER
     starts = [at for at, text in enumerate(texts) if text]
@@ -341,7 +364,7 @@ def checked(piece: Piece, said: Any, is_alone: bool = False) -> list[str] | None
         return None
     pairs = [(echo, tidy(text)) for echo, text in said if tidy(text)]
     fits = len(pairs) == len(piece.sentences) and all(is_opening(echo, source) or is_alone and is_opening(echo, text) for (echo, text), source in zip(pairs, piece.sentences))
-    texts = [text for _, text in pairs] if fits else placed(piece, pairs)
+    texts = unrepeated(piece, [text for _, text in pairs] if fits else placed(piece, pairs) or [])
     return texts if texts and is_whole(piece, texts) else None
 
 
@@ -475,30 +498,31 @@ class Translator:
             self._books.move_to_end(name)
             return self._books[name]
 
-    def ask(self, member: int, sha256: str, to: str, pieces: list[Piece], about: About = About(), ahead: bool = False, fresh: bool = False, hold: float = HOLD_SECONDS, share: float | None = None) -> Answer:
+    def ask(self, member: int, sha256: str, to: str, pieces: list[Piece], about: About = About(), ahead: bool = False, fresh: bool = False, hold: float = HOLD_SECONDS, share: float | None = None, late: bool = False) -> Answer:
         book = self.book(sha256, to)
         names = [(sha256, to, piece.key) for piece in pieces]
-        trouble = self._order(member, book, names, pieces, about, ahead, fresh, share)
+        trouble = self._order(member, book, names, pieces, about, ahead, fresh, share, late)
         until = time.monotonic() + (0 if ahead else hold)
         with self._news:
             while any(name in self._busy for name in names) and (left := until - time.monotonic()) > 0:
                 self._news.wait(left)
             waiting = [at for at, name in enumerate(names) if name in self._busy]
-            texts = {at: book.texts[name[2]] for at, name in enumerate(names) if name not in self._busy and name[2] in book.texts}
+            texts = {at: unrepeated(pieces[at], book.texts[name[2]]) for at, name in enumerate(names) if name not in self._busy and name[2] in book.texts}
             trouble = trouble or next((self._trouble[name][1] for name in names if name in self._trouble), None)
         return Answer(texts, waiting, trouble)
 
-    def _order(self, member: int, book: Book, names: list[tuple[str, str, str]], pieces: list[Piece], about: About, ahead: bool, fresh: bool, share: float | None) -> str | None:
+    def _order(self, member: int, book: Book, names: list[tuple[str, str, str]], pieces: list[Piece], about: About, ahead: bool, fresh: bool, share: float | None, late: bool) -> str | None:
         now = time.monotonic()
         with self._news:
             for name in [name for name, (when, _) in self._trouble.items() if now - when > TROUBLE_SECONDS]:
                 del self._trouble[name]
             seen: set[str] = set()
             wanted = []
-            if not ahead and not fresh:
+            again = {piece.key for _, piece in self._early(book, pieces)} if late else set()
+            if not ahead and not fresh and not late:
                 self._renew(member, book, pieces, about, share)
             for at, (name, piece) in enumerate(zip(names, pieces)):
-                if name not in self._busy and name not in self._trouble and (fresh or name[2] not in book.texts) and name[2] not in seen:
+                if name not in self._busy and name not in self._trouble and (fresh or name[2] in again or name[2] not in book.texts) and name[2] not in seen:
                     seen.add(name[2])
                     wanted.append((at, piece))
             if not wanted:
@@ -517,11 +541,22 @@ class Translator:
         self._jobs.put((turn, next(self._number), Chunk(book, tuple(piece for _, piece in chunk), about, before, after, fresh, share)))
         self._hire()
 
+    def _early(self, book: Book, pieces: list[Piece]) -> list[tuple[int, Piece]]:
+        old = [(at, piece) for at, piece in enumerate(pieces) if piece.key in book.texts and book.levels.get(piece.key, 0) < 2]
+        if not old:
+            return []
+        context = self.context(book.folder.name, book.to, "\n".join(piece.text for _, piece in old), None)
+        returning = [{"text": words} for words, _ in context.echoes] if context.level == 2 else []
+        early = [(at, piece) for at, piece in old if book.levels.get(piece.key, 0) < min(1, context.level) or echoes.heard(returning, piece.text)]
+        if context.level == 2:
+            book.levels.update(dict.fromkeys({piece.key for _, piece in old} - {piece.key for _, piece in early}, 2))
+        return early
+
     def _renew(self, member: int, book: Book, pieces: list[Piece], about: About, share: float | None) -> None:
-        early = [(at, piece) for at, piece in enumerate(pieces) if piece.key in book.early and piece.key in book.texts]
-        if not early or not self.context(book.folder.name, book.to, "", None).manner or not self.spend(member, sum(len(piece.text) for _, piece in early)):
+        early = [(at, piece) for at, piece in self._early(book, pieces) if (book.folder.name, book.to, piece.key) not in self._busy]
+        if not early or not self.spend(member, sum(len(piece.text) for _, piece in early)):
             return
-        book.early -= {piece.key for _, piece in early}
+        book.levels.update({piece.key: 2 for _, piece in early})
         for chunk in cut(early):
             self._put(2, book, chunk, pieces, about, False, share)
 
@@ -529,10 +564,10 @@ class Translator:
         with self._news:
             return daily_letters() - self._spent.get((member, date.today()), 0)
 
-    def spend(self, member: int, letters: int) -> bool:
+    def spend(self, member: int, letters: int, rest: int = 0) -> bool:
         today = (member, date.today())
         with self._news:
-            if self._spent.get(today, 0) + letters > daily_letters():
+            if self._spent.get(today, 0) + letters > daily_letters() - rest:
                 return False
             self._spent = {key: spent for key, spent in self._spent.items() if key[1] == today[1]}
             self._spent[today] = self._spent.get(today, 0) + letters
@@ -574,7 +609,7 @@ class Translator:
         context = self.context(chunk.book.folder.name, chunk.book.to, chunk.text, chunk.share)
         found, terms = read_answer(chunk, self.model(messages(chunk, context), 0.7 if chunk.is_fresh else 0.3))
         chunk.book.learn(terms, chunk.text)
-        chunk.book.keep(found, not context.manner)
+        chunk.book.keep(found, context.level)
         left = [piece for piece in chunk.pieces if piece.key not in found]
         if len(chunk.pieces) > 1:
             for piece in left:
@@ -583,7 +618,7 @@ class Translator:
             alone = chunk._replace(pieces=(Piece(left[0].kind, (left[0].text,)),))
             for warmth in LAST_TRIES:
                 if again := read_answer(alone, self.model(messages(alone, context, is_last=True), warmth))[0]:
-                    chunk.book.keep({left[0].key: text for text in again.values()}, not context.manner)
+                    chunk.book.keep({left[0].key: text for text in again.values()}, context.level)
                     break
 
     def _sweep(self, is_kept: Callable[[str], bool]) -> None:

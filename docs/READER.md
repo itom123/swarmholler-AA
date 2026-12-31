@@ -31,6 +31,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `tools/reader_upstream.py`, `tools/issues.py` | Bring [newer versions of Folio](#newer-versions-of-folio) |
 | `babel/translator.py`, `translation_api.py`, `typefaces.py` | The words and the typefaces of a [translation](TRANSLATION.md) |
 | `babel/xray.py` | The index of people, places and terms for the [X-ray](XRAY.md) |
+| `babel/echoes.py` | The words that return in a book, for one [translation](TRANSLATION.md#echoes) each |
 | `tools/reader_check.py`, `reader_check.mjs`, `reader_answers.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
 
 | Module in `babel/reader/` | Task |

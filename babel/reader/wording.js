@@ -30,15 +30,15 @@ export function wording({ ask, pause, say = () => {} }) {
     return known.get(to)
   }
 
-  async function bringParcel(all, { book, to, at, ahead, fresh, isWanted }) {
+  async function bringParcel(all, { book, to, at, ahead, fresh, late, isWanted }) {
     const texts = under(to)
     let left = all
-    let isFresh = fresh
+    let more = { ...(fresh ? { fresh } : {}), ...(late ? { late } : {}) }
     let lost = 0
     while (left.length && isWanted()) {
       let answer = null
       try {
-        answer = await ask({ book, to, at, ahead, pieces: left, ...(isFresh ? { fresh: true } : {}) })
+        answer = await ask({ book, to, at, ahead, pieces: left, ...more })
       } catch (failure) {
         if (failure.status && failure.status < 500 && failure.status !== 429) throw failure
         if (failure.code === 'disabled' || lost >= LOST_MS.length) throw failure
@@ -47,7 +47,7 @@ export function wording({ ask, pause, say = () => {} }) {
         continue
       }
       lost = 0
-      isFresh = false
+      more = {}
       for (const [at, text] of Object.entries(answer.texts)) texts.set(nameOf(left[at]), text)
       left = answer.waiting.map((at) => left[at])
       if (!left.length) break
@@ -64,7 +64,7 @@ export function wording({ ask, pause, say = () => {} }) {
     of: (to, piece) => known.get(to)?.get(nameOf(piece)) ?? null,
     async bring(pieces, how) {
       const texts = under(how.to)
-      const missing = [...new Map(pieces.map((piece) => [nameOf(piece), piece])).entries()].filter(([name]) => how.fresh || !texts.has(name)).map(([, piece]) => piece)
+      const missing = [...new Map(pieces.map((piece) => [nameOf(piece), piece])).entries()].filter(([name]) => how.fresh || how.late || !texts.has(name)).map(([, piece]) => piece)
       const done = await Promise.all(parcels(missing).map((parcel) => bringParcel(parcel, how)))
       return done.every(Boolean)
     },
