@@ -5,6 +5,7 @@ import { hyphensFor } from '../js/type/hyphen.js'
 import { alongLine } from '../js/words.js'
 import { call } from './account.js'
 import { isEast, setPage } from './fit.js'
+import { evenSizes, isUneven, spotsOf } from './caps.js'
 import { blocksOf, chain, inOrder, languageOf, moveLines, pieceOf, sharesOf } from './flow.js'
 import { itemOf } from './forms.js'
 import { drawMarks } from './nameline.js'
@@ -139,8 +140,15 @@ export function connect(folio) {
 
   const isPrintedType = (n) => reader.pages.get(n)?.words ?? !!reader.press
 
+  async function linesOn(n) {
+    const words = await wordsOn(n)
+    if (!isUneven(words)) return words && inOrder(words)
+    const sheet = await reader.doc.getPage(n)
+    return inOrder(evenSizes(words, spotsOf((await sheet.getTextContent()).items, sheet.getViewport({ scale: 1 }), place())))
+  }
+
   async function readLeaf(mine, n) {
-    const [before, words, after] = (await Promise.all([wordsOn(n - 1), wordsOn(n), wordsOn(n + 1)])).map((found) => found && inOrder(found))
+    const [before, words, after] = await Promise.all([linesOn(n - 1), linesOn(n), linesOn(n + 1)])
     if (!isHere(mine) || !words) return null
     const sheet = await reader.doc.getPage(n)
     const isTyped = isPrintedType(n)
@@ -361,7 +369,8 @@ export function connect(folio) {
     const how = { W: HIGH * place(), H: HIGH, to, size: choice.size, layout: choice.layout, words: leaf.own ?? leaf.read.words, others, hyphens, ruler: (block) => ruler(faces.get(block)) }
     const made = setPage(blocks, { ...how, ...usualTone(mine, how) })
     keepTone(mine, how, leaf.n, made.tone)
-    return { W: how.W, H: how.H, tilt: leaf.read.tilt ?? 0, ...made, blocks, others, faceOf: (block) => faces.get(block) }
+    const left = made.left.flatMap(({ lines }) => lines)
+    return { W: how.W, H: how.H, tilt: leaf.read.tilt ?? 0, ...made, blocks: blocks.filter((block) => !made.left.includes(block)), others: [...others, ...left], faceOf: (block) => faces.get(block) }
   }
 
   async function dress(picture, n) {
