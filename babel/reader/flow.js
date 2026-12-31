@@ -37,6 +37,7 @@ const CUT_ROOM = 0.14
 const READABLE = 0.45
 const CODE = /[()[\]{}=<>^`|\\]/g
 const CODED = 0.09
+const YEARS = /(?<!\S)[([](?:1\d|20)\d\d[\d()[\],;:/^–-]*[)\]]/gu
 const OTHER_SCRIPT = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Thai}]/gu
 const WORD = /^[^\p{L}\p{N}]*\p{L}{2,}(?:['’\-–—./]\p{L}+)*['’]?[^\p{L}\p{N}]*\d{0,3}[^\p{L}\p{N}]*$/u
 const LAST_NUMBER = /(\p{L}[.!?][)'’”"»]?)\s(\d{1,3})$/u
@@ -382,11 +383,12 @@ function parted(run, edge) {
   const later = run.filter((line, k) => k && !STOPS.test(run[k - 1].text) && right - run[k - 1].x1 < SHORT * wide && (/^\p{Ll}/u.test(line.text) || HAN.test(line.text[0])))
   const hangs = inner > 0.55 * run.length && run.some((line) => !isIn(line)) && later.filter(isIn).length >= 0.5 * later.length
   const starts = hangs ? (line) => !isIn(line) : (line, before) => isIn(line) && !(/^\p{Ll}/u.test(line.text) && !STOPS.test(before.text)) && !(isIn(before) && Math.abs(edgeOf(before) - edgeOf(line)) < 0.3 * tab && !STOPS.test(before.text))
+  const isLastNumber = (line, before) => isIn(line) && NUMBER.test(line.text) && STOPS.test(line.text) && LETTER.test(before.text) && right - before.x1 < SHORT * wide && Math.abs(edgeOf(before) - edgeOf(line)) < 0.3 * tab
   const parts = [[run[0]]]
   for (let k = 1; k < run.length; k += 1) {
     const [before, line] = [run[k - 1], run[k]]
     const ends = STOPS.test(before.text) && right - before.x1 > SHORT * wide
-    if (steps[k - 1] > APART * usual || starts(line, before) || ends && !/^\p{Ll}/u.test(line.text)) parts.push([])
+    if (steps[k - 1] > APART * usual || starts(line, before) && !isLastNumber(line, before) || ends && !/^\p{Ll}/u.test(line.text)) parts.push([])
     parts.at(-1).push(line)
   }
   return parts
@@ -487,7 +489,7 @@ export function isReadable(text) {
   const all = text.replace(/\s/g, '').length
   if (wide > 0.3 * all) return true
   const good = text.split(/\s+/).filter((word) => WORD.test(word) && !/\p{Ll}\p{Lu}\p{Lu}|\p{Ll}\p{Lu}.*\p{Ll}\p{Lu}/u.test(word))
-  if ((text.match(CODE)?.length ?? 0) > CODED * all) return false
+  if ((text.replace(YEARS, '').match(CODE)?.length ?? 0) > CODED * all) return false
   return good.some((word) => (word.match(LETTERS)?.length ?? 0) > 2) && good.join('').length > READABLE * all
 }
 

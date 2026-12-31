@@ -42,6 +42,16 @@ test('page numbers, formulas, code and unreadable scans stay as they are', () =>
   assert.equal(isReadable('A sentence that everybody can read.'), true)
 })
 
+test('years in brackets do not make a line of a book list program code', () => {
+  assert.equal(isReadable('Lund, P. (1923[1871^75]) Lamps and Boats, ed. A. Berg and'), true)
+  assert.equal(isReadable('grid(1923)[1871] = lamps[boats] + wall(town)'), false)
+})
+
+test('a number alone in the last line of an entry stays with the full line above it', () => {
+  const rows = [...LONG, ...NEXT, 'Lund, P. (1923) The Lamps of the Northern Harbour, and', { text: 'of the boats that came back, told again in Berg (ed.)', x0: 0.13 }, { text: '1931.', x0: 0.13, x1: 0.2 }]
+  assert.match(texts(rows).at(-1), /in Berg \(ed\.\) 1931\.$/)
+})
+
 test('letters with spaces between them are one word', () => {
   assert.deepEqual(texts([{ text: 'S I X T E E N', x0: 0.4, x1: 0.6, base: 0.05 }, ...LONG]).slice(0, 1), ['SIXTEEN'])
 })

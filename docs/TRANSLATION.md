@@ -109,6 +109,13 @@ In a list with a name at the left and a text at the right, a long name comes nea
 - At least three rows that the engine gives in two pieces have them at the same two edges (`COLUMNS.rows`), and there are more of these rows than lines that go over the second edge.
 - Each cell has a real word and is not only a number. Thus a contents page keeps its entries.
 
+### Lists of books
+
+A line that the reader does not translate stays on the page, and the text around it can move onto it. Two rules in `flow.js` keep the lines of a list of books together:
+
+- **Years in brackets are not program code** (`YEARS`). `isReadable` counts brackets as signs of code. An entry with two years, one in the other, had too many of them.
+- **A number alone in the last line stays with the line above it** (`isLastNumber`), if that line is full and starts on the same edge. A line that ends with "(ed.)" looks like the end of a sentence, so the year below it became a part without letters.
+
 ### Numbers and letters in the margin
 
 Some books have numbers or single letters in the margin, and the engine joins them with the line beside them. `withoutMargins` in `flow.js` cuts them off. They stay in the original at their place, and the column ends before them.
