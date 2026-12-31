@@ -175,6 +175,31 @@ test('a line whose words stand far apart is one line, and columns stay columns',
   assert.ok(texts([{ text: lines[0], base: 0.06 }, ...table]).every((text) => !text.includes('visitsing toing')))
 })
 
+const listed = (names, long) => {
+  const told = 'Keeper of the lamps on the northern wall,'
+  const rows = names.flatMap((name, k) => {
+    const base = 0.12 + 0.045 * k
+    const cells = k === long ? [{ text: `${name} ${told}`, x0: 0.1, x1: 0.8, base }] : [{ text: name, x0: 0.1, x1: 0.1 + 0.009 * name.length, base }, { text: told, x0: 0.37, x1: 0.8, base }]
+    return [...cells, { text: 'and of the boats', x0: 0.37, x1: 0.55, base: base + 0.02 }]
+  })
+  const words = page(rows)
+  const { a, b } = words.lines.find(({ x0, x1 }) => x0 === 0.1 && x1 === 0.8)
+  const start = a + names[long].length + 1
+  for (let i = a; i < b; i += 1) {
+    const edge = (at) => (i < start ? 0.1 + 0.009 * (at - a) : 0.37 + (0.43 * (at - start)) / told.length)
+    Object.assign(words.xs, { [i]: edge(i) })
+    Object.assign(words.xe, { [i]: edge(i + 1) })
+  }
+  return words
+}
+
+test('a row that the engine joins over two columns is cut where the other rows start their second column', () => {
+  const names = ['Berg, Ada', 'Ferrand, Emil', 'Harbourmaster, Leonora', 'Lund, Petra', 'Varga, Tomas']
+  const told = 'Keeper of the lamps on the northern wall, and of the boats'
+  assert.deepEqual(blocksOf(listed(names, 2)).map(({ text }) => text), names.flatMap((name) => [name, told]))
+  assert.ok(blocksOf(listed(names.slice(0, 3), 2)).some(({ text }) => text.includes('Leonora Keeper')))
+})
+
 test('the number of a page above a text is not a part of it', () => {
   assert.deepEqual(texts([{ text: '131', x0: 0.1, x1: 0.14, base: 0.095 }, ...LONG]), [LONG.join(' ')])
 })
@@ -219,6 +244,14 @@ test('a row that a crooked scan gives in pieces does not make its type small', (
     { text: 'in the town', x0: 0.161, x1: 0.32, base: 0.2275, h: 0.0167 },
   ]
   assert.ok(blocksOf(page(pieces)).every(({ h }) => h > 0.016))
+})
+
+test('a row that a crooked scan gives word by word stays one row to its end', () => {
+  const climbing = (text, k) => {
+    const wide = 0.8 / text.length
+    return [...text.matchAll(/\S+/g)].map(({ 0: word, index }) => ({ text: word, x0: 0.1 + index * wide, x1: 0.1 + (index + word.length) * wide, base: 0.2 + 0.022 * k - 0.018 * index * wide }))
+  }
+  assert.deepEqual(texts(LONG.flatMap(climbing)), [LONG.join(' ')])
 })
 
 test('a table of numbers does not say how large the text is', () => {

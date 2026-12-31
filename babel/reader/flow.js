@@ -9,6 +9,7 @@ const SOLID = [1.12, 0.84]
 const STRAIGHT = 0.006
 const RAISED = { letters: 4, up: 0.75, gap: 0.6, least: 0.12 }
 const MARGIN = { number: /^\s*\S{0,2}\d+\S{0,2}\s+/, letter: /\s+[\p{Ll}\p{Lu}]\s*$/u, gap: 1 }
+const COLUMNS = { rows: 3, gap: 1 }
 const FILLED = 0.9
 const NOTE = /^\s*\d{1,3}\s*$/
 const NOTED = /[\p{L}\p{P}]\s*$/u
@@ -176,7 +177,8 @@ function onOneRow(before, line, lines, words) {
   const gap = (line.x0 - before.x1) * (words.place || 0.66)
   const isRaised = Math.min(first.length, next.length) <= RAISED.letters && !LETTER.test(first.length < next.length ? first : next)
   const isNext = gap > -0.3 * high && gap < 1.2 * high
-  if (Math.abs(before.base - line.base) > (isRaised ? RAISED.up : isNext ? 0.55 : 0.35) * high || line.x0 < before.x0) return false
+  const step = Math.min(...[before.base, ...(isNext ? [before.end ?? before.base] : [])].map((base) => Math.abs(base - line.base)))
+  if (step > (isRaised ? RAISED.up : isNext ? 0.55 : 0.35) * high || line.x0 < before.x0) return false
   if (isRaised && Math.abs(gap) < RAISED.gap * high) return true
   if (Math.max(before.h, line.h) > UNEVEN * Math.min(before.h, line.h)) return gap > -0.3 * high && gap < SPREAD.gap * line.h && isCrossed(lines, before.x1, line.x0, line, words.place || 0.66)
   if (gap <= 0.8 * high) return gap > -SPREAD.lap * line.h
@@ -192,9 +194,39 @@ function inRows(lines, words) {
     if (!onOneRow(before, line, lines, words)) { found.push(line); continue }
     const main = line.b - line.a > before.b - before.a ? line : before
     const isNote = main === before && NOTE.test(words.str.slice(line.a, line.b)) && NOTED.test(words.str.slice(before.a, before.b)) && before.base - line.base > RAISED.least * before.h
-    found[found.length - 1] = { ...before, b: line.b, x1: Math.max(before.x1, line.x1), y0: Math.min(before.y0, line.y0), y1: Math.max(before.y1, line.y1), base: main.base, h: main.h, skips: bothOf(before.skips, line.skips), notes: bothOf(before.notes, isNote ? rangeOf(line.a, line.b) : line.notes) }
+    found[found.length - 1] = { ...before, b: line.b, x1: Math.max(before.x1, line.x1), y0: Math.min(before.y0, line.y0), y1: Math.max(before.y1, line.y1), base: main.base, end: LETTER.test(words.str.slice(line.a, line.b)) ? line.base : before.end ?? before.base, h: main.h, skips: bothOf(before.skips, line.skips), notes: bothOf(before.notes, isNote ? rangeOf(line.a, line.b) : line.notes) }
   }
   return found
+}
+
+function pairsIn(lines) {
+  return lines.flatMap((line) => {
+    const after = lines.filter((other) => other.x0 > line.x1 && Math.abs(other.base - line.base) < LEVEL * line.h).map(({ x0 }) => x0)
+    return after.length ? [[line.x0, Math.min(...after)]] : []
+  })
+}
+
+function inColumns(rows, lines, words) {
+  const pairs = pairsIn(lines)
+  if (pairs.length < COLUMNS.rows) return rows
+  const { str, xs, xe } = words
+  const isNear = (one, other) => Math.abs(one - other) < STRAIGHT
+  const isEdge = (x0, edge) => {
+    const alike = pairs.filter(([left, right]) => isNear(left, x0) && isNear(right, edge)).length
+    return alike >= COLUMNS.rows && alike > lines.filter((line) => line.x0 < edge - STRAIGHT && line.x1 > edge + STRAIGHT).length
+  }
+  const isCell = (text) => REAL_WORD.test(text) && !NUMBER.test(text)
+  const cut = (line) => {
+    for (let at = line.a + 1; at < line.b; at += 1) {
+      if (/\s/.test(str[at]) || !/\s/.test(str[at - 1])) continue
+      const end = line.a + str.slice(line.a, at).trimEnd().length
+      if (end === line.a || (xs[at] - xe[end - 1]) * (words.place || 0.66) < COLUMNS.gap * line.h) continue
+      if (!isCell(str.slice(line.a, end)) || !isCell(str.slice(at, line.b)) || !isEdge(line.x0, xs[at])) continue
+      return [{ ...line, b: end, x1: xe[end - 1] }, ...cut({ ...line, a: at, x0: xs[at] })]
+    }
+    return [line]
+  }
+  return rows.flatMap(cut)
 }
 
 export const unitsIn = (text) => [...text].reduce((sum, letter) => sum + (HAN.test(letter) ? 2 : /[iljtfrI.,:;'’‘!|()[\]\s-]/.test(letter) ? 0.58 : /[mwMW—…]/.test(letter) ? 1.5 : /\p{Lu}/u.test(letter) ? 1.32 : 1), 0)
@@ -275,7 +307,7 @@ function leaderOf(words, a, [, title, dots, number]) {
 
 function linesOf(words) {
   const flat = onlyOnce(words.lines.filter((line) => !line.turned && !line.down), words)
-  return evenHeights(withoutMargins(withInitials(inRows(flat, words)), words), words).map((line) => {
+  return evenHeights(withoutMargins(withInitials(inColumns(inRows(flat, words), flat, words)), words), words).map((line) => {
     let [a, b] = [line.a, line.b]
     while (a < b && /\s/.test(words.str[a])) a += 1
     while (b > a && /\s/.test(words.str[b - 1])) b -= 1
