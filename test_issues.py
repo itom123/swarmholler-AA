@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import importlib.util
 import json
@@ -189,6 +190,7 @@ class WorkerFlow(unittest.TestCase):
         self.pulls = []
         self.queue = [issue()]
         self.folio = {}
+        self.books, self.book_tip, self.fork_trouble = {}, "", ""
         self.ci = "pending"
         self.states = {self.g(self.origin, "rev-parse", "main"): "success"}
         self.seed = seed
@@ -214,6 +216,8 @@ class WorkerFlow(unittest.TestCase):
             return "https://example.invalid/issues/11"
         if args[0] == "api" and "/folio" in args[1]:
             return next((text for part, text in self.folio.items() if part in args[1]), "")
+        if args[0] == "api" and any("/translate-book" in arg for arg in args):
+            return self.book(args)
         if args[:2] == ("issue", "view"):
             return json.dumps(issue())
         if args[:2] == ("pr", "list"):
@@ -243,6 +247,19 @@ class WorkerFlow(unittest.TestCase):
         if args[:2] == ("run", "view"):
             return "python (0)\tRun tests\t2026-12-22T22:42:38Z ERROR: test_x"
         return "[]"
+
+    def book(self, args):
+        if args[:3] == ("api", "-X", "POST"):
+            if self.fork_trouble:
+                raise RuntimeError(self.fork_trouble)
+            return '{"merge_type": "fast-forward"}'
+        address = args[1]
+        if "/contents/" in address:
+            name, _, commit = address.partition("/contents/")[2].partition("?ref=")
+            return base64.b64encode(self.books[commit][name].encode()).decode()
+        if "/compare/" in address:
+            return json.dumps(["Say it in a clearer way"])
+        return self.book_tip if "/commits/" in address else "MIT"
 
     def agent(self, prompt):
         self.prompts.append(prompt)
@@ -607,6 +624,85 @@ class WorkerFlow(unittest.TestCase):
         self.engine_pull(mergeable="CONFLICTING")
         self.assertIn("A new pull request follows", self.tool.tick()[0])
         self.assertEqual(self.tool.read_state()["engine"], {"next": 0})
+
+    def translation(self, **changed):
+        import translate_upstream as upstream
+        from test_translate_upstream import skill
+        def files(**rules):
+            return {"SKILL.md": skill(**rules), "LICENSE": "MIT License\n", "scripts/glossary.py": "GLOSSARY_SCHEMA_VERSION = 2\n"}
+        self.queue = []
+        self.books = {"a" * 40: files(), "b" * 40: files(**changed)}
+        live = self.tool.WORK_DIR.parent / "live"
+        old = upstream.version_of(self.books["a" * 40].__getitem__, "a" * 40, "MIT")
+        upstream.write(live, old)
+        (self.seed / "babel" / "translate_book").mkdir(parents=True)
+        self.states[self.push("main", {name: (live / name).read_text(encoding="utf-8") for name in upstream.write(live, old)})] = "success"
+        self.enterContext(patch.object(self.tool.base, "ROOT", live))
+        self.book_tip = "b" * 40
+        return upstream
+
+    def test_new_translation_rules_become_a_pull_request_after_a_day(self):
+        upstream = self.translation(short="表达清晰简洁，句子要短。")
+        self.assertIn("no queued issue", self.tool.tick()[0])
+        self.assertEqual(self.called("api", "-X", "POST")[0][3], "repos/itom123/translate-book/merge-upstream")
+        self.assertEqual(self.branches(), ["main"])
+        with self.later(upstream.REST_SECONDS + upstream.CHECK_SECONDS + 60):
+            line, notice = self.tool.tick()
+        self.assertIn("PR #9 takes translate-book bbbbbbb", line)
+        self.assertIsNone(notice)
+        branch = "agent/translate-book-" + "b" * 12
+        self.assertEqual(self.g(self.origin, "diff", "--name-only", "main", branch).split(), ["babel/translate_book/pin.json", "babel/translate_book/rules.md"])
+        self.assertIn("句子要短", self.g(self.origin, "show", branch + ":babel/translate_book/rules.md"))
+        self.assertIn("--auto", self.called("pr", "merge")[0])
+        self.pulls = [pull(headRefName=branch, isDraft=True)]
+        self.calls.clear()
+        with self.later(10 * 24 * 3600):
+            self.tool.tick()
+        self.assertEqual([call for call in self.called("api") if any("/translate-book" in part for part in call)], [])
+
+    def test_a_version_with_the_same_rules_needs_no_pull_request(self):
+        self.translation()
+        with patch.object(self.tool, "write_state"):
+            state = {}
+            self.assertIsNone(self.tool.rules_step(state, [], True))
+            self.assertEqual(state["rules"]["same"], "b" * 40)
+            self.calls.clear()
+            self.assertIsNone(self.tool.rules_step(state, [], True))
+        self.assertEqual([call for call in self.called("api") if "/contents/" in call[1]], [])
+        self.assertEqual(self.branches(), ["main"])
+
+    def test_rules_that_are_not_what_we_know_are_refused_once(self):
+        self.translation(short="表达清晰简洁，见 https://example.invalid")
+        state = {}
+        with patch.object(self.tool, "write_state"):
+            line, notice = self.tool.rules_step(state, [], True)
+            self.assertIn("was refused, the rules stay on aaaaaaa", line)
+            self.assertIn("an address or hidden letters", notice["text"])
+            self.assertEqual(self.tool.rules_step(state, [], True), (line, None))
+        self.assertEqual((len(self.filed), self.branches()), (1, ["main"]))
+
+    def test_a_fork_that_cannot_follow_its_parent_is_reported_once(self):
+        self.translation()
+        self.book_tip, self.fork_trouble = "a" * 40, "gh api failed: merge conflict"
+        state, told = {}, []
+        with patch.object(self.tool, "write_state"):
+            for _ in range(7):
+                told.append(self.tool.rules_step(state, [], True))
+            self.fork_trouble = ""
+            self.assertIsNone(self.tool.rules_step(state, [], True))
+        self.assertEqual([bool(one) for one in told], [False] * 3 + [True] + [False] * 3)
+        self.assertIn("merge conflict", told[3][1]["text"])
+        self.assertNotIn("unsynced", state["rules"])
+
+    def test_rules_that_cannot_be_repaired_are_dropped(self):
+        self.translation(short="表达清晰简洁，句子要短。")
+        branch = "agent/translate-book-" + "b" * 12
+        self.pulls = [pull(headRefName=branch, headRefOid=self.push(branch, {"app.py": "x\n"}))]
+        self.ci = "failure"
+        self.tool.tick()
+        self.tool.write_state({**self.tool.read_state(), "rounds": {"pr-9": self.tool.MAX_ROUNDS}})
+        self.assertIn("The translation rules stay as they are", self.tool.tick()[0])
+        self.assertEqual(list(self.tool.read_state()["rules"]["refused"]), ["b" * 12])
 
 
 class WorkerRunTests(unittest.TestCase):

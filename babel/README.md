@@ -500,6 +500,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `editions.py` | Compares two editions of a file, so that [notes keep their pages](../docs/READER.md#a-new-edition-of-a-file) |
 | `library_feed.py` | The items in memory, and what changed since a cursor |
 | `reader_engine.py`, `reading_shelf.py`, `reader/` | [The reader](../docs/READER.md): its engine, the shelf of each member, and our modules in the reader page |
+| `translator.py`, `translation_api.py`, `typefaces.py`, `translate_book/` | The [translation](../docs/TRANSLATION.md) in the reader |
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
 | `format_lane.py`, `djvu_pages.py` | [Books in other forms](#books-in-other-forms) become EPUB or PDF |

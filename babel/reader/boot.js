@@ -28,6 +28,8 @@ import * as store from './store.js'
 import { connect as offerStrips, takeStrips } from './strips.js'
 import { connect as layTheTablet, lendTheTablet } from './tablet.js'
 import { connect as showTabs } from './tabs.js'
+import { connect as offerTongues } from './tongues.js'
+import { connect as translate } from './translate.js'
 import { fillTheScreen, stayAwake } from './whole.js'
 import { keepOurTray, standInTheTray } from './tools.js'
 
@@ -139,6 +141,8 @@ async function start() {
   stayOnThePage(app)
   offerQuotes(app)
   layTheTablet(app)
+  translate(app)
+  offerTongues(app)
   ours.connect(app)
   markOnce(app.reader)
   lookAtEdges(app)

@@ -85,6 +85,7 @@ The scheduled task `Swarmholler AA - fixing agent` runs `tools\issues.py work` w
 
 3. **Queued issues**, described below.
 4. **A newer version of the reading engine**, if nothing else waits. It looks four times a day and opens a pull request. [READER.md](READER.md#newer-versions-of-folio) has the rules.
+5. **Newer rules of translation.** It brings the fork of translate-book up to its parent four times a day, and opens a pull request if the rules changed. [TRANSLATION.md](TRANSLATION.md#newer-versions-of-translate-book) has the rules.
 
 - Another agent's branch is left alone until 15 minutes pass without a new commit. The fixing agent only adds commits. If the author pushes meanwhile, its repair is dropped.
 - **Draft pull requests are ignored.** Use a draft for work that is not ready.

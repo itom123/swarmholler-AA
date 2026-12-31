@@ -153,6 +153,41 @@ These files are not in this repository. The server downloads them when it starts
 
 **Our own files that run together with Folio** are under GPL-3.0 too: `babel/reader/` and `babel/frontend/src/reader-glass/`, Copyright (C) 2026 itom123. The text of the licence is in [babel/reader/LICENSE](babel/reader/LICENSE).
 
+## Translation in The Library of Babel
+
+### deusyu/translate-book
+
+- Upstream: <https://github.com/deusyu/translate-book>, used through the fork <https://github.com/itom123/translate-book>
+- Licence: MIT
+- Copyright (c) 2025 Rainman
+- Use here: the rules of its translation prompt are in `babel/translate_book/rules.md`, and the glossary of each book has its form. The exact commit is in `babel/translate_book/pin.json`, and the licence is in [babel/translate_book/LICENSE](babel/translate_book/LICENSE). No program code of the project is in this repository. [docs/TRANSLATION.md](docs/TRANSLATION.md#newer-versions-of-translate-book) tells how newer versions come.
+
+### Typefaces
+
+These files are not in this repository. The server downloads them from npm when it starts for the first time, and gives each one its licence. All of them are under the SIL Open Font License 1.1. The package of LXGW WenKai itself is under MIT.
+
+| Typeface | Package | Version |
+|---|---|---|
+| Noto Serif SC | `@fontsource-variable/noto-serif-sc` | 6.0.1 |
+| Noto Sans SC | `@fontsource-variable/noto-sans-sc` | 6.0.1 |
+| Noto Serif TC | `@fontsource-variable/noto-serif-tc` | 6.0.1 |
+| Noto Sans TC | `@fontsource-variable/noto-sans-tc` | 6.0.1 |
+| Noto Serif JP | `@fontsource-variable/noto-serif-jp` | 6.0.1 |
+| Noto Sans JP | `@fontsource-variable/noto-sans-jp` | 6.0.1 |
+| Noto Serif KR | `@fontsource-variable/noto-serif-kr` | 6.0.1 |
+| Noto Sans KR | `@fontsource-variable/noto-sans-kr` | 6.0.1 |
+| LXGW WenKai | `lxgw-wenkai-webfont` | 1.7.0 |
+| Klee One | `@fontsource/klee-one` | 6.0.1 |
+| EB Garamond | `@fontsource-variable/eb-garamond` | 6.0.2 |
+| Source Serif 4 | `@fontsource-variable/source-serif-4` | 6.0.3 |
+| Libre Baskerville | `@fontsource-variable/libre-baskerville` | 6.0.2 |
+| Tinos | `@fontsource/tinos` | 6.0.2 |
+| Old Standard TT | `@fontsource/old-standard-tt` | 6.0.2 |
+| Inter | `@fontsource-variable/inter` | 6.0.2 |
+| Source Sans 3 | `@fontsource-variable/source-sans-3` | 6.0.2 |
+| Jost | `@fontsource-variable/jost` | 6.0.1 |
+| Courier Prime | `@fontsource/courier-prime` | 6.0.1 |
+
 ## Scan reading in The Library of Babel
 
 These files are not in this repository. The worker downloads them when it reads its first scan.
