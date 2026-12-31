@@ -61,7 +61,7 @@ The translation is painted **into the picture of the page**. It is not a layer a
 
 [good-rag](https://github.com/jeanxcrj/good-rag) breaks the ragged lines of web pages. We compared version 0.4.5 with `lines.js` on 31 December 2026, with the same made-up paragraphs, typeface and widths.
 
-- **We took its word lists** for the 11 languages that had none here. Lines that end with a word that belongs to the next line, or start with one that belongs to the line before, went from 19.6 % to 1.0 %. The number of lines stayed the same.
+- **We took its word lists** for the 11 languages that had none here. Lines that end with a word that belongs to the next line, or start with one that belongs to the line before, went from 19.6 % to 1.0 %. Of 144 ragged paragraphs, 7 became one line longer. Justified text kept its length.
 - **We did not take its engine.** Its edge is more even (3 % of the width between the longest and the shortest line, ours 11 %), because it changes the space between letters and words in each line. A book has one spacing, so here they stay natural. Without these changes, 30 % of its lines end with a small word, and 8 % of ours do.
 - **We did not make our edge more even.** Each step in this direction brought lines back that end with a small word.
 
