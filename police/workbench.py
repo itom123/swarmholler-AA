@@ -69,7 +69,7 @@ def run_tests(clone: Path, only: Sequence[str] = ()) -> tuple[bool, str]:
 
 
 def run_file(clone: Path, name: str) -> str:
-    command = [shutil.which("node"), "--permission", f"--allow-fs-read={clone}", "--test-isolation=none", "--test-reporter=tap", "--test", name]
+    command = [shutil.which("node"), "--permission", f"--allow-fs-read={clone}", "--test-reporter=tap", name]
     kept = {key: value for key, value in os.environ.items() if key.upper() in darkroom.KEPT_ENVIRONMENT}
     try:
         done = subprocess.run(command, cwd=clone, env=kept, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TEST_SECONDS, **HIDDEN)

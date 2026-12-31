@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -5,6 +6,9 @@ from pathlib import Path
 from unittest import mock
 
 from police import claude, gate, ledger, repair, workbench
+
+
+HAS_FENCES = bool(shutil.which("node")) and not subprocess.run([shutil.which("node"), "--permission", "--test-reporter=tap", "-e", "0"], capture_output=True).returncode
 
 
 class FenceTests(unittest.TestCase):
@@ -64,6 +68,7 @@ class FenceTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.Refused, "new rule"):
             gate.files(repo, base)
 
+    @unittest.skipUnless(HAS_FENCES, "this Node has no permissions")
     def test_the_new_test_fails_with_the_old_reader_and_old_tests_pass(self):
         repo, base = self.repository()
         (repo / "babel" / "reader" / "flow.js").write_text('export const value = "old";\nexport const newValue = "new";\n', encoding="utf-8")
@@ -139,6 +144,7 @@ class FenceTests(unittest.TestCase):
         self.assertIn("Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>", text)
         self.assertIn("Generated with [Claude Code](https://claude.com/claude-code)", text)
 
+    @unittest.skipUnless(HAS_FENCES, "this Node has no permissions")
     def test_a_changed_test_cannot_hide_that_the_old_one_fails(self):
         repo, base = self.repository()
         (repo / "babel" / "reader" / "flow.js").write_text('export const value = "new";\n', encoding="utf-8")
