@@ -13,7 +13,7 @@ Audit date: 2026-12-21 (UTC). Machine-readable state: [upstreams.lock.json](../u
 
 [smartscripts-nl/dynamic-xray](https://github.com/smartscripts-nl/dynamic-xray) (GPL-3.0) gives the idea and the rules for names of the [X-ray](XRAY.md). The fork [itom123/dynamic-xray](https://github.com/itom123/dynamic-xray) follows it by itself, and a change of a rule [becomes an issue](XRAY.md#newer-versions-of-dynamic-x-ray) for the fixing agent; `tools/check_upstreams.py` does not look at it.
 
-[jeanxcrj/good-rag](https://github.com/jeanxcrj/good-rag) (MIT) gives [the small words of 11 languages](TRANSLATION.md#what-we-took-from-good-rag) for the line breaks of the translation. They are a copy of version 0.4.5, and nothing follows newer versions.
+[jeanxcrj/good-rag](https://github.com/jeanxcrj/good-rag) (MIT) gives [the small words of 25 languages and rules for words that belong together](TRANSLATION.md#what-we-took-from-good-rag) for the line breaks of the translation. The lists are a copy of version 0.4.5, and nothing follows newer versions.
 
 ## One command to check drift
 

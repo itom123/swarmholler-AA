@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -145,11 +144,9 @@ def download(doi, folder, timeout=60):
     folder.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(folder).free < MAX_PDF + 128 * 1024**2:
         raise OSError("Low disk space")
-    with tempfile.TemporaryDirectory(
-        dir=folder, prefix=".swarmholler-open-", ignore_cleanup_errors=True
-    ) as temp:
+    with fsutil.staging(folder, ".swarmholler-open-") as temp:
         job_progress.emit("resolving", 0, 0, "Checking open-access locations")
-        meta = Path(temp) / "metadata"
+        meta = temp / "metadata"
         _fetch(
             "https://api.openalex.org/works/https://doi.org/"
             + quote(doi, safe="/")
@@ -172,7 +169,7 @@ def download(doi, folder, timeout=60):
         if not urls:
             raise ValueError(f"No open PDF location in OpenAlex for {doi}")
         for url in list(urls)[:4]:
-            pdf = Path(temp) / "paper"
+            pdf = temp / "paper"
             pdf.unlink(missing_ok=True)
             try:
                 _fetch(url, pdf, MAX_PDF, deadline)

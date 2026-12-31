@@ -7,13 +7,13 @@ import os
 import re
 import shutil
 import tarfile
-import tempfile
 import threading
 import time
 import urllib.request
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple
 
+import fsutil
 from served_page import accepts_gzip
 
 REGISTRY = "https://registry.npmjs.org/"
@@ -158,11 +158,11 @@ class Typefaces:
 
     @staticmethod
     def _bring(folder: Path, pack: Pack, get: Callable[[Pack], bytes]) -> None:
-        with tempfile.TemporaryDirectory(prefix=".incoming-", dir=folder, ignore_cleanup_errors=True) as place:
-            unpack(get(pack), pack, Path(place))
+        with fsutil.staging(folder, ".incoming-") as place:
+            unpack(get(pack), pack, place)
             shutil.rmtree(folder / pack.id, ignore_errors=True)
-            os.replace(Path(place) / pack.id, folder / pack.id)
-            os.replace(Path(place) / f"{pack.id}.css", folder / f"{pack.id}.css")
+            os.replace(place / pack.id, folder / pack.id)
+            os.replace(place / f"{pack.id}.css", folder / f"{pack.id}.css")
 
     def answer(self, name: str, headers: Mapping[str, str]) -> Answer | None:
         version, _, rest = name.partition("/")

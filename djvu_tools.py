@@ -6,11 +6,11 @@ import os
 import shutil
 import sys
 import tarfile
-import tempfile
 import urllib.request
 from pathlib import Path
 from typing import NamedTuple
 
+import fsutil
 from data_home import data_root
 
 SOURCE = "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-"
@@ -73,8 +73,8 @@ def install(folder: Path | None = None, get=fetch) -> Path:
         return ready
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        with tempfile.TemporaryDirectory(prefix=".incoming-", dir=folder, ignore_cleanup_errors=True) as staging:
-            staged = Path(staging) / "library"
+        with fsutil.staging(folder, ".incoming-") as staging:
+            staged = staging / "library"
             for part in PARTS:
                 packed = get(part)
                 if hashlib.sha256(packed).hexdigest() != part.sha256:

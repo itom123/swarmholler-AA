@@ -159,7 +159,7 @@ const LIGHTHOUSE = {
   id: ['di dan ke yang dari', 'Penjaga itu setiap malam naik tangga yang sempit dan menyalakan lampu, lalu berdiri lama di dekat jendela dan memandang ke laut. Ia ingat kapal yang tidak kembali dari perjalanan yang jauh.'],
   he: ['של על אל את', 'השומר עלה בכל ערב במדרגות הצרות והדליק את המנורה, ואחר כך עמד זמן רב ליד החלון והביט אל הים. הם דיברו על מחיר הדגים ועל הדרך החדשה של העיר ושתו את התה.'],
   ar: ['في من إلى على عن', 'كان الحارس يصعد كل مساء على الدرج الضيق ويشعل المصباح، ثم يقف طويلا قرب النافذة وينظر إلى البحر. ويتحدثان عن الطقس وعن ثمن السمك في المدينة، وعن سفينة لم تعد من البحر.'],
-  fa: ['از به و را که', 'نگهبان هر شب از پله های باریک بالا می رفت و چراغ را روشن می کرد و بعد کنار پنجره می ایستاد و به دریا نگاه می کرد. با هم از هوا و قیمت ماهی و راه تازه ای که در شهر بود حرف می زدند.'],
+  fa: ['از به و که', 'نگهبان هر شب از پله های باریک بالا می رفت و چراغ را روشن می کرد و بعد کنار پنجره می ایستاد و به دریا نگاه می کرد. با هم از هوا و قیمت ماهی و راه تازه ای که در شهر بود حرف می زدند.'],
 }
 
 test('a small word stays with the word that follows in the other languages too', () => {
@@ -177,6 +177,64 @@ test('a small word stays with the word that follows in the other languages too',
 test('a Hindi line starts with no word that belongs to the one before', () => {
   const text = 'गाँव के लोग कहते थे कि नदी के उस पार एक पुराना घर है जिसमें कोई नहीं रहता। लड़के ने अपनी बहन से कहा कि वह सुबह होते ही वहाँ जाएगा और दोपहर तक लौट आएगा। माँ को यह बात अच्छी नहीं लगी।'
   for (let wide = 14; wide < 31; wide += 1) for (const line of rows(text, 'hi', wide, { isRag: true }).slice(1)) assert.doesNotMatch(joined(line).trim(), /^(?:के|से|ने|को|तक|ही)(?:\s|$)/, `${wide}`)
+})
+
+test('a word that belongs to the one before does not start a line', () => {
+  const texts = {
+    ko: ['것이 것은 수 수가 때 때문에 뿐이었고', '그는 돌아오지 못한 배가 어느 것인지 알 수 있었다. 누이가 찾아올 때 두 사람은 차를 마시며 이야기할 뿐이었고, 그가 왜 혼자 남은 것이 아닌지 묻는 사람은 없었기 때문에 그는 말할 수가 없었다.'],
+    fa: ['را', 'او هر شب چراغ را روشن می کرد و کشتی هایی را که از آنجا می گذشتند می شناخت و نام همه آنها را به یاد داشت و دریا را دوست داشت.'],
+    tr: ['da de mi', 'Kız kardeşi de geldi, annesi de geldi, ama o gelmedi mi diye kimse sormadı; deniz de sustu, lamba da söndü, kuşlar da uçup gitti.'],
+  }
+  for (const [to, [small, text]] of Object.entries(texts)) for (let wide = 14; wide < 31; wide += 1) {
+    const starts = rows(text, to, wide, { isRag: true }).slice(1).map((line) => joined(line).trim().split(/\s+/)[0])
+    assert.ok(starts.filter((word) => small.split(' ').includes(word)).length <= 1, `${to} ${wide}: ${starts}`)
+  }
+})
+
+const ends = (text, to, how, bad, from = 16) => Array.from({ length: 16 }, (_, k) => k + from).flatMap((wide) => rows(text, to, wide, how).map(joined).map((line) => line.trim()).filter((line, k, all) => bad(line, all[k + 1])))
+
+test('a dash stays with the word before it, and a new speech may start a line', () => {
+  const texts = {
+    en: 'The keeper went up the stairs – slowly – and then he lit the lamp – as always – and he looked at the sea – for hours – while the boats came home.',
+    ru: 'Смотритель маяка — старый человек — каждый вечер зажигал лампу — и долго смотрел на море — туда, где стояли лодки — пока не темнело.',
+  }
+  for (const [to, text] of Object.entries(texts)) assert.deepEqual(ends(text, to, { isRag: true }, (_, next) => /^[–—]/.test(next ?? '')), [], to)
+  const bindOf = (text) => tokensOf([{ text, k: 0 }], { to: 'fr', measure }).filter(({ glue }) => glue).map(({ bind }) => bind)
+  assert.ok(bindOf('la mer – toujours')[1] > 10)
+  assert.equal(bindOf('Il parle. – Non.')[1], 0)
+})
+
+test('an item keeps its number, and most names stay whole', () => {
+  const list = 'You need three things for this work: 1. a lamp with oil, 2. a long rope, 3. a good friend, and (a) time or (b) patience, or both of them in the end.'
+  assert.deepEqual(ends(list, 'en', { isRag: true }, (line, next) => next && /(?:^|\s)(?:\d\.|\([ab]\))$/.test(line)), [])
+  const names = 'In the evening Anna Karenina met Peter Walsh and Clara Bow near the house of Thomas Mann, and later Emma Stone came with John Keats to see them.'
+  assert.ok(ends(names, 'en', { isRag: true }, (line, next) => next && /(?:Anna|Peter|Clara|Thomas|Emma|John)$/.test(line)).length <= 6)
+})
+
+test('a number stays with a long word that it counts, and a year does not', () => {
+  const texts = {
+    de: ['Für die Arbeit brauchte er drei Dinge: eine Dose Öl, die für 12 Tage reichte, ein Seil von 30 Metern und einen guten Freund in der Stadt, der ihm half.', /(?:12|30)$/],
+    el: ['Για τη δουλειά χρειαζόταν τρία πράγματα: λάδι που διαρκούσε 12 ημέρες, ένα σχοινί 30 μέτρων και έναν καλό φίλο στην πόλη που τον βοηθούσε.', /(?:12|30)$/],
+  }
+  for (const [to, [text, number]] of Object.entries(texts)) assert.deepEqual(ends(text, to, { isRag: true }, (line, next) => next && number.test(line)), [], to)
+  const binds = tokensOf([{ text: 'In 1850 the 30 metres', k: 0 }], { to: 'en', measure }).filter(({ glue }) => glue).map(({ bind }) => bind)
+  assert.equal(binds[1], 0)
+  assert.ok(binds[3] > 3)
+})
+
+test('the short first word of a sentence does not stand alone at the end of a line', () => {
+  const text = 'Als seine Schwester Clara Bow ihn besuchte, tranken sie Tee am kleinen Tisch beim Ofen. Sie sprachen über das Wetter und über den Fischpreis. Er war allein.'
+  assert.ok(ends(text, 'de', { isRag: true }, (line, next) => next && /\. (?:Sie|Er)$/.test(line)).length <= 1)
+  const spaces = tokensOf([{ text: 'Der Ofen. Sie sah die Tür.', k: 0 }], { to: 'de', measure }).filter(({ glue }) => glue)
+  assert.ok(spaces[2].bind > spaces[4].bind && spaces[4].bind > 0)
+})
+
+test('a number stays with what it counts in Chinese and Japanese', () => {
+  const texts = {
+    'zh-Hans': '他走了12公里才到港口，在那里等了3天，又花了45分钟爬上灯塔，灯塔高30米，里面有200级台阶，他每年来2次。',
+    ja: '彼は12キロ歩いて港に着き、そこで3日待って、45分かけて灯台に登った。灯台の高さは30メートルで、階段は200段あり、年に2回来る。',
+  }
+  for (const [to, text] of Object.entries(texts)) for (const isRag of [true, false]) assert.deepEqual(ends(text, to, { isRag }, (line, next) => next && /\d$/.test(line), 12), [], `${to} ${isRag}`)
 })
 
 test('Portuguese of Brazil keeps its small words like Portuguese', () => {

@@ -173,7 +173,7 @@ These files are not in this repository. The server downloads them when it starts
 
 - Upstream: <https://github.com/jeanxcrj/good-rag>, version 0.4.5, read through the fork <https://github.com/itom123/good-rag>
 - Licence: MIT
-- Use here: its lists of small words for 11 languages are in `babel/reader/lines.js`. [docs/TRANSLATION.md](docs/TRANSLATION.md#what-we-took-from-good-rag) tells what we compared. No other part of the project is in this repository.
+- Use here: its lists of small words for 25 languages, and its rules for words that belong together, are in `babel/reader/lines.js`, together with our own. [docs/TRANSLATION.md](docs/TRANSLATION.md#what-we-took-from-good-rag) tells what we compared. No other part of the project is in this repository.
 
 ```text
 Copyright (c) 2026 Jean Chen

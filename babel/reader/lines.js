@@ -25,25 +25,37 @@ const FULL = { wide: 0.75, narrow: 1.9 }
 const HANG_END = { '.': 0.7, ',': 0.7, '-': 0.5, '–': 0.3, '—': 0.2, '”': 0.55, '’': 0.55, '"': 0.55, "'": 0.55, '»': 0.3, ';': 0.35, ':': 0.35, '!': 0.2, '?': 0.12, ')': 0.15 }
 const HANG_START = { '“': 0.6, '‘': 0.6, '"': 0.6, "'": 0.6, '«': 0.3, '(': 0.15, '[': 0.12 }
 const HYPHEN_OUT = 0.5
-const BIND = { word: 1, light: 1.1, first: 1.7, title: 120, number: 30, single: 12 }
+const BIND = { word: 1, light: [2.2, 1.7, 1.2], follows: 2.2, first: 3, title: 120, number: 30, count: 5, single: 12, sign: 20, name: 0.6 }
 const LIGHT = {
-  en: 'a an the of to in on at by for from with and or but nor as if is it he she we my his her its no so', fr: 'le la les un une de du des au aux à en et ou où ne se si ce sa son ses que qui par sur pour dans il elle on y',
-  es: 'el la los las un una de del al a en y e o u ni se que su sus con por si no lo le', de: 'der die das den dem des ein eine zu in im am an auf und oder von vom er es sie ich wie als so um', it: 'il lo la i gli le un una uno di da in a e o ed che con per su si non al del',
-  pt: 'o a os as um uma de do da dos das em no na e ou que se por com ao à não', nl: 'de het een en van in te op om er ik hij dat die zo', sv: 'en ett och i på av att som den det de om', da: 'en et og i på af at som den det de om', nb: 'en et og i på av at som den det de om',
-  pl: 'i w z o u a na do od że nie się za po', cs: 'a i k s v z o u na do od se si že ne za po', ru: 'в к с о у и а я не на по из за от до но же бы то он', uk: 'в у к з о і а й я не на по із за від до та же би то',
-  hu: 'a az egy és vagy de hogy nem', ro: 'un o niște al a ai ale de la în din pe cu pentru prin spre fără sub peste între și sau dar că nu se este sunt să', fi: 'ja tai mutta että ei on',
-  el: 'ο η το οι τα τον την τη του της των τους τις ένας μια μία ένα σε στο στη στην στον στους στις στα από με για προς χωρίς κατά μετά και ή αλλά που ότι να θα δεν μην είναι', tr: 'bir bu şu ve veya ama',
-  vi: 'các những một mỗi của ở tại với cho từ trong trên dưới và hoặc nhưng là không', id: 'para sebuah seorang di ke dari pada untuk dengan oleh tanpa dalam dan atau tetapi yang tidak adalah',
-  he: 'של על אל עם את בין לפני אחרי בלי או אבל כי לא גם הוא היא', ar: 'في من إلى على عن مع بين بعد قبل تحت فوق أو لا لم لن ما هو هي أن', fa: 'به از در با برای تا بر و یا اما که این آن', hi: 'और या कि लेकिन',
+  en: 'a an the my his her its no your our their this / of to in on at by for from with / and or but nor as if is it he she we so i you they am are was were',
+  fr: 'le la les un une de du des ce sa son ses cet cette ces mon ma mes ton ta tes notre nos votre vos leur leurs / au aux en par sur pour dans à avec sans sous chez vers entre / et ou où ne se si que qui il elle on y mais ni je tu nous vous ils elles est sont',
+  es: 'el la los las un una su sus unos unas mi mis tu tus / de del al a en con por para sin sobre entre desde hasta / y e o u ni se que si no lo le pero es son',
+  de: 'der die das den dem des ein eine einen einem einer eines mein meine dein deine sein seine ihr ihre unser unsere / zu in im am an auf von vom um aus bei beim mit nach zum zur für über unter vor durch gegen ohne / und oder er es sie ich wie als so aber wenn dass ist sind nicht du wir',
+  it: 'il lo la i gli le un una uno / di da in a con per su al del della dei degli delle alla ai alle nel nella dal dalla sul sulla tra fra / e o ed che si non ma se è sono', pt: 'o a os as um uma / de do da dos das em no na por com ao à nos nas para sem / e ou que se não mas é são',
+  nl: 'de het een mijn jouw haar ons onze / van in te op om aan bij met naar uit voor over onder door tot / en er ik hij dat die zo of maar niet is zijn',
+  sv: 'en ett den det de min mitt mina din ditt dina sin sitt sina vår vårt våra / i på av om till från med för vid hos mot utan över under efter mellan genom / och att som eller men är inte jag du han hon vi ni',
+  da: 'en et den det de min mit mine din dit dine sin sit sine vores / i på af om til fra med for ved hos mod uden over under efter mellem gennem / og at som eller men er ikke jeg du han hun vi',
+  nb: 'en et den det de ei min mitt mine din ditt dine sin sitt sine vår vårt våre / i på av om til fra med for ved hos mot uten over under etter mellom gjennom / og at som eller men er ikke jeg du han hun vi', pl: 'i w z o u a / na do od za po we ze pod nad przed przez przy dla bez między / że nie się oraz ale lub albo jest są jak czy',
+  cs: 'a i k s v z o u / na do od za po ke ku ve ze pod nad před při pro bez mezi přes / se si že ne ale nebo je jsou jak když', ru: 'в к с о у и а я / на по из за от до во ко со для без под над при про об обо через между перед / не но же бы то он или что ни как это',
+  uk: 'в у з о і а й я / на по із за від до зі для без під над при про через між перед / к не та же би то але або що ні як це', hu: 'a az egy /  / és vagy de hogy nem', ro: 'un o niște al a ai ale / de la în din pe cu pentru prin spre fără sub peste între / și sau dar că nu se este sunt să', fi: ' /  / ja tai mutta että ei on',
+  el: 'ο η το οι τα τον την τη του της των τους τις ένας μια μία ένα / σε στο στη στην στον στους στις στα από με για προς χωρίς κατά μετά / και ή αλλά που ότι να θα δεν μην είναι', tr: 'bir bu şu /  / ve veya ama', vi: 'các những một mỗi / của ở tại với cho từ trong trên dưới / và hoặc nhưng là không',
+  id: 'para sebuah seorang / di ke dari pada untuk dengan oleh tanpa dalam / dan atau tetapi yang tidak adalah', he: ' / של על אל עם את בין לפני אחרי בלי / או אבל כי לא גם הוא היא', ar: ' / في من إلى على عن مع بين بعد قبل تحت فوق / أو لا لم لن ما هو هي أن', fa: ' / به از در با برای تا بر / و یا اما که این آن', hi: ' /  / और या कि लेकिन',
 }
-const FOLLOWS = { hi: 'में से को का की के ने पर तक भी ही तो' }
+const FOLLOWS = {
+  hi: 'में से को का की के ने पर तक भी ही तो', fa: 'را', tr: 'de da mi mı mu mü', hu: 'is',
+  ko: '수 수가 수는 수도 수밖에 것 것이 것은 것을 것도 것으로 것이다 것이었다 때 때는 때면 때마다 때문에 때문이다 뿐 뿐이다 만큼 대로 채 채로 듯 듯이 적이 줄',
+}
 const SINGLES = new Set(['pl', 'cs', 'ru', 'uk'])
 const TITLE = /^(?:[“"‘'«(]*)(?:mr|mrs|ms|dr|prof|st|ste|mme|mlle|m|mm|sr|sra|srta|dña|d|frl|hr|fr|no|nr|n|vol|pp?|s|fig|ch|cf|ca|г|св|им|стр?)\.?$/iu
+const ITEM = /^(?:\d{1,3}[.)]|\p{L}\)|\((?:\d{1,3}|\p{L})\))$/u
+const NAME = /^\p{Lu}[\p{Ll}’'-]+(?:\p{Lu}\p{Ll}+)?$/u
+const LEANS = /[不没沒很最更每第这這那]$/
+const TRAILS = /^[的了地得着著们們吗嗎呢吧]/
 const INITIAL = /^[“"‘'«(]*\p{Lu}\.$/u
 const HYPHENED = { cost: 700, name: 520, stacked: 900, tower: 20_000 }
 const IN_WORD = { cost: 460, alone: 420 }
 const CONTRAST = { from: 0.8, cost: 170 }
-const RAG = { goal: 0.055, bow: 11_000, base: 90, alike: 0.012, block: 45, step: 0.17, leap: 2600, stair: 170, hyphen: 1500, last: [0.2, 0.9] }
+const RAG = { goal: 0.055, bow: 11_000, base: 90, alike: 0.012, block: 45, step: 0.17, leap: 2600, stair: 330, hyphen: 1500, last: [0.2, 0.9] }
 const KEPT = { set: 2, rag: 5 }
 const LOST = 1e7
 const EMPTY = 4e5
@@ -53,9 +65,9 @@ export const isEast = (to) => EAST.has(to)
 export const isRightFirst = (to) => RIGHT_FIRST.has(to)
 
 const glue = (kind, extra) => ({ glue: true, ...kind, ...extra })
-const setsOf = (lists) => new Map(Object.entries(lists).map(([to, words]) => [to, new Set(words.split(' '))]))
-const lights = setsOf(LIGHT)
-const followers = setsOf(FOLLOWS)
+const strengthsOf = (words) => new Map(words.split(' / ').flatMap((part, k) => part.split(' ').filter(Boolean).map((word) => [word, BIND.light[k]])))
+const lights = new Map(Object.entries(LIGHT).map(([to, words]) => [to, strengthsOf(words)]))
+const followers = new Map(Object.entries(FOLLOWS).map(([to, words]) => [to, new Set(words.split(' '))]))
 const segmenters = new Map()
 export function tied(text, to = '') {
   const light = lights.get(to.split('-')[0])
@@ -100,14 +112,21 @@ function cutsOf(text, hyphens, isKorean) {
 
 function bindOf(before, next, { to: whole, isFirst }) {
   const to = whole.split('-')[0]
+  const strengths = lights.get(to)
   const word = before.replace(/^[“"‘'«([]+/u, '')
+  const after = next.replace(/\p{P}+$/u, '')
   if (TITLE.test(before) || INITIAL.test(before)) return BIND.title
-  if (/\d[.,\d]*$/.test(before) && /^[\p{L}%°]{1,3}\b/u.test(next)) return BIND.number
+  if (/^[-–—]$/.test(next)) return /[.…][”’»")]*$/.test(before) ? 0 : BIND.sign
+  if (ITEM.test(before)) return BIND.sign
+  if (/\d$/.test(before) && !strengths?.has(after)) {
+    if (/^[\p{L}%°]{1,3}(?!\p{L})/u.test(next)) return BIND.number
+    if (/^\p{P}*\d{1,3}(?:[.,]\d+)?$/u.test(before) && /^\p{L}/u.test(next)) return BIND.count
+  }
   if (SINGLES.has(to) && /^\p{L}$/u.test(word)) return BIND.single
   if (isFirst && word.length < 4 && /\p{L}$/u.test(word)) return BIND.first
-  if (lights.get(to)?.has(word.toLowerCase())) return BIND.light
-  if (followers.get(to)?.has(next.replace(/\p{P}+$/u, '')) && !/\p{P}$/u.test(before)) return BIND.light
-  return 0
+  if (followers.get(to)?.has(after) && !/\p{P}$/u.test(before)) return BIND.follows
+  if (!isFirst && to !== 'de' && NAME.test(word) && NAME.test(after)) return BIND.name
+  return strengths?.get(word.toLowerCase()) ?? 0
 }
 
 const hangs = (text, by, measure) => {
@@ -134,7 +153,7 @@ export function tokensOf(parts, { to, measure, hyphens = null, isJoined = true, 
       const squeeze = wideBefore && isWide ? besideEachOther(last.text, text) : wideBefore && isNote && HALF_CLOSE.includes(last.text) ? NOTE_CLOSER : 0
       const canBreak = !(isWide && CLOSE.includes(text[0])) && !(CLOSE.includes(text[0]) && !isWide) && !OPEN.includes(last.text.at(-1))
       const kind = wideBefore !== isWide && !isNote && /[\p{L}\p{N}.%)]/u.test(isWide ? last.text.at(-1) : text[0]) && /[\p{L}《「『（]/u.test(isWide ? text : last.text) ? BESIDE_LATIN : wideBefore || isWide ? TRACK : segmenter ? WITHOUT_SPACES : JOINED
-      tokens.push(glue(kind, { w: kind.w + squeeze, canBreak, isFixed: !wideBefore && !isWide, bind: isInner ? BIND.word : 0 }))
+      tokens.push(glue(kind, { w: kind.w + squeeze, canBreak, isFixed: !wideBefore && !isWide, bind: isWide && /\d$/.test(last.text) && /\p{L}/u.test(text) ? BIND.number : isInner || to.startsWith('zh') && (TRAILS.test(text) || LEANS.test(last.text) && /\p{L}/u.test(text)) ? BIND.word : 0 }))
     }
     const cuts = isWide ? [] : cutsOf(text, hyphens, to === 'ko' && isCut && HANGUL.test(text))
     const isPlain = isHung && !isWide && !isRightFirst(to)

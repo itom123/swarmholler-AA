@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -283,8 +282,7 @@ def convert(source, target, folder, *, title="", authors="", timeout=600):
         raise EbookConversionError("Source ebook is missing")
     form = becomes(extension)
     message = f"Converting {extension.upper()} to {form.upper()}"
-    with tempfile.TemporaryDirectory(dir=folder, prefix=".swarmholler-epub-", ignore_cleanup_errors=True) as temporary:
-        work = Path(temporary).resolve()
+    with fsutil.staging(folder, ".swarmholler-epub-") as work:
         (work / "config").mkdir()
         candidate = work / f"book.{form}"
         if form == "pdf":
