@@ -109,6 +109,8 @@ Folio paints the pages of a PDF in a worker, so that the page that turns does no
 - **A book of more than 150 MB gets no painter.** This is the limit of Folio (`LARGE`) for the memory of a phone. Its pages come from the main thread.
 - **If the painter does not work,** Folio writes `painter` and the reason to the console, and paints on the main thread. The book stays readable, but the pages turn less smoothly.
 
+**What it gives.** On 31 December 2026, a fast PC turned nine pages in each of four real scans. Without the painter, two of the books lost 2 to 4 frames at each turn, and the other two almost none. With it, three books lost none, and one lost 1 frame or fewer at most turns. With a processor that is 4 times slower, one book still lost half of the frames that it lost before. A real phone was not tried.
+
 `test_reader_painter.mjs` checks the way of the pieces. The part `pieces` of `tools/reader_check.mjs` opens a scan of 29 MB in Chrome, from the server and from the copy in the browser.
 
 ## The cover of the book
