@@ -29,6 +29,7 @@ FILL_SECONDS = 5
 FREE_DISK_BYTES = 4 * 1024 ** 3
 RIGHT_TO_LEFT = ("ar", "fa", "he", "ja", "ur", "yi")
 SETTLED = "i.metadata_state NOT IN ('queued', 'enriching')"
+IS_KNOWN = "(EXISTS (SELECT 1 FROM page_cuts c WHERE c.sha256=f.sha256) OR EXISTS (SELECT 1 FROM page_cuts c WHERE c.made=f.sha256))"
 HOLDERS = "SELECT f.*, i.language, i.extra FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=? AND i.deleted_at IS NULL"
 
 
@@ -45,7 +46,7 @@ def fill(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO page_cuts(sha256,available_at,created_at) "
         "SELECT f.sha256, ?, ? FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.extension='pdf' AND i.deleted_at IS NULL "
-        "AND NOT EXISTS (SELECT 1 FROM page_cuts c WHERE f.sha256 IN (c.sha256, c.made)) GROUP BY f.sha256", (now, now))
+        f"AND NOT {IS_KNOWN} GROUP BY f.sha256", (now, now))
     conn.commit()
 
 

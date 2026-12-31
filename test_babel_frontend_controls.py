@@ -390,7 +390,7 @@ class SharedPageTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js is not installed")
-        for tests in ("test_page_logic.mjs", "test_found_books.mjs", "test_reader_glass.mjs"):
+        for tests in ("test_page_logic.mjs", "test_upload_pieces.mjs", "test_found_books.mjs", "test_reader_glass.mjs"):
             with self.subTest(tests):
                 done = subprocess.run([node, "--no-warnings", "--test", tests], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
                 if "ERR_UNKNOWN_FILE_EXTENSION" in done.stdout + done.stderr:

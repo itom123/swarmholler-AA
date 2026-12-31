@@ -53,6 +53,7 @@ import reading_shelf  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
 import tablet  # noqa: E402
+import upload_pieces  # noqa: E402
 import translation_api  # noqa: E402
 from translator import Translator  # noqa: E402
 from typefaces import Typefaces  # noqa: E402
@@ -1348,6 +1349,19 @@ def storing_refusal(reason: str, of_upload: bool = False) -> ApiError:
     return ApiError(status, code, message, extra={"ok": False, "error": short} if of_upload else None)
 
 
+def upload_wishes(asked: dict, size: int) -> tuple[str, str, str, str]:
+    kind = str(asked.get("kind", "book"))
+    if kind not in ("book", "journal"):
+        raise ApiError(400, "invalid_request", "Unknown item kind.")
+    filename = clean_filename(asked.get("filename", "upload"))
+    if ext_of(filename) not in ALLOWED_EXT[kind]:
+        raise storing_refusal("unreadable", of_upload=True)
+    if size <= 0:
+        raise ApiError(400, "invalid_request", "The file is empty.", extra={"ok": False, "error": "bad_type"})
+    title = str(asked.get("title") or "").strip()[:1000] or title_from_filename(filename)
+    return kind, filename, title, "public" if asked.get("visibility") == "public" else "private"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "BabelLibrary/1.0"
     protocol_version = "HTTP/1.1"
@@ -1552,7 +1566,7 @@ class Handler(BaseHTTPRequestHandler):
         except reading_shelf.Refused as err:
             self.send_error_json(ApiError(err.status, err.code, err.message, extra=err.extra))
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass
+            self.log_message('"%s" ended before the answer', self.requestline)
         except Exception:
             sys.stderr.write(traceback.format_exc())
             try:
@@ -1796,6 +1810,21 @@ class Handler(BaseHTTPRequestHandler):
         result = operation(conn, body, HERE)
         conn.commit()
         self.send_json(202 if start else 200, result)
+
+    def take_piece(self, conn: sqlite3.Connection, user, upload_id: str, at: str):
+        if not at.isdecimal() or not 0 < self._body_unread <= upload_pieces.PIECE_BYTES:
+            raise ApiError(400, "invalid_request", "This piece does not fit.")
+        length = self._body_unread
+        self.send_json(200, {"received": upload_pieces.add(HERE, conn, user["id"], upload_id, int(at), length, self.body_blocks(length))})
+
+    def answer_upload(self, conn: sqlite3.Connection, user, kept: vault.Kept, visibility: str):
+        if not kept.fresh:
+            self.send_json(409, {"error": "duplicate", "ok": False, "existing_id": kept.item_id, "existingId": kept.item_id})
+            return
+        if visibility == "public":
+            FOLLOWER.tidy()
+        row = conn.execute("SELECT * FROM items WHERE id=?", (kept.item_id,)).fetchone()
+        self.send_json(201, {"ok": True, "item": item_for(conn, user, row)})
 
     def handle_api(self, method: str, path: str, query: dict):
         conn = db()
@@ -2053,20 +2082,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if method == "POST" and path == "/items/upload":
             u = self.require_user(conn)
-            kind = str(query.get("kind", "book"))
-            if kind not in ("book", "journal"):
-                raise ApiError(400, "invalid_request", "Unknown item kind.")
-            filename = clean_filename(query.get("filename", "upload"))
-            if ext_of(filename) not in ALLOWED_EXT[kind]:
-                raise storing_refusal("unreadable", of_upload=True)
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 raise ApiError(400, "invalid_request", "Invalid length.")
-            if length <= 0:
-                raise ApiError(400, "invalid_request", "The file is empty.", extra={"ok": False, "error": "bad_type"})
-            title = str(query.get("title", "")).strip()[:1000] or title_from_filename(filename)
-            visibility = "public" if query.get("visibility") == "public" else "private"
+            kind, filename, title, visibility = upload_wishes(query, length)
             item_id = str(uuid.uuid4())
             try:
                 vault.check_room(HERE, conn, u["id"], length)
@@ -2078,12 +2098,33 @@ class Handler(BaseHTTPRequestHandler):
             except vault.Refused as refused:
                 self.close_connection = self.close_connection or self._body_unread > 0
                 raise storing_refusal(refused.reason, of_upload=True) from None
-            if not kept.fresh:
-                self.send_json(409, {"error": "duplicate", "ok": False, "existing_id": kept.item_id, "existingId": kept.item_id}); return
-            if visibility == "public":
-                FOLLOWER.tidy()
-            row = conn.execute("SELECT * FROM items WHERE id=?", (kept.item_id,)).fetchone()
-            self.send_json(201, {"ok": True, "item": item_for(conn, u, row)})
+            self.answer_upload(conn, u, kept, visibility)
+            return
+        if method == "POST" and path == "/items/uploads":
+            u, body = self.require_user(conn), self.read_json()
+            size = body.get("size") if type(body.get("size")) is int else 0
+            try:
+                upload_id = upload_pieces.begin(HERE, conn, u["id"], *upload_wishes(body, size), size)
+            except vault.Refused as refused:
+                raise storing_refusal(refused.reason, of_upload=True) from None
+            self.send_json(201, {"id": upload_id, "received": 0, "piece": upload_pieces.PIECE_BYTES})
+            return
+        m_upload = re.fullmatch(r"/items/uploads/([0-9a-f-]{36})(/finish)?", path)
+        if m_upload and method == ("POST" if m_upload[2] else "PUT"):
+            u = self.require_user(conn)
+            try:
+                if m_upload[2]:
+                    self.answer_upload(conn, u, *upload_pieces.finish(HERE, conn, u, m_upload[1]))
+                else:
+                    self.take_piece(conn, u, m_upload[1], query.get("at", ""))
+            except vault.Refused as refused:
+                raise storing_refusal(refused.reason, of_upload=True) from None
+            except upload_pieces.Unknown:
+                raise ApiError(404, "not_found", "This upload is not open any more.") from None
+            except upload_pieces.Unfinished:
+                raise ApiError(400, "upload_incomplete", "The upload did not finish. Please try again.", extra={"ok": False, "error": "network"}) from None
+            except upload_pieces.Busy:
+                raise ApiError(503, "busy", "This upload is being stored.") from None
             return
 
         if method == "POST" and path == "/arrivals":
