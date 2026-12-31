@@ -21,6 +21,8 @@ const TURNED = 1.6
 const ENTRY = { gap: 0.9, dots: 0.4, least: 0.8 }
 const SAME_TYPE = 0.06
 const ANCHORED = [0.72, 0.5]
+const INK = { up: 0.74, down: 0.1 }
+const CLASH = { across: 0.6, down: 0.2, dear: 3, same: 0.5, short: 24 }
 const LEADS = [1, 1.05, 1.12, 1.25, 1.5, 3]
 const BOTH = { from: 0.9, to: 0.46, step: 0.02, own: 1.16, said: 1.14, west: 0.94, even: 0.9, least: 0.55, odd: 0.12, gap: 0.29, wider: { space: 0.5, letter: 0.36 } }
 
@@ -618,6 +620,94 @@ function evenScales(blocks, em) {
   return own
 }
 
+const inkOf = ({ x0, x1, y, size }) => ({ x0, x1, y0: y - INK.up * size, y1: y + INK.down * size, size })
+const printOf = ({ lines, h }, { W, H }) => lines.map((line) => ({ x0: W * line.x0, x1: W * line.x1, y0: H * (line.base - INK.up * h), y1: H * (line.base + INK.down * h), size: H * h }))
+
+function isOn(one, other) {
+  const least = Math.min(one.size, other.size)
+  return Math.min(one.x1, other.x1) - Math.max(one.x0, other.x0) > CLASH.across * least && Math.min(one.y1, other.y1) - Math.max(one.y0, other.y0) > CLASH.down * least
+}
+
+const meet = (some, others) => some.reduce((sum, one) => sum + others.filter((other) => isOn(one, other)).length, 0)
+
+function clashes(rows) {
+  const found = new Map()
+  const add = (block, other) => { if (!found.has(block)) found.set(block, new Set()); found.get(block).add(other) }
+  const all = [...rows]
+  all.forEach(([block, own], k) => {
+    if (own.some((one, n) => own.slice(n + 1).some((other) => Math.abs(one.y0 - other.y0) > 0.01 && isOn(one, other)))) add(block, block)
+    for (const [other, theirs] of all.slice(k + 1)) if (meet(own, theirs)) { add(block, other); add(other, block) }
+  })
+  return found
+}
+
+function setAtHome(blocks, how) {
+  const column = { left: Math.min(...blocks.map(({ x0 }) => x0)), right: Math.max(...blocks.map(({ x1 }) => x1)) }
+  const align = blocks.every((block) => block.align === 'middle') ? 'middle' : 'left'
+  const main = blocks.reduce((most, block) => (block.text.length > most.text.length ? block : most))
+  const { h, scale, heights } = main
+  const homes = new Map(blocks.map((block) => [{ ...block, h, scale, heights, align, column, inset: 0, indent: block.lines.length > 1 ? block.indent : 0 }, block]))
+  const flow = flowOf([itemOf({ kind: 'body', blocks: [...homes.keys()] }, { ...how, ruler: () => how.ruler(main) })], how)
+  return flow.draw(flow.find(1)).lines.map((line) => ({ ...line, block: homes.get(line.block) }))
+}
+
+const bitsOf = (text) => {
+  const plain = text.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
+  return new Set(Array.from({ length: Math.max(1, plain.length - 2) }, (_, k) => plain.slice(k, k + 3)))
+}
+
+function isTwice(block, other, print) {
+  const own = bitsOf(block.text)
+  const theirs = bitsOf(own.size > CLASH.short ? other.text : other.lines.filter((_, k) => meet([print.get(other)[k]], print.get(block))).map(({ text }) => text).join(' '))
+  return [...own].filter((bit) => theirs.has(bit)).length >= CLASH.same * own.size
+}
+
+function apart(blocks, lines, how) {
+  const upright = lines.filter(({ isDown }) => !isDown)
+  const rows = new Map()
+  for (const line of upright) rows.set(line.block, [...(rows.get(line.block) ?? []), line])
+  const ink = new Map([...rows].map(([block, own]) => [block, own.map(inkOf)]))
+  let found = clashes(ink)
+  if (!found.size) return { lines, left: [] }
+  const print = new Map(blocks.map((block) => [block, printOf(block, how)]))
+  const isUnder = (block, other) => meet(print.get(block), print.get(other)) > 0 && !isTwice(block, other, print) && !isTwice(other, block, print)
+  const put = (group) => {
+    const made = setAtHome(group, how)
+    for (const block of group) {
+      rows.set(block, made.filter((line) => line.block === block))
+      ink.set(block, rows.get(block).map(inkOf))
+    }
+  }
+  const home = new Set()
+  for (let some = [...found.keys()]; some.length; some = [...clashes(ink).keys()].filter((block) => !home.has(block))) {
+    for (const block of some) {
+      home.add(block)
+      put([block])
+    }
+  }
+  const groups = new Map()
+  for (const [block, others] of clashes(ink)) {
+    for (const other of others) {
+      if (other === block || !isUnder(block, other)) continue
+      const group = new Set([...(groups.get(block) ?? [block]), ...(groups.get(other) ?? [other])])
+      for (const one of group) groups.set(one, group)
+    }
+  }
+  for (const group of new Set(groups.values())) put([...group].sort((one, other) => one.lines[0].base - other.lines[0].base))
+  const left = []
+  const leave = (block) => { rows.delete(block); ink.delete(block); left.push(block) }
+  const worth = ([block, others]) => block.text.length / others.size
+  while ((found = clashes(ink)).size) leave([...found].sort((one, other) => worth(one) - worth(other))[0][0])
+  for (let k = 0; k < left.length; k += 1) {
+    const under = print.get(left[k])
+    for (const [block, own] of [...ink]) {
+      const isLost = isUnder(left[k], block)
+      if (isLost || block.text.length < CLASH.dear * left[k].text.length && !meet(print.get(block), under) && meet(own, under)) leave(block)
+    }
+  }
+  return { lines: [...lines.filter(({ isDown }) => isDown), ...[...rows.values()].flat()], left }
+}
+
 export function setPage(blocks, how) {
   const set = blocks.filter(({ said }) => said?.shares.length)
   const em = evenScales(set, how.em)
@@ -651,8 +741,9 @@ export function setPage(blocks, how) {
   }
   const main = parts.filter(({ flow }) => flow?.main.region.kind === 'body').map(({ flow }) => flow).sort((one, other) => other.lines - one.lines)[0]
   const tone = main && main.lines >= TONED ? { scale: main.made.scale, leading: main.made.leading, lines: main.lines, em } : null
-  const [lines, images] = [parts.flatMap(({ made }) => made.lines), parts.flatMap(({ made }) => made.images)]
+  const images = parts.flatMap(({ made }) => made.images)
+  const { lines, left } = how.layout === 'both' ? { lines: parts.flatMap(({ made }) => made.lines), left: [] } : apart(set, parts.flatMap(({ made }) => made.lines), own)
   const drift = set.find((block) => block.drift)?.drift ?? 0
   if (drift) follow(lines, images, (y) => drift * (y / how.H - 0.5) * how.W)
-  return { lines, images, tone, erased: set.flatMap(({ lines: own }) => own) }
+  return { lines, images, tone, left }
 }

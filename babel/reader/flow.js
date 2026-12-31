@@ -4,6 +4,8 @@ const SMALLER = 0.92
 const APART = 1.45
 const FAR = 2.6
 const INITIAL = 1.7
+const WIDE_WORDS = { gap: [0.6, 3], rows: 3, few: 1.2, many: 3.5, even: 0.4, column: 0.6 }
+const SOLID = [1.12, 0.84]
 const STRAIGHT = 0.006
 const RAISED = { letters: 4, up: 0.75, gap: 0.6, least: 0.12 }
 const FILLED = 0.9
@@ -95,23 +97,56 @@ export function sentencesIn(text) {
   return found
 }
 
+const isInitial = (before, line) => before.b === line.a && before.b - before.a < 5 && before.h > INITIAL * line.h
+
 function withInitials(lines) {
   const found = []
+  let open = null
   for (const line of lines) {
     const before = found.at(-1)
-    const isInitial = before && before.b === line.a && before.b - before.a < 3 && before.h > INITIAL * line.h
-    if (isInitial) found[found.length - 1] = { ...line, a: before.a, x0: Math.min(before.x0, line.x0), initial: { x0: before.x0, x1: before.x1, y0: before.y0, y1: before.y1 } }
-    else found.push(line)
+    if (before && isInitial(before, line)) {
+      const { x0, x1, y0, y1 } = before
+      found[found.length - 1] = { ...line, a: before.a, x0: Math.min(x0, line.x0), initial: { x0, x1, y0, y1 } }
+      open = { ...before, lead: Math.max(0, line.x0 - x0) }
+    } else if (open && line.x0 > open.x1 - 0.5 * line.h && line.x0 < open.x1 + 4 * line.h && line.base > open.y0 && line.base < open.y1) found.push({ ...line, lead: open.lead })
+    else {
+      open = null
+      found.push(line)
+    }
   }
   return found
 }
 
-function isCrossed(lines, from, to, line) {
+const edgeOf = ({ x0, lead = 0 }) => x0 - lead
+
+function wideGaps(near, { h }, place) {
+  const rows = []
+  for (const line of [...near].sort((one, other) => one.base - other.base)) {
+    const row = rows.at(-1)
+    if (row && line.base - row[0].base < 0.4 * h) row.push(line)
+    else rows.push([line])
+  }
+  const isWide = (gap) => gap * place > WIDE_WORDS.gap[0] * h && gap * place < WIDE_WORDS.gap[1] * h
+  const gaps = rows.reduce((sum, row) => sum + row.sort((one, other) => one.x0 - other.x0).slice(1).filter((line, k) => isWide(line.x0 - row[k].x1)).length, 0)
+  return rows.length > WIDE_WORDS.rows ? gaps / rows.length : 0
+}
+
+function isCrossed(lines, from, to, line, place) {
   const middle = (from + to) / 2
   const near = lines.filter((other) => Math.abs(other.base - line.base) < SPREAD.near * line.h && Math.abs(other.base - line.base) > 0.5 * line.h)
-  const covers = near.filter(({ x0, x1 }) => x0 < middle - 0.01 && x1 > middle + 0.01).length
-  const open = new Set(near.filter(({ x1, base }) => x1 <= middle && near.some((other) => other.x0 >= middle && Math.abs(other.base - base) < 0.4 * line.h)).map(({ base }) => Math.round((2 * base) / line.h)))
-  return covers > open.size
+  const over = near.filter(({ x0, x1 }) => x0 < middle - 0.01 && x1 > middle + 0.01)
+  const isLevel = (one, other) => Math.abs(other.base - one.base) < 0.4 * line.h
+  const open = new Map(near.filter((one) => one.x1 <= middle).flatMap((one) => {
+    const after = near.filter((other) => other.x0 >= middle && isLevel(one, other)).map(({ x0 }) => x0)
+    return after.length ? [[Math.round((2 * one.base) / line.h), Math.min(...after)]] : []
+  }))
+  if (over.length > open.size) return true
+  const gaps = open.size ? wideGaps(near, line, place) : 0
+  if (gaps < (over.length ? WIDE_WORDS.few : WIDE_WORDS.many)) return false
+  if (over.length && gaps > WIDE_WORDS.many) return true
+  const starts = [...open.values()]
+  const edge = median(starts)
+  return starts.filter((x0) => Math.abs(x0 - edge) * place < WIDE_WORDS.even * line.h).length < WIDE_WORDS.column * starts.length
 }
 
 export function inOrder(words) {
@@ -119,7 +154,7 @@ export function inOrder(words) {
   if (words.down || lines.some((line, k) => k && line.a < lines[k - 1].b)) return words
   const order = lines.map((_, k) => k)
   const isTurned = (right, left) => !right.turned && !left.turned && !right.down && !left.down && Math.abs(right.base - left.base) < 0.5 * Math.max(right.h, left.h) && left.x1 <= right.x0 + 0.2 * right.h
-    && right.x0 - left.x1 < SPREAD.gap * left.h && isCrossed(lines, left.x1, right.x0, left)
+    && right.x0 - left.x1 < SPREAD.gap * left.h && isCrossed(lines, left.x1, right.x0, left, words.place || 0.66)
   for (let k = 1; k < lines.length; k += 1) if (isTurned(lines[order[k - 1]], lines[order[k]])) [order[k - 1], order[k]] = [order[k], order[k - 1]]
   if (order.every((one, k) => one === k)) return words
   const first = lines[0].a
@@ -134,7 +169,7 @@ export function inOrder(words) {
 }
 
 function onOneRow(before, line, lines, words) {
-  if (!before || line.a - before.b > 2 || line.a < before.b) return false
+  if (!before || line.a - before.b > 2 || line.a < before.b || isInitial(before, line)) return false
   const high = Math.max(before.h, line.h)
   const [first, next] = [before, line].map(({ a, b }) => words.str.slice(a, b).trim())
   const gap = (line.x0 - before.x1) * (words.place || 0.66)
@@ -142,11 +177,11 @@ function onOneRow(before, line, lines, words) {
   const isNext = gap > -0.3 * high && gap < 1.2 * high
   if (Math.abs(before.base - line.base) > (isRaised ? RAISED.up : isNext ? 0.55 : 0.35) * high || line.x0 < before.x0) return false
   if (isRaised && Math.abs(gap) < RAISED.gap * high) return true
-  if (Math.max(before.h, line.h) > UNEVEN * Math.min(before.h, line.h)) return gap > -0.3 * high && gap < SPREAD.gap * line.h && isCrossed(lines, before.x1, line.x0, line)
+  if (Math.max(before.h, line.h) > UNEVEN * Math.min(before.h, line.h)) return gap > -0.3 * high && gap < SPREAD.gap * line.h && isCrossed(lines, before.x1, line.x0, line, words.place || 0.66)
   if (gap <= 0.8 * high) return gap > -SPREAD.lap * line.h
   const isAlone = !lines.some((other) => { const far = Math.abs(other.base - line.base); return far > 0.5 * line.h && far < 2.6 * line.h })
   if (isAlone && gap < 4 * high && !NUMBER.test(first) && !NUMBER.test(next)) return true
-  return gap < SPREAD.gap * line.h && isCrossed(lines, before.x1, line.x0, line)
+  return gap < SPREAD.gap * line.h && isCrossed(lines, before.x1, line.x0, line, words.place || 0.66)
 }
 
 function inRows(lines, words) {
@@ -161,7 +196,7 @@ function inRows(lines, words) {
   return found
 }
 
-const unitsIn = (text) => [...text].reduce((sum, letter) => sum + (HAN.test(letter) ? 2 : /[iljtfrI.,:;'’‘!|()[\]\s-]/.test(letter) ? 0.58 : /[mwMW—…]/.test(letter) ? 1.5 : /\p{Lu}/u.test(letter) ? 1.32 : 1), 0)
+export const unitsIn = (text) => [...text].reduce((sum, letter) => sum + (HAN.test(letter) ? 2 : /[iljtfrI.,:;'’‘!|()[\]\s-]/.test(letter) ? 0.58 : /[mwMW—…]/.test(letter) ? 1.5 : /\p{Lu}/u.test(letter) ? 1.32 : 1), 0)
 
 function evenHeights(lines, words) {
   const place = words.place || 0.66
@@ -280,7 +315,8 @@ function runsOf(lines) {
     const step = last ? line.base - last.base : 0
     const isSame = last && Math.abs(last.x0 - line.x0) < 0.012 && Math.abs(last.x1 - line.x1) < 0.012 && step < 1.8 * Math.min(last.h, line.h)
     const alike = last && Math.max(line.h, last.h) < (isSame ? UNEVEN : LARGER) * Math.min(line.h, last.h)
-    if (last && alike && !line.isEntry && !last.isEntry && !isTitle(last, lines) && step > LEVEL * line.h && step < FAR * line.h && sharesColumn(last, line)) run.push(line)
+    const isFolio = run?.length === 1 && last.base < EDGE.top && NUMBER.test(last.text)
+    if (last && alike && !line.isEntry && !last.isEntry && !isFolio && !isTitle(last, lines) && step > LEVEL * line.h && step < FAR * line.h && sharesColumn(last, line)) run.push(line)
     else runs.push(run = [line])
   }
   return runs
@@ -301,15 +337,15 @@ function parted(run, edge) {
   }
   const steps = run.slice(1).map((line, k) => line.base - run[k].base)
   const usual = median(steps)
-  const [left, right] = [Math.min(...run.map(({ x0 }) => x0)), Math.max(...run.map(({ x1 }) => x1))]
+  const [left, right] = [Math.min(...run.map(edgeOf)), Math.max(...run.map(({ x1 }) => x1))]
   const wide = right - left
   const { h } = run[0]
   const tab = h * run[0].place
-  const isIn = (line) => line.x0 - left > INDENT[0] * tab && line.x0 - left < INDENT[1] * tab
+  const isIn = (line) => edgeOf(line) - left > INDENT[0] * tab && edgeOf(line) - left < INDENT[1] * tab
   const inner = run.filter(isIn).length
   const later = run.filter((line, k) => k && !STOPS.test(run[k - 1].text) && right - run[k - 1].x1 < SHORT * wide && (/^\p{Ll}/u.test(line.text) || HAN.test(line.text[0])))
   const hangs = inner > 0.55 * run.length && run.some((line) => !isIn(line)) && later.filter(isIn).length >= 0.5 * later.length
-  const starts = hangs ? (line) => !isIn(line) : (line, before) => isIn(line) && !(/^\p{Ll}/u.test(line.text) && !STOPS.test(before.text)) && !(isIn(before) && Math.abs(before.x0 - line.x0) < 0.3 * tab && !STOPS.test(before.text))
+  const starts = hangs ? (line) => !isIn(line) : (line, before) => isIn(line) && !(/^\p{Ll}/u.test(line.text) && !STOPS.test(before.text)) && !(isIn(before) && Math.abs(edgeOf(before) - edgeOf(line)) < 0.3 * tab && !STOPS.test(before.text))
   const parts = [[run[0]]]
   for (let k = 1; k < run.length; k += 1) {
     const [before, line] = [run[k - 1], run[k]]
@@ -336,11 +372,23 @@ function isVerse(lines, { left, right }, edge) {
 }
 
 function alignOf(lines, { left, right }) {
-  const [before, after] = [Math.min(...lines.map(({ x0 }) => x0 - left)), Math.min(...lines.map(({ x1 }) => right - x1))]
+  const [before, after] = [Math.min(...lines.map((line) => edgeOf(line) - left)), Math.min(...lines.map(({ x1 }) => right - x1))]
   const wide = right - left
   const isStraight = lines.length > 2 && Math.max(...lines.slice(1).map(({ x0 }) => x0)) - Math.min(...lines.slice(1).map(({ x0 }) => x0)) < STRAIGHT
   if (!isStraight && Math.min(before, after) > 0.04 * wide && Math.abs(before - after) < 0.06 * wide) return 'middle'
-  return before > 0.25 * wide && after < 0.03 * wide ? 'right' : 'left'
+  return !isStraight && before > 0.25 * wide && after < 0.03 * wide ? 'right' : 'left'
+}
+
+function isUnder(line, before) {
+  return Math.min(line.x1, before.x1) - Math.max(line.x0, before.x0) > 0.5 * Math.max(line.x1 - line.x0, before.x1 - before.x0)
+}
+
+function possible(lines) {
+  const steps = lines.slice(1).flatMap((line, k) => (isUnder(line, lines[k]) ? [line.base - lines[k].base] : []))
+  if (steps.length < 2) return lines
+  const pitch = median(steps)
+  if (pitch <= 0 || median(lines.map(({ h }) => h)) <= SOLID[0] * pitch) return lines
+  return Object.assign(lines.map((line) => ({ ...line, h: Math.min(line.h, SOLID[1] * pitch) })), { isPoem: lines.isPoem })
 }
 
 function join(words, lines) {
@@ -387,7 +435,8 @@ function kindOf(lines, text, { size, column, edge, foot, isAlone, isUnder }) {
 }
 
 function withInset(block) {
-  const { lines, column, align, h, x0, x1 } = block
+  const { lines, column, align, h, x1 } = block
+  const x0 = Math.min(...lines.map(edgeOf))
   const least = QUOTED * h * lines[0].place
   if (lines.length < 2 || align !== 'left' || block.kind === 'head' || block.isEntry || x0 - column.left < least) return block
   const right = lines.length > 2 && column.right - x1 > least ? x1 : column.right
@@ -412,7 +461,7 @@ export function blocksOf(words) {
   if (stacked) return downwards(words, stacked)
   const lines = withDrift(linesOf(words)).map((line) => ({ ...line, place: 1 / (words.place || 0.66) }))
   if (!lines.length) return []
-  const sizes = lines.flatMap(({ h, text }) => Array(Math.ceil(count(text) / 8)).fill(h))
+  const sizes = lines.filter(({ text }) => LETTER.test(text)).flatMap(({ h, text }) => Array(Math.ceil(count(text) / 8)).fill(h))
   const size = sizes.length ? median(sizes) : lines[0].h
   const usual = lines.filter(({ h }) => h > SMALLER * size && h < LARGER * size)
   const wholeColumn = (line) => {
@@ -429,7 +478,7 @@ export function blocksOf(words) {
     const edge = ends[Math.floor(BY_HAND.edge * ends.length)] ?? 0
     for (const own of parted(run, Math.max(whole.right, ...run.map(({ x1 }) => x1)))) {
       const isEdge = run.length === 1 && (own[0].base < EDGE.top || own[0].base > EDGE.foot)
-      const part = isEdge && own[0].h < EDGE.least * size ? own.map((line) => ({ ...line, h: EDGE.least * size })) : own
+      const part = isEdge && own[0].h < EDGE.least * size ? own.map((line) => ({ ...line, h: EDGE.least * size })) : possible(own)
       const { text: plain, at } = join(words, part)
       const text = withNoteMarks(plain, known)
       const letters = text.match(LETTERS)?.length ?? 0
@@ -440,7 +489,7 @@ export function blocksOf(words) {
       const kind = part[0].isEntry ? 'caption' : own.isPoem ? 'verse' : kindOf(part, text, { size, column, edge, foot, isAlone: run.length < 3, isUnder: lines.some((other) => sharesColumn(other, part[0]) && part[0].base - other.base > 0.4 * other.h && part[0].base - other.base < TIGHT * other.h) })
       blocks.push(withInset({
         kind, text, at, lines: part, drift: part[0].drift ?? 0, ...boxOf(part), column, align: alignOf(part, column), h: median(part.map(({ h }) => h)),
-        indent: part.length > 1 ? Math.max(0, part[0].x0 - Math.min(...part.slice(1).map(({ x0 }) => x0))) : Math.max(0, part[0].x0 - column.left),
+        indent: part.length > 1 ? Math.max(0, edgeOf(part[0]) - Math.min(...part.slice(1).map(edgeOf))) : Math.max(0, edgeOf(part[0]) - column.left),
         isEntry: part[0].isEntry, isEdge,
       }))
     }

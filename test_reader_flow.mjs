@@ -157,3 +157,51 @@ test('a line of a table of contents knows its dots and its number', () => {
   assert.equal(plain.lines[0].leader, undefined)
   assert.ok(plain.lines[0].until > 0.5)
 })
+
+test('a line whose words stand far apart is one line, and columns stay columns', () => {
+  const lines = [
+    'My visits to the harbour office in the town were spread', 'over five days in the summer of that year and those five', 'long days of quiet reading and careful writing have now', 'become a part of the story that I tell about the place',
+    'close to the sea where the lamps were lit one by one and', 'nobody came down to the quay before the bell had rung', 'and the whole town seemed to stand there and to wait for', 'the first ship to come in with the news from the islands',
+  ]
+  const apart = (text, k) => {
+    const words = text.split(' ')
+    const wide = 0.58 / words.join('').length
+    const gap = 0.22 / (words.length - 1)
+    let x = 0.1
+    return words.map((word) => { const row = { text: word, x0: x, x1: x + word.length * wide, base: 0.12 + 0.02 * k }; x = row.x1 + gap; return row })
+  }
+  assert.deepEqual(texts(lines.flatMap(apart)), [lines.join(' ')])
+  const table = lines.flatMap((text, k) => text.split(' ').slice(0, 4).map((word, n) => ({ text: `${word}ing`, x0: 0.1 + 0.2 * n, x1: 0.25 + 0.2 * n, base: 0.12 + 0.03 * k })))
+  assert.ok(texts([{ text: lines[0], base: 0.06 }, ...table]).every((text) => !text.includes('visitsing toing')))
+})
+
+test('the number of a page above a text is not a part of it', () => {
+  assert.deepEqual(texts([{ text: '131', x0: 0.1, x1: 0.14, base: 0.095 }, ...LONG]), [LONG.join(' ')])
+})
+
+test('type that is higher than its lines gets a size that fits', () => {
+  const [block] = blocksOf(page(LONG.map((text, k) => ({ text, h: 0.03, base: 0.2 + 0.02 * k }))))
+  assert.ok(block.h < 0.02 && block.h > 0.014)
+})
+
+test('a row that a crooked scan gives in pieces does not make its type small', () => {
+  const pieces = [
+    { text: 'as we say', x0: 0.596, x1: 0.7, base: 0.2103, h: 0.0173 }, { text: 'more exactly, the habits by which we keep a harbour and a lamp', x0: 0.115, x1: 0.755, base: 0.2193, h: 0.0167 },
+    { text: 'in the town', x0: 0.161, x1: 0.32, base: 0.2275, h: 0.0167 },
+  ]
+  assert.ok(blocksOf(page(pieces)).every(({ h }) => h > 0.016))
+})
+
+test('a table of numbers does not say how large the text is', () => {
+  const grid = Array.from({ length: 81 }, (_, k) => ({ text: String(1 + (k % 9)), x0: 0.3 + 0.04 * (k % 9), x1: 0.31 + 0.04 * (k % 9), h: 0.028, base: 0.4 + 0.04 * Math.floor(k / 9) }))
+  assert.deepEqual(blocksOf(page([...LONG, ...grid])).map(({ kind }) => kind), ['body'])
+})
+
+test('a right column with a straight edge is set from its left, also below a title over both columns', () => {
+  const side = (rows, x0, x1, from) => rows.map((text, k) => ({ text, x0, x1, base: from + 0.022 * k }))
+  const blocks = blocksOf(page([{ text: 'ON THE CHARACTER OF QUIET HARBOURS AND THEIR LAMPS', x0: 0.2, x1: 0.92, base: 0.05 }, ...side([...LONG, ...NEXT], 0.08, 0.47, 0.12), ...side([...NEXT, ...LONG], 0.53, 0.92, 0.12)]))
+  const right = blocks.at(-1)
+  assert.equal(right.align, 'left')
+  assert.ok(right.column.left > 0.5)
+})
+

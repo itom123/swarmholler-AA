@@ -7,6 +7,10 @@ import { movedTo, sentenceAt, wordsIn } from './babel/reader/placed.js'
 import { page } from './tools/made_up_page.mjs'
 
 const measure = (text, isWide) => (isWide ? 1 : 0.5 * [...text].length)
+const rulerOf = (blocks) => (block) => {
+  assert.ok(blocks.includes(block), 'only a paragraph of the page has a typeface')
+  return measure
+}
 const lay = (text, to, wide, how = {}) => {
   const tokens = tokensOf([{ text, k: 0 }], { to, measure })
   return breakLines(tokens, wide, { measure, ...how }).map((line) => placeLine(line, wide, { isSet: !line.isLast }))
@@ -21,7 +25,7 @@ const setting = (rows, text, to, more = {}) => {
   const words = page(rows)
   const blocks = chain(blocksOf(words), null, null).map((block) => ({ ...block, style: 'a', font: { id: 'times' } }))
   for (const block of blocks) block.said = { block, shares: sharesOf(block, typeof text === 'string' ? block.sentences.map((_, k) => (k ? 'Personne.' : text)) : block.sentences.length === 1 ? [text] : text) }
-  return { W, H, words, blocks, ...setPage(blocks, { W, H, to, size: 1, layout: 'place', words, others: [], hyphens: null, ruler: () => measure, ...more }) }
+  return { W, H, words, blocks, ...setPage(blocks, { W, H, to, size: 1, layout: 'place', words, others: [], hyphens: null, ruler: rulerOf(blocks), ...more }) }
 }
 
 test('a small word on a card stays with the word that follows', () => {
@@ -310,10 +314,82 @@ test('the lines of a table of contents have one size and end before their number
   const blocks = chain(blocksOf(words), null, null).map((block) => ({ ...block, style: 'a', font: { id: 'times' } }))
   const said = ['Der Hafen und sein langes Ufer', 'Literaturverzeichnis', 'Lampen']
   blocks.forEach((block, k) => { block.said = { block, shares: sharesOf(block, [said[k]]) } })
-  const { lines } = setPage(blocks, { W: 660, H: 1000, to: 'de', size: 1, layout: 'place', words, others: [], hyphens: null, ruler: () => measure })
+  const { lines } = setPage(blocks, { W: 660, H: 1000, to: 'de', size: 1, layout: 'place', words, others: [], hyphens: null, ruler: rulerOf(blocks) })
   assert.equal(new Set(lines.map(({ size }) => size.toFixed(4))).size, 1)
   lines.forEach((line, k) => {
     const [{ until }] = blocks[k].lines
     assert.ok(line.x1 < until * 660 && line.leader.from > line.x1 && line.leader.until < until * 660)
   })
+})
+
+const placedOf = ({ lines }) => lines.map(({ x0, x1, y, size, block }) => ({ x0, x1, y0: y - 0.74 * size, y1: y + 0.1 * size, size, block }))
+const collisions = (made) => {
+  const rows = placedOf(made)
+  return rows.flatMap((one, k) => rows.slice(k + 1).filter((other) => { const least = Math.min(one.size, other.size); return Math.min(one.x1, other.x1) - Math.max(one.x0, other.x0) > 0.7 * least && Math.min(one.y1, other.y1) - Math.max(one.y0, other.y0) > 0.4 * least }))
+}
+const twice = (block) => block.sentences.map(([from, to]) => `${block.whole.slice(from, to)} ${block.whole.slice(from, to)}`)
+const laid = (blocks, how = {}) => {
+  const [W, H] = [660, 1000]
+  const own = blocks.map((block) => ({ ...block, style: 'a', font: { id: 'times' } }))
+  for (const block of own) block.said = { block, shares: sharesOf(block, (how.say ?? twice)(block)) }
+  return { ...setPage(own, { W, H, to: 'fr', size: 1, layout: 'place', words: null, others: [], hyphens: null, ruler: rulerOf(own) }), blocks: own }
+}
+const chained = (rows) => chain(blocksOf(page(rows)), null, null)
+
+test('a page never has words on other words, whatever its paragraphs are taken for', () => {
+  const rows = [...ENGLISH.slice(0, 3), ...ENGLISH.slice(0, 3).map((text, k) => ({ text, base: 0.25 + 0.022 * k })), ...ENGLISH.slice(0, 3).map((text, k) => ({ text, base: 0.4 + 0.022 * k }))]
+  const plain = chained(rows)
+  assert.deepEqual(plain.map(({ kind }) => kind), ['body', 'body', 'body'])
+  const faults = [
+    { h: 0.11, kind: 'head' }, { h: 0.11 }, { column: { left: 0.1, right: 0.2 } }, { align: 'right', column: { left: -0.4, right: 0.9 } }, { lines: plain[0].lines, h: 0.05 }, { kind: 'caption', h: 0.07 },
+  ]
+  for (const fault of faults) for (const at of [0, 1, 2]) {
+    const made = laid(plain.map((block, k) => (k === at ? { ...block, ...fault } : block)))
+    assert.equal(collisions(made).length, 0, JSON.stringify([Object.keys(fault), at]))
+    assert.ok(made.blocks.length - made.left.length >= 2, `${JSON.stringify(Object.keys(fault))} at ${at} leaves ${made.left.length}`)
+    assert.ok(made.left.every((block) => !made.lines.some((line) => line.block === block)))
+  }
+})
+
+test('a text that a file has twice stands once', () => {
+  const [block] = chained(ENGLISH.slice(0, 3))
+  const made = laid([block, { ...block, lines: block.lines.map((line) => ({ ...line, base: line.base + 0.004 })) }])
+  assert.equal(collisions(made).length, 0)
+  assert.equal(made.left.length, 1)
+})
+
+test('two paragraphs that share a row of the page both keep their words', () => {
+  const [first] = chained(ENGLISH.slice(0, 3))
+  const rest = ['from the old harbour master, and he kept', 'a lamp in each window of his small house']
+  const row = first.lines.at(-1).base
+  for (const down of [0.001, 0.004]) for (const some of [rest.slice(0, 1), rest]) for (const h of [0.012, 0.016]) {
+    const [second] = chained(some.map((text, k) => ({ text, h, base: row + down + 0.022 * k })))
+    const made = laid([first, { ...second, kind: 'caption' }])
+    assert.equal(collisions(made).length, 0)
+    assert.ok([0, 2].includes(made.left.length), `${JSON.stringify([down, some.length, h])} leaves ${made.left.length}`)
+  }
+})
+
+test('a paragraph that shares its rows with a very large title keeps its size, and the title its word', () => {
+  const rows = [...Array.from({ length: 11 }, (_, k) => ENGLISH[k % 3]), 'and a ship came home with the morning tide.']
+  const [block] = chained(rows.map((text, k) => ({ text, base: 0.2 + 0.022 * k })))
+  const large = { x0: 0.1, x1: 0.6, h: 0.09 }
+  for (const own of [[{ text: 'Morning', base: 0.33 }], [{ text: 'Morning', base: 0.19 }, { text: 'Fishing', base: 0.33 }]]) {
+    const [title] = chained(own.map((line) => ({ ...large, ...line })))
+    const made = laid([{ ...title, kind: 'head' }, block], { say: ({ text }) => [text] })
+    assert.deepEqual([block.lines.length, title.lines.length, collisions(made).length, made.left.length], [12, own.length, 0, 0])
+    assert.ok(made.lines.every(({ size }) => size < 1300 * block.h), JSON.stringify(made.lines.map(({ size }) => Math.round(size))))
+  }
+})
+
+test('a small title that stands in the way does not take a long paragraph with it', () => {
+  const [block] = chained(ENGLISH.slice(0, 3))
+  const title = chained([{ text: 'Harbour', x0: 0.4, x1: 0.6, base: block.lines[0].base - 0.004 }])[0]
+  const made = laid([title, block])
+  assert.ok(made.lines.some((line) => line.block.text === block.text))
+})
+
+test('a page with room for each paragraph is set as before', () => {
+  const made = laid(chained([...ENGLISH.slice(0, 3), ...ENGLISH.slice(0, 3).map((text, k) => ({ text, base: 0.3 + 0.022 * k }))]), { say: (block) => block.sentences.map(([from, to]) => block.whole.slice(from, to)) })
+  assert.deepEqual([made.left.length, collisions(made).length, new Set(made.lines.map(({ size }) => size)).size], [0, 0, 1])
 })

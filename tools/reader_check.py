@@ -68,6 +68,8 @@ ONLY_FOR = {"scan": "pieces"}
 SCAN_PAGES, SCAN_WIDTH, SCAN_HEIGHT = 120, 400, 600
 OUTSIDE = "https://example.org/tide?day=1"
 LINKED_PAGES = (3, 20)
+CAPPED_PAGE, CAP_SIZE = 5, 59
+CAPITALS = {"I": 0.33, "J": 0.39, "F": 0.56, "P": 0.56, "S": 0.56, "E": 0.61, "L": 0.61, "T": 0.61, "Z": 0.61, "M": 0.89, "W": 0.94}
 
 
 def paragraphs(chance: random.Random, count: int) -> list[str]:
@@ -86,13 +88,22 @@ def bound(parts: list[bytes], info: int) -> bytes:
     return out.getvalue()
 
 
+def capped(rows: list[str]) -> list[str]:
+    rows = [rows[0], *(row.lower() for row in rows[1:])]
+    left = 62 + round(CAPITALS.get(rows[0][0], 0.72) * CAP_SIZE)
+    beside = [f"BT /F1 11 Tf {left} {530 - 16 * n} Td ({(row[1:] if n == 0 else row)[:46]}) Tj ET" for n, row in enumerate(rows[:3])]
+    beside.insert(1, f"BT /F1 {CAP_SIZE} Tf 60 498 Td ({rows[0][0]}) Tj ET")
+    return beside + [f"BT /F1 11 Tf 60 {530 - 16 * n} Td ({row[:62]}) Tj ET" for n, row in enumerate(rows) if n > 2]
+
+
 def made_up_pdf(title: str, author: str, chance: random.Random, links: bool = False) -> bytes:
     pages = CHAPTERS * 8
     first = 5
     contents, chapters = [], range(CHAPTERS)
     for page in range(pages):
         lines = [f"BT /F1 20 Tf 60 570 Td ({title if page == 0 else f'Chapter {page // 8 + 1}'}) Tj ET"] if page % 8 == 0 else []
-        lines += [f"BT /F1 11 Tf 60 {530 - 16 * n} Td ({line[:62]}) Tj ET" for n, line in enumerate(paragraphs(chance, 28))]
+        rows = paragraphs(chance, 28)
+        lines += capped(rows) if page + 1 == CAPPED_PAGE else [f"BT /F1 11 Tf 60 {530 - 16 * n} Td ({line[:62]}) Tj ET" for n, line in enumerate(rows)]
         contents.append(zlib.compress("\n".join(lines).encode()))
     marks = first + 2 * pages
     parts = [

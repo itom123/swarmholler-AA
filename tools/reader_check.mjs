@@ -1811,6 +1811,13 @@ async function translation() {
     return [glass, wrong, same('the first press', asks, { go: true, look: false, isOn: 'false' }), is('nothing stands on the page', lines > 20), is(`the page did not change (${change})`, change > 0.05), await strangers(page)]
   })
   if (!opened) return page.close()
+  await check('a large first letter belongs to its paragraph, and does not make it large', async () => {
+    const { first, sizes, left } = await page.inside((_window, { translation }) => {
+      const { read: { blocks }, placed } = translation.leaf(5)
+      return { first: { text: blocks[0].text, kind: blocks[0].kind, lines: blocks[0].lines.length }, sizes: placed.lines.map(({ size }) => size), left: placed.left.length }
+    })
+    return [is(`the page begins with ${JSON.stringify(first)}`, first.kind === 'body' && first.lines > 3 && /^\p{Lu}\p{Ll}{2}/u.test(first.text)), is(`the sizes are ${sizes}`, Math.max(...sizes) < 1.3 * Math.min(...sizes)), same('paragraphs in the original', left, 0)]
+  })
   await check('the next press brings the same original back, and one more the translation', async () => {
     const before = await seen('translation-before')
     await press()

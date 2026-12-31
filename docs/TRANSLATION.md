@@ -29,9 +29,10 @@ The translation is painted **into the picture of the page**. It is not a layer a
 | Module in `babel/reader/` | Task |
 | --- | --- |
 | `translate.js` | The sign, the state of each page, and the order of work: the pages in view first, then two turns ahead and one back |
+| `caps.js` | Gives [a large first letter](#a-large-first-letter) back to its paragraph |
 | `flow.js` | Makes paragraphs, headings, notes, captions and columns from the lines of a page, and sentences from the paragraphs. A sentence that runs over the page is one sentence |
 | `wording.js` | Asks the server for the sentences that are not here yet |
-| `fit.js` | Sets the translation: one size and one leading for the running text, headings, contents pages, quotations and poems |
+| `fit.js` | Sets the translation: one size and one leading for the running text, headings, contents pages, quotations and poems. Then it [checks the finished page](#the-last-check-of-each-page) |
 | `lines.js` | [Breaks the lines](#the-lines-and-the-ragged-edge) |
 | `typeface.js` | [Finds the typeface](#the-typeface) |
 | `straight.js` | Measures how crooked a scan is, and how far its text lies from its ink |
@@ -86,6 +87,33 @@ We did not take these things:
 - **Its extra cost for deep notches.** About 2,800 tries with other costs gave no calmer edge without more lines that end with a small word.
 
 The lists are a copy. Nothing follows newer versions of the project.
+
+### A large first letter
+
+Many books start a chapter with a letter that is two or three lines high. The engine joins this letter with the line that stands on the same height, and gives the whole line the size of the letter. The reader then saw a giant heading in the middle of a paragraph. On 31 December 2026 this broke the first pages of a book: giant words lay on lines that were pressed into the rest of the room.
+
+`caps.js` compares the size of each line with the width of its letters. If they do not fit, it asks the engine for the size of each piece of text. The line gets the size and the place that most of its letters have, and the large letter goes to the start of the first line beside it. A page without such a line is not touched.
+
+Three rules in `flow.js` help here too:
+
+- Type cannot be higher than the distance between its lines permits (`SOLID`). This counts only for lines that stand under each other: a crooked scan can give one row in pieces.
+- A number alone at the top of a page is the page number, not the start of the text.
+- Words far apart in one row are one row of a table or a drawing, not columns. Columns start on the same edge in more than one row.
+
+### The last check of each page
+
+No rule knows every book. Thus `fit.js` looks at each page after it is set, before anybody sees it (`apart`):
+
+1. Does a line lie on another line? A small touch is permitted (`CLASH`).
+2. If yes, each paragraph that is concerned is set again in its own place, in the room that its original had.
+3. If two paragraphs share a printed row, they are set together in their common room, with the size of the longer one.
+4. If a paragraph still does not fit, it stays in the original. The rest of the page is translated. The paragraph with the least text gives way first.
+
+**The check never loses words.** To remove the ink of one paragraph also removes the row that it shares with another. Thus two such paragraphs are both translated, or both stay in the original. Only a text that the file has twice stands once (`isTwice`).
+
+The layout with the original between the lines has no such check, because there the two texts share the room.
+
+**Measure a change of the page over many books.** A rule that repairs one book can break another. Before and after each change of `flow.js`, `fit.js`, `lines.js` or `caps.js`, set some pages of every book in the library with the old and the new code, and count the lines that lie on each other, the very large ones and the very small ones. The layout audit in `browser-checks/reader/audit` does this in about a minute. It uses made-up translations, so it needs no model. Then look at some of the changed pages in the real reader, old beside new: the audit does not see the typeface, the ink or the eraser. For this change, with 2,439 pages of 852 books: 1,715 lines touched other lines before, 52 after. 90 of 100 pages stayed exactly as they were, and no page got worse.
 
 ### Scans
 
@@ -196,8 +224,8 @@ A picture that comes late must not replace a newer one. Each page thus has a tur
 ## Tests
 
 - `test_babel_translation.py`: the server, with a made-up model. `test_babel_echoes.py` and `test_babel_xray.py`: the echoes. `test_translate_upstream.py` and `test_issues.py`: the fork.
-- `test_reader_flow.mjs`, `test_reader_fit.mjs`, `test_reader_straight.mjs`, `test_reader_wording.mjs`: the page.
-- `tools/reader_check.py --parts translation`: the sign, the direction and its three changes, the settings, the long press, the marker, an EPUB, the X-ray that comes with the first translation, and a phone, in Chrome. The made-up model writes each word backwards, so the check can compare each paragraph.
+- `test_reader_flow.mjs`, `test_reader_caps.mjs`, `test_reader_fit.mjs`, `test_reader_straight.mjs`, `test_reader_wording.mjs`: the page.
+- `tools/reader_check.py --parts translation`: the sign, the direction and its three changes, a large first letter, the settings, the long press, the marker, an EPUB, the X-ray that comes with the first translation, and a phone, in Chrome. The made-up model writes each word backwards, so the check can compare each paragraph.
 
 ## Limits
 
@@ -205,6 +233,8 @@ A picture that comes late must not replace a newer one. Each page thus has a tur
 - The words inside a picture stay original.
 - An echo of one word, or of two or three very usual words, is not always found. If the grammar needs another form, the wording changes a little from place to place.
 - A bad text layer gives a bad translation. The model repairs broken words, not missing lines.
+- A large first letter becomes a usual letter in the translation.
+- In a magazine or a picture book with text in many small places, some of it can stay in the original.
 - Bold or italic words inside a paragraph lose their style. A whole bold or italic paragraph keeps it.
 - With the original between the lines, long texts make small letters. A vertical page has no such layout.
 - The mark on the translation covers the whole sentence. The mark itself stays on the words of the original.
