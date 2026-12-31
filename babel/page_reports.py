@@ -12,8 +12,6 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
 from translator import LANGUAGES
 
 MAX_PAGES, MAX_PAGES_BYTES = 60, 64 * 1024
@@ -85,6 +83,8 @@ def put(data_dir: Path, sighting: dict[str, Any], picture: bytes = b"") -> None:
 
 
 def plain(data: bytes) -> bytes:
+    from PIL import Image
+
     held = io.BytesIO()
     try:
         with Image.open(io.BytesIO(data), formats=("JPEG",)) as image:
