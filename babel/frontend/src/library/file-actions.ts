@@ -113,9 +113,9 @@ export async function leaveItems(list: readonly Item[]) {
   if (failed) toast.error(FILES.failed(failed))
 }
 
-export async function rejectCover({ id }: Item) {
+export async function removeCover({ id }: Item) {
   const show = (shown: boolean) => didWork(() => actions.showCover(id, shown))
-  if (await show(false)) toast(FILES.coverGone, { action: { label: FILES.undo, onAction: () => { void show(true) } } })
+  if (await show(false)) toast(FILES.coverRemoved, { action: { label: FILES.undo, onAction: () => { void show(true) } } })
 }
 
 export function useSelection(list: readonly Item[]) {

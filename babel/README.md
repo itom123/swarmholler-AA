@@ -408,7 +408,7 @@ Many scans and digital editions start with the title page. The owner decided on 
 
 A search is made once. It is made again if title, authors, ISBN, year or publisher of the entry change, or if `RECIPE` in `cover_search.py` changes. The cover stays until the new answer is there, and goes if it is not sure any more. A source that refuses to answer is asked later: its silence does not count as "no picture", because it could have a different one. A book whose pages are [still being read](#full-text-of-a-scan) waits, unless the entry has an ISBN. A service that is away costs no attempt. Only the ISBN, or title and first author, leave the PC. `BABEL_COVER_SEARCH=0` sets it to off.
 
-**A wrong cover.** An administrator selects **This is not the cover** in the menu of the book. The book then has our jacket, for all members. Undo brings the cover back.
+**A wrong cover.** An administrator selects **Remove cover** in the menu of the book. The book then has our jacket, for all members. Undo brings the cover back.
 
 `BABEL_COVERS=0` in `.env` sets the feature to off. Covers that are made stay in use.
 

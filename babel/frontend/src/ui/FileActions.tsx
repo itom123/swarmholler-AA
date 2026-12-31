@@ -7,7 +7,7 @@ import { toast } from '@/app/toast'
 import { FILES } from '@/copy/files'
 import { copyWithToast } from '@/library/clipboard'
 import {
-  addToVault, canManage, canPreview, copyCitation, downloadItems, itemLink, leaveItems, previewPath, purgeItems, rejectCover, removedByAdmin, restoreItems,
+  addToVault, canManage, canPreview, copyCitation, downloadItems, itemLink, leaveItems, previewPath, purgeItems, removeCover, removedByAdmin, restoreItems,
   setItemsVisibility, splitFileName, titleOf, trashItems, type Selection,
 } from '@/library/file-actions'
 import { openBook, useCanRead } from '@/library/reader'
@@ -152,7 +152,7 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
         checksum,
         '-',
         kept && { label: FILES.leave, onSelect: leave },
-        viewer?.role === 'admin' && !!item.file.cover && { label: FILES.wrongCover, onSelect: () => void rejectCover(item) },
+        viewer?.role === 'admin' && !!item.file.cover && { label: FILES.removeCover, onSelect: () => void removeCover(item) },
         manage && { label: visibilityLabel, onSelect: toggleVisibility },
         manage && { label: FILES.trash, onSelect: trash, destructive: true },
       ]
