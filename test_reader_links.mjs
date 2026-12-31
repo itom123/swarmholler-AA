@@ -9,6 +9,7 @@ const FAKES = {
   './realm.js': 'export const host = { outside: (address) => w.said.push(`outside ${address}`) }',
   './slip.js': 'export const isOpen = () => false',
   './store.js': 'export const getMade = async () => null',
+  './xray.js': 'export const xray = { linksOn: () => w.names ?? [] }',
 }
 registerHooks({
   resolve: (specifier, context, next) => (FAKES[specifier] ? { url: `fake:${encodeURIComponent(specifier)}`, shortCircuit: true } : next(specifier, context)),
@@ -207,6 +208,17 @@ test('a tap on a link goes to its page, a tap beside it does what it did before'
   reader.tap(110, 110, 'mouse')
   await wait(220)
   assert.deepEqual(said, ['tap as before', 'page 40'])
+})
+
+test('a tap on a name opens its card and turns no page, and the links of the book still work', async () => {
+  const { reader, said } = await reading({ notes: [noted({ dest: 'here' })] })
+  globalThis.w.names = [{ boxes: [{ x0: 0.5, x1: 0.6, y0: 0.5, y1: 0.55 }], open: (spot) => said.push(`card at ${spot.map(Math.round)}`) }]
+  reader.tap(210, 315, 'mouse')
+  await wait(480)
+  reader.tap(110, 110, 'mouse')
+  await wait(220)
+  reader.leap(41)
+  assert.deepEqual(said, ['card at 220,330,30', 'page 40', 'page 41'])
 })
 
 test('an address outside only asks', async () => {

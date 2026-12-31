@@ -21,6 +21,7 @@ sys.path.append(str(ROOT / "babel"))
 import translation_api
 import translator
 import typefaces
+import xray
 from translator import About, Book, Chunk, Piece, Translator, Trouble
 
 OWNER, MEMBER, GUEST = made.OWNER, made.MEMBER, made.GUEST
@@ -232,7 +233,14 @@ class Service(test_babel_tablet.TabletCase):
         crew.start(self.server.DATA_DIR / "translations")
         self.enterContext(patch.object(self.server, "TRANSLATOR", crew))
         self.enterContext(patch.object(translator, "HOLD_SECONDS", 20))
+        self.xrays = xray.Xrays(crew, read=lambda stored, data: ["Harbour House was late. " * 60])
+        self.enterContext(patch.object(self.server, "XRAYS", self.xrays))
         self.book, _ = self.file("Harbour", f"%PDF {self.id()}".encode(), visibility="public")
+        for who in (OWNER, MEMBER):
+            self.direct("fr", who=who)
+
+    def direct(self, to, who=OWNER, status=200, **more):
+        return self.ask("/translation/direction", {"book": self.book, "to": to, **more}, who, status)
 
     def text(self, *sentences, who=OWNER, status=200, **more):
         return self.ask("/translation/text", {"book": self.book, "to": "fr", "pieces": [{"kind": "body", "text": list(sentences)}], **more}, who, status)
@@ -242,6 +250,7 @@ class Service(test_babel_tablet.TabletCase):
         self.assertEqual(json.loads(self.model.asked[0][1]["content"])["book"]["title"], "Harbour")
         secret, _ = self.file("Secret", b"%PDF secret", visibility="private")
         self.assertEqual(self.text("It was late.", who=MEMBER, status=404, book=secret)["error"]["code"], "no_item")
+        self.assertEqual(self.ask("/translation/direction", {"book": secret, "to": "fr"}, MEMBER, 404)["error"]["code"], "no_item")
         self.assertEqual(self.text("It was late.", status=404, book="0" * 36)["error"]["code"], "no_item")
 
     def test_it_needs_a_member_a_token_and_their_own_account(self):
@@ -267,14 +276,63 @@ class Service(test_babel_tablet.TabletCase):
             self.assertEqual(self.text("It was late.", status=503)["error"]["code"], "disabled")
         self.assertTrue(self.ask("/translation/choice", method="GET")["enabled"])
 
+    def choice(self, who=OWNER, **patch_said):
+        return self.ask("/translation/choice", patch_said or None, who=who, method="PUT" if patch_said else "GET")["choice"]
+
     def test_each_member_has_their_own_settings(self):
-        first = self.ask("/translation/choice", {"to": "de", "books": {self.book: True}}, method="PUT")["choice"]
-        self.assertEqual(first, {"to": "de", "books": {self.book: True}})
-        second = self.ask("/translation/choice", {"size": 9, "ink": "blue", "layout": "nonsense", "always": ["en", 3, "en"]}, method="PUT")["choice"]
-        self.assertEqual(second, {"to": "de", "books": {self.book: True}, "size": 1.3, "ink": "blue", "always": ["en"]})
-        self.assertEqual(self.ask("/translation/choice", method="GET")["choice"], second)
-        self.assertEqual(self.ask("/translation/choice", who=MEMBER, method="GET")["choice"], {})
+        book = {"to": "fr", "used": ["fr"], "left": 3}
+        self.assertEqual(self.choice(books={self.book: {"on": True, "xray": True}})["books"][self.book], {**book, "on": True, "xray": True})
+        second = self.choice(size=9, ink="blue", layout="nonsense", xray={"kinds": ["place", "nonsense", "person"], "mentions": "all", "ahead": 1})
+        self.assertEqual((second["size"], second["ink"], second["xray"]), (1.3, "blue", {"kinds": ["person", "place"], "mentions": "all"}))
+        self.assertNotIn("layout", second)
+        self.assertEqual(self.choice(xray={"ahead": True})["xray"], {"kinds": ["person", "place"], "mentions": "all", "ahead": True})
+        other = self.choice(who=MEMBER)
+        self.assertEqual((other["books"][self.book], other.get("size"), other.get("xray")), (book, None, None))
         self.refused(400, "invalid_request", "/translation/choice", ["to"], method="PUT")
+
+    def test_a_book_is_translated_only_into_the_language_that_its_reader_chose(self):
+        self.assertEqual(self.text("It was late.", to="ko", status=409)["error"]["code"], "no_direction")
+        self.assertEqual(self.model.asked, [])
+        self.assertEqual(self.direct("ko")["book"], {"to": "ko", "used": ["fr", "ko"], "left": 2})
+        self.assertEqual(self.text("It was late.", to="ko")["texts"], {"0": ["[It was late.]"]})
+        self.assertEqual(self.text("It was late.", to="ko", who=MEMBER, status=409)["error"]["code"], "no_direction")
+
+    def test_each_reader_changes_the_language_of_a_book_three_times(self):
+        self.assertEqual([self.direct(to)["book"]["left"] for to in ("ko", "de", "ja")], [2, 1, 0])
+        self.assertEqual(self.direct("es", status=409)["error"]["code"], "no_changes_left")
+        self.assertEqual(self.direct("ko")["book"], {"to": "ko", "used": ["fr", "ko", "de", "ja"], "left": 0})
+        self.assertEqual(self.direct("es", who=MEMBER)["book"]["left"], 2)
+        with patch.dict(os.environ, {"BABEL_TRANSLATION_CHANGES": "4"}):
+            self.assertEqual(self.direct("es")["book"]["left"], 0)
+
+    def test_settings_cannot_add_a_language_or_a_change(self):
+        said = self.choice(books={self.book: {"on": True, "to": "es", "used": ["es"], "left": 9}})
+        self.assertEqual(said["books"][self.book], {"to": "fr", "used": ["fr"], "on": True, "left": 3})
+        self.assertEqual(self.text("It was late.", to="es", status=409)["error"]["code"], "no_direction")
+
+    def test_the_next_book_in_the_same_language_starts_with_the_same_direction(self):
+        self.direct("ko", **{"from": "es"})
+        self.direct("en", **{"from": "ko"})
+        self.direct("en", **{"from": "../x"})
+        self.assertEqual(self.choice()["pairs"], {"es": "ko", "ko": "en"})
+
+    def test_settings_of_the_first_version_still_count(self):
+        home = self.server.DATA_DIR / "translations" / "members"
+        (home / f"{MEMBER}.json").write_text(json.dumps({"to": "de", "always": ["en"], "books": {self.book: True}}), encoding="utf-8")
+        self.assertEqual(self.choice(who=MEMBER), {"to": "de", "books": {self.book: {"on": True, "to": "de", "used": ["de"], "left": 3}}})
+        self.assertEqual(self.text("It was late.", to="de", who=MEMBER)["texts"], {"0": ["[It was late.]"]})
+
+    def test_the_index_of_a_book_is_for_those_who_can_read_it(self):
+        self.model.answers = [lambda said: json.dumps({"gist": "", "items": []})] * 9
+        for body in ({"book": self.book}, {"book": self.book, "to": "fr", "stage": "nonsense", "at": 0.5}):
+            self.assertIn(self.ask("/translation/xray", body)["state"], ("reading", "ready"))
+        secret, _ = self.file("Secret", b"%PDF secret", visibility="private")
+        self.assertEqual(self.ask("/translation/xray", {"book": secret}, MEMBER, 404)["error"]["code"], "no_item")
+        self.assertEqual(self.ask("/translation/xray", {"book": self.book, "to": "ko"}, OWNER, 409)["error"]["code"], "no_direction")
+        for ids in (None, [], ["../x"], ["ab12cd34"] * 25):
+            with self.subTest(ids=ids):
+                self.assertEqual(self.ask("/translation/xray/more", {"book": self.book, "to": "fr", "ids": ids}, OWNER, 400)["error"]["code"], "invalid_request")
+        self.assertEqual(self.ask("/translation/xray/more", {"book": self.book, "to": "fr", "ids": ["ab12cd34"]})["more"], {})
 
     def test_two_devices_that_save_at_once_lose_nothing(self):
         names = [f"{number:08d}" for number in range(24)]

@@ -9,7 +9,7 @@ const OPENERS: Record<string, string> = {
   'light-pop': '#light-btn',
   goto: '#rb-pages',
   'ink-pop': '.tray-tools [aria-expanded="true"][aria-pressed="true"]',
-  panel: '#bar [aria-pressed="true"]:not(#rb-bookmark, #rb-tablet, #rb-translate)',
+  panel: '#bar [aria-pressed="true"]:not(#rb-bookmark, #rb-tablet, [data-sign])',
 }
 const GLIDE_MS = 460
 const FADE: KeyframeAnimationOptions = { duration: 220, easing: 'ease' }

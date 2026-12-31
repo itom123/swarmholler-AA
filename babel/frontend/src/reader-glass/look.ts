@@ -7,7 +7,7 @@ const BUTTONS = ['bar-name', 'flag-tip', 'tray-mini']
 const SOLID = '.btn, .more:not(.back), #panel-close, #panel-tools .ib, #lp-dark, .ib[data-lines], .ib[data-clock], .ib[data-reset], .ib[data-add], .ib[data-act="create"], .ib[data-act="pe-reset"], .ib[data-act="copy-notes"]'
 const PICTURES = ':is(#lp-lights, #lp-wall, #lp-board, .inks, .leads, .cloths, .kinds, .papers, .styles, .covers, .faces) > :is([aria-checked="true"], [aria-pressed="true"]), .thumbs .here'
 const FRAMED = '.pg, .pic, canvas, i'
-const LIT = '.ib[id]:is([aria-pressed="true"], [aria-expanded="true"]):not(#rb-bookmark, #rb-tablet, #rb-translate)'
+const LIT = '.ib[id]:is([aria-pressed="true"], [aria-expanded="true"]):not(#rb-bookmark, #rb-tablet, [data-sign])'
 
 const all = <T extends HTMLElement>(selector: string, within: ParentNode = document) => [...within.querySelectorAll<T>(selector)]
 const byId = (ids: string[]) => ids.map((id) => document.getElementById(id)).filter((el) => el !== null)

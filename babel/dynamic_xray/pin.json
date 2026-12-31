@@ -1,0 +1,24 @@
+{
+  "fork": "itom123/dynamic-xray",
+  "parent": "smartscripts-nl/dynamic-xray",
+  "commit": "0d84e12491c721937e3b09bdc07f2119740306c4",
+  "rules": {
+    "getNameVariants": "12107083535c7c15",
+    "_doStrongMatchCheck": "091ebf2712d6814d",
+    "_doWeakMatchCheck": "c0a04a41d4f749e3",
+    "addFamilyNameNeedle": "6f372f62e439e9b2",
+    "getNeedleString": "f3bfd903a4d85430",
+    "getNeedleStringPlural": "fdb9b5ea7163dca1",
+    "isSingularOrPluralMatch": "ff747abceef60bdd",
+    "haystackItemPartlyMatches": "d3383fe60498f555",
+    "getXrayItemNameVariants": "afe395d20738c422",
+    "populateNeedles": "ce66bb171b099858",
+    "collectionSortAndPurge": "a296f7669ad1f4eb",
+    "matchItemToTappedWord": "301c39151abed5ff",
+    "addMatchingPropsForName": "526b8137733ab5a9",
+    "addMatchingPropsForAliasesAndShortNames": "3260241841ab5728",
+    "getNameParts": "bd298276b4b2311d",
+    "splitByCommaOrSpace": "d4d041aa498c75bb",
+    "getNameSwapped": "0cf24db7632974d3"
+  }
+}

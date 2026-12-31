@@ -30,6 +30,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `babel/frontend/src/reader-glass/` | [The glass of the controls](#the-glass-of-the-controls) in the reader |
 | `tools/reader_upstream.py`, `tools/issues.py` | Bring [newer versions of Folio](#newer-versions-of-folio) |
 | `babel/translator.py`, `translation_api.py`, `typefaces.py` | The words and the typefaces of a [translation](TRANSLATION.md) |
+| `babel/xray.py` | The index of people, places and terms for the [X-ray](XRAY.md) |
 | `tools/reader_check.py`, `reader_check.mjs`, `reader_answers.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
 
 | Module in `babel/reader/` | Task |
@@ -62,7 +63,10 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `tablet.js` | The [notes of the tablet](PAPER.md#in-the-reader) as a layer of the pages |
 | `lights.js` | The colours of highlighters, for the reader and for [notebooks](PAPER.md#notebooks) |
 | `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large, or the original of a translated sentence |
-| `translate.js`, `flow.js`, `wording.js`, `fit.js`, `typeface.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js` | [The translation](TRANSLATION.md) in the lines of a page |
+| `translate.js`, `flow.js`, `wording.js`, `fit.js`, `lines.js`, `typeface.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js` | [The translation](TRANSLATION.md) in the lines of a page |
+| `xray.js`, `names.js`, `marking.js`, `nameline.js`, `namecard.js`, `namelist.js` | [The X-ray](XRAY.md): the names on a page, their marks and their cards |
+| `signs.js`, `knobs.js` | A sign with two presses, and the parts of its settings |
+| `about.js`, `deeper.js` | [The window "i"](#the-window-i) in levels |
 | `level.js` | [The stacks below a page that turns](#the-stacks-below-a-page-that-turns) |
 | `glance.js` | [A look at the edges](#a-look-at-the-edges) of the book on a phone |
 | `rotate.js` | [A screen that turns](#a-screen-that-turns): the book, the edges of the screen and the pages |
@@ -414,6 +418,15 @@ Folio's interface is not our interface. These rules hold for each version:
 - **Folio does not change stored covers.** It wants to look at each stored EPUB again and to replace some covers and cloth colours (`plainCovers`). Covers and colours come from the library, and this work can disturb a book that is typeset again at the same time. Thus `boot.js` switches it off.
 
 **To show a new control of Folio:** add its selector to `parts.js`, give it our look in `skin.css`, and look at it on a computer and a phone, light and dark. If it is a switch, a slider, a choice or a button, make sure that `look.ts` finds it. [UI.md](UI.md) has the design rules.
+
+### The window "i"
+
+The window "i" is about the book, not about the reading. It opens short, and each large part has its own level.
+
+- **The first level** has the cover, the title, what the book is, and four rows at most: *Show in library*, *Cover and binding*, *Paper* and *Type*. A row shows its value, for example the colour of the cloth.
+- **A row opens a level.** The title of the window changes, and an arrow beside it leads back to the same place. `deeper.js` makes the levels and `about.js` sorts the parts of the engine into them. No control of the engine is lost.
+- If the engine draws the window again while a level is open, the level stays open.
+- **The translation and the X-ray are not in this window.** Each has its own sign in the bar. A press switches it, and a right-click or a long press opens its settings (`signs.js`). A new function with settings of its own gets the same two presses.
 
 ## The glass of the controls
 

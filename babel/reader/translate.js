@@ -1,4 +1,3 @@
-import { nameIt } from '../js/icons.js'
 import { InkLayer, TOOL_KIND } from '../js/ink.js'
 import { PageTextures } from '../js/pagetex.js'
 import { renderQueue } from '../js/pdfdoc.js'
@@ -8,7 +7,9 @@ import { call } from './account.js'
 import { isEast, setPage } from './fit.js'
 import { blocksOf, chain, inOrder, languageOf, moveLines, pieceOf, sharesOf } from './flow.js'
 import { itemOf } from './forms.js'
+import { drawMarks } from './nameline.js'
 import { letGo, lineInk, overprint } from './overprint.js'
+import { sign, tellOnce } from './signs.js'
 import * as slip from './slip.js'
 import { faceFor, fontsOf, heightOf, isHeavy, load, recognise, remember, remembered, rulerFor, styleBlocks, styleInPrint, wordShapes } from './typeface.js'
 import { closest, isTranslated, movedTo, ownWords, sentenceAt } from './placed.js'
@@ -18,20 +19,25 @@ import { wording } from './wording.js'
 const HIGH = 1000
 const WORDS_MS = 9000
 const HOLD_MS = 420
-const PRESS_MS = 480
 const SAVE_MS = 700
 const AGAIN_MS = 6000
 const TURN_MS = 160
 const AHEAD = [1, 2]
 const MOST_PAGES = 40
 const STUDY_LINES = 26
-const START = { layout: 'place', face: 'auto', ink: 'print', heads: true, notes: true, captions: true, size: 1, faint: 0.6, always: [], books: {} }
+const TONES = 'folio.translation.tones'
+const TONE_SHARE = 0.35
+const TONES_LEAST = 4
+const TONES_MOST = 80
+const START = { layout: 'place', face: 'auto', ink: 'print', heads: true, notes: true, captions: true, size: 1, faint: 0.6, pairs: {}, xray: {}, books: {} }
 const PARTS = { head: 'heads', note: 'notes', caption: 'captions' }
 export const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 5.9h9.2M8.2 3.7v2.2M11 5.9c-.8 3.6-3.4 6.4-7 8M5.4 8.9c1 2.2 3 4.1 5.5 5"/><path d="m11.6 20.4 4.1-10.2 4.1 10.2M13 17.1h5.4"/></svg>'
 
 const PATTERNS = new URL('../assets/type/hyph-en.txt', import.meta.url).href
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+
+const keptTones = () => { try { return JSON.parse(localStorage.getItem(TONES)) ?? {} } catch { return {} } }
 
 export const translation = { app: null, said: null, choice: { ...START }, listeners: new Set() }
 
@@ -54,8 +60,7 @@ export function connect(folio) {
   folio.translation = translation
   const app = folio
   const { reader, ui } = app
-  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'ib r', id: 'rb-translate', innerHTML: ICON, hidden: true })
-  document.getElementById('rb-bookmark').before(button)
+  const own = sign({ id: 'rb-translate', icon: ICON, before: document.getElementById('rb-bookmark'), press: () => void press(), settings: () => translation.open?.() })
   let book = null
   let isAsleep = false
   let isPressed = false
@@ -74,8 +79,9 @@ export function connect(folio) {
 
   const heard = () => { for (const listener of translation.listeners) listener() }
   const isEnabled = () => !!translation.said?.enabled
-  const target = () => translation.choice.to ?? null
-  const isWanted = (mine = book) => !!mine && isEnabled() && !!target() && (translation.choice.books[mine.item] ?? (!!mine.tongue && translation.choice.always.includes(mine.tongue.split('-')[0]) && !sameTongue(mine.tongue, target())))
+  const bookChoice = (mine = book) => (mine && translation.choice.books[mine.item]) || {}
+  const target = () => bookChoice().to ?? null
+  const isWanted = (mine = book) => !!mine && isEnabled() && !!bookChoice(mine).on && !!bookChoice(mine).to && !sameTongue(mine.tongue, bookChoice(mine).to)
   const isShown = () => isWanted() && !isAsleep
   const isHere = (mine) => book === mine && reader.isOpen && reader.visit === mine.visit
   const place = () => reader.d.Wp / reader.d.Hp
@@ -87,12 +93,16 @@ export function connect(folio) {
     unsaved = {}
     call('PUT', '/translation/choice', patch).catch((failure) => {
       if (tries > 2 || failure.status && failure.status < 500) return console.warn('translation', failure.message)
-      unsaved = { ...patch, ...unsaved, ...(patch.books || unsaved.books ? { books: { ...patch.books, ...unsaved.books } } : {}) }
+      unsaved = joined(patch, unsaved)
       saving ??= setTimeout(send, AGAIN_MS, tries + 1)
     })
   }
+  const joined = (one, other) => ({
+    ...one, ...other, ...(one.xray || other.xray ? { xray: { ...one.xray, ...other.xray } } : {}),
+    ...(one.books || other.books ? { books: Object.fromEntries([...new Set([...Object.keys(one.books ?? {}), ...Object.keys(other.books ?? {})])].map((name) => [name, { ...one.books?.[name], ...other.books?.[name] }])) } : {}),
+  })
   function save(patch) {
-    unsaved = { ...unsaved, ...patch, ...(patch.books ? { books: { ...unsaved.books, ...patch.books } } : {}) }
+    unsaved = joined(unsaved, patch)
     clearTimeout(saving)
     saving = setTimeout(send, SAVE_MS)
   }
@@ -104,8 +114,7 @@ export function connect(folio) {
     try {
       const said = await call('GET', '/translation/choice')
       translation.said = said
-      translation.choice = { ...START, ...said.choice, ...unsaved, books: { ...said.choice.books, ...unsaved.books } }
-      translation.choice.to ??= null
+      translation.choice = joined({ ...START, ...said.choice }, unsaved)
     } catch (failure) {
       if (failure.status !== 404) console.warn('translation', failure.message)
       return null
@@ -114,12 +123,8 @@ export function connect(folio) {
   }
 
   function wear() {
-    button.hidden = !book || !isEnabled()
-    button.setAttribute('aria-pressed', String(isWanted()))
-    nameIt(button, isWanted() ? 'Show the original' : 'Translate')
     const isBusy = isPressed || isWanted() && visible().some((n) => { const leaf = book.pages.get(n); return !leaf || !leaf.isReady && !leaf.isOver })
-    if (isBusy) button.setAttribute('aria-busy', 'true')
-    else button.removeAttribute('aria-busy')
+    own.show({ isHidden: !book || !isEnabled(), isOn: isWanted(), isBusy, name: isWanted() ? 'Show the original' : 'Translate' })
     heard()
   }
 
@@ -172,6 +177,14 @@ export function connect(folio) {
     return mine.pages.get(n)
   }
 
+  const shareOf = (n) => Math.min(1, Math.max(0, (n - 0.5) / Math.max(1, reader.meta?.pages ?? 1)))
+
+  async function read(mine, n) {
+    const leaf = leafOf(mine, n)
+    leaf.reading ??= readLeaf(mine, n).then((found) => { leaf.read ??= found; if (!found) leaf.reading = null; return leaf.read }, (failure) => { leaf.reading = null; throw failure })
+    return leaf.reading
+  }
+
   async function bring(mine, n, { ahead = false, fresh = false } = {}) {
     const leaf = leafOf(mine, n)
     const to = target()
@@ -182,12 +195,12 @@ export function connect(folio) {
     leaf.busy = to
     leaf.done = (async () => {
       try {
-        leaf.read ??= await readLeaf(mine, n)
+        await read(mine, n)
         if (!leaf.read || !isHere(mine)) { leaf.isOver = true; return }
         leaf.isEmpty = !leaf.read.blocks.length
         const blocks = leaf.read.blocks.filter(takesPart)
         const wanted = () => isHere(mine) && isWanted(mine) && target() === to && mine.pages.get(n) === leaf
-        const isWhole = await texts.bring(blocks.map(pieceOf), { book: mine.item, to, ahead, fresh, isWanted: wanted })
+        const isWhole = await texts.bring(blocks.map(pieceOf), { book: mine.item, to, ahead, fresh, at: shareOf(n), isWanted: wanted })
         if (!wanted()) return
         leaf.isReady = isWhole
         leaf.isOver = !isWhole
@@ -252,7 +265,8 @@ export function connect(folio) {
   function dotsIn(leaf, picture) {
     const { width, height } = picture
     const flat = picture.data ? picture : { data: picture.getContext('2d').getImageData(0, 0, width, height).data, width, height }
-    if (!leaf.read.isTyped && !leaf.isStudied) {
+    if (!leaf.read.isTyped && !leaf.isLevel) {
+      leaf.isLevel = true
       const { words, blocks } = leaf.read
       const map = inkMap(flat)
       const tilt = tiltOf(map, words.lines)
@@ -289,6 +303,27 @@ export function connect(folio) {
 
   const middleOf = (values) => [...values].sort((a, b) => a - b)[values.length >> 1] ?? 0
 
+  const toneName = ({ to, size, layout }) => `${to} ${size} ${layout} ${translation.choice.face}`
+
+  function usualTone(mine, how) {
+    const name = toneName(how)
+    const tones = [...(mine.tones?.get(name)?.values() ?? [])]
+    if (!tones.length) return keptTones()[`${mine.item} ${name}`] ?? {}
+    const at = (of, share) => tones.map(of).sort((a, b) => a - b)[Math.floor(share * (tones.length - 1))]
+    return { usual: at(({ scale }) => scale, TONE_SHARE), em: at(({ em }) => em, 0.5) }
+  }
+
+  function keepTone(mine, how, n, tone) {
+    if (!tone) return
+    mine.tones ??= new Map()
+    const name = toneName(how)
+    if (!mine.tones.has(name)) mine.tones.set(name, new Map())
+    mine.tones.get(name).set(n, tone)
+    if (mine.tones.get(name).size < TONES_LEAST) return
+    const { [`${mine.item} ${name}`]: _, ...others } = keptTones()
+    try { localStorage.setItem(TONES, JSON.stringify(Object.fromEntries([...Object.entries(others).slice(1 - TONES_MOST), [`${mine.item} ${name}`, usualTone(mine, how)]]))) } catch {}
+  }
+
   async function arrange(mine, leaf, picture) {
     const to = target()
     const { choice, said } = translation
@@ -321,15 +356,33 @@ export function connect(folio) {
     const set = new Set(blocks.flatMap(({ lines }) => lines))
     const others = leaf.read.words.lines.filter((line) => !set.has(line) && ![...set].some((one) => one.a <= line.a && one.b >= line.a))
     const how = { W: HIGH * place(), H: HIGH, to, size: choice.size, layout: choice.layout, words: leaf.own ?? leaf.read.words, others, hyphens, ruler: (block) => ruler(faces.get(block)) }
-    return { W: how.W, H: how.H, tilt: leaf.read.tilt ?? 0, ...setPage(blocks, how), blocks, others, faceOf: (block) => faces.get(block) }
+    const made = setPage(blocks, { ...how, ...usualTone(mine, how) })
+    keepTone(mine, how, leaf.n, made.tone)
+    return { W: how.W, H: how.H, tilt: leaf.read.tilt ?? 0, ...made, blocks, others, faceOf: (block) => faces.get(block) }
   }
 
   async function dress(picture, n) {
     const mine = book
-    const leaf = mine?.pages.get(n)
     const now = turnOf(n)
-    if (!isShown() || !leaf?.isReady || leaf.to !== target() || !leaf.read) return { picture, isOriginal: true }
     const isStale = () => turnOf(n) !== now || !isHere(mine)
+    const made = isPlaced(n) ? await print(mine, picture, n, isStale) : { picture, isOriginal: true }
+    if (!made || isStale()) return null
+    await mark(mine, picture, n, made.isOriginal)
+    return isStale() ? null : made
+  }
+
+  async function mark(mine, picture, n, isOriginal) {
+    const leaf = mine.pages.get(n)
+    if (!leaf?.read || !translation.names?.isOn(n)) return
+    const isScan = !leaf.read.isTyped
+    if (isOriginal && isScan && !leaf.isLevel && picture.piece) return
+    const dots = isOriginal && !picture.piece ? () => dotsIn(leaf, picture)() : null
+    const made = translation.names.marks(n, { leaf, sheet: isOriginal ? null : leaf.placed, dots, faceRuler: (block) => ruler(leaf.placed.faceOf(block)), W: HIGH * place(), H: HIGH })
+    if (made?.length) drawMarks(picture, made, { W: HIGH * place(), H: HIGH, tilt: isOriginal ? leaf.read.tilt ?? 0 : leaf.placed.tilt ?? 0, ink: translation.names.ink() })
+  }
+
+  async function print(mine, picture, n, isStale) {
+    const leaf = mine?.pages.get(n)
     if (picture.piece && !leaf.read.isTyped && !leaf.isStudied) return { picture, isOriginal: true }
     leaf.sheet ??= arrange(mine, leaf, picture)
     let sheet = null
@@ -355,13 +408,16 @@ export function connect(folio) {
     return isStale() ? null : { picture, isOriginal: false }
   }
 
+  const isPlaced = (n) => { const leaf = book?.pages.get(n); return isShown() && !!leaf?.isReady && leaf.to === target() && !!leaf.read }
+  const isDressed = (n) => isPlaced(n) || !!translation.names?.isOn(n)
+
   const { send: carry } = PageTextures.prototype
   PageTextures.prototype.send = function (picture, waited, there, once = false) {
     const n = picture.page
     if (!n || !book || this !== reader.carrier) return carry.call(this, picture, waited, there, once)
     const { turn } = picture
     const land = once ? there : (tex) => { if (isLate({ page: n, turn })) tex.dispose(); else there(tex) }
-    if (!isShown() || !book.pages.get(n)?.isReady) return carry.call(this, picture, waited, land, once)
+    if (!isDressed(n)) return carry.call(this, picture, waited, land, once)
     const at = { width: picture.width, height: picture.height }
     if (!dressing.has(picture)) dressing.set(picture, dress(picture, n).catch((failure) => { console.warn('translation', failure); return null }))
     dressing.get(picture).then((made) => {
@@ -408,7 +464,7 @@ export function connect(folio) {
     app.invalidate()
   }
 
-  const repaintAll = () => repaint([...reader.pages.keys()].filter((n) => book?.pages.get(n)?.isReady))
+  const repaintAll = () => repaint([...reader.pages.keys()].filter((n) => book?.pages.get(n)?.isReady || translation.names?.isOn(n)))
 
   function rearrange() {
     if (book) for (const leaf of book.pages.values()) leaf.sheet = null
@@ -417,27 +473,35 @@ export function connect(folio) {
 
   function toggle(isOn = !isWanted()) {
     if (!book) return
-    translation.choice.books = { ...translation.choice.books, [book.item]: isOn }
+    translation.choice.books = { ...translation.choice.books, [book.item]: { ...bookChoice(), on: isOn } }
     book.isNew = isOn
-    save({ books: { [book.item]: isOn } })
+    save({ books: { [book.item]: { on: isOn } } })
     slip.close()
     repaintAll()
     lookAround()
   }
 
+  async function direct(to) {
+    const mine = book
+    if (!mine || sameTongue(to, mine.tongue)) return false
+    const before = bookChoice(mine)
+    try {
+      const { book: made } = await call('POST', '/translation/direction', { book: mine.item, to, ...(mine.tongue ? { from: mine.tongue } : {}) })
+      translation.choice.books = { ...translation.choice.books, [mine.item]: { ...bookChoice(mine), ...made } }
+      if (mine.tongue) translation.choice.pairs = { ...translation.choice.pairs, [mine.tongue]: to }
+    } catch (failure) {
+      ui.toast(failure.message, 5000)
+      return false
+    }
+    if (!isHere(mine)) return true
+    if (before.to !== to) for (const leaf of mine.pages.values()) Object.assign(leaf, { isReady: false, isOver: false, sheet: null, to: null, busy: null })
+    toggle(true)
+    return true
+  }
+
   function change(patch) {
-    const before = target()
-    translation.choice = { ...translation.choice, ...patch }
+    translation.choice = joined(translation.choice, patch)
     save(patch)
-    if (target() !== before) {
-      if (book) for (const leaf of book.pages.values()) Object.assign(leaf, { isReady: false, isOver: false, sheet: null, to: null, busy: null })
-      repaint([...reader.pages.keys()])
-      return lookAround()
-    }
-    if ('always' in patch) {
-      repaintAll()
-      return lookAround()
-    }
     if (['heads', 'notes', 'captions'].some((name) => name in patch)) {
       if (book) for (const leaf of book.pages.values()) if (leaf.isReady) Object.assign(leaf, { isReady: false, to: null })
       rearrange()
@@ -465,7 +529,20 @@ export function connect(folio) {
     return matched(languages, others)
   }
 
-  Object.assign(translation, { target, isWanted: () => isWanted(), toggle, change, again, tongue: () => book?.tongue ?? null, suggested, isHere: () => !!book && isEnabled(), leaf: (n) => book?.pages.get(n) ?? null, begin })
+  function keepName(patch) {
+    if ('on' in patch) {
+      translation.choice.books = { ...translation.choice.books, [book.item]: { ...bookChoice(), xray: patch.on } }
+      return save({ books: { [book.item]: { xray: patch.on } } })
+    }
+    translation.choice.xray = { ...translation.choice.xray, ...patch }
+    save({ xray: patch })
+  }
+
+  Object.assign(translation, {
+    target, toggle, direct, change, again, suggested, begin, visible, repaint, keepName, learnTheTongue, shareOf, isEnabled, isPlaced,
+    isWanted: () => isWanted(), isShown: () => isShown(), tongue: () => book?.tongue ?? null, isHere: () => !!book && isEnabled(), leaf: (n) => book?.pages.get(n) ?? null,
+    book: () => book, bookChoice: () => bookChoice(), read: (n) => (book ? read(book, n) : Promise.resolve(null)), refine: (leaf, lines, dots) => ownWords({ words: leaf.read.words, blocks: [{ lines }] }, dots),
+  })
 
   async function learnTheTongue() {
     if (!book || book.tongue) return
@@ -485,35 +562,12 @@ export function connect(folio) {
     await learnTheTongue()
     isPressed = false
     wear()
-    if (!target()) {
-      const to = suggested()
-      if (!to) return translation.open?.()
-      translation.choice.to = to
-      save({ to })
-    }
-    if (sameTongue(target(), book?.tongue)) return translation.open?.()
-    toggle(true)
+    const to = target() ?? translation.choice.pairs[book?.tongue]
+    if (!to || sameTongue(to, book?.tongue)) return translation.open?.()
+    if (to === target()) toggle(true)
+    else if (!await direct(to)) return
+    tellOnce(ui)
   }
-
-  let held = null
-  let isHeld = false
-  const openSettings = () => { isHeld = true; translation.open?.() }
-  button.addEventListener('pointerdown', () => {
-    isHeld = false
-    clearTimeout(held)
-    held = setTimeout(openSettings, PRESS_MS)
-  })
-  for (const name of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(name, () => clearTimeout(held))
-  button.addEventListener('contextmenu', (event) => {
-    event.preventDefault()
-    clearTimeout(held)
-    if (!isHeld) openSettings()
-  })
-  button.addEventListener('click', ({ detail }) => {
-    const isAfterHold = isHeld && detail > 0
-    isHeld = false
-    if (!isAfterHold) void press()
-  })
 
   const readText = reader.readText.bind(reader)
   reader.readText = (doc) => {
@@ -523,7 +577,8 @@ export function connect(folio) {
     wear()
     void begin().then(async () => {
       if (book?.visit !== visit) return
-      if (translation.choice.always.length && !(book.item in translation.choice.books)) await learnTheTongue()
+      if (bookChoice().to) await learnTheTongue()
+      if (book?.visit !== visit) return
       wear()
       lookAround()
     })
@@ -554,6 +609,7 @@ export function connect(folio) {
     isAsleep = isNow
     slip.close()
     if (isWanted()) repaintAll()
+    heard()
   }
 
   const placedOn = (page) => {

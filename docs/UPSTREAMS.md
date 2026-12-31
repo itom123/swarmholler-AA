@@ -11,6 +11,8 @@ Audit date: 2026-12-21 (UTC). Machine-readable state: [upstreams.lock.json](../u
 
 [deusyu/translate-book](https://github.com/deusyu/translate-book) (MIT) gives the rules of the [translation](TRANSLATION.md). The fork [itom123/translate-book](https://github.com/itom123/translate-book) and our copy of the rules [follow it by themselves](TRANSLATION.md#newer-versions-of-translate-book); `tools/check_upstreams.py` does not look at it.
 
+[smartscripts-nl/dynamic-xray](https://github.com/smartscripts-nl/dynamic-xray) (GPL-3.0) gives the idea and the rules for names of the [X-ray](XRAY.md). The fork [itom123/dynamic-xray](https://github.com/itom123/dynamic-xray) follows it by itself, and a change of a rule [becomes an issue](XRAY.md#newer-versions-of-dynamic-x-ray) for the fixing agent; `tools/check_upstreams.py` does not look at it.
+
 ## One command to check drift
 
 ```powershell

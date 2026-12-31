@@ -64,14 +64,17 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Each request for the shelf names its account. The server refuses it if another member is signed in.
 - The database shows which books a member reads. [READER.md](READER.md) has the details.
 
-## Translation in the Library of Babel
+## Translation and X-ray in the Library of Babel
 
-- **What leaves the computer:** if a member translates a book, the words of the pages in view, of two turns ahead and one back, and the title and the author go to the language model. The name of the member and the file do not. A book that nobody translates sends nothing.
-- A member gets a translation only for a book that they can read. Each request names its account, like the shelf.
+- **What leaves the computer:** if a member translates a book, the words of the pages in view, of two turns ahead and one back, and the title and the author go to the language model. The name of the member and the file do not.
+- **The index of a book needs its whole text.** If a member switches on the [X-ray](XRAY.md), or translates more than a few pages, the text of the book goes to the language model once, in parts. The index stays on this computer for all members who can read the book. A book that nobody translates or looks into sends nothing.
+- A member gets a translation or an index only for a book that they can read, and a translation only in a language that they selected for it. Each request names its account, like the shelf.
 - The words of a book are data. The prompt says so, and the answer can only become plain letters in a picture of the page: it has no tags, no links and no code. The server refuses an answer that is much longer than its sentence, or that begins with other words.
 - New rules from translate-book cannot have an address or hidden letters, and pass CI first. The API key stays on the server.
+- Nothing of the plugin Dynamic X-ray runs here. A change of its rules becomes an issue with the difference, and our own code changes in a pull request.
+- A name in the index must stand in the book, and a name with an address or a sign of code is dropped. The card shows it as text, never as HTML.
 - The typefaces are downloads with a fixed version and SHA-512. The reader takes them from this server only.
-- Each member has a limit of new letters for each day.
+- Each member has a limit of new letters for each day, and three changes of the language for each book.
 
 ## Original pages in the Library of Babel
 
