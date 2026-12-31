@@ -47,6 +47,9 @@ class MindTests(unittest.TestCase):
         self.assertIn("incomplete", record["failure"])
         self.assertEqual(cost, 0.1)
 
+    def test_a_picture_that_does_not_open_does_not_stop_the_eye(self):
+        self.assertEqual(eye.look_all([self.home / "gone.jpg"], ["place"]), [eye.NO_PICTURE])
+
     def test_eye_rejects_a_boolean_harm(self):
         with self.assertRaises(ValueError):
             eye.verdict_of({"harm": True, "fault": "none"})

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import io
+import base64
 import hashlib
 import http.client
 import json
@@ -17,8 +17,6 @@ from pathlib import Path
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 
-from PIL import Image
-
 sys.path.insert(0, str(Path(__file__).resolve().parent / "babel"))
 import page_reports
 import test_babel_reading as reading_tests
@@ -28,10 +26,13 @@ def sighting(item: str = "ab000001") -> dict:
     return {"item": item, "sha256": "a" * 64, "page": 7, "to": "fr", "layout": "place", "shape": "desk", "numbers": {"lines": 4, "touching": 0, "left": 0.1}}
 
 
-def jpeg(size=(12, 8), **more) -> bytes:
-    output = io.BytesIO()
-    Image.new("RGB", size, (120, 140, 160)).save(output, "JPEG", **more)
-    return output.getvalue()
+PICTURE = "/9j/4AAQSkZJRgABAQAAAQABAAD//gANd2hvIHRvb2sgaXT/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAIAAwDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAgP/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCgFAf/2Q=="
+
+
+def jpeg(high: int = 8, wide: int = 12) -> bytes:
+    data = base64.b64decode(PICTURE)
+    at = data.index(b"\xff\xc0") + 5
+    return data[:at] + high.to_bytes(2, "big") + wide.to_bytes(2, "big") + data[at + 4:]
 
 
 class PageReportsTest(unittest.TestCase):
@@ -55,15 +56,16 @@ class PageReportsTest(unittest.TestCase):
         self.assertFalse(self.inbox.exists())
 
     def test_a_picture_is_made_new_and_carries_nothing_else(self):
-        page_reports.accept_picture(self.home, 9, sighting(), jpeg(comment=b"who took it"))
-        with Image.open(next(self.inbox.glob("*.jpg"))) as image:
-            self.assertEqual(image.format, "JPEG")
-            self.assertNotIn("comment", image.info)
+        self.assertIn(b"who took it", jpeg())
+        page_reports.accept_picture(self.home, 9, sighting(), jpeg() + b"and more")
+        kept = next(self.inbox.glob("*.jpg")).read_bytes()
+        self.assertEqual((kept[:4], kept[-2:]), (b"\xff\xd8\xff\xdb", b"\xff\xd9"))
+        self.assertIn(jpeg()[jpeg().index(b"\xff\xda"):], kept)
+        for more in (b"who took it", b"JFIF", b"and more"):
+            self.assertNotIn(more, kept)
 
     def test_what_is_not_a_picture_is_refused(self):
-        png = io.BytesIO()
-        Image.new("RGB", (4, 4)).save(png, "PNG")
-        for wrong in (b"", b"words", png.getvalue(), jpeg((5000, 10))):
+        for wrong in (b"", b"words", b"\x89PNG\r\n\x1a\n" + bytes(40), b"\xff\xd8", b"\xff\xd8" + b"\xff\xe0\x00\x00" * 9, jpeg(5000, 10), jpeg(0, 10), jpeg()[:-2], jpeg()[:200]):
             with self.assertRaises(ValueError):
                 page_reports.accept_picture(self.home, 9, sighting(), wrong)
 

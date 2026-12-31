@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import io
 import json
 import math
 import os
@@ -22,6 +21,7 @@ DAILY = {"page": 300, "picture": 40}
 LAYOUTS, SHAPES = ("place", "both"), ("phone", "desk")
 COUNTS = ("lines", "touching", "giant", "tiny", "outside", "lost")
 MOST = 10_000
+FRAMES, TABLES, SCAN = (0xC0, 0xC1, 0xC2), (0xDB, 0xC4, 0xDD), 0xDA
 
 _door = threading.Lock()
 _sent: dict[tuple[int, str], deque[float]] = {}
@@ -83,17 +83,22 @@ def put(data_dir: Path, sighting: dict[str, Any], picture: bytes = b"") -> None:
 
 
 def plain(data: bytes) -> bytes:
-    from PIL import Image
-
-    held = io.BytesIO()
-    try:
-        with Image.open(io.BytesIO(data), formats=("JPEG",)) as image:
-            if max(image.size) > LARGEST_SIDE:
-                raise ValueError("invalid_picture")
-            Image.frombytes("RGB", image.size, image.convert("RGB").tobytes()).save(held, "JPEG", quality=75)
-    except (OSError, SyntaxError, Image.DecompressionBombError):
-        raise ValueError("invalid_picture") from None
-    return held.getvalue()
+    kept, at, is_framed = [data[:2]], 2, False
+    while data[:2] == b"\xff\xd8" and data[at:at + 1] == b"\xff" and at + 4 <= len(data):
+        mark, size = data[at + 1], int.from_bytes(data[at + 2:at + 4], "big")
+        part = data[at:at + 2 + size]
+        if size < 2 or len(part) != size + 2:
+            break
+        if mark in FRAMES:
+            sides = int.from_bytes(part[5:7], "big"), int.from_bytes(part[7:9], "big")
+            is_framed = 0 < min(sides) and max(sides) <= LARGEST_SIDE
+        end = data.find(b"\xff\xd9", at)
+        if mark == SCAN and is_framed and end > 0:
+            return b"".join(kept) + data[at:end + 2]
+        if mark in (*FRAMES, *TABLES):
+            kept.append(part)
+        at += len(part)
+    raise ValueError("invalid_picture")
 
 
 def accept_pages(data_dir: Path, member: int, rows: list[dict[str, Any]]) -> None:
