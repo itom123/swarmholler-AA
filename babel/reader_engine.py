@@ -23,7 +23,7 @@ COMMIT = "791256d493a0b40a3f3dea04e787083a612f6a06"
 CONTENT = "2b5d754f9694856a3180681e1c38d6de068bf68ad5b584e33ec382e529a221b7"
 ARCHIVES = "https://codeload.github.com/proclus381/folio/zip/"
 OURS = (
-    "reader/realm.js", "reader/source.js", "reader/pdf.js", "reader/files.js", "reader/graphics.js", "reader/account.js", "reader/ledger.js",
+    "reader/realm.js", "reader/source.js", "reader/pdf.js", "reader/painter.js", "reader/files.js", "reader/graphics.js", "reader/account.js", "reader/ledger.js",
     "reader/merge.js", "reader/forms.js", "reader/place.js", "reader/store.js", "reader/print.js", "reader/books.js", "reader/passage.js",
     "reader/change.js", "reader/frame.js", "reader/keys.js", "reader/parts.js", "reader/light.js", "reader/level.js", "reader/marks.js", "reader/bookmark.js", "reader/ribbon.js", "reader/silk.js", "reader/stay.js", "reader/relay.js", "reader/shelf.js",
     "reader/curves.js", "reader/shapes.js", "reader/pen.js", "reader/nib.js", "reader/film.js", "reader/strips.js", "reader/tabs.js", "reader/tied.js", "reader/slip.js", "reader/lights.js", "reader/table.js", "reader/desk.js", "reader/tablet.js", "reader/glance.js", "reader/whole.js", "reader/tools.js", "reader/jacket.js", "reader/hand.js", "reader/hand.webp", "reader/prints.js", "reader/manuscript.js", "reader/labels.js", "reader/printed.js", "reader/repack.js", "reader/setter.js", "reader/numbers.js", "reader/quote.js", "reader/anchors.js", "reader/trail.js", "reader/tracer.js", "reader/links.js", "reader/rotate.js", "reader/pace.js", "reader/flow.js", "reader/lines.js", "reader/fit.js", "reader/straight.js", "reader/typeface.js", "reader/overprint.js", "reader/placed.js", "reader/wording.js", "reader/signs.js", "reader/translate.js", "reader/deeper.js", "reader/knobs.js", "reader/tongues.js", "reader/names.js", "reader/nameline.js", "reader/marking.js", "reader/xray.js", "reader/namecard.js", "reader/namelist.js", "reader/about.js", "reader/boot.js", "reader/skin.css", "reader/LICENSE",
@@ -33,6 +33,7 @@ OUR_SOURCE = "https://github.com/itom123/swarmholler-AA/tree/main/babel/reader"
 LICENCES = ("LICENSE", "COPYRIGHT")
 MAIN = "js/main.js"
 REPLACED = {"js/store.js": "library/store.js", "vendor/pdfjs/pdf.min.mjs": "library/pdf.js"}
+IN_WORKERS = "vendor/pdfjs/pdf.min.mjs"
 UNUSED = ("assets/catalogue/", "desktop/", ".github/", "icons/", ".nojekyll", "manifest.webmanifest", "sw.js")
 TYPES = {
     ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -198,12 +199,17 @@ def build_page(folder: Path) -> tuple[bytes, str]:
     return page.encode(), policy
 
 
+def stand_in(name: str) -> bytes:
+    return f"export * from '{posixpath.relpath(REPLACED[name], posixpath.dirname(name))}'\n".encode()
+
+
 class ReaderEngine:
     def __init__(self) -> None:
         self.version: str | None = None
         self._files: dict[str, File] = {}
         self._page = b""
         self._policy = ""
+        self._in_workers: File | None = None
 
     def start(self, home: Path) -> None:
         if os.environ.get("BABEL_READER", "1") != "0":
@@ -229,13 +235,17 @@ class ReaderEngine:
         self._files = {name: File(path, TYPES.get(path.suffix, "application/octet-stream")) for name, path in paths.items() if name != "index.html"}
         skin = self._files["library/skin.css"]
         self._files["library/skin.css"] = skin._replace(body=insist(skin.path.read_text(encoding="utf-8")))
+        self._in_workers = self._files[REPLACED[IN_WORKERS]]._replace(body=stand_in(IN_WORKERS))
         self._page, self._policy = build_page(folder)
         ours = hashlib.sha256(self._page + self._policy.encode() + b"".join((ROOT / name).read_bytes() for name in OURS)).hexdigest()
         self.version = f"{COMMIT[:7]}-{ours[:10]}"
 
     def answer(self, address: str, headers: Mapping[str, str]) -> Answer | None:
-        version, _, name = address.partition("/")
+        path, _, query = address.partition("?")
+        version, _, name = path.partition("/")
         file = self._files.get(name)
+        if name == IN_WORKERS and version == self.version and query != "engine":
+            file = self._in_workers
         same_engine = file and not name.startswith("library/") and version.partition("-")[0] == COMMIT[:7]
         if not self.version or not (same_engine or version == self.version and (file or name == "")):
             return None

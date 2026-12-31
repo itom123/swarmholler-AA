@@ -65,7 +65,7 @@ const FAKES = {
     export const ids = async () => [...w.files.keys()]
     export const asFilesOrBytes = async (parts, job) => { for (let k = 0; k < 30; k += 1) await null; return job(...parts) }
     export const remove = async (id) => { for (let k = 0; k < 5; k += 1) await null; if (w.isGone) return new Promise(() => {}); w.files.delete(id); w.dropped.push(id) }`,
-  pdf: 'export const ticketOf = () => null',
+  pdf: 'export const inPieces = () => null',
   source: 'export class Source {}',
   drawn: 'export const drop = async () => {}',
 }

@@ -1541,7 +1541,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.handle_legacy(method, path, parsed.query)
                 return
             if method == "GET" and path.startswith("/reader/"):
-                self.serve_reader(path.removeprefix("/reader/"))
+                self.serve_reader(path.removeprefix("/reader/"), parsed.query)
                 return
             if method == "GET":
                 self.serve_static(path)
@@ -1598,13 +1598,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(answer.body)
 
-    def serve_reader(self, address: str):
+    def serve_reader(self, address: str, query: str = ""):
         conn = db()
         try:
             self.require_user(conn)
         finally:
             conn.close()
-        answer = FACES.answer(address.removeprefix("faces/"), self.headers) if address.startswith("faces/") else READER.answer(address, self.headers)
+        answer = FACES.answer(address.removeprefix("faces/"), self.headers) if address.startswith("faces/") else READER.answer(f"{address}?{query}" if query else address, self.headers)
         if answer is None:
             raise ApiError(404, "not_found", "Nothing here.")
         self.send_response(answer.status)

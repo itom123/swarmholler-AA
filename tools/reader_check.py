@@ -22,7 +22,7 @@ import uuid
 import zipfile
 import zlib
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,7 +37,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation", "xray")
+PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation", "xray", "pieces")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
@@ -62,13 +62,28 @@ BOOKS = {
     "printed": Book("A Ledger of Rain", "Lucia Ferrand", "epub"),
     "linked": Book("The Way to the Lantern", "Omar Lindqvist", "epub"),
     "linkedPdf": Book("Signs on the Causeway", "Greta Mbeki", "pdf"),
+    "scan": Book("Plates of the Quarry", "Yusuf Lindahl", "pdf"),
 }
+ONLY_FOR = {"scan": "pieces"}
+SCAN_PAGES, SCAN_WIDTH, SCAN_HEIGHT = 120, 400, 600
 OUTSIDE = "https://example.org/tide?day=1"
 LINKED_PAGES = (3, 20)
 
 
 def paragraphs(chance: random.Random, count: int) -> list[str]:
     return [" ".join(" ".join(chance.choices(WORDS, k=11)).capitalize() + "." for _ in range(5)) for _ in range(count)]
+
+
+def bound(parts: list[bytes], info: int) -> bytes:
+    out, places = io.BytesIO(), []
+    out.write(b"%PDF-1.5\n")
+    for n, part in enumerate(parts, 1):
+        places.append(out.tell())
+        out.write(b"%d 0 obj\n%s\nendobj\n" % (n, part))
+    start = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(parts) + 1) + b"".join(b"%010d 00000 n \n" % place for place in places))
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(parts) + 1, info, start))
+    return out.getvalue()
 
 
 def made_up_pdf(title: str, author: str, chance: random.Random, links: bool = False) -> bytes:
@@ -97,15 +112,22 @@ def made_up_pdf(title: str, author: str, chance: random.Random, links: bool = Fa
         beside = (f" /Prev {marks + n - 1} 0 R" if n else "") + (f" /Next {marks + n + 1} 0 R" if n + 1 < CHAPTERS else "")
         parts.append(f"<< /Title (Chapter {n + 1}) /Parent 4 0 R /Dest [{first + 16 * n} 0 R /Fit]{beside} >>".encode())
     parts.append(f"<< /Title ({title} by hand) /Author ({author}) >>".encode())
-    out, places = io.BytesIO(), []
-    out.write(b"%PDF-1.5\n")
-    for n, part in enumerate(parts, 1):
-        places.append(out.tell())
-        out.write(b"%d 0 obj\n%s\nendobj\n" % (n, part))
-    start = out.tell()
-    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(parts) + 1) + b"".join(b"%010d 00000 n \n" % place for place in places))
-    out.write(b"trailer\n<< /Size %d /Root 1 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(parts) + 1, len(parts), start))
-    return out.getvalue()
+    return bound(parts, info=len(parts))
+
+
+def made_up_scan(title: str, author: str, chance: random.Random) -> bytes:
+    pages = range(SCAN_PAGES)
+    pictures = 4 + 2 * SCAN_PAGES
+    kids = " ".join(f"{4 + 2 * n} 0 R" for n in pages)
+    parts = [b"<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Count {SCAN_PAGES} /Kids [{kids}] >>".encode(), f"<< /Title ({title}) /Author ({author}) >>".encode()]
+    for n in pages:
+        colour = " ".join("0.8" if n % 3 == k else "0.2" for k in range(3))
+        drawn = f"q 432 0 0 648 0 0 cm /I Do Q {colour} rg 60 100 312 448 re f".encode()
+        parts.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 432 648] /Resources << /XObject << /I {pictures + n} 0 R >> >> /Contents {5 + 2 * n} 0 R >>".encode())
+        parts.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(drawn), drawn))
+    about = f"<< /Type /XObject /Subtype /Image /Width {SCAN_WIDTH} /Height {SCAN_HEIGHT} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {SCAN_WIDTH * SCAN_HEIGHT} >>\nstream\n".encode()
+    parts += [about + chance.randbytes(SCAN_WIDTH * SCAN_HEIGHT) + b"\nendstream" for _ in pages]
+    return bound(parts, info=3)
 
 
 def made_up_epub(title: str, author: str, chance: random.Random, formulas: bool = False) -> bytes:
@@ -213,12 +235,14 @@ def translate_for(server) -> None:
     server.XRAYS.start(server.DATA_DIR)
 
 
-def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
+def fill(server, parts: Sequence[str] = PARTS) -> tuple[str, dict[str, dict[str, str]]]:
     chance, items = random.Random(7), {}
-    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text, "designed": made_up_formulas, "printed": made_up_printed, "linked": made_up_linked, "linkedPdf": made_up_linked_pdf}
+    make = {"pdf": made_up_pdf, "epub": made_up_epub, "txt": made_up_text, "designed": made_up_formulas, "printed": made_up_printed, "linked": made_up_linked, "linkedPdf": made_up_linked_pdf, "scan": made_up_scan}
     with server.db() as conn:
         conn.execute("INSERT INTO users(id,username,email,display_name,password_hash,role,status) VALUES(1,'reader','reader@example.invalid','Mira Solberg','-','member','active')")
         for kind, (title, author, ext) in BOOKS.items():
+            if kind in ONLY_FOR and ONLY_FOR[kind] not in parts:
+                continue
             item, data = str(uuid.UUID(int=chance.getrandbits(128), version=4)), make[kind](title, author, chance)
             key = f"uploads/{item}/original.{ext}"
             (server.VAULT / key).parent.mkdir(parents=True)
@@ -227,7 +251,7 @@ def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
             conn.execute(
                 "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256) VALUES(?,?,?,?,?,?,?,?)",
                 (str(uuid.uuid4()), item, key, f"made-up.{ext}", ext, server.MIME_BY_EXT.get(ext, "text/plain"), len(data), hashlib.sha256(data).hexdigest()))
-            items[kind] = {"id": item, "title": title, "author": author}
+            items[kind] = {"id": item, "title": title, "author": author, "size": len(data)}
         session = server.make_session(conn, 1)
         conn.commit()
     return session, items
@@ -391,7 +415,7 @@ def main() -> int:
         if gone:
             return 1
         server = open_library(home, args.page, chrome)
-        session, items = fill(server)
+        session, items = fill(server, args.parts)
         notebook = write_on_the_tablet(server, home, items["pdf"], items["printed"]) if {"tablet", "notebook"} & set(args.parts) else None
         server.READER.load(folder)
         translate_for(server)

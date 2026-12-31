@@ -37,6 +37,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | --- | --- |
 | `realm.js` | One storage for each account. No service worker. The reader rests while it is not on the screen. |
 | `source.js`, `pdf.js` | A large PDF is read in pieces of 256 KB, so it opens before the full file is there. |
+| `painter.js` | Lends such a book to the [painter in the background](#the-painter-in-the-background) |
 | `store.js`, `files.js` | Stand between Folio and its database, and know which file each book was made from |
 | `place.js` | Decides when a book is sent to the account and taken from it |
 | `account.js`, `ledger.js`, `merge.js` | Talk to the account, keep what it had last, and join two versions of a book |
@@ -81,7 +82,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `parts.js` | The list of controls that a member may see |
 | `boot.js`, `skin.css` | Start and look |
 
-Folio's own files do not change. An import map replaces two of its modules, `js/store.js` and `vendor/pdfjs/pdf.min.mjs`, with ours. Ours load the original with `?engine` at the end of the address. An import map does not work in a worker, so `numbers.js` gives the worker of the typesetter another address.
+Folio's own files do not change. An import map replaces two of its modules, `js/store.js` and `vendor/pdfjs/pdf.min.mjs`, with ours. Ours load the original with `?engine` at the end of the address. An import map does not work in a worker, so `numbers.js` gives the worker of the typesetter another address, and the server gives each worker our `pdf.js` at the address of Folio's (`IN_WORKERS` in `reader_engine.py`).
 
 Folio marks all matches of a search again for each match on a page that it did not read yet. A letter that stands everywhere thus stopped the tab. `markOnce` in `boot.js` lets Folio mark them one time for each page that arrives.
 
@@ -94,6 +95,21 @@ Folio marks all matches of a search again for each match on a page that it did n
 5. The book opens at the last place, without the shelf behind it.
 
 The second time, the book is already in the browser and opens at once. If the library has [a new edition](#a-new-edition-of-a-file), the browser fetches it first. Without a connection, the edition that is there opens.
+
+## The painter in the background
+
+Folio paints the pages of a PDF in a worker, so that the page that turns does not wait. In Safari it paints them on the main thread, because Safari does not need the worker. For this, Folio sends the file to the worker. A PDF of more than 24 MB is not one file for us: it is read in pieces. Thus the worker gets the book in another way:
+
+1. `store.js` gives Folio an object with the size of the book and its source, not a file.
+2. `painter.js` sends the worker a line to the page (a `MessagePort`) and a small file with the name of the book.
+3. In the worker, our `pdf.js` knows this name. It asks the page for each part of the book through the line (`lend` and `Borrowed` in `source.js`).
+
+- **No piece comes twice from the server.** The worker uses the pieces that the page has. If the full copy is in the browser, the parts come from this copy.
+- **The painter asks for pieces of 32 KB.** To open a book, `pdf.js` looks up the last page. In most scans it goes through the entries of all pages for this, and they stand between the pictures. With pieces of 256 KB, a painter then had almost the full file in memory. With 32 KB, after the first page turns, the two painters of a scan of 112 MB together had 16% of it, and those of a scan of 44 MB had 52%.
+- **A book of more than 150 MB gets no painter.** This is the limit of Folio (`LARGE`) for the memory of a phone. Its pages come from the main thread.
+- **If the painter does not work,** Folio writes `painter` and the reason to the console, and paints on the main thread. The book stays readable, but the pages turn less smoothly.
+
+`test_reader_painter.mjs` checks the way of the pieces. The part `pieces` of `tools/reader_check.mjs` opens a scan of 29 MB in Chrome, from the server and from the copy in the browser.
 
 ## The cover of the book
 
@@ -689,7 +705,7 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 2. It downloads the version and compares each file with the commit.
 3. It compares the code with the version in use, and refuses code that wants more than a reader needs: the page around the reader, cookies, the library's own addresses, other connections, text that runs as code. A bundled library must be an official release (npm). Other licence terms also stop a version.
 4. It opens a pull request that changes `COMMIT` and `CONTENT` in `babel/reader_engine.py`, and nothing else. The text lists what is new in Folio, which new controls stay hidden, and which names our files use that Folio no longer has.
-5. CI reads four made-up books in Chrome with the new version: a PDF, an EPUB, a text, and an EPUB with formulas that needs its original pages. One click must open them, the place and a highlight must reach the account and a second browser, and our look must stand.
+5. CI reads made-up books in Chrome with the new version, among them a PDF, an EPUB, a text, a large scan, and an EPUB with formulas that needs its original pages. One click must open them, the place and a highlight must reach the account and a second browser, and our look must stand.
 6. If CI passes, the pull request merges and [goes live](GOING_LIVE.md). The files are on the server before that, so members do not wait. The version before stays there for 14 days.
 
 | If | Then |
@@ -710,6 +726,7 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) brings the
 | How it sets a page (the methods of `Book` in `js/type/compose.js`) or names it (`Numbers` in `js/text.js`) | Books without their printed numbers, or books that do not open | "a book with the page numbers of its print uses them" |
 | How it lists the books of the shelf (`listBooks`, `metas`) | A book with two forms is there twice | "the shelf shows such a book once" |
 | How a page arrives (`showPage`): a canvas, or plain pixels from a worker | A page stays empty on a phone | "a page that a worker painted comes as plain pixels" in `test_reader_frame.mjs` |
+| How it hires its painter (`hire`, `ask` and `leave` in `js/painter.js`), or what its worker loads (`js/painter-worker.js`) | Large scans are painted on the main thread again, and pages turn less smoothly | "a large scan opens with a painter in the background" |
 | How it removes books (`putAside`) | A removed book comes back | `test_reader_shelf.mjs` |
 | Its styles | Another look | The checks of our look. One of them adds styles that insist |
 | How it keeps its lamps, walls and dark pages (`lighting`, `roomLight`, `palette`, `DAY`), or how it draws (`draw`, `canvas`) | Our glass has the wrong light, or is light in a dark room | "our glass takes the light", for each lamp, weather and wall |

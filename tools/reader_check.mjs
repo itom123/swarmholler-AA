@@ -42,10 +42,11 @@ class Page {
     await send('Storage.setCookies', { browserContextId, cookies: [{ name: 'babel_session', value: session, url: base, httpOnly: true, sameSite: 'Lax' }] })
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-    Object.assign(page, { id: sessionId, context: browserContextId, phone, problems: [] })
+    Object.assign(page, { id: sessionId, context: browserContextId, phone, problems: [], warnings: [] })
     heard.set(sessionId, (method, params) => {
       if (method === 'Runtime.exceptionThrown') page.problems.push(params.exceptionDetails.exception?.description?.slice(0, 300) ?? params.exceptionDetails.text)
       if (method === 'Log.entryAdded' && params.entry.level === 'error') page.problems.push(params.entry.text.slice(0, 300))
+      if (method === 'Runtime.consoleAPICalled' && params.type === 'warning' && params.args[0]?.value === 'painter') page.warnings.push(params.args.map((part) => part.value ?? part.description).join(' ').slice(0, 300))
       if (method === 'Runtime.consoleAPICalled' && params.type === 'error') page.problems.push(params.args.map((part) => part.value ?? part.description).join(' ').slice(0, 300))
     })
     for (const domain of ['Page', 'Runtime', 'Log']) await page.send(`${domain}.enable`)
@@ -2067,7 +2068,78 @@ async function xray() {
   return small.close()
 }
 
-const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation, xray }
+async function pieces() {
+  const { scan } = items
+  const page = await Page.open()
+  const path = `/read/${scan.id}`
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.mostRead = 0
+    window.lent = 0
+    for (const [{ prototype }, name, look] of [[Blob, 'arrayBuffer', function () { window.mostRead = Math.max(window.mostRead, this.size) }], [MessagePort, 'postMessage', (message) => { window.lent += message?.bytes?.byteLength ?? 0 }]]) {
+      const own = prototype[name]
+      prototype[name] = function (...how) { look.apply(this, how); return own.apply(this, how) }
+    }` })
+  const painter = () => page.until('the painter in the background', (window, { reader }) => {
+    if (!reader.painters.length) return false
+    const { prototype } = reader.painters[0].constructor
+    if (window.painted) return true
+    window.painted = []
+    const { page } = prototype
+    prototype.page = async function (how) {
+      const picture = await page.call(this, how)
+      if (picture) window.painted.push(how.n)
+      return picture
+    }
+    return true
+  }, { ms: SLOW_MS, inside: true })
+  const paintedAt = async (n, name) => {
+    await page.inside((_window, { reader }, n) => reader.goToPage(n), n)
+    await atRest(page)
+    const seen = await page.until('the pages from the painter', (window, { reader }) => {
+      const pages = Object.values(reader.spreadPages()).filter(Boolean)
+      return pages.every((n) => { const { h, pending, tex } = reader.pages.get(n) ?? {}; return tex && h && !pending && window.painted.includes(n) }) && pages.map((n) => [n, reader.pagePx(n, 0.5, 0.5)])
+    }, { ms: SLOW_MS, inside: true })
+    await wait(LIGHT_MS)
+    await isPainted(page)
+    await page.see(name)
+    const colours = await page.run((seen) => seen.map(([n, [x, y]]) => [n, window.seenAt(x, y)]), seen)
+    return colours.flatMap(([n, colour]) => is(`page ${n} is ${colour}`, colour.indexOf(Math.max(...colour)) === (n - 1) % 3 && Math.max(...colour) > 1.5 * Math.min(...colour)))
+  }
+  const read = () => page.inside((window) => ({ most: window.mostRead, lent: window.lent }))
+  const inParts = ({ most, lent }) => [is(`${most} bytes were read at once`, most > 0 && most < scan.size / 8), is(`the painter got ${lent} bytes`, lent > 0 && lent < scan.size / 2)]
+  const opened = await check('a large scan opens with a painter in the background, which gets only the pieces that it needs', async () => {
+    await page.visit(path)
+    await page.reading(scan.id)
+    await painter()
+    const wrong = await paintedAt(12, 'pieces-first')
+    return [is(`the scan has only ${scan.size} bytes`, scan.size > 24e6), wrong, inParts(await read()).flat()]
+  })
+  if (!opened) return page.close()
+  await check('a book above the limit of the engine gets no painter, so the memory of a phone is safe', async () => {
+    const hired = await page.inside(async (_window, { reader }) => !!await reader.painters[0].constructor.hire({ size: 150e6 + 1 }, {}))
+    return is('it has a painter', !hired)
+  })
+  await check('the copy in the browser opens in the same way', async () => {
+    await page.until('the copy in the browser', (id, size) => new Promise((done, failed) => {
+      const request = indexedDB.open('folio-library@1')
+      request.onerror = () => failed(request.error)
+      request.onsuccess = () => {
+        const kept = request.result.transaction('files').objectStore('files').get(id)
+        kept.onsuccess = () => { request.result.close(); done(kept.result?.blob?.size === size) }
+      }
+    }), { ms: SLOW_MS, values: [scan.id, scan.size] })
+    await page.visit(path)
+    await page.reading(scan.id)
+    await painter()
+    const wrong = await paintedAt(70, 'pieces-kept')
+    const asked = await page.inside((window) => window.performance.getEntriesByType('resource').filter(({ name }) => name.endsWith('/download')).length)
+    return [wrong, inParts(await read()).flat(), same('the downloads', asked, 0)]
+  })
+  tell('no errors and no words of the painter with a large scan', [...page.problems.filter((text) => !EXPECTED.test(text)), ...page.warnings])
+  return page.close()
+}
+
+const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation, xray, pieces }
 const began = Date.now()
 await run(parts.map((part) => STEPS[part]))
 await within(STEP_MS, 'Chrome (end)', send('Browser.close')).catch(() => {})
