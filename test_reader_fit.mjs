@@ -211,6 +211,24 @@ test('an item keeps its number, and most names stay whole', () => {
   assert.ok(ends(names, 'en', { isRag: true }, (line, next) => next && /(?:Anna|Peter|Clara|Thomas|Emma|John)$/.test(line)).length <= 6)
 })
 
+test('a number stays with a long word that it counts, and a year does not', () => {
+  const texts = {
+    de: ['Für die Arbeit brauchte er drei Dinge: eine Dose Öl, die für 12 Tage reichte, ein Seil von 30 Metern und einen guten Freund in der Stadt, der ihm half.', /(?:12|30)$/],
+    el: ['Για τη δουλειά χρειαζόταν τρία πράγματα: λάδι που διαρκούσε 12 ημέρες, ένα σχοινί 30 μέτρων και έναν καλό φίλο στην πόλη που τον βοηθούσε.', /(?:12|30)$/],
+  }
+  for (const [to, [text, number]] of Object.entries(texts)) assert.deepEqual(ends(text, to, { isRag: true }, (line, next) => next && number.test(line)), [], to)
+  const binds = tokensOf([{ text: 'In 1850 the 30 metres', k: 0 }], { to: 'en', measure }).filter(({ glue }) => glue).map(({ bind }) => bind)
+  assert.equal(binds[1], 0)
+  assert.ok(binds[3] > 3)
+})
+
+test('the short first word of a sentence does not stand alone at the end of a line', () => {
+  const text = 'Als seine Schwester Clara Bow ihn besuchte, tranken sie Tee am kleinen Tisch beim Ofen. Sie sprachen über das Wetter und über den Fischpreis. Er war allein.'
+  assert.ok(ends(text, 'de', { isRag: true }, (line, next) => next && /\. (?:Sie|Er)$/.test(line)).length <= 1)
+  const spaces = tokensOf([{ text: 'Der Ofen. Sie sah die Tür.', k: 0 }], { to: 'de', measure }).filter(({ glue }) => glue)
+  assert.ok(spaces[2].bind > spaces[4].bind && spaces[4].bind > 0)
+})
+
 test('a number stays with what it counts in Chinese and Japanese', () => {
   const texts = {
     'zh-Hans': '他走了12公里才到港口，在那里等了3天，又花了45分钟爬上灯塔，灯塔高30米，里面有200级台阶，他每年来2次。',

@@ -25,7 +25,7 @@ const FULL = { wide: 0.75, narrow: 1.9 }
 const HANG_END = { '.': 0.7, ',': 0.7, '-': 0.5, '–': 0.3, '—': 0.2, '”': 0.55, '’': 0.55, '"': 0.55, "'": 0.55, '»': 0.3, ';': 0.35, ':': 0.35, '!': 0.2, '?': 0.12, ')': 0.15 }
 const HANG_START = { '“': 0.6, '‘': 0.6, '"': 0.6, "'": 0.6, '«': 0.3, '(': 0.15, '[': 0.12 }
 const HYPHEN_OUT = 0.5
-const BIND = { word: 1, light: [2.2, 1.7, 1.2], follows: 2.2, first: 1.7, title: 120, number: 30, single: 12, sign: 20, name: 0.6 }
+const BIND = { word: 1, light: [2.2, 1.7, 1.2], follows: 2.2, first: 3, title: 120, number: 30, count: 5, single: 12, sign: 20, name: 0.6 }
 const LIGHT = {
   en: 'a an the my his her its no your our their this / of to in on at by for from with / and or but nor as if is it he she we so i you they am are was were',
   fr: 'le la les un une de du des ce sa son ses cet cette ces mon ma mes ton ta tes notre nos votre vos leur leurs / au aux en par sur pour dans à avec sans sous chez vers entre / et ou où ne se si que qui il elle on y mais ni je tu nous vous ils elles est sont',
@@ -112,16 +112,21 @@ function cutsOf(text, hyphens, isKorean) {
 
 function bindOf(before, next, { to: whole, isFirst }) {
   const to = whole.split('-')[0]
+  const strengths = lights.get(to)
   const word = before.replace(/^[“"‘'«([]+/u, '')
+  const after = next.replace(/\p{P}+$/u, '')
   if (TITLE.test(before) || INITIAL.test(before)) return BIND.title
   if (/^[-–—]$/.test(next)) return /[.…][”’»")]*$/.test(before) ? 0 : BIND.sign
   if (ITEM.test(before)) return BIND.sign
-  if (/\d[.,\d]*$/.test(before) && /^[\p{L}%°]{1,3}\b/u.test(next)) return BIND.number
+  if (/\d$/.test(before) && !strengths?.has(after)) {
+    if (/^[\p{L}%°]{1,3}(?!\p{L})/u.test(next)) return BIND.number
+    if (/^\p{P}*\d{1,3}(?:[.,]\d+)?$/u.test(before) && /^\p{L}/u.test(next)) return BIND.count
+  }
   if (SINGLES.has(to) && /^\p{L}$/u.test(word)) return BIND.single
   if (isFirst && word.length < 4 && /\p{L}$/u.test(word)) return BIND.first
-  if (followers.get(to)?.has(next.replace(/\p{P}+$/u, '')) && !/\p{P}$/u.test(before)) return BIND.follows
-  if (!isFirst && to !== 'de' && NAME.test(word) && NAME.test(next.replace(/\p{P}+$/u, ''))) return BIND.name
-  return lights.get(to)?.get(word.toLowerCase()) ?? 0
+  if (followers.get(to)?.has(after) && !/\p{P}$/u.test(before)) return BIND.follows
+  if (!isFirst && to !== 'de' && NAME.test(word) && NAME.test(after)) return BIND.name
+  return strengths?.get(word.toLowerCase()) ?? 0
 }
 
 const hangs = (text, by, measure) => {

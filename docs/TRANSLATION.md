@@ -56,7 +56,7 @@ The translation is painted **into the picture of the page**. It is not a layer a
   - A small word stays with the next word. `LIGHT` has three groups for each language: articles, prepositions, and light words such as *and*. An article is the strongest.
   - In Hindi, Korean, Persian, Turkish and Hungarian, some words belong to the word before them (`FOLLOWS`), such as 수 in 할 수. They do not start a line.
   - A dash does not start a line, except after a full stop, where it starts a new speech.
-  - "Dr. Ferrand", "12 km", 12 with 公里, initials, and an item with its number, such as "(a)", stay whole. A name stays whole if the shape permits it.
+  - "Dr. Ferrand", "12 km", "30 metres", 12 with 公里, initials, and an item with its number, such as "(a)", stay whole. The short first word of a sentence does not stand alone at the end of a line. A name stays whole if the shape permits it.
   - In Chinese, 的 and 了 stay with the word before, and 不 and 很 with the word after. This is as strong as a word that stays whole.
 - **A poem stays a poem.** Each verse keeps its line. If it is too long, the rest goes to a new line with a deeper indent.
 - **A contents page stays one.** Its entries have one size, the dots are set again, and the page numbers stay in their column.
@@ -67,16 +67,16 @@ The translation is painted **into the picture of the page**. It is not a layer a
 [good-rag](https://github.com/jeanxcrj/good-rag) breaks the ragged lines of web pages. We compared version 0.4.5 with `lines.js` on 31 December 2026, with the same paragraphs, typeface and widths. Our way through the paragraph stayed. It learned these things:
 
 - **The word lists** of good-rag, together with ours, for 25 languages, and the three groups.
-- **The rules** for dashes, items, names, numbers in Chinese and Japanese, and words that belong to the word before.
+- **The rules** for dashes, items, names, numbers with what they count, and words that belong to the word before.
 
 We measured ragged text in 6 languages, and set the strengths with them. Then we measured 16 other languages.
 
 | Part of the lines | 6 languages | 16 other languages |
 |---|---|---|
-| End with a word that belongs to the next line | 9.2 %, now 4.3 % | 7.7 %, now 4.0 % |
-| Go in steps to one side | 4.6 %, now 3.6 % | 4.0 %, now 3.5 % |
+| End with a word that belongs to the next line | 9.2 %, now 4.2 % | 7.7 %, now 4.0 % |
+| Go in steps to one side | 4.6 %, now 3.8 % | 4.0 %, now 3.5 % |
 | End where the line before ends | 14.3 %, now 12.4 % | 15.7 %, now 13.1 % |
-| Longest to shortest line, in the width | 12.7 %, now 13.9 % | 9.9 %, now 10.6 % |
+| Longest to shortest line, in the width | 12.7 %, now 14.0 % | 9.9 %, now 10.6 % |
 
 Justified text did not get looser.
 
