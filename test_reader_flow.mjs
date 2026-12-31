@@ -1,0 +1,113 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { blocksOf, chain, cutAt, inOrder, isReadable, languageOf, pieceOf, sentencesIn, sharesOf } from './babel/reader/flow.js'
+import { HIGH, page } from './tools/made_up_page.mjs'
+
+const texts = (rows, how) => blocksOf(page(rows, how)).map(({ text }) => text)
+const LONG = ['The harbour was quiet that evening and the boats lay', 'side by side along the wall, while the water moved a', 'little under them and the lamps were lit one by one.']
+const NEXT = ['Nobody came down to the quay before the bell of the', 'church had rung, and then the whole town seemed to', 'stand there and to wait for the first ship to come.']
+
+test('sentences end where a reader would end them', () => {
+  const cut = (text) => sentencesIn(text).map(([from, to]) => text.slice(from, to))
+  assert.deepEqual(cut('It was late. He left. Why?'), ['It was late.', 'He left.', 'Why?'])
+  assert.deepEqual(cut('Dr. Smith met J. K. Brown at 3.5 km, cf. Fig. 4. He left.'), ['Dr. Smith met J. K. Brown at 3.5 km, cf. Fig. 4.', 'He left.'])
+  assert.deepEqual(cut('“It is late.” She left.12 Then rain came.'), ['“It is late.”', 'She left.12', 'Then rain came.'])
+  assert.deepEqual(cut('天黑了。他走了！“谁？”'), ['天黑了。', '他走了！', '“谁？”'])
+  assert.deepEqual(cut(''), [])
+})
+
+test('lines become paragraphs, by the space above them or by their first line', () => {
+  assert.deepEqual(texts([...LONG, ...NEXT.map((text, k) => ({ text, base: 0.22 + 0.022 * k }))]), [LONG.join(' '), NEXT.join(' ')])
+  const [first, ...rest] = NEXT
+  assert.deepEqual(texts([...LONG, { text: first, x0: 0.14 }, ...rest]), [LONG.join(' '), NEXT.join(' ')])
+})
+
+test('two columns are read one after the other', () => {
+  const side = (rows, x0, x1) => rows.map((text, k) => ({ text, x0, x1, base: 0.12 + 0.022 * k }))
+  assert.deepEqual(texts([...side(LONG, 0.08, 0.47), ...side(NEXT, 0.53, 0.92)]), [LONG.join(' '), NEXT.join(' ')])
+})
+
+test('a word that was cut at the end of a line is one word again', () => {
+  assert.equal(texts(['The harbour was quiet that evening and the har-', 'bour lay still.'])[0], 'The harbour was quiet that evening and the harbour lay still.')
+})
+
+test('a heading, running text and a footnote are told apart', () => {
+  const note = { h: 0.011 }
+  const blocks = blocksOf(page([{ text: 'The Harbour', x0: 0.35, x1: 0.65, h: 0.026, base: 0.1 }, ...LONG.map((text, k) => ({ text, base: 0.18 + 0.022 * k })), ...NEXT.map((text, k) => ({ text, base: 0.246 + 0.022 * k })), { ...note, text: '1. See the older book about this harbour and its lamps.', base: 0.9 }]))
+  assert.deepEqual(blocks.map(({ kind }) => kind), ['head', 'body', 'note'])
+})
+
+test('page numbers, formulas, code and unreadable scans stay as they are', () => {
+  for (const text of ['12', 'x = 3 + 4y - 2(z)', '~~ |] *7 #$ ;; 0q', 'for (let i = 0; i < n; i += 1) { a[i] = b[i] }']) assert.deepEqual(texts([{ text, base: 0.5, x1: 0.4 }]), [], text)
+  assert.equal(isReadable('A sentence that everybody can read.'), true)
+})
+
+test('letters with spaces between them are one word', () => {
+  assert.deepEqual(texts([{ text: 'S I X T E E N', x0: 0.4, x1: 0.6, base: 0.05 }, ...LONG]).slice(0, 1), ['SIXTEEN'])
+})
+
+test('words that are printed twice to look bold are read once', () => {
+  const twice = { text: '6.15 A Few Last Notes', x1: 0.5, base: 0.4, h: 0.024 }
+  assert.deepEqual(texts([twice, twice, ...LONG.map((text, k) => ({ text, base: 0.5 + 0.022 * k }))]), [twice.text, LONG.join(' ')])
+  const [start, end] = [{ text: 'This is where harbours', x0: 0.1, x1: 0.32, base: 0.4 }, { text: 'harbours come in and stay.', x0: 0.24, x1: 0.5, base: 0.4 }]
+  assert.deepEqual(texts([start, end]), ['This is where harbours come in and stay.'])
+})
+
+test('the small number of a note becomes a raised number', () => {
+  assert.match(texts(['The harbour was quiet that evening.12 The boats lay', 'side by side along the wall.'])[0], /evening\.¹² The boats/)
+  const base = 0.4
+  assert.equal(texts([{ text: 'The harbour was quiet’', x1: 0.5, base }, { text: '24 ', x0: 0.5, x1: 0.53, base: base - 0.5 * HIGH }, { text: 'and the boats lay still', x0: 0.53, x1: 0.9, base }])[0], 'The harbour was quiet’²⁴ and the boats lay still')
+  assert.match(texts(['It happened in the year of 1604 and in no other year', 'that we know of.'])[0], /1604/)
+})
+
+test('a sentence that goes on over the page is one sentence', () => {
+  const [one] = blocksOf(page(['The harbour was quiet that evening and the boats lay', 'side by side along the wall, while the water moved a']))
+  const [two] = blocksOf(page(['little under them. The lamps were lit one by one and', 'nobody came.']))
+  const [first] = chain([one], null, [two])
+  const [last] = chain([two], [one], null)
+  assert.equal(first.whole, last.whole)
+  assert.deepEqual(pieceOf(first), pieceOf(last))
+  assert.deepEqual([first.from, last.to], [0, last.whole.length])
+  const said = ['港口很安静，船只靠墙并排停着，水在船下轻轻晃动。', '灯一盏盏亮了，没有人来。']
+  const [before, after] = [sharesOf(first, said), sharesOf(last, said)]
+  assert.equal(before.map(({ text }) => text).join('') + after.map(({ text }) => text).join(''), said.join(''))
+  assert.deepEqual([before.at(-1).runsOn, after[0].isOpen], [true, true])
+})
+
+test('sentences that the translation joins stay one place on the page', () => {
+  const [block] = chain(blocksOf(page(['It was late. He left the house. Nobody saw him go.'])), null, null)
+  const shares = sharesOf(block, ['Il était tard et il quitta la maison.', '', 'Personne ne le vit.'])
+  assert.deepEqual(shares.map(({ text, span }) => [text, block.whole.slice(...span)]), [['Il était tard et il quitta la maison.', 'It was late. He left the house.'], ['Personne ne le vit.', 'Nobody saw him go.']])
+})
+
+test('a cut falls between two words', () => {
+  assert.equal('one two, three four'.slice(0, cutAt('one two, three four', 0.5)).trim(), 'one two,')
+  assert.deepEqual([cutAt('one', 0), cutAt('one', 1)], [0, 3])
+})
+
+test('the language of a page is known from its small words', () => {
+  assert.equal(languageOf(LONG.join(' ') + NEXT.join(' ')), 'en')
+  assert.equal(languageOf('Le port était calme ce soir et les bateaux étaient le long du mur. Il ne se passa rien dans la ville et les gens de la rue sont partis.'), 'fr')
+  assert.equal(languageOf('港口那天晚上很安静，船只靠墙并排停着，没有人来。'), 'zh')
+  assert.equal(languageOf('その夜、港は静かで、船は壁に沿って並んでいた。'), 'ja')
+  assert.equal(languageOf('12 34'), null)
+})
+
+test('a row whose right half was read first is put in order', () => {
+  const rows = [...LONG, { text: 'and nobody came to the boats', x0: 0.52, x1: 0.9, base: 0.186 }, { text: 'It was already very late,', x0: 0.1, x1: 0.48, base: 0.189 }, ...NEXT.map((text, k) => ({ text, base: 0.21 + 0.022 * k }))]
+  const words = page(rows)
+  const made = inOrder(words)
+  assert.equal(blocksOf(made).map(({ text }) => text).join(' '), [...LONG, 'It was already very late, and nobody came to the boats', ...NEXT].join(' '))
+  const spot = made.str.indexOf('already')
+  assert.equal(made.xs[spot], words.xs[words.str.indexOf('already')])
+  assert.equal(inOrder(page(LONG)).lines.length, 3)
+  const columns = page([...LONG.map((text) => ({ text, x0: 0.53, x1: 0.92 })), ...NEXT.map((text, k) => ({ text, x0: 0.08, x1: 0.47, base: 0.12 + 0.022 * k }))])
+  assert.equal(inOrder(columns), columns)
+})
+
+test('a number after a sentence is raised only if a note of the page has it', () => {
+  const body = ['The harbour was quiet that evening. 64 The boats lay', 'side by side along the wall. 12 ships were counted there', 'on that day, and nobody could tell where they came', 'from, or how long they would remain in the harbour.']
+  const note = { text: '64. See the older book about this harbour and its lamps.', h: 0.011, base: 0.9 }
+  assert.match(texts([...body, note])[0], /evening\. ⁶⁴ The boats .* wall\. 12 ships/)
+  assert.match(texts(body)[0], /evening\. 64 The/)
+})

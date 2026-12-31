@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_sync as base
@@ -49,6 +49,11 @@ APPROVAL_WORKFLOW = ".github/workflows/owner-approval.yml"
 REPAIR_BRANCHES = {base.MAIN_BRANCH: "agent/repair-main", base.LIVE_BRANCH: "agent/repair-live"}
 ENGINE_BRANCH = "agent/folio-"
 ENGINE_FOLDER = "babel/data/reader"
+RULES_BRANCH = "agent/translate-book-"
+UPSTREAMS = {
+    ENGINE_BRANCH: ("engine", "The reader stays on its version until Folio has a newer one."),
+    RULES_BRANCH: ("rules", "The translation rules stay as they are until translate-book has newer ones."),
+}
 DIFF_CHARS = 40000
 LOG_CHARS = 20000
 FAILURE_LINE = re.compile(r"^(?:ERROR|FAIL): |^Traceback |^FAILED|\berror TS\d+|npm (?:ERR!|error)|\berror during build\b|^not ok ")
@@ -202,11 +207,11 @@ def owner_pr(pull: dict[str, Any]) -> bool:
 
 
 def own_branch(pull: dict[str, Any]) -> bool:
-    return issue_key(pull) is not None or engine_pull(pull) or pull["headRefName"] in REPAIR_BRANCHES.values()
+    return issue_key(pull) is not None or upstream_pull(pull) or pull["headRefName"] in REPAIR_BRANCHES.values()
 
 
-def engine_pull(pull: dict[str, Any]) -> bool:
-    return pull["headRefName"].startswith(ENGINE_BRANCH) and not pull["isCrossRepository"]
+def upstream_pull(pull: dict[str, Any], branches: Iterable[str] = tuple(UPSTREAMS)) -> bool:
+    return pull["headRefName"].startswith(tuple(branches)) and not pull["isCrossRepository"]
 
 
 def issue_key(pull: dict[str, Any]) -> str | None:
@@ -295,7 +300,7 @@ def next_step(pull: dict[str, Any], trouble: str | None, rounds: int, seen: dict
         return "wait"
     if trouble == "unmerged":
         return "merge"
-    if engine_pull(pull) and (trouble == "conflict" or rounds >= MAX_ROUNDS):
+    if upstream_pull(pull) and (trouble == "conflict" or rounds >= MAX_ROUNDS):
         return "drop"
     if rounds >= MAX_ROUNDS:
         return "hold"
@@ -617,7 +622,7 @@ def pull_step(state: dict[str, Any], pull: dict[str, Any], ci: str, main_red: bo
             set_to_merge(number, pull["headRefName"], sha)
         return "PR #%d is green and %s" % (number, done), None
     if step == "drop":
-        return drop_engine(state, pull, trouble), None
+        return drop_version(state, pull, trouble), None
     if step == "hold":
         result = "PR #%d: stopped after %d rounds" % (number, count), hold("pr", number, "CI still fails or conflicts after %d rounds." % count)
     else:
@@ -656,7 +661,7 @@ def engine_note() -> str:
 def engine_step(state: dict[str, Any], pulls: list[dict[str, Any]], at_once: bool = False, accept: str = "") -> tuple[str, dict[str, str] | None] | None:
     here = base.ROOT / "babel" / "reader_engine.py"
     memory: dict[str, Any] = state.setdefault("engine", {})
-    if not here.is_file() or any(engine_pull(pull) for pull in pulls) or not at_once and time.time() < memory.get("next", 0):
+    if not here.is_file() or any(upstream_pull(pull, [ENGINE_BRANCH]) for pull in pulls) or not at_once and time.time() < memory.get("next", 0):
         return None
     import reader_upstream as upstream
     memory["next"] = time.time() + upstream.CHECK_SECONDS
@@ -732,15 +737,70 @@ def refuse_engine(memory: dict[str, Any], commit: str, old: str, reasons: list[s
     return line, hold("issue", int(filed.rsplit("/", 1)[-1]), "Folio %s was refused. The reader works and stays on its version.\n\n%s" % (commit[:7], text))
 
 
-def drop_engine(state: dict[str, Any], pull: dict[str, Any], trouble: str | None) -> str:
+def rules_step(state: dict[str, Any], pulls: list[dict[str, Any]], at_once: bool = False) -> tuple[str, dict[str, str] | None] | None:
+    here = base.ROOT / "babel" / "translate_book" / "pin.json"
+    memory: dict[str, Any] = state.setdefault("rules", {})
+    if not here.is_file() or any(upstream_pull(pull, [RULES_BRANCH]) for pull in pulls) or not at_once and time.time() < memory.get("next", 0):
+        return None
+    import translate_upstream as upstream
+    memory["next"] = time.time() + upstream.CHECK_SECONDS
+    write_state(state)
+    trouble = upstream.sync_fork(memory, gh)
+    known = memory.get("same") or upstream.pinned(base.ROOT)["commit"]
+    tip = upstream.newest(gh)
+    commit = tip if at_once and tip != known else upstream.choose(memory, known, tip, time.time())
+    result = take_rules(memory, commit) if commit else None
+    if result or not trouble:
+        return result
+    text = "GitHub cannot bring %s up to %s. Books still translate. Open the fork and press Sync fork, or solve the conflict there.\n%s" % (upstream.FORK, upstream.PARENT, trouble)
+    return "The translate-book fork does not follow its parent", {"title": "The translate-book fork is not in step", "text": text, "key": "rules-fork"}
+
+
+def take_rules(memory: dict[str, Any], commit: str) -> tuple[str, dict[str, str] | None] | None:
+    import translate_upstream as upstream
+    branch = RULES_BRANCH + upstream.short(commit)
+    prepare(branch, "origin/main")
+    old = upstream.pinned(CLONE)
+    try:
+        new = upstream.bring(commit, gh)
+    except upstream.Refused as refusal:
+        return refuse_rules(memory, commit, old["commit"], str(refusal))
+    if upstream.is_same(CLONE, new):
+        memory["same"] = commit
+        return None
+    git("add", "--", *upstream.write(CLONE, new))
+    title = "Take translate-book %s into the translation" % commit[:7]
+    publish(branch, title)
+    pull = open_pull(branch, title, upstream.describe(old, new, upstream.titles_between(old["commit"], commit, gh)))
+    set_to_merge(pull, branch, git("rev-parse", "HEAD"))
+    return "The translation rules: PR #%s takes translate-book %s, merges when CI is green" % (pull, commit[:7]), None
+
+
+def refuse_rules(memory: dict[str, Any], commit: str, old: str, reason: str) -> tuple[str, dict[str, str] | None]:
+    import translate_upstream as upstream
+    line = "The translation rules: translate-book %s was refused, the rules stay on %s" % (commit[:7], old[:7])
+    if not upstream.refuse(memory, commit, reason):
+        return line, None
+    body = (
+        "translate-book `%s` does not come into the translation by itself: %s.\n\nBooks still translate, with the rules of `%s`. A later version is tried again.\n\n"
+        "An agent can read [the changes](https://github.com/%s/compare/%s...%s) and change `tools/translate_upstream.py`. "
+        "[docs/TRANSLATION.md](https://github.com/%s/blob/main/docs/TRANSLATION.md#newer-versions-of-translate-book) has the rules."
+        % (commit[:7], reason, old[:7], upstream.FORK, upstream.short(old), upstream.short(commit), REPO))
+    filed = new_issue("A newer version of translate-book waits for a look", body, "feature", False)
+    return line, hold("issue", int(filed.rsplit("/", 1)[-1]), "translate-book %s was refused: %s. Books still translate." % (commit[:7], reason))
+
+
+def drop_version(state: dict[str, Any], pull: dict[str, Any], trouble: str | None) -> str:
     import reader_upstream as upstream
-    number, memory = pull["number"], state.setdefault("engine", {})
+    branch = next(branch for branch in UPSTREAMS if pull["headRefName"].startswith(branch))
+    name, stays = UPSTREAMS[branch]
+    number, memory = pull["number"], state.setdefault(name, {})
     if trouble == "conflict":
         memory["next"] = 0
         reason = "main changed meanwhile. A new pull request follows."
     else:
-        reason = "CI still fails after %d repairs. The reader stays on its version until Folio has a newer one." % MAX_ROUNDS
-        upstream.refuse(memory, pull["headRefName"].removeprefix(ENGINE_BRANCH), reason)
+        reason = "CI still fails after %d repairs. %s" % (MAX_ROUNDS, stays)
+        upstream.refuse(memory, pull["headRefName"].removeprefix(branch), reason)
     gh("pr", "close", str(number), "-R", REPO, "--delete-branch", "--comment", reason)
     state["rounds"].pop("pr-%d" % number, None)
     return "PR #%d: closed. %s" % (number, reason)
@@ -771,7 +831,7 @@ def advance(state: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
     resume_answered(state, issues)
     queue = sorted((issue for issue in issues if eligible(issue)), key=lambda issue: issue["number"])
     if not queue:
-        return engine_step(state, pulls) or ("没事可做：no queued issue", None)
+        return engine_step(state, pulls) or rules_step(state, pulls) or ("没事可做：no queued issue", None)
     issue = queue[0]
     key = str(issue["number"])
     count = rounds.get(key, 0) + 1
@@ -846,6 +906,7 @@ def main(argv: list[str] | None = None) -> int:
     approval.add_argument("number", type=int)
     engine = commands.add_parser("engine", help="take the newest version of the reading engine now, without the waiting time")
     engine.add_argument("--accept", metavar="COMMIT", default="", help="take this version although the check refused it")
+    commands.add_parser("rules", help="bring the translate-book fork up to date and take its newest translation rules now")
     args = parser.parse_args(argv)
     if args.command == "approve":
         print(approve_pull(args.number))
@@ -856,6 +917,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "engine":
         return work(lambda state: engine_step(state, [], True, args.accept) or ("The reader already has the newest version of its engine", None))
+    if args.command == "rules":
+        return work(lambda state: rules_step(state, [], True) or ("The translation already has the newest rules", None))
     return work()
 
 

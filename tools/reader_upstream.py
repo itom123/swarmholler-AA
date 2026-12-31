@@ -52,15 +52,15 @@ WORD = re.compile(r"[A-Za-z_$][\w$]*(?:-[\w$]+)*")
 TAG = re.compile(r"""<(button|input|select|textarea|a|summary)\b((?:[^<>"'`]|"[^"]*"|'[^']*'|\$\{[^}]*\})*)>?""", re.S)
 SELECTED = re.compile(r"""[#.]([A-Za-z][\w-]*)|\[(data-[\w-]+)(?:=["']([\w-]+)["'])?\]""")
 TAKEN = re.compile(r"""^import\s*(?:\{([^}]*)\}|\*\s*as\s+(\w+))\s*from\s*['"](?:\.\.)?/((?:js|vendor)/[\w./-]+?)(?:\?engine)?['"]""", re.M)
-LOADED = re.compile(r"""\b(?:fetch\(|import\(?)\s*['"](?:\.\.)?/((?:js|vendor|assets)/[\w./-]+?)(?:\?engine)?['"]""")
+LOADED = re.compile(r"""\b(?:fetch\(|new URL\(|import\(?)\s*['"](?:\.\.)?/((?:js|vendor|assets)/[\w./-]+?)(?:\?engine)?['"]""")
 ASKED = re.compile(r"""\bgetElementById\(\s*['"]([\w-]+)['"]|\bquerySelector(?:All)?\(\s*(['"`])(.*?)\2""")
 OBJECTS = "app|made|reader|ui|shelf|stage|titles|renderer|palette|lighting|lamps|light|roomLight|Book\\.prototype|Numbers\\.prototype"
 MEMBER = re.compile(rf"(?<![\w.$])(?:{OBJECTS})((?:\??\.[A-Za-z_]\w*)+)")
 APART = re.compile(rf"\{{([\w\s,:=]*)\}}\s*=\s*(?:{OBJECTS})\b")
 OUR_OWN = {
-    "data-alone", "data-cut", "data-drawn", "data-elsewhere", "data-form", "data-forms", "data-glass-highlight", "data-glass-host", "data-glass-moving", "data-glass-ready", "data-growing", "data-held",
-    "data-leaving", "data-lens", "data-lit", "data-new", "data-ours", "data-prints", "data-tone", "data-turning", "data-words", "absolute", "behind", "chosen", "halo", "lamp", "lamplight",
-    "film", "comeBack", "from-tablet", "isElsewhere", "isLooking", "library", "link-mark", "marks", "offerStrip", "pointer-events-none", "print", "pulse", "rb-strip", "rb-tablet", "seat", "showEdge", "tabBoxes", "tablet", "tablet-slip", "tabletPages",
+    "data-again", "data-alone", "data-choice", "data-cut", "data-drawn", "data-elsewhere", "data-form", "data-forms", "data-glass-highlight", "data-glass-host", "data-glass-moving", "data-glass-ready", "data-growing", "data-held",
+    "data-leaving", "data-lens", "data-lit", "data-new", "data-ours", "data-part", "data-prints", "data-switch", "data-tone", "data-turning", "data-value", "data-words", "absolute", "behind", "chosen", "halo", "lamp", "lamplight",
+    "film", "comeBack", "from-tablet", "isElsewhere", "isLooking", "library", "link-mark", "marks", "offerStrip", "pointer-events-none", "print", "pulse", "rb-strip", "rb-tablet", "rb-translate", "seat", "showEdge", "tabBoxes", "tablet", "tablet-slip", "tabletPages",
 }
 
 

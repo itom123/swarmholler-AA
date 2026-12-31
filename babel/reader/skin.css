@@ -832,6 +832,35 @@ body[data-mode='shelf'] #bar-name {
   display: block;
 }
 
+#tablet-slip :is(canvas, p)[hidden] {
+  display: none;
+}
+
+#tablet-slip p {
+  max-width: min(34em, calc(100vw - 68px));
+  max-height: 46vh;
+  margin: 0;
+  overflow: hidden;
+  font: 400 17px/1.5 var(--print, Georgia, 'Songti SC', serif);
+  text-wrap: pretty;
+}
+
+#rb-translate path {
+  transition: opacity 0.2s ease;
+}
+
+#rb-translate[aria-pressed='false'] {
+  color: var(--text2);
+}
+
+#rb-translate[aria-busy='true'] path {
+  animation: sign-waits 1.4s ease-in-out infinite;
+}
+
+#rb-translate[aria-busy='true'] path + path {
+  animation-delay: 0.7s;
+}
+
 #link-mark {
   position: fixed;
   inset: 0;
@@ -855,6 +884,12 @@ body[data-mode='shelf'] #bar-name {
   stroke-linejoin: round;
 }
 
+@keyframes sign-waits {
+  50% {
+    opacity: 0.28;
+  }
+}
+
 @keyframes slip-in {
   from {
     opacity: 0;
@@ -863,8 +898,12 @@ body[data-mode='shelf'] #bar-name {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #tablet-slip:not([hidden]) {
+  :is(#tablet-slip:not([hidden]), #rb-translate[aria-busy='true'] path) {
     animation: none;
+  }
+
+  #rb-translate[aria-busy='true'] {
+    opacity: 0.6;
   }
 }
 
@@ -900,6 +939,14 @@ body[data-mode='shelf'] #bar-name {
 
   #rb-pages {
     min-width: 52px;
+  }
+
+  body[data-mode='reading'] #bar .ib {
+    min-width: min(42px, calc((100vw - 40px) / 8));
+  }
+
+  body[data-mode='reading'] #bar:has(#rb-tablet:not([hidden])) .ib {
+    min-width: min(42px, calc((100vw - 40px) / 9));
   }
 
   #rb-back {

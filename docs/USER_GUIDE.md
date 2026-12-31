@@ -106,6 +106,7 @@ Your **vault** is on your profile page. It holds the books that you added and th
 - **Books on their way** are at the top of the vault. If a book does not arrive, it stays there with the reason and "Try again".
 - **Formats.** The reader opens PDF, EPUB and text. MOBI, AZW, AZW3, LIT and FB2 become EPUB, and DjVu becomes PDF. This also happens to your own uploads, without a click. You can download other formats, but not read them here.
 - **Devices.** Your place and your notes are the same on all your devices.
+- **Read in your language.** In a book, press 文A: the translation stands in the lines of the page. Press it again for the original. Hold a sentence to see its original words. Hold 文A for the settings: the language, both texts below each other, the typeface and the size.
 - **Stylus or Apple Pencil.** Touch the page and write; you do not have to choose a tool first. The line follows your pressure. The eraser end or the button on the side erases. Swipe with a finger to turn the page.
 - **Mouse.** Choose a tool; the pointer is then that tool, and the line starts at its tip. When the mouse rests, only a small mark stays, so that you can read. Hold Shift for a straight line.
 - **Sticky strips.** Take the strips in the bar and tap a line: a coloured tab then stands out of the book beside it. Drag over words or a paragraph for a long strip. Tap a strip again to take it off. Hold the tool to choose the colour, and Short or Long. The end of a strip leads back to its page.
@@ -186,6 +187,7 @@ Swarmholler is a fork of [emberian/swarmholler](https://github.com/emberian/swar
 
 - **[heartleo/zlib](https://github.com/heartleo/zlib)** (MIT) — the Z-Library command-line tool behind the Source Z live search and download lane. It is an external CLI dependency, not vendored code; [zlib_live.py](../zlib_live.py) calls its JSON interface. This deployment ships `v0.0.18`.
 - **[bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)** (MIT, © 2026 Bilal Abdullah Gürşen) — the React/WebGL glass controls used by the live search page and by The Library of Babel. Version `4.0.3`, vendored at commit `38ed8b9b2792e80cc6878230f395318a9c1d4d61` with [one local change](UPSTREAMS.md#local-changes) in `live-ui/src/components/liquid-glass/` and `babel/frontend/src/components/liquid-glass/`.
+- **[deusyu/translate-book](https://github.com/deusyu/translate-book)** (MIT) — the rules for a faithful translation and the form of the glossary, for the [translation in the reader](TRANSLATION.md). It comes through the fork [itom123/translate-book](https://github.com/itom123/translate-book), which follows its parent by itself.
 
 Licence texts and attribution: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Machine-readable pins: [upstreams.lock.json](../upstreams.lock.json). Update procedure and drift check: [docs/UPSTREAMS.md](UPSTREAMS.md) and `python tools/check_upstreams.py`.
 

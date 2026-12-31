@@ -53,6 +53,9 @@ import reading_shelf  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
 import tablet  # noqa: E402
+import translation_api  # noqa: E402
+from translator import Translator  # noqa: E402
+from typefaces import Typefaces  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 import repository_api  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
@@ -72,6 +75,8 @@ DIST = Path(os.environ.get("BABEL_PAGE") or ROOT / "frontend" / "dist-live" / "i
 ACTIVITY = RequestActivity()
 PAGE = ServedPage()
 READER = ReaderEngine()
+FACES = Typefaces()
+TRANSLATOR = Translator()
 SERVICE_LOCK_WAIT_SECONDS = 20
 LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
 PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
@@ -1597,7 +1602,7 @@ class Handler(BaseHTTPRequestHandler):
             self.require_user(conn)
         finally:
             conn.close()
-        answer = READER.answer(address, self.headers)
+        answer = FACES.answer(address.removeprefix("faces/"), self.headers) if address.startswith("faces/") else READER.answer(address, self.headers)
         if answer is None:
             raise ApiError(404, "not_found", "Nothing here.")
         self.send_response(answer.status)
@@ -2238,6 +2243,10 @@ class Handler(BaseHTTPRequestHandler):
             paper_api.handle(self, conn, self.require_user(conn), method, path.removeprefix("/paper"), HERE)
             return
 
+        if path.startswith("/translation/"):
+            translation_api.handle(self, conn, self.require_user(conn), method, path.removeprefix("/translation"), HERE)
+            return
+
         if path.startswith("/admin/"):
             u = self.require_admin(conn)
             self.route_admin(conn, u, method, path, query)
@@ -2779,6 +2788,14 @@ class LibraryServer(ThreadingHTTPServer):
         super().server_bind()
 
 
+def has_file(sha256: str) -> bool:
+    conn = db()
+    try:
+        return conn.execute("SELECT 1 FROM item_files WHERE sha256=? LIMIT 1", (sha256,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def run_server():
     from logsetup import setup as setup_logs
     setup_logs("server")
@@ -2786,6 +2803,8 @@ def run_server():
     lock = claim_service("server")
     init_db()
     READER.start(DATA_DIR / "reader")
+    FACES.start(DATA_DIR / "typefaces")
+    TRANSLATOR.start(DATA_DIR / "translations", has_file)
     paper_index.start()
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))

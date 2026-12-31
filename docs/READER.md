@@ -29,6 +29,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `babel/frontend/src/library/reader.ts`, `ui/Reader.tsx` | The controller and the view in the library page |
 | `babel/frontend/src/reader-glass/` | [The glass of the controls](#the-glass-of-the-controls) in the reader |
 | `tools/reader_upstream.py`, `tools/issues.py` | Bring [newer versions of Folio](#newer-versions-of-folio) |
+| `babel/translator.py`, `translation_api.py`, `typefaces.py` | The words and the typefaces of a [translation](TRANSLATION.md) |
 | `tools/reader_check.py`, `reader_check.mjs`, `reader_answers.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
 
 | Module in `babel/reader/` | Task |
@@ -60,7 +61,8 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `film.js`, `strips.js`, `tabs.js` | [Sticky strips](#sticky-strips): their place on the page, the tool, and the ends that stand out of the book |
 | `tablet.js` | The [notes of the tablet](PAPER.md#in-the-reader) as a layer of the pages |
 | `lights.js` | The colours of highlighters, for the reader and for [notebooks](PAPER.md#notebooks) |
-| `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large |
+| `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large, or the original of a translated sentence |
+| `translate.js`, `flow.js`, `wording.js`, `fit.js`, `typeface.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js` | [The translation](TRANSLATION.md) in the lines of a page |
 | `level.js` | [The stacks below a page that turns](#the-stacks-below-a-page-that-turns) |
 | `glance.js` | [A look at the edges](#a-look-at-the-edges) of the book on a phone |
 | `rotate.js` | [A screen that turns](#a-screen-that-turns): the book, the edges of the screen and the pages |

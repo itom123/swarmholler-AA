@@ -10,6 +10,7 @@ export const CONTROLS = list(`
   #bar-name
   #rb-bookmark
   #rb-tablet
+  #rb-translate
   #type-btn
   #details-btn
   #light-btn

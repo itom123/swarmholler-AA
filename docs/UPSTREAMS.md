@@ -9,6 +9,8 @@ Audit date: 2026-12-21 (UTC). Machine-readable state: [upstreams.lock.json](../u
 
 [proclus381/folio](https://github.com/proclus381/folio) is the engine of the reader. It **has no licence**, so its files are not in this repository. The server downloads the commit that `babel/reader_engine.py` names and compares a checksum. Newer versions [come by themselves](READER.md#newer-versions-of-folio) through a pull request; `tools/check_upstreams.py` does not look at Folio.
 
+[deusyu/translate-book](https://github.com/deusyu/translate-book) (MIT) gives the rules of the [translation](TRANSLATION.md). The fork [itom123/translate-book](https://github.com/itom123/translate-book) and our copy of the rules [follow it by themselves](TRANSLATION.md#newer-versions-of-translate-book); `tools/check_upstreams.py` does not look at it.
+
 ## One command to check drift
 
 ```powershell

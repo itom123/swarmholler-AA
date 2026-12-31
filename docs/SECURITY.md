@@ -64,6 +64,15 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 - Each request for the shelf names its account. The server refuses it if another member is signed in.
 - The database shows which books a member reads. [READER.md](READER.md) has the details.
 
+## Translation in the Library of Babel
+
+- **What leaves the computer:** if a member translates a book, the words of the pages in view, of two turns ahead and one back, and the title and the author go to the language model. The name of the member and the file do not. A book that nobody translates sends nothing.
+- A member gets a translation only for a book that they can read. Each request names its account, like the shelf.
+- The words of a book are data. The prompt says so, and the answer can only become plain letters in a picture of the page: it has no tags, no links and no code. The server refuses an answer that is much longer than its sentence, or that begins with other words.
+- New rules from translate-book cannot have an address or hidden letters, and pass CI first. The API key stays on the server.
+- The typefaces are downloads with a fixed version and SHA-512. The reader takes them from this server only.
+- Each member has a limit of new letters for each day.
+
 ## Original pages in the Library of Babel
 
 An EPUB is a set of web pages from a stranger. The server draws them to print the [original pages](READER.md#original-pages) of a book. It also lets the reading engine set the book, to compare the text. Both occur only in a closed Chrome (`babel/closed_browser.py`):

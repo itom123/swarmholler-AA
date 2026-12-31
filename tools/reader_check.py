@@ -36,7 +36,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook")
+PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
@@ -164,6 +164,19 @@ def open_library(home: Path, page: Path, chrome: str):
     server = importlib.import_module("server")
     server.init_db()
     return server
+
+
+def translate_backwards(said: list[dict[str, str]], _warmth: float) -> str:
+    rows = json.loads(said[1]["content"])["paragraphs"]
+    backwards = lambda text: re.sub(r"[^\W\d_]+", lambda word: word[0][::-1], text)
+    return json.dumps({"paragraphs": [{"id": row["id"], "sentences": [[" ".join(text.split()[:3]), backwards(text)] for text in row["sentences"]]} for row in rows], "terms": []})
+
+
+def translate_for(server) -> None:
+    translator = importlib.import_module("translator")
+    translator.is_on = lambda: True
+    server.TRANSLATOR = translator.Translator(translate_backwards)
+    server.TRANSLATOR.start(server.DATA_DIR / "translations")
 
 
 def fill(server) -> tuple[str, dict[str, dict[str, str]]]:
@@ -347,6 +360,7 @@ def main() -> int:
         session, items = fill(server)
         notebook = write_on_the_tablet(server, home, items["pdf"], items["printed"]) if {"tablet", "notebook"} & set(args.parts) else None
         server.READER.load(folder)
+        translate_for(server)
         lane = look_at_the_epubs(server, folder)
         sign = home / "print"
         threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()
