@@ -218,6 +218,8 @@ class WorkerFlow(unittest.TestCase):
             return next((text for part, text in self.folio.items() if part in args[1]), "")
         if args[0] == "api" and any("/translate-book" in arg for arg in args):
             return self.book(args)
+        if args[0] == "api" and any("/dynamic-xray" in arg for arg in args):
+            return self.book(args, "GPL-3.0")
         if args[:2] == ("issue", "view"):
             return json.dumps(issue())
         if args[:2] == ("pr", "list"):
@@ -248,7 +250,7 @@ class WorkerFlow(unittest.TestCase):
             return "python (0)\tRun tests\t2026-12-22T22:42:38Z ERROR: test_x"
         return "[]"
 
-    def book(self, args):
+    def book(self, args, licence="MIT"):
         if args[:3] == ("api", "-X", "POST"):
             if self.fork_trouble:
                 raise RuntimeError(self.fork_trouble)
@@ -259,7 +261,7 @@ class WorkerFlow(unittest.TestCase):
             return base64.b64encode(self.books[commit][name].encode()).decode()
         if "/compare/" in address:
             return json.dumps(["Say it in a clearer way"])
-        return self.book_tip if "/commits/" in address else "MIT"
+        return self.book_tip if "/commits/" in address else licence
 
     def agent(self, prompt):
         self.prompts.append(prompt)
@@ -703,6 +705,52 @@ class WorkerFlow(unittest.TestCase):
         self.tool.write_state({**self.tool.read_state(), "rounds": {"pr-9": self.tool.MAX_ROUNDS}})
         self.assertIn("The translation rules stay as they are", self.tool.tick()[0])
         self.assertEqual(list(self.tool.read_state()["rules"]["refused"]), ["b" * 12])
+
+
+    def names(self, **changed):
+        import xray_upstream as upstream
+        from test_xray_upstream import plugin
+        self.queue = []
+        self.books = {"a" * 40: plugin(), "b" * 40: plugin(**changed)}
+        live = self.tool.WORK_DIR.parent / "live"
+        upstream.write(live, upstream.version_of(self.books["a" * 40].__getitem__, "a" * 40, "GPL-3.0"))
+        self.enterContext(patch.object(self.tool.base, "ROOT", live))
+        self.enterContext(patch.object(self.tool, "wait_until_queued"))
+        self.enterContext(patch.object(self.tool, "wake_worker"))
+        self.book_tip = "b" * 40
+        return upstream
+
+    def test_newer_rules_for_names_become_one_task_for_the_agent_after_a_day(self):
+        upstream = self.names(plural="es")
+        self.assertIn("no queued issue", self.tool.tick()[0])
+        self.assertEqual(self.called("api", "-X", "POST")[0][3], "repos/itom123/dynamic-xray/merge-upstream")
+        self.assertEqual(self.filed, [])
+        with self.later(upstream.REST_SECONDS + upstream.CHECK_SECONDS + 60):
+            line, notice = self.tool.tick()
+        self.assertIn("dynamic-xray bbbbbbb changed", line)
+        self.assertIsNone(notice)
+        self.assertIn('+return word .. "es"', self.filed[0])
+        self.assertIn("agent", " ".join(self.called("issue", "create")[0]))
+        with self.later(10 * 24 * 3600):
+            self.tool.tick()
+        self.assertEqual((len(self.filed), self.branches()), (1, ["main"]))
+
+    def test_changes_beside_the_rules_for_names_need_nothing(self):
+        self.names(note="another remark")
+        state = {}
+        with patch.object(self.tool, "write_state"):
+            self.assertIsNone(self.tool.names_step(state, True))
+        self.assertEqual((state["names"]["same"], self.filed), ("b" * 40, []))
+
+    def test_rules_for_names_that_look_strange_wait_for_the_owner_once(self):
+        self.names(plural="https://example.invalid")
+        state = {}
+        with patch.object(self.tool, "write_state"):
+            line, notice = self.tool.names_step(state, True)
+            self.assertIn("was refused, ours stay as they are", line)
+            self.assertIn("X-ray works", notice["text"])
+            self.assertEqual(self.tool.names_step(state, True), (line, None))
+        self.assertEqual(len(self.filed), 1)
 
 
 class WorkerRunTests(unittest.TestCase):

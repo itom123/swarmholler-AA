@@ -87,7 +87,7 @@ async function open({ answer, id = 'book', kept = {}, every = () => {}, before =
   const parts = { 'rb-bookmark': { before() {} }, 'f-finds': box }
   const things = []
   const thing = () => {
-    const one = { ...button(), style: {}, getContext: () => ({}), append(...more) { [one.firstChild] = more } }
+    const one = { ...button(), style: {}, getContext: () => ({}), append(...more) { one.children = more; [one.firstChild] = more } }
     things.push(one)
     return one
   }

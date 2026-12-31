@@ -5,12 +5,13 @@ import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 import { report, until, wait, within } from './reader_answers.mjs'
 
 const { base, session, items, notebook: garden, chapters, chrome, profile, print, design, graphics, pictures, parts } = JSON.parse(process.argv[2])
-const SLOW_MS = 120_000
+const SLOW_MS = graphics === 'device' ? 40_000 : 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
 const SLOW_ANSWER_MS = 700
 const LIGHT_MS = 400
 const SENT_MS = 5000
+const HOLD_MS = 700
 const SMALL = { width: 640, height: 480 }
 const EXPECTED = /status of 40[149]/
 const { counts, tell, check, run } = report()
@@ -108,7 +109,7 @@ class Page {
       ])
     }
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
-    for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+    return Promise.all(['mousePressed', 'mouseReleased'].map((type) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })))
   }
 
   drag(from, to) {
@@ -334,6 +335,12 @@ const isOpen = (page, part) => page.until(`${part} at rest`, (window, _folio, pa
   return el.checkVisibility() && !el.getAnimations().length
 }, { ms: SLOW_MS, inside: true, values: [part] })
 const atRest = (page) => page.until('the end of the jump', (_window, { reader }) => !reader.fan && !reader.flights.length, { ms: SLOW_MS, inside: true })
+const isPainted = (page) => page.until('the last frame of the book', (_window, folio) => folio.dirty === 0, { ms: SLOW_MS, inside: true })
+const inTheOriginal = (page) => page.until('the book in its own language', (_window, { translation }) => {
+  if (!translation.isHere()) return false
+  if (translation.isWanted()) translation.toggle(false)
+  return !translation.isWanted()
+}, { ms: SLOW_MS, inside: true })
 
 async function desktop() {
   const page = await Page.open({ still: false })
@@ -576,6 +583,24 @@ async function desktop() {
     await page.inside((_window, { reader }) => reader.endSearch())
     return [found, is('the word does not stand over the page', isOver), over, is(`the pages were marked ${rounds} times for one letter`, rounds < 40)]
   })
+  await check('the information of a book opens in levels, and the way back leads out', async () => {
+    const wrong = []
+    await page.inside(async (_window, { reader, ui }) => { await ui.openDetails(reader.meta) })
+    await isOpen(page, '#panel')
+    const title = () => page.inside((window) => window.document.getElementById('panel-name').textContent)
+    const first = await title()
+    const ways = await page.inside((window) => [...window.document.querySelectorAll('#panel .ways .way')].filter((el) => el.checkVisibility()).map(({ dataset }) => dataset.way))
+    for (const [way, part] of [['cover', '#d-covers'], ['paper', '#pe-book']]) {
+      await page.tap(`the way ${way}`, (window, _folio, way) => window.document.querySelector(`#panel [data-way="${way}"]`), { inside: true, values: [way] })
+      const { isPart, rows } = await page.until(`the level ${way}`, (window, _folio, part) => { const el = window.document.querySelector(part); return el?.checkVisibility() && { isPart: true, rows: [...window.document.querySelectorAll('#panel .way')].filter((row) => row.checkVisibility()).length } }, { inside: true, values: [part] })
+      await page.picture(`details-${way}`)
+      wrong.push(is(`${way} is not alone`, isPart && !rows), await strangers(page), await letters(page, '#panel'), await inGlass(page, '#panel'), await tooBig(page, '#panel'))
+      await page.tap('the way back', (window) => window.document.getElementById('panel-back'), { inside: true })
+      await page.until('the first level', (window) => window.document.querySelector('#panel .ways')?.checkVisibility() && window.document.getElementById('panel-back').hidden, { inside: true })
+    }
+    await page.inside((_window, { ui }) => ui.closePanel())
+    return [...wrong, same('the title', await title(), first), same('the ways', ways, ['library', 'cover', 'paper', 'type'])]
+  })
   await check('each panel of a book has our look and our controls', async () => {
     const wrong = []
     for (const [open, part] of [['openType', '#panel'], ['openDetails', '#panel'], ['toggleLightPop', '#light-pop'], ['toggleGoto', '#goto']]) {
@@ -799,6 +824,7 @@ async function covers() {
     await page.until('the reader that takes a click', () => !document.querySelector('.reader__frame').inert, { ms: SLOW_MS })
     await page.tap('the details', (window) => window.document.getElementById('details-btn'), { inside: true })
     await page.until('the panel', (window) => !!window.document.querySelector('#panel [data-spine] canvas'), { ms: SLOW_MS, inside: true })
+    await pick('[data-way="cover"]')
     const dress = await settled('before', (dress) => dress.cover === 'image' && dress.cloth === dress.wanted && isBound(dress))
     stored = dress.record
     return [same('the cover', dress.cover, 'image'), same('the cloth', dress.cloth, dress.wanted), is(`the spine is ${dress.spine}, not ${dress.wanted}`, isNear(dress.spine, dress.wanted, 60))]
@@ -1701,13 +1727,38 @@ async function notebook() {
   return page.close()
 }
 
+async function pressSign(page, id) {
+  await page.inside((_window, { ui }) => ui.pokeChrome())
+  await page.tap(`the sign ${id}`, (window, _folio, id) => window.document.getElementById(id), { inside: true, values: [id] })
+}
+
+async function openSettings(page, id) {
+  await page.inside((_window, { ui }) => { ui.closePanel(); ui.pokeChrome() })
+  const [x, y] = await page.until(`the sign ${id}`, (window, _folio, id) => {
+    const button = window.document.getElementById(id)
+    if (!button.checkVisibility()) return null
+    const [box, frame] = [button, window.frameElement].map((el) => el.getBoundingClientRect())
+    return [frame.left + box.left + box.width / 2, frame.top + box.top + box.height / 2]
+  }, { inside: true, values: [id] })
+  if (page.phone) {
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await wait(HOLD_MS)
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } else for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 })
+  await isOpen(page, '#panel')
+}
+
+const setIn = (page, selector, value) => page.inside((window, _folio, selector, value) => {
+  const field = window.document.querySelector(`#panel ${selector}`)
+  if (value === null) return field.click()
+  field.value = value
+  return field.dispatchEvent(new window.Event('change', { bubbles: true }))
+}, selector, value ?? null)
+
 async function translation() {
   const { pdf, epub, txt } = items
   const page = await Page.open()
-  const press = async (on = page) => {
-    await on.inside((_window, { ui }) => ui.pokeChrome())
-    await on.tap('the sign of the translation', (window) => window.document.getElementById('rb-translate'), { inside: true })
-  }
+  const press = (on = page) => pressSign(on, 'rb-translate')
   const shown = (what, to, on = page) => on.until(what, (window, folio, to) => {
     const { reader, translation } = folio
     const button = window.document.getElementById('rb-translate')
@@ -1725,19 +1776,21 @@ async function translation() {
       const wanted = clean(block.whole.replace(/[^\W\d_]+/g, (word) => [...word].reverse().join('')))
       const isCut = block.from > 0 || block.to < block.whole.length
       if (isCut ? !said || !wanted.includes(said) : said !== wanted) wrong.push(`${said.slice(0, 40)} stands for ${wanted.slice(0, 40)}`)
-      if (own.some(({ x0, x1, y }) => x0 < block.column.left * W - 3 || x1 > block.column.right * W + 3 || y < block.y0 * H || y > block.y1 * H + 3)) wrong.push(`${said.slice(0, 40)} leaves its place`)
+      if (own.some(({ x0, x1, y }) => x0 < block.column.left * W - 3 || x1 > block.column.right * W + 3 || y < 0 || y > H)) wrong.push(`${said.slice(0, 40)} leaves its column`)
+      if (own.some((line) => lines.some((other) => other !== line && other.x0 < line.x1 && line.x0 < other.x1 && Math.abs(other.y - line.y) < 0.7 * Math.min(other.size, line.size)))) wrong.push(`${said.slice(0, 40)} stands on another line`)
     }
     return { lines: leaves.reduce((sum, { placed }) => sum + placed.lines.length, 0), wrong }
   }, { ms: SLOW_MS, inside: true, values: [to] })
   const seen = async (name) => {
     await wait(900)
+    await isPainted(page)
     await page.see(name)
     const boxes = await page.inside((_window, { reader }) => Object.values(reader.spreadPages()).filter(Boolean).map((n) => [reader.pagePx(n, 0.12, 0.2), reader.pagePx(n, 0.88, 0.8)]))
     return page.run((boxes) => boxes.flatMap(([[x0, y0], [x1, y1]]) => Array.from({ length: 1600 }, (_, k) => window.seenAt(x0 + ((x1 - x0) * (k % 40)) / 40, y0 + ((y1 - y0) * Math.floor(k / 40)) / 40))), boxes)
   }
   const far = (one, other) => one.filter((dot, k) => Math.abs(dot[0] - other[k][0]) > 24).length / one.length
   let plain = null
-  const opened = await check('one press shows the translation in the lines of the page', async () => {
+  const opened = await check('the first press asks for the language, and the translation stands in the lines of the page', async () => {
     await page.visit(`/read/${pdf.id}`)
     await page.reading(pdf.id)
     await page.inside((_window, { reader }) => reader.goToPage(4))
@@ -1746,9 +1799,15 @@ async function translation() {
     plain = await seen('translation-off')
     const glass = await inGlass(page, '#bar')
     await press()
-    const { lines, wrong } = await shown('the translation', 'en')
+    await isOpen(page, '#panel')
+    const asks = await page.inside((window) => ({ go: window.document.querySelector('#panel [data-go]')?.checkVisibility(), look: [...window.document.querySelectorAll('#panel [data-part="look"]')].some((part) => part.checkVisibility()), isOn: window.document.getElementById('rb-translate').getAttribute('aria-pressed') }))
+    await setIn(page, 'select', 'fr')
+    await page.picture('translation-direction')
+    await page.tap('the button that translates', (window) => window.document.querySelector('#panel [data-go]'), { inside: true })
+    const { lines, wrong } = await shown('the translation', 'fr')
+    await page.inside((_window, { ui }) => ui.closePanel())
     const change = far(plain, await seen('translation-on'))
-    return [glass, wrong, is('nothing stands on the page', lines > 20), is(`the page did not change (${change})`, change > 0.05), await strangers(page)]
+    return [glass, wrong, same('the first press', asks, { go: true, look: false, isOn: 'false' }), is('nothing stands on the page', lines > 20), is(`the page did not change (${change})`, change > 0.05), await strangers(page)]
   })
   if (!opened) return page.close()
   await check('the next press brings the same original back, and one more the translation', async () => {
@@ -1757,7 +1816,7 @@ async function translation() {
     await shown('the original', null)
     const off = far(plain, await seen('translation-off-again'))
     await press()
-    await shown('the translation', 'en')
+    await shown('the translation', 'fr')
     const on = far(before, await seen('translation-on-again'))
     return [is(`the original changed (${off})`, off < 0.01), is(`the translation changed (${on})`, on < 0.01)]
   })
@@ -1783,38 +1842,59 @@ async function translation() {
     await page.until('the original under the marker', (_window, { reader }) => Object.values(reader.spreadPages()).filter(Boolean).every((n) => { const { h, pending } = reader.pages.get(n) ?? {}; return h && !pending }), { ms: SLOW_MS, inside: true })
     const off = far(plain, await seen('translation-marker'))
     await page.inside((_window, { reader }) => reader.setTool(null))
-    await shown('the translation', 'en')
+    await shown('the translation', 'fr')
     return is(`another page lies under the marker (${off})`, off < 0.02)
   })
-  await check('the settings are ours, and each of them changes the page', async () => {
-    await page.inside((_window, { translation }) => translation.open())
-    await isOpen(page, '#panel')
-    const glass = await inGlass(page, '#panel')
-    const wrong = [await tooBig(page, '#panel'), await letters(page, '#panel'), await strangers(page), glass]
+  await check('a right-click on the sign opens the settings, and each of them changes the page', async () => {
+    await openSettings(page, 'rb-translate')
+    const wrong = [await tooBig(page, '#panel'), await letters(page, '#panel'), await strangers(page), await inGlass(page, '#panel')]
     await page.see('translation-settings')
-    const set = (selector, value) => page.inside((window, _folio, selector, value) => {
-      const field = window.document.querySelector(`#panel ${selector}`)
-      if (value === undefined) return field.click()
-      field.value = value
-      return field.dispatchEvent(new window.Event('change', { bubbles: true }))
-    }, selector, value)
-    await set('select', 'fr')
-    wrong.push((await shown('the other language', 'fr')).wrong)
     const states = () => page.inside((_window, { reader, translation }) => { const { lines, images } = translation.leaf(reader.spreadPages().right ?? reader.pageHere()).placed; return { size: lines[0].size, images: images.length } })
     const first = await states()
-    await set('[data-k="size"]', 0.8)
+    await setIn(page, '[data-k="size"]', 0.8)
     await shown('smaller letters', 'fr')
     const small = await states()
-    await set('[data-choice="layout"] [data-value="both"]')
+    await setIn(page, '[data-switch="both"]')
     await page.until('both texts', (_window, { reader, translation }) => translation.leaf(reader.spreadPages().right ?? reader.pageHere()).placed?.images.length, { ms: SLOW_MS, inside: true })
     await wait(600)
     await page.picture('translation-both')
     const both = await states()
-    await set('[data-choice="layout"] [data-value="place"]')
-    await set('[data-k="size"]', 1)
+    await setIn(page, '[data-switch="both"]')
+    await setIn(page, '[data-k="size"]', 1)
     await shown('the translation', 'fr')
-    await page.inside((_window, { ui }) => ui.closePanel())
     return [...wrong, is(`the letters stay ${first.size}`, small.size < first.size), same('the images in place', first.images, 0), is('the original is gone', both.images > 20)]
+  })
+  await check('another language needs a second word, and a book has three changes', async () => {
+    const state = () => page.inside((window) => {
+      const { document } = window
+      const seen = (part) => { const el = document.querySelector(`#panel ${part}`); return el?.checkVisibility() ? el.textContent.trim() : '' }
+      return { says: seen('[data-part="sure"] p'), go: seen('[data-go]'), left: document.querySelectorAll('#panel .left .on').length, open: [...document.querySelectorAll('#panel select option')].filter(({ disabled }) => !disabled).map(({ value }) => value).sort() }
+    })
+    const change = async (to) => {
+      await setIn(page, 'select', to)
+      const asked = await state()
+      await page.tap('the button that translates', (window) => window.document.querySelector('#panel [data-go]'), { inside: true })
+      return [asked.says, (await shown(to, to)).wrong]
+    }
+    const before = await state()
+    await setIn(page, 'select', 'es')
+    const asked = await state()
+    await page.picture('translation-change')
+    await page.tap('the button Cancel', (window) => window.document.querySelector('#panel [data-stay]'), { inside: true })
+    const stayed = [(await state()).go, (await shown('the translation', 'fr')).wrong]
+    const changes = []
+    for (const to of ['es', 'de', 'it']) changes.push(await change(to))
+    const last = await state()
+    await page.picture('translation-last-change')
+    await setIn(page, 'select', 'fr')
+    const { wrong } = await shown('the language before', 'fr')
+    const refused = await page.inside((_window, { translation }) => translation.direct('ko'))
+    await page.inside((_window, { ui }) => ui.closePanel())
+    return [
+      same('the changes at the start', before.left, 3), same('the question', [asked.says, asked.go], ['2 changes left after this one.', 'Translate into Español']), same('after Cancel', stayed, ['', []]),
+      same('the changes', changes, [['2 changes left after this one.', []], ['One change left after this one.', []], ['This is the last change for this book.', []]]),
+      same('the end', [last.left, last.open], [0, ['de', 'es', 'fr', 'it']]), wrong, same('a fourth change', refused, false),
+    ]
   })
   await check('the next visit has the same translation, and another book its own state', async () => {
     await wait(1200)
@@ -1831,7 +1911,7 @@ async function translation() {
     await page.reading(epub.id)
     await page.inside((_window, { reader }) => reader.goToPage(9))
     await atRest(page)
-    await press()
+    await page.inside((_window, { translation }) => translation.direct('fr'))
     const { lines, wrong } = await shown('the translation', 'fr')
     await page.picture('translation-epub')
     return [wrong, is('nothing stands on the page', lines > 10)]
@@ -1848,17 +1928,146 @@ async function translation() {
       return [...window.document.querySelectorAll('.cap, #tray, #bar .ib')].filter((el) => el.checkVisibility()).filter((el) => { const { left, right, width } = el.getBoundingClientRect(); return left < 0 || right > window.innerWidth + 1 || width < 36 }).map((el) => `${el.id || el.className} is outside the screen or too small`)
     })
     await small.picture('translation-phone')
-    await small.inside((_window, { translation }) => translation.open())
-    await isOpen(small, '#panel')
+    await openSettings(small, 'rb-translate')
     const settings = [await tooBig(small, '#panel'), await inGlass(small, '#panel'), await strangers(small)]
     await small.picture('translation-phone-settings')
-    return [wrong, outside, ...settings]
+    return [wrong, outside, ...settings, same('the translation after a long press', (await shown('the translation', 'fr', small)).wrong, [])]
   })
   tell('no errors with a translation on a phone', small.problems.filter((text) => !EXPECTED.test(text)))
   return small.close()
 }
 
-const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation }
+async function xray() {
+  const { pdf, epub } = items
+  const page = await Page.open()
+  const marked = (what, isTold, on = page) => on.until(what, (window, { reader, xray, translation }, isTold) => {
+    const button = window.document.getElementById('rb-xray')
+    const pages = Object.values(reader.solo ? [reader.pageHere()] : reader.spreadPages()).filter(Boolean)
+    const isDrawn = ({ h, pending, tex } = {}) => !!tex && !!h && !pending
+    if (button.getAttribute('aria-pressed') !== 'true' || button.hasAttribute('aria-busy') || !pages.every((n) => isDrawn(reader.pages.get(n)))) return null
+    if (isTold !== xray.isSaid() || isTold && (xray.book().to !== xray.direction() || !xray.items().every(({ said }) => said) || !pages.every((n) => translation.leaf(n)?.placed))) return null
+    const marks = pages.flatMap((n) => xray.linksOn(n).map(({ boxes: [box] }) => reader.pagePx(n, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)))
+    return marks.length ? marks : null
+  }, { ms: SLOW_MS, inside: true, values: [isTold] })
+  const card = (on = page) => on.until('the card', (window) => {
+    const el = window.document.getElementById('name-card')
+    if (!el?.checkVisibility() || el.querySelector('.waits')) return null
+    const { left, top, right, bottom } = el.getBoundingClientRect()
+    return { name: el.querySelector('h2').textContent, first: el.querySelector('.first')?.textContent ?? '', is: el.querySelector('.is').textContent, ties: el.querySelectorAll('.ties button').length, facts: el.querySelectorAll('.facts button').length, isInside: left >= 0 && top >= 0 && right <= window.innerWidth && bottom <= window.innerHeight }
+  }, { inside: true, ms: SLOW_MS })
+  const tapAt = async (on, [x, y]) => {
+    if (on.phone) return Promise.all([on.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }), on.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })])
+    await on.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    return Promise.all(['mousePressed', 'mouseReleased'].map((type) => on.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })))
+  }
+  const named = (text, isTold) => (isTold ? text.replace(/[^\W\d_]+/g, (word) => [...word].reverse().join('')) : text)
+  const NAMES = { lantern: 'The light of the watch.', Orchard: 'The trees behind the wall.' }
+  const rightly = ({ name, first, is: said, ties, facts, isInside }, isTold) => {
+    const known = Object.keys(NAMES).find((one) => named(one, isTold) === name)
+    return [is(`${name} is no name of the book`, !!known), same('the name in the book', first, isTold ? known : ''), same('who it is', said, named(NAMES[known] ?? '', isTold)), is(`${ties} ties and ${facts} places`, ties === 1 && facts > 0), is('the card leaves the screen', isInside)].flat()
+  }
+  const spread = () => page.inside((_window, { reader }) => Object.values(reader.spreadPages()).filter(Boolean).join())
+  let marks = null
+  const opened = await check('one press marks the names of the book on its pages', async () => {
+    await page.visit(`/read/${pdf.id}`)
+    await page.reading(pdf.id)
+    await inTheOriginal(page)
+    await page.inside((_window, { reader }) => reader.goToPage(12))
+    await atRest(page)
+    await pressSign(page, 'rb-xray')
+    marks = await marked('the marks', false)
+    await wait(600)
+    await page.picture('xray-marks')
+    return [is(`${marks.length} marks`, marks.length >= 2), await inGlass(page, '#bar'), await strangers(page)]
+  })
+  if (!opened) return page.close()
+  await check('a tap on a name opens its card, and the page stays', async () => {
+    const before = await spread()
+    await tapAt(page, marks[0])
+    const first = await card()
+    await page.picture('xray-card')
+    const wrong = [rightly(first, false), await strangers(page)]
+    await page.tap('the other name', (window) => window.document.querySelector('#name-card .ties button'), { inside: true })
+    const other = await page.until('the other card', (window, _folio, was) => { const now = window.document.querySelector('#name-card h2').textContent; return now !== was && now }, { inside: true, values: [first.name] })
+    await page.tap('the button Back', (window) => window.document.querySelector('#name-card header .ib'), { inside: true })
+    const back = await card()
+    await page.key('Escape', 'Escape', 27)
+    await page.until('no card', (window) => window.document.getElementById('name-card').hidden, { inside: true })
+    return [...wrong, same('both names', [first.name, other].sort(), ['Orchard', 'lantern']), same('the first name', back.name, first.name), same('the pages', await spread(), before)]
+  })
+  await check('the settings of the X-ray are ours, and hold a list of the names', async () => {
+    await openSettings(page, 'rb-xray')
+    await page.picture('xray-settings')
+    const wrong = [await tooBig(page, '#panel'), await letters(page, '#panel'), await strangers(page), await inGlass(page, '#panel')]
+    await setIn(page, '[data-switch="place"]')
+    await page.until('one kind of names', (_window, { reader, xray }, most) => { const seen = Object.values(reader.spreadPages()).filter(Boolean).flatMap((n) => xray.linksOn(n)); return seen.length > 0 && seen.length < most }, { ms: SLOW_MS, inside: true, values: [marks.length] })
+    await setIn(page, '[data-switch="place"]')
+    const count = await page.inside((window) => window.document.querySelector('#panel .way .n').textContent)
+    await setIn(page, '.way')
+    const names = await page.until('the list', (window) => { const rows = [...window.document.querySelectorAll('#panel [data-list] b')]; return rows.length && rows.map(({ textContent }) => textContent).sort() }, { inside: true })
+    await page.picture('xray-names')
+    const inList = [await page.inside((window) => window.document.getElementById('panel-name').textContent), await tooBig(page, '#panel'), await strangers(page)]
+    await page.tap('the way back', (window) => window.document.getElementById('panel-back'), { inside: true })
+    const title = await page.inside((window) => window.document.getElementById('panel-name').textContent)
+    await page.inside((_window, { ui }) => ui.closePanel())
+    return [...wrong, same('the names', names, ['Orchard', 'lantern']), same('the number of names', count, String(names.length)), same('the titles', [inList[0], title], ['Names', 'X-ray']), ...inList.slice(1)]
+  })
+  await check('with a translation, the marks and the card speak its language, and a change brings the next one', async () => {
+    const wrong = []
+    for (const to of ['fr', 'es']) {
+      await page.inside((_window, { translation }, to) => translation.direct(to), to)
+      const [mark] = await marked(`the marks in ${to}`, true)
+      await wait(600)
+      await tapAt(page, mark)
+      wrong.push(rightly(await card(), true))
+      await page.picture(`xray-card-${to}`)
+      await page.key('Escape', 'Escape', 27)
+    }
+    await pressSign(page, 'rb-translate')
+    const [mark] = await marked('the marks in the original', false)
+    await wait(600)
+    await tapAt(page, mark)
+    wrong.push(rightly(await card(), false))
+    await page.key('Escape', 'Escape', 27)
+    return wrong
+  })
+  await check('the next press takes the marks away, and an EPUB has its own', async () => {
+    await pressSign(page, 'rb-xray')
+    await page.until('no marks', (window, { reader, xray }) => window.document.getElementById('rb-xray').getAttribute('aria-pressed') === 'false' && Object.values(reader.spreadPages()).filter(Boolean).every((n) => !xray.linksOn(n).length), { inside: true })
+    await page.visit(`/read/${epub.id}`)
+    await page.reading(epub.id)
+    await inTheOriginal(page)
+    await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.meta.pages * 0.5)))
+    await atRest(page)
+    await pressSign(page, 'rb-xray')
+    const own = await marked('the marks in the EPUB', false)
+    await wait(600)
+    await page.picture('xray-epub')
+    await tapAt(page, own[0])
+    return rightly(await card(), false)
+  })
+  tell('no errors with the X-ray', page.problems.filter((text) => !EXPECTED.test(text)))
+  await page.close()
+  const small = await Page.open({ width: 360, height: 740, phone: true, theme: 'dark' })
+  await check('a phone has the marks, the card and the settings', async () => {
+    await small.visit(`/read/${epub.id}`)
+    await small.reading(epub.id)
+    const own = await marked('the marks on a phone', false, small)
+    await wait(900)
+    await tapAt(small, own[0])
+    const wrong = rightly(await card(small), false)
+    await small.picture('xray-phone-card')
+    await small.inside((window) => window.dispatchEvent(new window.Event('resize')))
+    await openSettings(small, 'rb-xray')
+    await small.picture('xray-phone-settings')
+    const settings = [await tooBig(small, '#panel'), await inGlass(small, '#panel'), await strangers(small)]
+    return [...wrong, ...settings, same('the marks after a long press', (await marked('the marks', false, small)).length > 0, true)]
+  })
+  tell('no errors with the X-ray on a phone', small.problems.filter((text) => !EXPECTED.test(text)))
+  return small.close()
+}
+
+const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation, xray }
 const began = Date.now()
 await run(parts.map((part) => STEPS[part]))
 await within(STEP_MS, 'Chrome (end)', send('Browser.close')).catch(() => {})

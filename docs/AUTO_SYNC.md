@@ -42,7 +42,7 @@ The sync does not restart services or deploy pages. [GOING_LIVE.md](GOING_LIVE.m
 
 ## CI
 
-`.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, the live adapter tests, and [the reader in Chrome](READER.md#newer-versions-of-folio) in three parts at the same time, if a change can touch it. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
+`.github/workflows/ci.yml` runs on the live branch, on `main` and on pull requests: forbidden files and secrets, the Python suite in four Windows shards, both frontends, the live adapter tests, and [the reader in Chrome](READER.md#newer-versions-of-folio) in four parts at the same time, if a change can touch it. The `ci` job passes only if all of them pass. It holds no secrets and has read-only access.
 
 ## Owner approval
 
@@ -86,6 +86,7 @@ The scheduled task `Swarmholler AA - fixing agent` runs `tools\issues.py work` w
 3. **Queued issues**, described below.
 4. **A newer version of the reading engine**, if nothing else waits. It looks four times a day and opens a pull request. [READER.md](READER.md#newer-versions-of-folio) has the rules.
 5. **Newer rules of translation.** It brings the fork of translate-book up to its parent four times a day, and opens a pull request if the rules changed. [TRANSLATION.md](TRANSLATION.md#newer-versions-of-translate-book) has the rules.
+6. **Newer rules for names.** It also brings the fork of Dynamic X-ray up to its parent. If a rule that we follow changed, it files an issue with the difference for itself. [XRAY.md](XRAY.md#newer-versions-of-dynamic-x-ray) has the rules.
 
 - Another agent's branch is left alone until 15 minutes pass without a new commit. The fixing agent only adds commits. If the author pushes meanwhile, its repair is dropped.
 - **Draft pull requests are ignored.** Use a draft for work that is not ready.

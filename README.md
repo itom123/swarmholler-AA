@@ -130,6 +130,7 @@ The sync and CI block known book formats and common secrets. They can't recognis
 - [babel/README.md](babel/README.md) and [live-ui/README.md](live-ui/README.md): the two applications.
 - [REPOSITORIES.md](docs/REPOSITORIES.md): the backup of the owner's GitHub repositories, in a closed test.
 - [TRANSLATION.md](docs/TRANSLATION.md): how the reader translates a book in the lines of its pages.
+- [XRAY.md](docs/XRAY.md): the people, places and terms of a book, on its pages and in a list.
 - [READER.md](docs/READER.md): the reader of the library, and why its engine is not in this repository.
 
 Swarmholler is a fork of [emberian/swarmholler](https://github.com/emberian/swarmholler). Credits are in the [user guide](docs/USER_GUIDE.md#credits-and-upstreams), licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

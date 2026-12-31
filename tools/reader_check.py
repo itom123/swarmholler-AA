@@ -27,6 +27,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import made_up_books
+import pypdf
 import reader_upstream as upstream
 
 CHROMES = (
@@ -36,12 +37,13 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation")
+PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation", "xray")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
 DESIGN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1500"><rect width="1000" height="1500" fill="{ground}"/><text x="80" y="700" font-size="150" font-family="serif" fill="#1f1d1a">{title}</text></svg>'
 GROUNDS = ("#d9772e", "#4c9a6b")
+NAMES = (("lantern", "term", "The light of the watch.", "Orchard"), ("Orchard", "place", "The trees behind the wall.", "lantern"))
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -166,17 +168,49 @@ def open_library(home: Path, page: Path, chrome: str):
     return server
 
 
-def translate_backwards(said: list[dict[str, str]], _warmth: float) -> str:
-    rows = json.loads(said[1]["content"])["paragraphs"]
-    backwards = lambda text: re.sub(r"[^\W\d_]+", lambda word: word[0][::-1], text)
-    return json.dumps({"paragraphs": [{"id": row["id"], "sentences": [[" ".join(text.split()[:3]), backwards(text)] for text in row["sentences"]]} for row in rows], "terms": []})
+def backwards(text: str) -> str:
+    return re.sub(r"[^\W\d_]+", lambda word: word[0][::-1], text)
+
+
+def read_names(user: dict) -> dict:
+    words = lambda name: re.search(rf"\b{name}(?: \w+){{4}}", user["text"])
+    return {"gist": "A light stands by the trees.", "items": [
+        {"name": name, "kind": kind, "is": said, "facts": [[found[0], f"{said[:-1]} here."]] if (found := words(name)) else [], "with": [[other, "beside it"]]}
+        for name, kind, said, other in NAMES]}
+
+
+def carry_names(user: dict) -> dict:
+    rows = user["rows: id, name, also, kind, gender, is"]
+    return {"manner": "Plain.", "items": [[row[0], backwards(row[1]), [[form, backwards(form)] for form in row[2]], backwards(row[5])] for row in rows]}
+
+
+def settle_names(user: dict) -> dict:
+    rows = user["rows: id, name, also, kind, gender, mentions, is"]
+    return {"about": "A made-up book.", "items": [{"ids": [row[0]], "name": row[1], "also": row[2], "kind": row[3], "is": row[6]} for row in rows]}
+
+
+def translate_text(user: dict) -> dict:
+    return {"paragraphs": [{"id": row["id"], "sentences": [[" ".join(text.split()[:3]), backwards(text)] for text in row["sentences"]]} for row in user["paragraphs"]], "terms": []}
+
+
+def answer_backwards(said: list[dict[str, str]], _warmth: float) -> str:
+    system, user = said[0]["content"], json.loads(said[1]["content"])
+    tasks = (('"manner"', carry_names), ('"ids"', settle_names), ('"notes"', lambda user: {"notes": [[number, backwards(text)] for number, text in user["notes"]]}), ('"gist"', read_names))
+    return json.dumps(next((task for sign, task in tasks if sign in system), translate_text)(user))
+
+
+def pages_in_pdf(path: Path) -> list[str]:
+    with path.open("rb") as file:
+        return [page.extract_text() for page in pypdf.PdfReader(file).pages]
 
 
 def translate_for(server) -> None:
-    translator = importlib.import_module("translator")
+    translator, xray = (importlib.import_module(name) for name in ("translator", "xray"))
     translator.is_on = lambda: True
-    server.TRANSLATOR = translator.Translator(translate_backwards)
+    server.TRANSLATOR = translator.Translator(answer_backwards)
     server.TRANSLATOR.start(server.DATA_DIR / "translations")
+    server.XRAYS = xray.Xrays(server.TRANSLATOR, read=lambda stored, data: pages_in_pdf(stored.path) if stored.extension == "pdf" else xray.pages_of(stored, data))
+    server.XRAYS.start(server.DATA_DIR)
 
 
 def fill(server) -> tuple[str, dict[str, dict[str, str]]]:

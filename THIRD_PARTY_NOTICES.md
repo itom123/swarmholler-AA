@@ -153,7 +153,7 @@ These files are not in this repository. The server downloads them when it starts
 
 **Our own files that run together with Folio** are under GPL-3.0 too: `babel/reader/` and `babel/frontend/src/reader-glass/`, Copyright (C) 2026 itom123. The text of the licence is in [babel/reader/LICENSE](babel/reader/LICENSE).
 
-## Translation in The Library of Babel
+## Translation and X-ray in The Library of Babel
 
 ### deusyu/translate-book
 
@@ -161,6 +161,13 @@ These files are not in this repository. The server downloads them when it starts
 - Licence: MIT
 - Copyright (c) 2025 Rainman
 - Use here: the rules of its translation prompt are in `babel/translate_book/rules.md`, and the glossary of each book has its form. The exact commit is in `babel/translate_book/pin.json`, and the licence is in [babel/translate_book/LICENSE](babel/translate_book/LICENSE). No program code of the project is in this repository. [docs/TRANSLATION.md](docs/TRANSLATION.md#newer-versions-of-translate-book) tells how newer versions come.
+
+### smartscripts-nl/dynamic-xray
+
+- Upstream: <https://github.com/smartscripts-nl/dynamic-xray>, followed through the fork <https://github.com/itom123/dynamic-xray>
+- Licence: GPL-3.0
+- Copyright: the authors of Dynamic X-ray
+- Use here: the idea of the [X-ray](docs/XRAY.md), and its rules for the forms of a name. They are written again for the browser in `babel/reader/names.js`, which is under GPL-3.0 like all of `babel/reader/`. No file of the plugin is in this repository. `babel/dynamic_xray/pin.json` has the commit and checksums of the functions that we compare.
 
 ### Typefaces
 

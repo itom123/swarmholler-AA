@@ -106,9 +106,9 @@ def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout.strip()
 
 
-def sync_fork(memory: dict[str, Any], call: Callable[..., str] = gh) -> str | None:
+def sync_fork(memory: dict[str, Any], call: Callable[..., str] = gh, fork: str = FORK) -> str | None:
     try:
-        call("api", "-X", "POST", f"repos/{FORK}/merge-upstream", "-f", f"branch={BRANCH}")
+        call("api", "-X", "POST", f"repos/{fork}/merge-upstream", "-f", f"branch={BRANCH}")
     except (RuntimeError, subprocess.CalledProcessError) as failure:
         memory["unsynced"] = memory.get("unsynced", 0) + 1
         return str(failure)[-300:] if memory["unsynced"] == UNSYNCED_CHECKS else None
@@ -126,8 +126,8 @@ def bring(commit: str = "", call: Callable[..., str] = gh) -> Version:
     return version_of(read, commit, licence)
 
 
-def newest(call: Callable[..., str] = gh) -> str:
-    return call("api", f"repos/{FORK}/commits/{BRANCH}", "--jq", ".sha")
+def newest(call: Callable[..., str] = gh, fork: str = FORK) -> str:
+    return call("api", f"repos/{fork}/commits/{BRANCH}", "--jq", ".sha")
 
 
 def titles_between(old: str, new: str, call: Callable[..., str] = gh) -> list[str]:

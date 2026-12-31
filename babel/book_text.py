@@ -85,6 +85,10 @@ def read(path: Path) -> dict:
     }
 
 
+def every_page(path: Path) -> dict:
+    return {"pages": of(path)[0]}
+
+
 def words_of(text: str) -> list[bytes]:
     return [word.encode("utf-8") for word in _WORD.findall(unicodedata.normalize("NFKD", _BROKEN.sub("", text)).casefold())]
 
@@ -158,8 +162,8 @@ def drawn(path: Path) -> dict:
 def main(library: str, task: str, path: str) -> None:
     if library:
         sys.path.append(library)
-    if task in ("read", "marks", "drawn"):
-        answer = {"read": read, "marks": marks, "drawn": drawn}[task](Path(path))
+    if task in ("read", "marks", "drawn", "pages"):
+        answer = {"read": read, "marks": marks, "drawn": drawn, "pages": every_page}[task](Path(path))
     else:
         wanted = json.loads(sys.stdin.buffer.read())
         answer = same(Path(path), Path(wanted[0])) if task == "same" else share(Path(path), wanted)

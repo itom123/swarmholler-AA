@@ -111,3 +111,49 @@ test('a number after a sentence is raised only if a note of the page has it', ()
   assert.match(texts([...body, note])[0], /evening\. ⁶⁴ The boats .* wall\. 12 ships/)
   assert.match(texts(body)[0], /evening\. 64 The/)
 })
+
+const POEM = ['The lamps went out along the bay,', 'And no one came to light them;', 'The boats had nothing more to say.', 'Did ever anybody', 'Hear how the water went away', 'And how the stones lay quiet?']
+const verse = (rows, base = 0.12) => rows.map((text, k) => ({ text, x1: 0.1 + 0.0125 * text.length, base: base + 0.022 * k }))
+
+test('many short lines of talk are paragraphs, and a list of books hangs from its first lines', () => {
+  const talk = Array.from({ length: 5 }, (_, k) => [{ text: `“Did you see the ${k} boats?”`, x0: 0.13, x1: 0.4 }, { text: '“I saw them.”', x0: 0.13, x1: 0.3 }, { text: '“Where were they?”', x0: 0.13, x1: 0.35 }]).flat()
+  const told = [{ text: 'She looked at the harbour for a long time and did not say what', x0: 0.13, x1: 0.89 }, 'she thought about it, because the light was going and there was', { text: 'nobody on the wall.', x0: 0.1, x1: 0.3 }]
+  assert.deepEqual(blocksOf(page([...talk, ...told])).map(({ lines }) => lines.length), [...talk.map(() => 1), 3])
+  const book = (name) => [`${name}, Ada. The harbour in winter and what was said about it by`, { text: 'the people who lived on the wall for many years, with a list', x0: 0.13 }, { text: 'of the boats that came back.', x0: 0.13, x1: 0.5 }]
+  assert.deepEqual(blocksOf(page(['Berg', 'Ferrand', 'Lund', 'Varga'].flatMap(book))).map(({ lines }) => lines.length), [3, 3, 3, 3])
+})
+
+test('a poem stays one poem with its own lines', () => {
+  const [prose, poem] = blocksOf(page([...LONG, ...verse(POEM, 0.24)]))
+  assert.deepEqual([prose.kind, poem.kind, poem.lines.length], ['body', 'verse', 6])
+  const [, own] = chain([prose, poem], null, null)
+  assert.deepEqual(pieceOf(own).text, POEM)
+  assert.deepEqual(blocksOf(page([...LONG, ...verse(POEM.map((text) => text.toLowerCase()), 0.24)])).map(({ kind }) => kind), ['body', 'verse'])
+  const ragged = ['the harbour was quiet that evening and the boats lay', 'side by side along the wall while the water moved', 'a little under them and somebody lit the lamps one', 'by one until the whole of the wall was bright and', 'warm and nobody came to look at it']
+  assert.deepEqual(blocksOf(page([...LONG, ...ragged.map((text, k) => ({ text, x1: 0.1 + 0.0148 * text.length, base: 0.24 + 0.022 * k }))])).map(({ kind }) => kind).includes('verse'), false)
+})
+
+test('lines that end early on purpose stay lines, and a question with a year is a sentence', () => {
+  const rows = ['to the harbour', 'six boats and a lamp', 'then the old wall', 'two men who wait', 'and the stone']
+  const list = rows.map((text) => ({ text, x0: 0.1, x1: 0.1 + 0.011 * text.length }))
+  const told = ['She read the list to him twice, and he looked at the wall as if', 'he had never seen it before in all the years that he had lived', 'on the hill above the town, and nobody had told him about the', 'six men and the lamp that was still there.']
+  const blocks = blocksOf(page([...told, ...list.map((row, k) => ({ ...row, base: 0.25 + 0.022 * k })), { text: '“Why 1344?”', x0: 0.13, x1: 0.3, base: 0.42 }]))
+  assert.deepEqual(blocks.map(({ kind, lines }) => [kind, lines.length]), [['body', 4], ['verse', 5], ['body', 1]])
+})
+
+test('short answers in a talk are no poem', () => {
+  const talk = ['“Are you there?”', '“I am here.”', '“Is it late?”', '“It is not late.”', '“Then go.”', '“I will.”']
+  assert.ok(blocksOf(page([...LONG, ...verse(talk, 0.24)])).every(({ kind }) => kind !== 'verse'))
+})
+
+test('a line of a table of contents knows its dots and its number', () => {
+  const [entry] = blocksOf(page([{ text: 'The Harbour .......... 41', base: 0.3 }]))
+  const [line] = entry.lines
+  const step = 0.8 / 'The Harbour .......... 41'.length
+  assert.deepEqual([entry.text, entry.isEntry], ['The Harbour', true])
+  assert.ok(Math.abs(line.leader.step - step) < 1e-6 && Math.abs(line.leader.x0 - (0.1 + 12 * step)) < 1e-6)
+  assert.ok(Math.abs(line.until - (0.1 + 23 * step)) < 1e-6)
+  const [plain] = blocksOf(page([{ text: 'The Harbour      41', base: 0.3 }]))
+  assert.equal(plain.lines[0].leader, undefined)
+  assert.ok(plain.lines[0].until > 0.5)
+})

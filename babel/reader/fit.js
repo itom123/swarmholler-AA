@@ -1,30 +1,12 @@
-const EAST = new Set(['zh-Hans', 'zh-Hant', 'ja', 'ko'])
-const RIGHT_FIRST = new Set(['ar', 'he', 'fa'])
-const NO_SPACES = new Set(['th'])
+import { breakLines, breakPart, CLOSE, isEast, isRightFirst, OPEN, placeLine, tokensOf, WIDEST } from './lines.js'
+
+export { breakLines, isEast, isRightFirst, placeLine, tokensOf }
+
 const WIDE = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/
 const HANGUL = /[\uac00-\ud7af]/
-const NOTE_CLOSER = -0.42
-const NOTES = '⁰¹²³⁴⁵⁶⁷⁸⁹'
-const CLOSE = NOTES + '，。、；：！？）》」』】〉”’…—·,.;:!?)]}»›％%ー々〻ゝゞぁぃぅぇぉっゃゅょァィゥェォッャュョヶๆฯ'
-const OPEN = '（《「『【〈“‘([{«‹'
-const HALF_CLOSE = '，。、；：）》」』】〉”’'
-const HALF_OPEN = '（《「『【〈“‘'
-const QUOTED = '“”‘’…—'
-const DASH = '——'
 const LATIN = /[\p{Script=Latin}\p{N}]/u
 const BACKWARD = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/
-const SPACE = { w: 0.25, more: 0.17, less: 0.075 }
-const TIED = { w: 0.19, more: 0.02, less: 0.04 }
-const TRACK = { w: 0, more: 0.09, less: 0.012 }
-const JOINED = { w: 0, more: 0.006, less: 0 }
-const WITHOUT_SPACES = { w: 0, more: 0.012, less: 0 }
-const BESIDE_LATIN = { w: 0.2, more: 0.1, less: 0.08 }
-const HYPHEN_COST = 700
-const LOOSEST = 4
-const WIDEST = 3 * LOOSEST
-const LEAST_LAST = 1.6
-const FULL = { wide: 0.75, narrow: 1.7 }
-const LEADING = { east: [1.34, 1.92], west: [1.09, 1.5] }
+const LEADING = { east: { least: 1.34, open: 1.46, usual: 1.92 }, west: { least: 1.09, open: 1.21, usual: 1.5 }, sizes: [0.74, 0.88] }
 const SIZES = Array.from({ length: 26 }, (_, k) => 1 - 0.02 * k)
 const LARGER = [1.02, 1.04, 1.06, 1.08, 1.1, 1.12, 1.14]
 const FACTOR = { eastOfWest: 0.98, westOfEast: 1.06, lift: 0.9, middle: 0.43 }
@@ -33,173 +15,14 @@ const COMMON = 0.3
 const EVEN = 1.06
 const NEAR_REGION = 2.4
 const ALIKE = 0.07
+const TONED = 9
+const NARROW = 11.5
+const TURNED = 1.6
+const ENTRY = { gap: 0.9, dots: 0.4, least: 0.8 }
+const SAME_TYPE = 0.06
 const ANCHORED = [0.72, 0.5]
 const LEADS = [1, 1.05, 1.12, 1.25, 1.5, 3]
 const BOTH = { from: 0.9, to: 0.46, step: 0.02, own: 1.16, said: 1.14, west: 0.94, even: 0.9, least: 0.55, odd: 0.12, gap: 0.29, wider: { space: 0.5, letter: 0.36 } }
-
-export const isEast = (to) => EAST.has(to)
-export const isRightFirst = (to) => RIGHT_FIRST.has(to)
-
-const glue = (kind, extra) => ({ glue: true, ...kind, ...extra })
-
-const besideEachOther = (before, next) => (HALF_CLOSE.includes(before) && (HALF_CLOSE.includes(next) || HALF_OPEN.includes(next)) || HALF_OPEN.includes(before) && HALF_OPEN.includes(next) ? -0.5 : 0)
-
-function bitsOf(word, isChinese, isJoined) {
-  const letters = [...word]
-  const isWide = letters.map((letter, k) => (WIDE.test(letter) && !HANGUL.test(letter)) || isChinese && QUOTED.includes(letter) && !(LATIN.test(letters[k - 1] ?? '') && LATIN.test(letters[k + 1] ?? '')))
-  const bits = []
-  letters.forEach((letter, k) => {
-    if (isJoined && isWide[k] && isWide[k - 1] && bits.at(-1).text + letter === DASH) bits.at(-1).text = DASH
-    else if (isWide[k] || !k || isWide[k - 1]) bits.push({ text: letter, isWide: isWide[k] })
-    else bits.at(-1).text += letter
-  })
-  return bits
-}
-
-function cutsOf(text, hyphens) {
-  const cuts = []
-  for (const { 0: part, index } of text.matchAll(/[^-–—/]+[-–—/]*/gu)) {
-    const [head] = /^[^\p{L}]*/u.exec(part)
-    const word = part.slice(head.length).replace(/[^\p{L}]+$/u, '')
-    if (hyphens && word.length > 4) for (const at of hyphens.points(word)) cuts.push({ at: index + head.length + at, isSoft: true })
-    const end = index + part.length
-    if (end < text.length && /\p{L}[-–—/]+$/u.test(part) && /^\p{L}{2}/u.test(text.slice(end))) cuts.push({ at: end, isSoft: false })
-  }
-  return cuts.sort((one, other) => one.at - other.at)
-}
-
-export function tokensOf(parts, { to, measure, hyphens = null, isJoined = true }) {
-  const tokens = []
-  const segmenter = NO_SPACES.has(to) && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(to, { granularity: 'word' }) : null
-  let last = null
-  const add = ({ text, isWide }, k) => {
-    if (last && !tokens.at(-1).glue) {
-      const wideBefore = last.isWide
-      const isNote = NOTES.includes(isWide ? last.text.at(-1) : text[0])
-      const squeeze = wideBefore && isWide ? besideEachOther(last.text, text) : wideBefore && isNote && HALF_CLOSE.includes(last.text) ? NOTE_CLOSER : 0
-      const canBreak = !(isWide && CLOSE.includes(text[0])) && !(CLOSE.includes(text[0]) && !isWide) && !OPEN.includes(last.text.at(-1))
-      const kind = wideBefore !== isWide && !isNote && /[\p{L}\p{N}.%)]/u.test(isWide ? last.text.at(-1) : text[0]) && /[\p{L}《「『（]/u.test(isWide ? text : last.text) ? BESIDE_LATIN : wideBefore || isWide ? TRACK : segmenter ? WITHOUT_SPACES : JOINED
-      tokens.push(glue(kind, { w: kind.w + squeeze, canBreak, isFixed: !wideBefore && !isWide }))
-    }
-    const cuts = isWide ? [] : cutsOf(text, hyphens)
-    const box = { text, k, w: text === DASH ? 2 : measure(text, isWide), isWide, cuts, tail: isWide && HALF_CLOSE.includes(text) ? 0.5 : 0, head: isWide && HALF_OPEN.includes(text) ? 0.5 : 0 }
-    tokens.push(box)
-    last = box
-  }
-  parts.forEach(({ text, k, isBreak }, at) => {
-    if (isBreak && at) {
-      tokens.push({ isEnd: true })
-      last = null
-    }
-    const plain = text.replace(/\s+/g, ' ').replace(/(?<=\p{L})'(?=\p{L}|\s|$)/gu, '’').trim()
-    const words = isEast(to) && to !== 'ko' ? plain.replace(/([\u2e80-\u9fff\uff00-\uff60]) (?=[\p{L}\p{N}\u2e80-\u9fff\uff00-\uff60])|([\p{L}\p{N}]) (?=[\u2e80-\u9fff\uff00-\uff60])/gu, '$1$2') : plain
-    if (last && !tokens.at(-1).glue && !(isEast(to) && to !== 'ko' && (WIDE.test(last.text) || WIDE.test(words[0] ?? '')))) tokens.push(glue(SPACE, { canBreak: true }))
-    words.split(' ').forEach((word, n) => {
-      if (n && last) {
-        const isTied = /^[»:;!?]/.test(word) || /«$/.test(last.text)
-        if (!tokens.at(-1).glue) tokens.push(glue(isTied ? TIED : SPACE, { canBreak: !isTied }))
-      }
-      for (const bit of segmenter ? [...segmenter.segment(word)].map(({ segment }) => ({ text: segment, isWide: false })) : bitsOf(word, to.startsWith('zh'), isJoined)) add(bit, k)
-    })
-  })
-  while (tokens.at(-1)?.glue) tokens.pop()
-  return tokens
-}
-
-function withHyphens(tokens, measure) {
-  const found = []
-  for (const token of tokens) {
-    if (!token.cuts?.length) { found.push(token); continue }
-    let from = 0
-    for (const { at, isSoft } of token.cuts) {
-      const text = token.text.slice(from, at)
-      found.push({ ...token, text, w: measure(text), cuts: [] }, { glue: true, w: 0, more: 0, less: 0, canBreak: true, isJoint: true, hyphen: isSoft ? measure('-') : 0 })
-      from = at
-    }
-    const text = token.text.slice(from)
-    found.push({ ...token, text, w: measure(text), cuts: [] })
-  }
-  return found
-}
-
-function breakPart(tokens, wide, indent, { isFull = false, isLoose = false } = {}) {
-  const boxes = tokens.length
-  const sums = { w: [0], more: [0], less: [0] }
-  for (const { w = 0, more = 0, less = 0 } of tokens) {
-    sums.w.push(sums.w.at(-1) + w)
-    sums.more.push(sums.more.at(-1) + more)
-    sums.less.push(sums.less.at(-1) + less)
-  }
-  const spots = [{ at: 0, cost: 0, from: null, line: 0 }]
-  const ends = []
-  for (let k = 0; k < boxes; k += 1) if (tokens[k].glue && tokens[k].canBreak) ends.push(k)
-  ends.push(boxes)
-  for (const end of ends) {
-    const isLast = end === boxes
-    let best = null
-    for (let s = spots.length - 1; s >= 0; s -= 1) {
-      const spot = spots[s]
-      const room = wide - (spot.at === 0 ? indent : 0)
-      const last = tokens[end - 1]
-      const natural = sums.w[end] - sums.w[spot.at] + (isLast ? 0 : tokens[end].hyphen ?? 0) - (last?.tail ?? 0) - (tokens[spot.at]?.head ?? 0)
-      const less = sums.less[end] - sums.less[spot.at]
-      const slack = room - natural
-      if (slack < -less - 1e-6) {
-        if (best || natural > 2.2 * room) break
-        if (spot.at !== spots.at(-1).at) continue
-      }
-      const more = sums.more[end] - sums.more[spot.at]
-      let ratio = slack >= 0 ? (more > 0 ? slack / more : slack > 0.02 ? WIDEST : 0) : (less > 0 ? slack / less : -1)
-      let cost = 0
-      if (isLast && !isFull) {
-        ratio = Math.min(0, ratio)
-        cost = natural < LEAST_LAST && spot.at ? 4000 : 0
-      }
-      cost += (10 + 100 * Math.min(WIDEST, Math.abs(ratio)) ** 3) ** (isLoose ? 1 : 1.2) + (tokens[end]?.hyphen ? HYPHEN_COST : 0) + (slack < -less - 1e-6 ? 1e7 : 0)
-      if (!best || spot.cost + cost < best.cost) best = { at: end + (isLast ? 0 : 1), end, cost: spot.cost + cost, from: spot, ratio, isLast, natural }
-    }
-    if (best) spots.push(best)
-  }
-  const lines = []
-  for (let spot = spots.at(-1); spot?.from; spot = spot.from) lines.unshift({ from: spot.from.at, to: spot.end, ratio: spot.ratio, hasHyphen: !!tokens[spot.end]?.hyphen, isLast: spot.isLast, natural: spot.natural, indent: spot.from.at === 0 ? indent : 0 })
-  return lines
-}
-
-export function breakLines(tokens, wide, { indent = 0, isFull = false, measure, isLoose = false }) {
-  const parts = [[]]
-  for (const token of tokens) token.isEnd ? parts.push([]) : parts.at(-1).push(token)
-  return parts.filter((part) => part.length).flatMap((part, k, all) => {
-    const split = withHyphens(part, measure)
-    const own = k ? 0 : indent
-    const full = isFull && k === all.length - 1 ? breakPart(split, wide, own, { isFull: true, isLoose }) : null
-    const isGood = full && Math.max(...full.map(({ ratio }) => ratio)) < (split[0].isWide ? FULL.wide : FULL.narrow)
-    return (isGood ? full.map((line) => ({ ...line, isEven: true })) : breakPart(split, wide, own, { isLoose })).map((line) => ({ ...line, tokens: split.slice(line.from, line.to) }))
-  })
-}
-
-export function placeLine({ tokens, ratio, hasHyphen, indent }, wide, { align = 'left', isSet = true } = {}) {
-  const last = tokens.length - 1
-  const rate = Math.min(isSet ? WIDEST : 0, ratio)
-  let x = -(tokens[0]?.head ?? 0)
-  const boxes = []
-  tokens.forEach((token, k) => {
-    if (token.glue) {
-      x += token.w + (rate >= 0 ? rate * token.more : rate * token.less)
-      return
-    }
-    const before = boxes.at(-1)
-    if (before && !before.isWide && !token.isWide && tokens[k - 1]?.isJoint) {
-      before.text += token.text
-      before.w += token.w
-    } else boxes.push({ ...token, x })
-    x += token.w
-  })
-  if (hasHyphen && boxes.length) boxes.at(-1).text += '-'
-  const long = x - (tokens[last]?.tail ?? 0)
-  const shift = align === 'middle' ? (wide - long) / 2 : align === 'right' ? wide - long : indent
-  for (const box of boxes) box.x += shift
-  return { boxes, x0: shift, x1: shift + long }
-}
 
 const overlap = (one, other) => Math.min(one.x1, other.x1) - Math.max(one.x0, other.x0)
 
@@ -257,71 +80,168 @@ function gapsIn({ blocks }, pitch, H) {
 
 const partsOf = ({ block, shares }) => shares.map(({ text, k }) => ({ text, k, isBreak: block.kind === 'verse' }))
 
-export function setRegion(region, how, most = LARGER.at(-1)) {
-  const { W, H, to, hyphens } = how
-  const measure = how.ruler(region.blocks[0])
-  const at = measured(region, how)
-  const wide = at.x1 - at.x0
-  const base = at.h * sizeFor(region, how)
-  const east = isEast(to)
-  const rows = region.blocks.map((block) => ({ block, tokens: tokensOf(partsOf(block.said), { to, measure, hyphens }) }))
-  const gaps = gapsIn(region, at.pitch, H)
-  const spare = gaps.reduce((sum, gap) => sum + gap, 0)
-  const [low, usual] = LEADING[east ? 'east' : 'west']
-  const own = (at.pitch / base) * 1.03
-  const high = Math.max(usual, Math.min(own, 2.4))
-  const room = region.blocks[0].isDown ? at.foot - at.top - base : at.last - at.first
-  const lay = (scale) => {
-    const size = base * scale
-    const paragraphs = rows.map(({ block, tokens }) => {
-      const isCarried = block.from > 0
-      const indent = isCarried || block.align !== 'left' ? 0 : block.indent * W > 0.4 * at.h ? (east && to !== 'ko' ? INDENT_EAST : Math.min((block.indent * W) / size, 0.4 * (wide / size))) : 0
-      return { block, lines: breakLines(tokens, wide / size, { indent, isFull: block.to < block.whole.length, measure }) }
-    })
-    const count = paragraphs.reduce((sum, { lines }) => sum + lines.length, 0)
-    const steps = count - 1 + spare
-    return { size, paragraphs, count, leading: steps > 0 ? room / steps : at.pitch }
+const FLOWS = new Set(['body', 'head', 'verse'])
+const FLOW = { near: 3.4, apart: [0.72, 1.8], alike: [0.94, 1.06], even: 1.03, share: 0.25, head: 1.18, usual: 1.021, quoted: 0.7 }
+const HEAD_SIZES = [[0, [1, 0.96, 0.92, 0.88, 0.84]], [1, [1, 0.94, 0.88, 0.82]]]
+const RAGGED = { window: 0.5, share: 0.45, least: 5 }
+
+export function isRagged(blocks, { W, H }, kind = 'body') {
+  const gaps = []
+  for (const block of blocks) {
+    if (block.kind !== kind || block.align !== 'left' || block.isDown || block.isEntry || block.lines.length < 3 || isEastern(block)) continue
+    const em = (block.h * H) / W
+    for (const { x1 } of block.lines.slice(0, -1)) gaps.push((block.column.right - x1) / em)
   }
-  let made = null
-  if (at.count === 1 && !region.blocks[0].isDown) {
-    for (const scale of SIZES) {
-      made = lay(scale)
-      if (made.count === 1) break
-    }
-  } else {
-    for (const scale of SIZES.filter((scale) => scale <= most)) {
-      made = lay(scale)
-      if (made.leading >= low * made.size || made.count === 1) break
-    }
-    if (made.size === base && made.leading > high * made.size && made.count > 1) {
-      for (const scale of LARGER.filter((scale) => scale <= most)) {
-        const larger = lay(scale)
-        if (larger.leading < low * larger.size) break
-        made = larger
-        if (larger.leading <= high * larger.size) break
-      }
-    }
-  }
-  const leading = Math.min(made.leading, high * made.size)
-  let y = region.blocks[0].isDown ? at.top + 0.92 * made.size : at.first
-  const lines = []
-  made.paragraphs.forEach(({ block, lines: own }, n) => {
-    y += gaps[n] * leading
-    own.forEach((line) => {
-      const align = block.align === 'left' ? 'left' : block.align
-      const placed = placeLine(line, wide / made.size, { align, isSet: align === 'left' && (!line.isLast || !!line.isEven) })
-      lines.push(...drawn(placed, { block, x: at.x0, y, wide, size: made.size, to }))
-      y += leading
-    })
-  })
-  return { lines, images: [], scale: made.size / base, count: made.count }
+  if (gaps.length < RAGGED.least) return false
+  const beside = Math.max(...gaps.map((from) => gaps.filter((gap) => gap >= from && gap <= from + RAGGED.window).length))
+  return beside < RAGGED.share * gaps.length
 }
 
-function common(sets, name) {
+function itemOf(region, how) {
+  const { W, to, hyphens } = how
+  const [first] = region.blocks
+  const measure = how.ruler(first)
+  const isHead = region.kind === 'head'
+  const isSet = first.align === 'left'
+  const isVerse = region.kind === 'verse'
+  const at = measured(region, how)
+  const base = at.h * sizeFor(region, how)
+  if (!isSet) {
+    at.x0 = Math.min(at.x0, W * first.column.left)
+    at.x1 = Math.max(at.x1, W * first.column.right)
+  } else if (isHead) at.x1 = Math.max(at.x1, W * first.column.right)
+  const isNarrow = !isEast(to) && at.x1 - at.x0 < NARROW * base
+  const isRag = isVerse || !isHead && isSet && (!isEast(to) || to === 'ko') && (isNarrow || !!how.ragged?.[region.kind])
+  return {
+    region, at, isHead, isRag, isVerse, isSet, measure, base, wide: at.x1 - at.x0, gaps: gapsIn(region, at.pitch, how.H), laid: new Map(),
+    rows: region.blocks.map((block) => ({ block, tokens: tokensOf(partsOf(block.said), { to, measure, hyphens: isHead || !isSet ? null : hyphens, isCut: !isHead && !isRag && isSet }) })),
+  }
+}
+
+function layItem(item, scale, { W, to }) {
+  if (item.isHead) return (item.head ??= layHead(item))
+  if (!item.laid.has(scale)) {
+    const size = item.base * scale
+    const { wide, measure, isRag, isVerse, isSet, at } = item
+    const paragraphs = item.rows.map(({ block, tokens }) => {
+      const indent = block.from > 0 || !isSet ? 0 : block.indent * W > 0.4 * at.h ? (isEast(to) && to !== 'ko' ? INDENT_EAST : Math.min((block.indent * W) / size, 0.4 * (wide / size))) : 0
+      return { block, lines: breakLines(tokens, wide / size, { indent, isFull: block.to < block.whole.length, measure, isRag, hang: isVerse ? TURNED : 0, isBalanced: !isSet }) }
+    })
+    item.laid.set(scale, { size, paragraphs, count: paragraphs.reduce((sum, { lines }) => sum + lines.length, 0) })
+  }
+  return item.laid.get(scale)
+}
+
+function layHead({ rows, base, wide, measure, at }) {
+  let made = null
+  for (const [more, sizes] of HEAD_SIZES) for (const scale of sizes) {
+    const size = base * scale
+    const paragraphs = rows.map(({ block, tokens }) => ({ block, lines: breakLines(tokens, wide / size, { measure, isBalanced: true }) }))
+    made = { size, paragraphs, count: paragraphs.reduce((sum, { lines }) => sum + lines.length, 0) }
+    if (made.count <= at.count + more) return made
+  }
+  return made
+}
+
+const isOver = (one, other) => overlap(one, other) > 0.3 * Math.min(one.x1 - one.x0, other.x1 - other.x0)
+
+function goesOn(before, next, { H, others = [] }) {
+  const [last, first] = [before.blocks.at(-1), next.blocks[0]]
+  if (!FLOWS.has(next.kind) || !FLOWS.has(before.kind) || first.isDown || last.isDown || first.isEdge || last.isEdge || first.isEntry || last.isEntry) return false
+  const [foot, top] = [last.lines.at(-1).base, first.lines[0].base]
+  if (top <= foot || !isOver(first, last)) return false
+  const pitch = Math.max(pitchOf(last), pitchOf(first), 1.2 * Math.max(last.h, first.h))
+  return H * (top - foot) < FLOW.near * H * pitch && !others.some((line) => line.base > foot + 0.2 * last.h && line.base < top - 0.6 * first.h && isOver(line, last))
+}
+
+function flowOf(items, how) {
+  const { to } = how
+  const bodies = items.filter(({ isHead }) => !isHead)
+  const main = bodies.reduce((best, item) => (item.at.count > best.at.count ? item : best), bodies[0])
+  const toneOf = ({ at }) => at.pitch / at.h
+  const alike = (item) => Math.min(FLOW.alike[1], Math.max(FLOW.alike[0], toneOf(item) / toneOf(main)))
+  const extras = items.map((item, k) => (k ? Math.max(0, item.at.first - items[k - 1].at.last - (item.isHead ? main.at.pitch : item.at.pitch)) : 0))
+  const room = items.at(-1).at.last - items[0].at.first
+  const extra = extras.reduce((sum, one) => sum + one, 0)
+  const { least, open, usual } = LEADING[isEast(to) ? 'east' : 'west']
+  const lowest = (scale) => {
+    const [tight, wide] = LEADING.sizes
+    return Math.max(least, Math.min(least + (open - least) * Math.min(1, Math.max(0, (scale - tight) / (wide - tight))), main.at.pitch / main.base))
+  }
+  const high = Math.max(usual, Math.min((main.at.pitch / main.base) * 1.03, 2.4))
+
+  function solve(scale, cap = Infinity) {
+    const laid = items.map((item) => layItem(item, scale, how))
+    let [fixed, free] = [0, 0]
+    laid.forEach(({ size, count }, k) => {
+      const item = items[k]
+      const gaps = item.gaps.reduce((sum, gap) => sum + gap, 0)
+      if (item.isHead) {
+        fixed += (count - 1) * FLOW.head * size
+        free += k ? main.base * scale : 0
+      } else free += (count - (k ? 0 : 1) + gaps) * size * alike(item)
+    })
+    const low = lowest(scale)
+    const lead = (stretch) => (free > 0 ? (room - fixed - stretch * extra) / free : Infinity)
+    const natural = lead(1)
+    let leading = Math.min(natural, high, cap)
+    let stretch = 1
+    if (natural < low && lead(FLOW.apart[0]) >= low) leading = low
+    if (extra > 0 && leading !== natural) stretch = Math.min(FLOW.apart[1], Math.max(FLOW.apart[0], (room - fixed - leading * free) / extra))
+    return { scale, laid, leading, stretch, natural, low, fits: lead(FLOW.apart[0]) >= low, count: laid.reduce((sum, { count }) => sum + count, 0) }
+  }
+
+  function find(most = Math.min(LARGER.at(-1), FLOW.usual * (how.usual ?? Infinity))) {
+    if (items.length === 1 && main.at.count === 1) {
+      for (const scale of SIZES) if (layItem(main, scale, how).count === 1) return solve(scale)
+      return solve(SIZES.at(-1))
+    }
+    const sizes = SIZES.filter((scale) => scale <= most)
+    let [from, to] = [0, sizes.length - 1]
+    while (from < to) {
+      const middle = (from + to) >> 1
+      if (solve(sizes[middle]).fits) to = middle
+      else from = middle + 1
+    }
+    let made = solve(sizes[from])
+    if (from || made.natural <= high || made.count < 2) return made
+    for (const scale of LARGER.filter((scale) => scale <= most)) {
+      const larger = solve(scale)
+      if (larger.natural < larger.low) break
+      made = larger
+      if (larger.natural <= high) break
+    }
+    return made
+  }
+
+  function draw({ scale, laid, leading, stretch }) {
+    const lines = []
+    let y = items[0].at.first
+    items.forEach((item, k) => {
+      const { size, paragraphs } = laid[k]
+      const { at, wide, isHead, isRag, isSet, gaps } = item
+      const own = isHead ? FLOW.head * size : leading * size * alike(item)
+      if (k) y += stretch * extras[k] + (isHead ? leading * main.base * scale : own)
+      paragraphs.forEach(({ block, lines: rows }, n) => {
+        if (n) y += (1 + gaps[n]) * own
+        rows.forEach((line, m) => {
+          if (m) y += own
+          const isFilled = isSet && !isHead && !isRag && (!line.isLast || !!line.isEven)
+          lines.push(...drawn(placeLine(line, wide / size, { align: block.align, isSet: isFilled }), { block, x: at.x0, y, wide, size, to }))
+        })
+      })
+    })
+    return { lines, images: [] }
+  }
+
+  return { find, solve, draw, main, lines: bodies.reduce((sum, { at }) => sum + at.count, 0) }
+}
+
+function common(sets, name, even = EVEN) {
   const sorted = sets.filter(({ count, [name]: value }) => count > 1 && value).sort((one, other) => one[name] - other[name])
-  const whole = sorted.reduce((sum, { count }) => sum + count, 0)
+  const whole = sorted.reduce((sum, { count, wide = 1 }) => sum + count * wide, 0)
   let passed = 0
-  return sorted.find(({ count }) => (passed += count) >= COMMON * whole)?.[name] * EVEN
+  return sorted.find(({ count, wide = 1 }) => (passed += count * wide) >= COMMON * whole)?.[name] * even
 }
 
 function drawn({ boxes, x0, x1 }, { block, x, y, wide, size, to }) {
@@ -400,7 +320,7 @@ function roomBeside(block, blocks) {
   return { before, after, isAlone: !level.length }
 }
 
-export function setAnchored(block, blocks, how) {
+export function setAnchored(block, blocks, how, cap = Infinity) {
   const { W, H, to } = how
   const measure = how.ruler(block)
   const region = { blocks: [block] }
@@ -408,19 +328,21 @@ export function setAnchored(block, blocks, how) {
   const beside = roomBeside(block, blocks)
   const isMiddle = block.align === 'middle' && beside.isAlone
   const x0 = isMiddle ? Math.min(at.x0, W * block.column.left) : W * block.x0
-  const limit = block.isEntry || !beside.isAlone ? Math.min(beside.after, Math.max(block.x1, block.isEntry ? block.x1 : block.column.right)) : Math.max(block.column.right, block.x1)
+  const { until, leader } = block.isEntry && !isRightFirst(to) ? block.lines[0] : {}
+  const limit = until ? until - (ENTRY.gap * at.h) / W : block.isEntry || !beside.isAlone ? Math.min(beside.after, Math.max(block.x1, block.isEntry ? block.x1 : block.column.right)) : Math.max(block.column.right, block.x1)
   const x1 = isMiddle ? Math.max(at.x1, W * block.column.right) : W * limit
   const wide = Math.max(x1 - x0, W * (block.x1 - block.x0))
   const base = at.h * sizeFor(region, how)
-  const tokens = tokensOf(partsOf(block.said), { to, measure, hyphens: null })
+  const tokens = tokensOf(partsOf(block.said), { to, measure, isCut: false })
   const room = roomBelow(block, blocks, H, how.others)
   const pitch = Math.max(at.pitch, 1.16 * at.h)
   const most = block.isEntry || block.isEdge ? 1 : at.count + Math.floor(Math.max(0, room - 0.5 * at.h) / pitch)
   let [lines, size] = [[], base]
   for (const scale of [...SIZES, 0.45, 0.4, 0.35]) {
     size = base * scale
-    lines = breakLines(tokens, wide / size, { measure, isLoose: true })
-    if (lines.length <= (scale > ANCHORED[0] ? at.count : most)) break
+    if (size > cap) continue
+    lines = breakLines(tokens, wide / size, { measure, isLoose: true, isBalanced: !block.isEntry })
+    if (lines.length <= (scale > ANCHORED[0] ? at.count : most) && lines.every(({ natural }) => natural * size < 1.004 * wide)) break
   }
   const step = lines.length > at.count ? Math.max(1.12 * size, Math.min(pitch, (at.last - at.first + room) / Math.max(1, lines.length - 1))) : at.pitch
   let y = at.first + (Math.max(0, at.count - lines.length) * at.pitch) / 2
@@ -428,8 +350,17 @@ export function setAnchored(block, blocks, how) {
   return lines.flatMap((line) => {
     const row = drawn(placeLine({ ...line, indent: 0 }, wide / size, { align, isSet: false }), { block, x: x0, y, wide, size, to })
     y += step
-    return row
+    return leader ? row.map((one) => ({ ...one, leader: dotsAfter(one, { leader, until }, how) })) : row
   })
+}
+
+const dotsAfter = ({ x1, size }, { leader, until }, { W }) => ({ from: x1 + ENTRY.dots * size, last: leader.x1 * W, step: leader.step * W, until: until * W - ENTRY.dots * size })
+
+function setEntries(entries, blocks, how) {
+  const made = entries.map((block) => setAnchored(block, blocks, how))
+  const sizes = made.map((lines, k) => (lines[0]?.size ?? 0) / entries[k].h)
+  const usual = Math.max(ENTRY.least * Math.max(...sizes), Math.min(...sizes))
+  return made.map((lines, k) => (sizes[k] > 1.001 * usual ? setAnchored(entries[k], blocks, how, 1.001 * usual * entries[k].h) : lines))
 }
 
 function wordsOfBlock({ block, shares }, { words, W, H }) {
@@ -631,30 +562,97 @@ function follow(lines, images, at) {
   for (const image of images) image.x += at(image.y)
 }
 
+function isQuoted(region, before, next) {
+  const [first] = region.blocks
+  const [last] = before.blocks
+  return region.kind === 'caption' && next && before.kind === 'body' && next.kind === 'body' && first.align === 'left' && first.h > FLOW.quoted * last.h && region.blocks.reduce((sum, { lines }) => sum + lines.length, 0) > 1
+}
+
+function flowsOf(regions, how) {
+  const flows = []
+  let open = null
+  regions.forEach((region, k) => {
+    const before = open?.at(-1)
+    const joins = before && (goesOn(before, region, how) || isQuoted(region, before, regions[k + 1]) && goesOn(before, { ...region, kind: 'body' }, how) && goesOn({ ...region, kind: 'body' }, regions[k + 1], how))
+    if (joins) open.push(joins && region.kind === 'caption' ? { ...region, kind: 'body', isQuote: true } : region)
+    else flows.push(open = [region])
+  })
+  return flows
+}
+
+function setFlows(flows) {
+  const groups = []
+  for (const flow of flows) {
+    const [{ h, kind }] = flow.main.region.blocks
+    const group = groups.find((other) => other.kind === kind && Math.abs(h / other.h - 1) < ALIKE)
+    if (group) group.all.push(flow)
+    else groups.push({ kind, h, all: [flow] })
+  }
+  for (const { all } of groups) {
+    for (const flow of all) flow.made = flow.find()
+    if (all.length < 2) continue
+    const most = common(all.map(({ made, main }) => ({ ...made, wide: main.wide ** 2 })), 'scale', 1.001) || undefined
+    for (const flow of all) if (most && flow.made.scale > most) flow.made = flow.find(most)
+    const longest = Math.max(...all.map(({ made }) => made.count))
+    const cap = FLOW.even * Math.min(...all.filter(({ made }) => made.count > 2 && made.count >= FLOW.share * longest).map(({ made }) => made.leading), Infinity)
+    for (const flow of all) if (flow.made.leading > cap) flow.made = flow.solve(flow.made.scale, cap)
+  }
+}
+
+const emOf = ({ h, scale = 1 }) => h * scale
+const lettersOf = (some) => some.reduce((sum, { text }) => sum + text.length, 0)
+
+function middleBy(blocks, valueOf) {
+  let left = lettersOf(blocks) / 2
+  const sorted = [...blocks].sort((one, other) => valueOf(one) - valueOf(other))
+  return valueOf(sorted.find(({ text }) => (left -= text.length) <= 0) ?? sorted.at(-1))
+}
+
+function evenScales(blocks, em) {
+  const running = blocks.filter(({ kind, isDown, isEntry }) => kind === 'body' && !isDown && !isEntry)
+  if (!running.length) return null
+  const usual = middleBy(running, ({ scale = 1 }) => scale)
+  for (const block of running) if (Math.abs((block.scale ?? 1) / usual - 1) < SAME_TYPE) block.scale = usual
+  const own = middleBy(running, emOf)
+  if (em && Math.abs(em / own - 1) < SAME_TYPE) for (const block of running) block.scale = (block.scale ?? 1) * (em / own)
+  return own
+}
+
 export function setPage(blocks, how) {
   const set = blocks.filter(({ said }) => said?.shares.length)
-  const regions = regionsOf(set).map((region) => {
-    const [first] = region.blocks
-    if (first.isDown && isEast(how.to)) return { made: { lines: setDown(region, how), images: [] } }
-    if (how.layout === 'both' && !first.isDown && !first.lines.some(({ left }) => left)) return { region, way: 'both', lay: (most) => setBoth(region, blocks, how, most) }
-    const isAnchored = region.kind === 'head' || first.isEntry || first.isEdge || region.blocks.length === 1 && first.lines.length === 1 && first.kind !== 'body'
-    return isAnchored ? { made: { lines: setAnchored(first, blocks, how), images: [] } } : { region, way: 'place', lay: (most) => setRegion(region, how, most) }
+  const em = evenScales(set, how.em)
+  const ragged = { body: isRagged(blocks, how), note: isRagged(blocks, how, 'note'), caption: isRagged(blocks, how, 'caption') }
+  const isBoth = ({ blocks: [first] }) => how.layout === 'both' && !first.isDown && !first.lines.some(({ left }) => left)
+  const own = { ...how, ragged }
+  const parts = flowsOf(regionsOf(set), how).flatMap((regions) => {
+    if (regions.some(isBoth)) return regions.map((region) => ({ region, both: true }))
+    const [first] = regions[0].blocks
+    if (regions.length === 1 && (first.isDown || first.isEntry || first.isEdge || regions[0].kind === 'head' || first.lines.length === 1 && regions[0].blocks.length === 1 && first.kind !== 'body')) {
+      if (first.isEntry && !first.isDown) return [{ entry: first }]
+      return [{ made: { lines: first.isDown && isEast(how.to) ? setDown(regions[0], how) : setAnchored(first, blocks, how), images: [] } }]
+    }
+    if (regions.every(({ kind }) => kind === 'head')) return regions.map(({ blocks: [block] }) => ({ made: { lines: setAnchored(block, blocks, how), images: [] } }))
+    return [{ flow: flowOf(regions.map((region) => itemOf(region, own)), own) }]
   })
-  const groups = []
-  for (const one of regions.filter(({ lay }) => lay)) {
-    one.made = one.lay()
-    const [{ h, kind }] = one.region.blocks
-    const group = groups.find((other) => other.way === one.way && other.kind === kind && Math.abs(h / other.h - 1) < ALIKE)
-    if (group) group.all.push(one)
-    else groups.push({ way: one.way, kind, h, all: [one] })
-  }
-  for (const { way, all } of groups.filter(({ all }) => all.length > 1)) {
+  const entries = parts.filter(({ entry }) => entry)
+  setEntries(entries.map(({ entry }) => entry), blocks, how).forEach((lines, k) => { entries[k].made = { lines, images: [] } })
+  setFlows(parts.filter(({ flow }) => flow).map(({ flow }) => flow))
+  for (const part of parts) if (part.flow) part.made = part.flow.draw(part.flow.made)
+  const both = parts.filter((part) => part.both)
+  for (const part of both) part.made = setBoth(part.region, blocks, how)
+  const pairs = both.filter(({ made }) => made.k)
+  const kinds = new Map()
+  for (const part of pairs) { const name = `${part.region.kind} ${Math.round(Math.log(part.region.blocks[0].h) / ALIKE)}`; kinds.set(name, [...(kinds.get(name) ?? []), part]) }
+  for (const all of kinds.values()) {
+    if (all.length < 2) continue
     const sets = all.map(({ made }) => made)
-    const most = way === 'both' ? { k: common(sets, 'k') || Infinity, em: common(sets, 'em') || Infinity } : common(sets, 'scale') || undefined
-    for (const one of all) one.made = one.lay(most)
+    const most = { k: common(sets, 'k') || Infinity, em: common(sets, 'em') || Infinity }
+    for (const part of all) part.made = setBoth(part.region, blocks, how, most)
   }
-  const [lines, images] = [regions.flatMap(({ made }) => made.lines), regions.flatMap(({ made }) => made.images)]
+  const main = parts.filter(({ flow }) => flow?.main.region.kind === 'body').map(({ flow }) => flow).sort((one, other) => other.lines - one.lines)[0]
+  const tone = main && main.lines >= TONED ? { scale: main.made.scale, leading: main.made.leading, lines: main.lines, em } : null
+  const [lines, images] = [parts.flatMap(({ made }) => made.lines), parts.flatMap(({ made }) => made.images)]
   const drift = set.find((block) => block.drift)?.drift ?? 0
   if (drift) follow(lines, images, (y) => drift * (y / how.H - 0.5) * how.W)
-  return { lines, images, erased: set.flatMap(({ lines: own }) => own) }
+  return { lines, images, tone, erased: set.flatMap(({ lines: own }) => own) }
 }

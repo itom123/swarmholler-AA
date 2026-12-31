@@ -5,12 +5,22 @@ One press on the sign **文A** in the bar of the [reader](READER.md) translates 
 ## What the member sees
 
 - **One sign.** A press shows the translation, and the next press the original. The book remembers it for the member on all devices. While a page waits for its words, the sign breathes.
-- **The first press needs no choice.** It uses the first language of the browser that is not the language of the book. If there is none, the settings open.
-- **A long press on the sign**, or the row **Translation** in the window "i", opens the settings: the language, the layout, the typeface, the size, the ink, headings, notes and captions, all books in this language, and "Translate again".
+- **A right-click on the sign, or a long press, opens its settings.** The reader says so once.
+- **A book has one direction.** The first press opens the settings with a language, and nothing is translated until the member confirms it. The reader suggests the language that the member used last for books in the same language, and then the first language of the browser. See [One direction](#one-direction).
+- The settings hold the language, the typeface, the size, the ink, headings, notes, captions, the original between the lines, and "Translate again".
 - **A long press on a sentence** shows its original.
-- **In place** puts the translation where the original was. **Both** puts each line of the translation below its original.
+- **Original between the lines** puts each line of the translation below its original. It is an addition for a difficult passage. The usual layout has only the translation, and it is the one that gets the care.
 - **A tool in the hand shows the original**, because a mark belongs to the words of the book. When the member puts the tool down, the translation comes back, and the highlight lies on the same sentence there. The finds of a search also move to their sentence.
 - Small pictures of the pages stay original. A page without words says so once.
+
+### One direction
+
+A translation costs work and money. Thus a book is translated only into the language that the member selects, and only the pages that somebody reads.
+
+- **Three changes.** Each member can change the language of each book three times. The first selection does not count. The dots beside the language show what is left.
+- **A change needs a second press,** and the button says which language comes. A language that the book already had costs nothing, so the member can go back at once.
+- **The server counts** (`Choices.direct` in `babel/translation_api.py`), and it refuses the words of a language that the member did not select for the book. `BABEL_TRANSLATION_CHANGES` sets the number.
+- **The [X-ray](XRAY.md) has no direction of its own.** It always speaks the language of the page.
 
 ## How a page is made
 
@@ -21,17 +31,31 @@ The translation is painted **into the picture of the page**. It is not a layer a
 | `translate.js` | The sign, the state of each page, and the order of work: the pages in view first, then two turns ahead and one back |
 | `flow.js` | Makes paragraphs, headings, notes, captions and columns from the lines of a page, and sentences from the paragraphs. A sentence that runs over the page is one sentence |
 | `wording.js` | Asks the server for the sentences that are not here yet |
-| `fit.js` | Sets the translation: line breaks, word division, punctuation, size and leading |
+| `fit.js` | Sets the translation: one size and one leading for the running text, headings, contents pages, quotations and poems |
+| `lines.js` | [Breaks the lines](#the-lines-and-the-ragged-edge) |
 | `typeface.js` | [Finds the typeface](#the-typeface) |
 | `straight.js` | Measures how crooked a scan is, and how far its text lies from its ink |
 | `overprint.js` | Lifts the old ink off the paper, and prints the new lines |
 | `placed.js` | Knows where each sentence stands, for marks, finds and the long press |
-| `tongues.js` | The settings |
+| `signs.js`, `tongues.js`, `knobs.js` | The sign with its two presses, the settings, and the parts that both windows of settings use |
 
 - **The paper stays.** `overprint.js` takes away only the ink of the lines. Colour, stains, a grey box and lines of a table stay as they are. The new ink has the colour that it measured in the old ink. On a scan, the edges of the letters are as soft as those of the page.
-- **The lines stay.** The first line stands on the first line of the original, and the last one on the last. If the translation is longer, the letters get smaller in steps of 2 %. All paragraphs of one kind on a page have one size. Lines break over the whole paragraph, not one by one, so the spaces are even.
+- **The page stays in its frame.** The first line stands on the first line of the original, and the text ends where the original ends. Between them, all running text has one size and one leading. Paragraphs and headings move up or down for it. They do not shrink one by one.
+- **The book has one tone.** The reader remembers the usual size of the pages that it made (`usualTone` in `translate.js`), so facing pages and the next ones look alike.
 - **Each language has its own rules.** Chinese and Japanese: no closing sign at the start of a line and no opening sign at its end, half signs beside each other, a small space beside Latin letters. French: a sign stays with its word. German, French, Spanish and others: word division with the tables of the engine. Arabic, Hebrew and Persian run from the right. Thai breaks between words, and they stay close. A vertical Japanese page stays vertical.
 - **Some lines stay original:** formulas, program code, page numbers, tables of numbers, and a text layer that nobody can read.
+
+### The lines and the ragged edge
+
+`lines.js` looks at a whole paragraph and finds the best set of line ends. It gives each possible line a cost, and takes the cheapest way through the paragraph.
+
+- **A justified text** gets even spaces: no very loose line, no loose line beside a tight one, no three hyphens on top of each other, and no short last line. The letters can move apart or together by a very small part.
+- **A ragged text gets a shape.** Its edge moves in and out by about one letter to three, without steps, wedges, blocks or holes, and almost without hyphens. A narrow column, a caption and a text that is ragged in the original get this edge.
+- **A heading is balanced.** Its lines have about the same length, and it breaks at the sense.
+- **Words that belong together stay together:** "Dr. Ferrand", "12 km", initials, and small words such as *a*, *de* and *в* at the end of a line.
+- **A poem stays a poem.** Each verse keeps its line. If it is too long, the rest goes to a new line with a deeper indent.
+- **A contents page stays one.** Its entries have one size, the dots are set again, and the page numbers stay in their column.
+- **Signs hang out** of the edge a little, so that the edge looks straight.
 
 ### Scans
 
@@ -64,15 +88,19 @@ Arabic, Hebrew, Hindi, Persian and Thai use the typefaces of the device. If a ty
 `babel/translator.py` asks the language model of the library (`BABEL_LLM_BASE_URL`, `BABEL_LLM_MODEL`, `BABEL_LLM_API_KEY`).
 
 - **The rules are those of [translate-book](https://github.com/deusyu/translate-book).** They are in `babel/translate_book/rules.md`: faithful, plain, complete, and one translation for each term. [Newer versions](#newer-versions-of-translate-book) come by themselves.
-- **Each sentence goes there and back as a pair** with its opening words. If the model joins, splits or leaves out sentences, the server sees it and puts them in order again. An answer that does not fit is asked again, paragraph by paragraph. If it still does not fit, the original stays.
-- **Names stay the same in the whole book.** The server keeps a glossary for each book and language, in the form of translate-book. Each question has the terms that are in it.
+- **Each sentence goes there and back as a pair** with its opening words. If the model joins, splits or leaves out sentences, the server sees it and puts them in order again. An answer that does not fit is asked again: first paragraph by paragraph, and then twice more as one piece. If it still does not fit, the original stays.
+- **Speech has one kind of marks in the whole book.** Quotation marks stay quotation marks, in the form of the language: « » in Spanish and French, „ “ in German, 「 」 in Japanese. A dash stays a dash. The question says so with an example, and `evened` puts other marks right.
+- **The translator knows the book.** Before the first page, the [X-ray](XRAY.md#one-reading-for-both) reads the beginning and the pages around the member. After that it reads the rest. So each question has: what kind of book it is, how it speaks, what happened just before, who is on the page, and which form of address people use for each other.
+- **Names stay the same in the whole book.** The server keeps a glossary for each book and language, in the form of translate-book. The X-ray fills it first, with one form for each name. Each question has the terms that are in it.
+- **A page is corrected when the reading knows more.** If the first pages were translated before the names were clear, they are asked again once, in the background (`_renew`).
 - **Everything is asked once.** A translated sentence is kept in `babel/data/translations/<file>/<language>.jsonl` for all members. A second reader waits for nothing. When no book has the file any more, its translations go too.
 - **"Translate again"** asks for the pages in view once more, and keeps the new answer.
 
 | API | Task |
 | --- | --- |
 | `GET /api/v2/translation/choice` | Languages, typefaces, and the settings of the member |
-| `PUT /api/v2/translation/choice` | Changes a part of the settings. They are in `babel/data/translations/members/` |
+| `PUT /api/v2/translation/choice` | Changes a part of the settings. They are in `babel/data/translations/members/`. It cannot change a direction |
+| `POST /api/v2/translation/direction` | Selects the language of a book. `409` if no change is left |
 | `POST /api/v2/translation/text` | Up to 160 paragraphs of a book that the member can read. The answer has what is there, and what still waits |
 
 **Settings** in `babel/.env`:
@@ -81,9 +109,10 @@ Arabic, Hebrew, Hindi, Persian and Thai use the typefaces of the device. If a ty
 | --- | --- |
 | `BABEL_TRANSLATION=0` | Switches it off. The sign goes away |
 | `BABEL_TRANSLATION_MODEL` | Another model than `BABEL_LLM_MODEL` |
+| `BABEL_TRANSLATION_CHANGES` | How often a member can change the language of a book. 3 |
 | `BABEL_TRANSLATION_DAILY_LETTERS` | New letters for each member and day. 4,000,000, about eight books. What is there already does not count |
 
-If the model does not answer, the page stays original and the reader asks again. [SECURITY.md](SECURITY.md#translation-in-the-library-of-babel) tells what leaves the computer.
+If the model does not answer, the page stays original and the reader asks again. [SECURITY.md](SECURITY.md#translation-and-x-ray-in-the-library-of-babel) tells what leaves the computer.
 
 ## Newer versions of translate-book
 
@@ -112,7 +141,7 @@ The tables in [READER.md](READER.md#newer-versions-of-folio) also apply here. Th
 
 | Of Folio | For | Found by |
 | --- | --- | --- |
-| `reader.text.words`, the lines with `a`, `b`, `x0`, `base`, `h`, and `xs`, `xe` | Reading a page | "one press shows the translation in the lines of the page" |
+| `reader.text.words`, the lines with `a`, `b`, `x0`, `base`, `h`, and `xs`, `xe` | Reading a page | "the first press asks for the language, and the translation stands in the lines of the page" |
 | `renderQueue.push`, `PageTextures.prototype.send`, `reader.showPage`, `reader.requestPage`, `closeup.clear` | Changing the picture before it goes to the graphics card | The same check, and "the next press brings the same original back" |
 | `InkLayer.prototype.redraw`, `setFinds`, `alongLine` | Marks and finds on the translation | "a marker works on the original words" |
 | `reader.armHold` | The long press | "a long press on a sentence shows its original" |
@@ -124,7 +153,7 @@ A picture that comes late must not replace a newer one. Each page thus has a tur
 
 - `test_babel_translation.py`: the server, with a made-up model. `test_translate_upstream.py` and `test_issues.py`: the fork.
 - `test_reader_flow.mjs`, `test_reader_fit.mjs`, `test_reader_straight.mjs`, `test_reader_wording.mjs`: the page.
-- `tools/reader_check.py --parts translation`: the sign, the settings, the long press, the marker, an EPUB and a phone, in Chrome. The made-up model writes each word backwards, so the check can compare each paragraph.
+- `tools/reader_check.py --parts translation`: the sign, the direction and its three changes, the settings, the long press, the marker, an EPUB and a phone, in Chrome. The made-up model writes each word backwards, so the check can compare each paragraph.
 
 ## Limits
 
@@ -132,5 +161,5 @@ A picture that comes late must not replace a newer one. Each page thus has a tur
 - The words inside a picture stay original.
 - A bad text layer gives a bad translation. The model repairs broken words, not missing lines.
 - Bold or italic words inside a paragraph lose their style. A whole bold or italic paragraph keeps it.
-- In **Both**, long texts make small letters. A vertical page has no such layout.
+- With the original between the lines, long texts make small letters. A vertical page has no such layout.
 - The mark on the translation covers the whole sentence. The mark itself stays on the words of the original.

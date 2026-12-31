@@ -24,6 +24,9 @@ const FEW_LETTERS = 0.45
 const HEAD_LETTERS = 160
 const VERSE_LINES = 4
 const VERSE_SHORT = 0.7
+const VERSE = { capitals: 0.85, least: 6, off: 0.05, stops: 0.6, long: 90 }
+const BY_HAND = { least: 4, gap: 0.1, share: 0.85, edge: 0.7 }
+const CAPITAL = /^["'“‘«]?\p{Lu}/u
 const QUOTED = 1.1
 const EDGE = { top: 0.14, foot: 0.86, least: 0.6 }
 const CUT_ROOM = 0.14
@@ -36,11 +39,14 @@ const LAST_NUMBER = /(\p{L}[.!?][)'’”"»]?)\s(\d{1,3})$/u
 const NOTE_NUMBER = /(\p{L}{3,})([.,;:!?]?[)\]'’”"»]{0,2}[.,;:!?]?)(\d{1,3})(?=[\s)\]]|$)/gu
 const NOTE_AFTER = /(?<=\p{L})([.,;:!?][)\]'’”"»]{0,2}|[)\]’”»])\s(\d{1,3})(?=\s|$)/gu
 const NOTE_START = /^\s*(\d{1,3})[.)]?\s/
+const SAID = 40
+const REAL_WORD = /(?<![\p{L}\p{N}])\p{L}{3,}(?![\p{L}\p{N}])/u
 const LETTER = /\p{L}/u
 const LETTERS = /\p{L}/gu
 const COUNTED = /[\p{L}\p{N}]/gu
 const NUMBER = /^[\s\p{P}\p{S}]*(?:\d{1,5}|[ivxlcdm]{1,8})[\s\p{P}\p{S}]*$/iu
-const LEADER = /^(.*?\p{L}.*?)(?:\s*(?:[.·…‧]\s*){4,}|\s{3,})\s*(?:\d{1,5}|[ivxlc]{1,7})\s*$/iu
+const LEADER = /^(.*?\p{L}.*?)(\s*(?:[.·…‧]\s*){4,}|\s{3,})\s*(\d{1,5}|[ivxlc]{1,7})\s*$/iu
+const DOT = /[.·…‧]/
 const BROKEN = /[-\u2010\u00ad¬]$/u
 const HAN = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uff60]/
 const STOPS = /[.!?…。！？]["'”’»›)\]」』）]*\d{0,3}$/u
@@ -218,6 +224,16 @@ function onlyOnce(lines, words) {
   })
 }
 
+function leaderOf(words, a, [, title, dots, number]) {
+  const from = a + title.length
+  const places = [...dots].flatMap((letter, k) => (DOT.test(letter) ? [from + k] : []))
+  const until = words.xs[words.str.indexOf(number, from + dots.length)] ?? words.xe[from + dots.length]
+  if (places.length < 4) return { until }
+  const [first, last] = [words.xs[places[0]], words.xe[places.at(-1)]]
+  const count = places.reduce((sum, at) => sum + (words.str[at] === '…' ? 3 : 1), 0)
+  return { until, leader: { x0: first, x1: last, step: (last - first) / count } }
+}
+
 function linesOf(words) {
   const flat = onlyOnce(words.lines.filter((line) => !line.turned && !line.down), words)
   return evenHeights(withoutMargins(withInitials(inRows(flat, words)), words), words).map((line) => {
@@ -229,7 +245,7 @@ function linesOf(words) {
     if (leader) b = a + leader[1].trimEnd().length
     const skips = bothOf(line.skips, spacedOut(words, a, b))
     const own = skips ? [...words.str.slice(a, b)].filter((_, k) => !skips.has(a + k)).join('') : words.str.slice(a, b)
-    return { ...line, a, b, text: own, skips, x0: line.left ? line.x0 : words.xs[a] ?? line.x0, x1: leader && !line.left ? words.xe[b - 1] : line.x1, isEntry: !!leader }
+    return { ...line, ...(leader && !line.left ? leaderOf(words, a, leader) : {}), a, b, text: own, skips, x0: line.left ? line.x0 : words.xs[a] ?? line.x0, x1: leader && !line.left ? words.xe[b - 1] : line.x1, isEntry: !!leader }
   }).filter(({ text }) => text)
 }
 
@@ -270,8 +286,19 @@ function runsOf(lines) {
   return runs
 }
 
-function parted(run) {
+function isPoem(run, right) {
+  if (run.length < VERSE.least || run.some(({ text }) => BROKEN.test(text) || text.length > VERSE.long)) return false
+  const share = (test) => run.filter(test).length / run.length
+  const wide = right - Math.min(...run.map(({ x0 }) => x0))
+  return share(({ text }) => CAPITAL.test(text)) >= VERSE.capitals && share(({ x1 }) => right - x1 > VERSE.off * wide) >= VERSE_SHORT && share(({ text }) => STOPS.test(text)) < VERSE.stops
+}
+
+function parted(run, edge) {
   if (run.length < 2) return [run]
+  if (isPoem(run, edge)) {
+    const usual = median(run.slice(1).map((line, k) => line.base - run[k].base))
+    return run.reduce((parts, line, k) => { if (!k || line.base - run[k - 1].base > APART * usual) parts.push([]); parts.at(-1).push(line); return parts }, []).map((part) => Object.assign(part, { isPoem: true }))
+  }
   const steps = run.slice(1).map((line, k) => line.base - run[k].base)
   const usual = median(steps)
   const [left, right] = [Math.min(...run.map(({ x0 }) => x0)), Math.max(...run.map(({ x1 }) => x1))]
@@ -280,7 +307,8 @@ function parted(run) {
   const tab = h * run[0].place
   const isIn = (line) => line.x0 - left > INDENT[0] * tab && line.x0 - left < INDENT[1] * tab
   const inner = run.filter(isIn).length
-  const hangs = inner > 0.55 * run.length && run.some((line) => !isIn(line))
+  const later = run.filter((line, k) => k && !STOPS.test(run[k - 1].text) && right - run[k - 1].x1 < SHORT * wide && (/^\p{Ll}/u.test(line.text) || HAN.test(line.text[0])))
+  const hangs = inner > 0.55 * run.length && run.some((line) => !isIn(line)) && later.filter(isIn).length >= 0.5 * later.length
   const starts = hangs ? (line) => !isIn(line) : (line, before) => isIn(line) && !(/^\p{Ll}/u.test(line.text) && !STOPS.test(before.text)) && !(isIn(before) && Math.abs(before.x0 - line.x0) < 0.3 * tab && !STOPS.test(before.text))
   const parts = [[run[0]]]
   for (let k = 1; k < run.length; k += 1) {
@@ -292,10 +320,19 @@ function parted(run) {
   return parts
 }
 
-function isVerse(lines, { left, right }) {
+function isBrokenByHand(lines, { left, right }) {
+  const early = lines.slice(1).filter(({ text }, k) => {
+    const { x0, x1, text: before } = lines[k]
+    return right - x1 > (text.split(/\s/)[0].length + 1) * ((x1 - x0) / before.length) + BY_HAND.gap * (right - left)
+  }).length
+  return lines.length >= BY_HAND.least && early >= BY_HAND.share * (lines.length - 1)
+}
+
+function isVerse(lines, { left, right }, edge) {
   if (lines.length < VERSE_LINES || lines.some(({ text }) => BROKEN.test(text))) return false
+  if (isBrokenByHand(lines, { left, right: Math.max(right, edge) })) return true
   const short = lines.filter(({ x1 }) => right - x1 > SHORT * (right - left)).length
-  return short >= VERSE_SHORT * lines.length && lines.filter(({ text }) => /^["'“‘«]?\p{Lu}/u.test(text)).length >= VERSE_SHORT * lines.length
+  return short >= VERSE_SHORT * lines.length && lines.filter(({ text }) => CAPITAL.test(text)).length >= VERSE_SHORT * lines.length
 }
 
 function alignOf(lines, { left, right }) {
@@ -338,9 +375,9 @@ function join(words, lines) {
 
 const boxOf = (lines) => ({ x0: Math.min(...lines.map(({ x0 }) => x0)), x1: Math.max(...lines.map(({ x1 }) => x1)), y0: Math.min(...lines.map(({ y0 }) => y0)), y1: Math.max(...lines.map(({ y1 }) => y1)) })
 
-function kindOf(lines, text, { size, column, foot, isAlone, isUnder }) {
+function kindOf(lines, text, { size, column, edge, foot, isAlone, isUnder }) {
   const high = median(lines.map(({ h }) => h))
-  if (isVerse(lines, column)) return 'verse'
+  if (isVerse(lines, column, edge)) return 'verse'
   if (high < SMALLER * size) return lines[0].base > foot && (NOTE_MARK.test(text) || lines[0].base > 0.6) ? 'note' : 'caption'
   const isFilled = lines.length > 2 && lines.slice(1, -1).every(({ x0, x1 }) => x1 - x0 > FILLED * (column.right - column.left)) && alignOf(lines, column) === 'left'
   const isShort = count(text) < HEAD_LETTERS && lines.length < 5 && !isFilled
@@ -387,16 +424,20 @@ export function blocksOf(words) {
   const known = new Set(lines.filter(({ h, base }) => h < SMALLER * size && base > 0.4).map(({ text }) => NOTE_START.exec(text)?.[1]).filter(Boolean))
   const blocks = []
   for (const run of runsOf(lines)) {
-    for (const own of parted(run)) {
+    const whole = wholeColumn(run[0])
+    const ends = usual.filter((other) => sharesColumn(run[0], other)).map(({ x1 }) => x1).sort((one, other) => one - other)
+    const edge = ends[Math.floor(BY_HAND.edge * ends.length)] ?? 0
+    for (const own of parted(run, Math.max(whole.right, ...run.map(({ x1 }) => x1)))) {
       const isEdge = run.length === 1 && (own[0].base < EDGE.top || own[0].base > EDGE.foot)
       const part = isEdge && own[0].h < EDGE.least * size ? own.map((line) => ({ ...line, h: EDGE.least * size })) : own
       const { text: plain, at } = join(words, part)
       const text = withNoteMarks(plain, known)
       const letters = text.match(LETTERS)?.length ?? 0
-      if (!letters || letters < FEW_LETTERS * text.replace(/\s/g, '').length || !isReadable(text)) continue
+      const isSaid = text.length < SAID && STOPS.test(text) && REAL_WORD.test(text) && !text.match(CODE)
+      if (!letters || !isSaid && (letters < FEW_LETTERS * text.replace(/\s/g, '').length || !isReadable(text))) continue
       if (isEdge && NUMBER.test(text)) continue
-      const column = run.length > 2 && alignOf(run, wholeColumn(part[0])) === 'left' ? { left: Math.min(...run.map(({ x0 }) => x0)), right: Math.max(...run.map(({ x1 }) => x1)) } : wholeColumn(part[0])
-      const kind = part[0].isEntry ? 'caption' : kindOf(part, text, { size, column, foot, isAlone: run.length < 3, isUnder: lines.some((other) => sharesColumn(other, part[0]) && part[0].base - other.base > 0.4 * other.h && part[0].base - other.base < TIGHT * other.h) })
+      const column = !own.isPoem && run.length > 2 && alignOf(run, wholeColumn(part[0])) === 'left' ? { left: Math.min(...run.map(({ x0 }) => x0)), right: Math.max(...run.map(({ x1 }) => x1)) } : wholeColumn(part[0])
+      const kind = part[0].isEntry ? 'caption' : own.isPoem ? 'verse' : kindOf(part, text, { size, column, edge, foot, isAlone: run.length < 3, isUnder: lines.some((other) => sharesColumn(other, part[0]) && part[0].base - other.base > 0.4 * other.h && part[0].base - other.base < TIGHT * other.h) })
       blocks.push(withInset({
         kind, text, at, lines: part, drift: part[0].drift ?? 0, ...boxOf(part), column, align: alignOf(part, column), h: median(part.map(({ h }) => h)),
         indent: part.length > 1 ? Math.max(0, part[0].x0 - Math.min(...part.slice(1).map(({ x0 }) => x0))) : Math.max(0, part[0].x0 - column.left),

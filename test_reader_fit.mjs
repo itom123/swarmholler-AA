@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { blocksOf, chain, sharesOf } from './babel/reader/flow.js'
 import { breakLines, placeLine, regionsOf, setPage, tokensOf } from './babel/reader/fit.js'
+import { tied } from './babel/reader/lines.js'
 import { movedTo, sentenceAt, wordsIn } from './babel/reader/placed.js'
 import { page } from './tools/made_up_page.mjs'
 
@@ -19,9 +20,16 @@ const setting = (rows, text, to, more = {}) => {
   const [W, H] = [660, 1000]
   const words = page(rows)
   const blocks = chain(blocksOf(words), null, null).map((block) => ({ ...block, style: 'a', font: { id: 'times' } }))
-  for (const block of blocks) block.said = { block, shares: sharesOf(block, block.sentences.length === 1 ? [text] : text) }
+  for (const block of blocks) block.said = { block, shares: sharesOf(block, typeof text === 'string' ? block.sentences.map((_, k) => (k ? 'Personne.' : text)) : block.sentences.length === 1 ? [text] : text) }
   return { W, H, words, blocks, ...setPage(blocks, { W, H, to, size: 1, layout: 'place', words, others: [], hyphens: null, ruler: () => measure, ...more }) }
 }
+
+test('a small word on a card stays with the word that follows', () => {
+  assert.equal(tied('Редактор, сведущий в каббале и в нумерологии', 'ru'), 'Редактор, сведущий в\u00a0каббале и в\u00a0нумерологии')
+  assert.equal(tied('The keeper of the house', 'en'), 'The\u00a0keeper of the\u00a0house')
+  assert.equal(tied('A casa à beira do mar', 'pt-BR'), 'A\u00a0casa à\u00a0beira do\u00a0mar')
+  for (const [text, to] of [['灯塔的看守人', 'zh-Hans'], ['항구의 집', 'ko'], ['as is', undefined]]) assert.equal(tied(text, to), text)
+})
 
 test('a line starts with no closing sign and ends with no opening sign', () => {
   const lines = lay('港口很安静，船只（两艘）靠墙停着：“谁来了？”没有人回答，《灯》亮了。'.repeat(3), 'zh-Hans', 9).map(said)
@@ -30,6 +38,14 @@ test('a line starts with no closing sign and ends with no opening sign', () => {
     assert.doesNotMatch(line, /^[，。：？！）》”]/)
     assert.doesNotMatch(line, /[（《“]$/)
   }
+})
+
+test('a Korean title in brackets stands close to its words, and a particle stays with it', () => {
+  const [line] = lay('이 주제는 『조용한 작업장』과 책을 본다', 'ko', 40)
+  const at = Object.fromEntries(line.boxes.map(({ text, x }) => [text, x]))
+  assert.ok(near(at['『'], at['주제는'] + 1.5 + 0.25 - 0.5) && near(at['조용한'], at['『'] + 1))
+  assert.ok(near(at['』'], at['작업장'] + 1.5) && near(at['과'], at['』'] + 0.5))
+  for (const wide of [5, 6, 7, 8]) for (const text of lay('이 주제는 『조용한 작업장』과 책을 본다', 'ko', wide).map(said)) assert.doesNotMatch(text, /^[』과]|『$/)
 })
 
 test('every full line reaches the edge of the column, in Chinese and in French', () => {
@@ -119,4 +135,92 @@ test('words are found by their ink when the scan gives wrong places', () => {
   for (const [from, to] of real) for (let x = from; x < to; x += 1) if (x % 6) ink[5 * wide + x] = 255
   const found = wordsIn({ wide, high, ink, px: 20 }, [[0, 50], [55, 80], [85, 199]], 20, ['harbou', 'at', 'evenings'])
   found.forEach(([from, to], k) => assert.ok(Math.abs(from - real[k][0]) < 3 && Math.abs(to - real[k][1]) < 3, JSON.stringify(found)))
+})
+
+const FRENCH = 'Le port était calme ce soir et les bateaux dormaient le long du mur. Le vieux gardien avait allumé la lampe, et personne ne vint. '
+const joined = ({ tokens }) => tokens.map((token) => (token.glue ? (token.isJoint ? '' : ' ') : token.text)).join('')
+const rows = (text, to, wide, how) => breakLines(tokensOf([{ text, k: 0 }], { to, measure, hyphens: how?.hyphens }), wide, { measure, ...how })
+
+test('a title stays with its name, a number with its measure, and a paragraph ends with more than one word', () => {
+  for (let wide = 15; wide < 34; wide += 1) {
+    const lines = rows('Hier soir M. Bennet et Mme Long ont vu M. Morris à la maison de M. Bingley, qui est à 30 km de Meryton et de Longbourn.', 'fr', wide).map(joined)
+    for (const line of lines.slice(0, -1)) assert.doesNotMatch(line, /(?:^|\s)(?:M\.|Mme|30)$/, `${wide}: ${line}`)
+    assert.ok(lines.at(-1).trim().length > 3, `${wide}: ${lines.at(-1)}`)
+  }
+})
+
+test('ragged lines have no steps, no hole and no block', () => {
+  for (const wide of [16, 20, 25, 30]) {
+    const lines = rows(FRENCH.repeat(4), 'fr', wide, { isRag: true }).slice(0, -1)
+    const shares = lines.map(({ natural }) => natural / wide)
+    assert.ok(Math.min(...shares) > 0.72, `${wide}: ${Math.min(...shares)}`)
+    assert.ok(Math.max(...shares) <= 1.001)
+    const steps = shares.slice(1).map((share, k) => share - shares[k])
+    const stairs = steps.slice(2).filter((step, k) => [steps[k], steps[k + 1], step].every((one) => one > 0.02) || [steps[k], steps[k + 1], step].every((one) => one < -0.02))
+    assert.ok(stairs.length <= 1, `${wide}: ${shares.map((share) => share.toFixed(2))}`)
+    for (const line of lines) assert.equal(line.ratio, 0)
+  }
+})
+
+test('a line with one word is never stretched when a cut word can fill it', () => {
+  const hyphens = { points: (word) => (word === 'Veränderungen' ? [3, 5, 7, 10] : []) }
+  const [first] = rows('Drei Veränderungen machten die neuen Systeme möglich und das Maßband kam.', 'de', 9.4, { indent: 1.8, hyphens }).map(joined)
+  assert.notEqual(first, 'Drei')
+})
+
+test('a heading breaks into lines of the same length', () => {
+  const lines = rows('Von der langen Reise nach dem Hafen am Ende der Welt', 'de', 17, { isBalanced: true })
+  assert.equal(lines.length, 2)
+  assert.ok(Math.abs(lines[0].natural - lines[1].natural) < 5)
+})
+
+test('a line of a poem that is too long goes on with an indent', () => {
+  const [first, second, last] = rows('Und jede Schönheit weicht einst von der Schönheit fort', 'de', 17, { isRag: true, hang: 1.6 }).concat(null)
+  assert.deepEqual([first.indent, second.indent, last], [0, 1.6, null])
+})
+
+const paper = (count, right, from = 0) => Array.from({ length: count }, (_, k) => ({ text: ENGLISH[k % 2], x1: right(k), base: 0.12 + 0.022 * (k + from) }))
+
+test('ragged print stays ragged and full print stays full, also when a scan is not exact', () => {
+  const ragged = setting([...paper(8, (k) => [0.9, 0.82, 0.87, 0.79, 0.85, 0.81, 0.88, 0.8][k]), ENGLISH[3]], FRENCH.repeat(3), 'fr')
+  const full = setting([...paper(8, (k) => 0.88 + [0, 0.004, 0.002, 0.02, 0.003, 0, 0.004, 0.002][k]), ENGLISH[3]], FRENCH.repeat(3), 'fr')
+  const edges = ({ lines }) => lines.slice(0, 5).map(({ x1 }) => x1)
+  assert.ok(Math.max(...edges(ragged)) - Math.min(...edges(ragged)) > 8)
+  assert.ok(Math.max(...edges(full)) - Math.min(...edges(full)) < 8)
+})
+
+test('running text around a quotation and a heading has one size and one space between lines', () => {
+  const quote = ENGLISH.slice(0, 3).map((text, k) => ({ text, x0: 0.16, x1: 0.84, h: 0.0148, base: 0.22 + 0.022 * k }))
+  const after = ENGLISH.slice(0, 3).map((text, k) => ({ text, base: 0.36 + 0.022 * k }))
+  const { lines, blocks } = setting([...ENGLISH.slice(0, 3), ...quote, { text: 'The Lamps', x1: 0.3, h: 0.02, base: 0.32 }, ...after], FRENCH, 'fr')
+  assert.deepEqual(blocks.map(({ kind }) => kind), ['body', 'body', 'head', 'body'].map((kind, k) => (k === 1 ? blocks[1].kind : kind)))
+  const own = (k) => lines.filter(({ block }) => block === blocks[k])
+  const pitch = (all) => (all.at(-1).y - all[0].y) / (all.length - 1)
+  assert.ok(near(own(0)[0].size, own(3)[0].size, 1e-6))
+  assert.ok(near(pitch(own(0)), pitch(own(3)), 0.01))
+  assert.ok(own(1)[0].size < own(0)[0].size)
+  lines.slice(1).forEach(({ y }, k) => assert.ok(y > lines[k].y))
+})
+
+test('a page keeps the size that the book has', () => {
+  const free = setting([...paper(12, () => 0.9)], CHINESE.repeat(3), 'zh-Hans')
+  const kept = setting([...paper(12, () => 0.9)], CHINESE.repeat(3), 'zh-Hans', { usual: 0.94 })
+  assert.ok(free.tone.scale > 1 && kept.tone.scale <= 0.97)
+  assert.ok(kept.lines[0].size < free.lines[0].size)
+  const wider = setting([...paper(12, () => 0.9)], CHINESE.repeat(3), 'zh-Hans', { usual: 0.94, em: free.tone.em * 1.03 })
+  assert.ok(near(wider.lines[0].size / kept.lines[0].size, 1.03, 1e-3))
+})
+
+test('the lines of a table of contents have one size and end before their numbers', () => {
+  const entries = ['The Harbour .................. 4', 'A Bibliography ............... 41', 'Lamps ........................ 9'].map((text, k) => ({ text, base: 0.2 + 0.03 * k }))
+  const words = page(entries)
+  const blocks = chain(blocksOf(words), null, null).map((block) => ({ ...block, style: 'a', font: { id: 'times' } }))
+  const said = ['Der Hafen und sein langes Ufer', 'Literaturverzeichnis', 'Lampen']
+  blocks.forEach((block, k) => { block.said = { block, shares: sharesOf(block, [said[k]]) } })
+  const { lines } = setPage(blocks, { W: 660, H: 1000, to: 'de', size: 1, layout: 'place', words, others: [], hyphens: null, ruler: () => measure })
+  assert.equal(new Set(lines.map(({ size }) => size.toFixed(4))).size, 1)
+  lines.forEach((line, k) => {
+    const [{ until }] = blocks[k].lines
+    assert.ok(line.x1 < until * 660 && line.leader.from > line.x1 && line.leader.until < until * 660)
+  })
 })

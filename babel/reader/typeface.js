@@ -29,6 +29,7 @@ const HEAVIER = 1.32
 const HAN = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/
 const KEPT = 'folio.translate.faces'
 const MOST_KEPT = 300
+const UNSTRETCHED = 0.2
 
 export const familyOf = (id) => `Library ${id}`
 export const groupOf = (id) => GROUP[id] ?? 'serif'
@@ -168,11 +169,18 @@ export async function fontsOf(page, { isTyped }) {
   return { items, fontAt: (name) => known.get(name) ?? { id: null, bold: false, italic: false } }
 }
 
+function unstretched(found) {
+  const sorted = [...found].sort((one, other) => one.share - other.share)
+  let left = UNSTRETCHED * sorted.reduce((sum, { letters }) => sum + letters, 0)
+  return sorted.find(({ letters }) => (left -= letters) <= 0).share
+}
+
 export function styleBlocks(blocks, { items, fontAt, viewport, place, measure }) {
   const own = viewport.width / viewport.height
   const [across, down] = own > place ? [1, place / own] : [own / place, 1]
   const lines = blocks.flatMap((block) => block.lines.map((line) => ({ block, line })))
-  const counts = new Map(blocks.map((block) => [block, { ids: new Map(), bold: 0, italic: 0, all: 0, wide: 0, due: 0 }]))
+  const counts = new Map(blocks.map((block) => [block, { ids: new Map(), bold: 0, italic: 0, all: 0, names: new Map() }]))
+  const shares = new Map()
   for (const { str, transform, width, fontName } of items) {
     const letters = str.trim().length
     if (!letters) continue
@@ -189,13 +197,15 @@ export function styleBlocks(blocks, { items, fontAt, viewport, place, measure })
     if (font.italic) count.italic += letters
     const size = Math.hypot(transform[2], transform[3])
     if (measure && letters > 3 && size) {
-      count.wide += width
-      count.due += size * measure(str, font)
+      if (!shares.has(fontName)) shares.set(fontName, [])
+      shares.get(fontName).push({ share: width / (size * measure(str, font)), letters })
+      count.names.set(fontName, (count.names.get(fontName) ?? 0) + letters)
     }
   }
-  for (const [block, { ids, bold, italic, all, wide, due }] of counts) {
-    const [id = null] = [...ids].sort((one, other) => other[1] - one[1])[0] ?? []
-    Object.assign(block, { font: { id, bold: bold > 0.6 * all, italic: italic > 0.6 * all }, scale: due ? Math.min(1.15, Math.max(0.87, wide / due)) : 1 })
+  const most = (counted) => [...counted].sort((one, other) => other[1] - one[1])[0]?.[0]
+  for (const [block, { ids, bold, italic, all, names }] of counts) {
+    const [id = null, name] = [most(ids), most(names)]
+    Object.assign(block, { font: { id, bold: bold > 0.6 * all, italic: italic > 0.6 * all }, scale: name ? Math.min(1.15, Math.max(0.87, unstretched(shares.get(name)))) : 1 })
   }
   return blocks
 }

@@ -56,6 +56,7 @@ import tablet  # noqa: E402
 import translation_api  # noqa: E402
 from translator import Translator  # noqa: E402
 from typefaces import Typefaces  # noqa: E402
+from xray import Xrays  # noqa: E402
 from reader_engine import ReaderEngine  # noqa: E402
 import repository_api  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
@@ -77,6 +78,7 @@ PAGE = ServedPage()
 READER = ReaderEngine()
 FACES = Typefaces()
 TRANSLATOR = Translator()
+XRAYS = Xrays(TRANSLATOR)
 SERVICE_LOCK_WAIT_SECONDS = 20
 LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
 PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
@@ -2805,6 +2807,7 @@ def run_server():
     READER.start(DATA_DIR / "reader")
     FACES.start(DATA_DIR / "typefaces")
     TRANSLATOR.start(DATA_DIR / "translations", has_file)
+    XRAYS.start(DATA_DIR)
     paper_index.start()
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))

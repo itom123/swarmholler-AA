@@ -5,6 +5,7 @@ import { editionOf } from './printed.js'
 import { host } from './realm.js'
 import * as slip from './slip.js'
 import * as store from './store.js'
+import { xray } from './xray.js'
 
 const SLACK = { mouse: 2, touch: 16, turning: 3 }
 const FRONT = 40
@@ -127,7 +128,7 @@ export function connect(app) {
 
   function linkAt(x, y, isMouse) {
     const hit = isFree() ? reader.hitPage(x, y) : null
-    const links = hit && linksOn(hit.page)
+    const links = hit && [...xray.linksOn?.(hit.page) ?? [], ...linksOn(hit.page) ?? []]
     if (!links?.length) return null
     const { d } = reader
     const pixel = reader.worldPerPx() / reader.root.scale.x
@@ -202,6 +203,16 @@ export function connect(app) {
     ui.pokeChrome(BARS_MS)
   }
 
+  function showName({ link, page }) {
+    setTimeout(hide, SEEN_MS)
+    const [first] = link.boxes
+    const [top, foot] = [first.y0, first.y1].map((v) => reader.pagePx(page, (first.x0 + first.x1) / 2, v))
+    app.draw()
+    if (top && foot) link.open([foot[0], foot[1], foot[1] - top[1]])
+  }
+
+  reader.leap = (page) => go({ page })
+
   async function take({ link }, orElse) {
     const mine = book
     const [to] = await Promise.all([whereTo(link), new Promise((done) => { setTimeout(done, SEEN_MS) })])
@@ -253,6 +264,7 @@ export function connect(app) {
     followed = performance.now()
     app.clearPeek()
     show(found)
+    if (found.link.open) return void showName(found)
     if (!found.link.url) return void take(found, () => tap(x, y, type, at))
     setTimeout(hide, SEEN_MS)
     app.draw()
@@ -287,6 +299,7 @@ export function connect(app) {
   reader.mouseHover = (x, y) => {
     mouseHover(x, y)
     const found = reader.pickFlag(x, y) ? null : linkAt(x, y, true)
+    xray.hover?.(found?.link ?? null)
     if (!found) return hide()
     reader.hover.target = 0
     app.canvas.style.cursor = 'pointer'

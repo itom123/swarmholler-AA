@@ -790,6 +790,49 @@ def refuse_rules(memory: dict[str, Any], commit: str, old: str, reason: str) -> 
     return line, hold("issue", int(filed.rsplit("/", 1)[-1]), "translate-book %s was refused: %s. Books still translate." % (commit[:7], reason))
 
 
+def names_step(state: dict[str, Any], at_once: bool = False) -> tuple[str, dict[str, str] | None] | None:
+    memory: dict[str, Any] = state.setdefault("names", {})
+    if not (base.ROOT / "babel" / "dynamic_xray" / "pin.json").is_file() or not at_once and time.time() < memory.get("next", 0):
+        return None
+    import xray_upstream as upstream
+    memory["next"] = time.time() + upstream.CHECK_SECONDS
+    write_state(state)
+    trouble = upstream.sync_fork(memory, gh)
+    here = upstream.pinned(base.ROOT)
+    known = memory.get("same") or here["commit"]
+    tip = upstream.newest(gh)
+    commit = tip if at_once and tip != known else upstream.choose(memory, known, tip, time.time())
+    result = compare_names(memory, here, commit) if commit else None
+    if result or not trouble:
+        return result
+    text = "GitHub cannot bring %s up to %s. X-ray works. Open the fork and press Sync fork, or solve the conflict there.\n%s" % (upstream.FORK, upstream.PARENT, trouble)
+    return "The dynamic-xray fork does not follow its parent", {"title": "The dynamic-xray fork is not in step", "text": text, "key": "names-fork"}
+
+
+def compare_names(memory: dict[str, Any], here: dict[str, Any], commit: str) -> tuple[str, dict[str, str] | None] | None:
+    import xray_upstream as upstream
+    try:
+        new = upstream.bring(commit, gh)
+        names = upstream.changed(here, new)
+        if not names:
+            memory["same"] = commit
+            return None
+        body = upstream.describe(upstream.bring(here["commit"], gh), new, names)
+    except upstream.Refused as refusal:
+        line = "The X-ray's rules: dynamic-xray %s was refused, ours stay as they are" % commit[:7]
+        if not upstream.refuse(memory, commit, str(refusal)):
+            return line, None
+        text = "dynamic-xray `%s` needs a look: %s.\n\nX-ray works, with the rules of `%s`. `python tools/xray_upstream.py` shows what changed." % (commit[:7], refusal, here["commit"][:7])
+        filed = new_issue("A newer version of dynamic-xray waits for a look", text, "feature", False)
+        return line, hold("issue", int(filed.rsplit("/", 1)[-1]), text)
+    memory["same"] = commit
+    asked = json.dumps(upstream.pin_of(new)["rules"], sort_keys=True)
+    if memory.get("asked") == asked:
+        return None
+    memory["asked"] = asked
+    return "The X-ray's rules: dynamic-xray %s changed. %s" % (commit[:7], new_issue("Dynamic X-ray %s has newer rules for names" % commit[:7], body, "feature", True)), None
+
+
 def drop_version(state: dict[str, Any], pull: dict[str, Any], trouble: str | None) -> str:
     import reader_upstream as upstream
     branch = next(branch for branch in UPSTREAMS if pull["headRefName"].startswith(branch))
@@ -831,7 +874,7 @@ def advance(state: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
     resume_answered(state, issues)
     queue = sorted((issue for issue in issues if eligible(issue)), key=lambda issue: issue["number"])
     if not queue:
-        return engine_step(state, pulls) or rules_step(state, pulls) or ("没事可做：no queued issue", None)
+        return engine_step(state, pulls) or rules_step(state, pulls) or names_step(state) or ("没事可做：no queued issue", None)
     issue = queue[0]
     key = str(issue["number"])
     count = rounds.get(key, 0) + 1
@@ -906,7 +949,7 @@ def main(argv: list[str] | None = None) -> int:
     approval.add_argument("number", type=int)
     engine = commands.add_parser("engine", help="take the newest version of the reading engine now, without the waiting time")
     engine.add_argument("--accept", metavar="COMMIT", default="", help="take this version although the check refused it")
-    commands.add_parser("rules", help="bring the translate-book fork up to date and take its newest translation rules now")
+    commands.add_parser("rules", help="bring the forks of translate-book and dynamic-xray up to date and take their newest rules now")
     args = parser.parse_args(argv)
     if args.command == "approve":
         print(approve_pull(args.number))
@@ -918,7 +961,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "engine":
         return work(lambda state: engine_step(state, [], True, args.accept) or ("The reader already has the newest version of its engine", None))
     if args.command == "rules":
-        return work(lambda state: rules_step(state, [], True) or ("The translation already has the newest rules", None))
+        return max(work(lambda state: step(state) or (f"{name} already has the newest rules", None)) for name, step in (
+            ("The translation", lambda state: rules_step(state, [], True)), ("The X-ray", lambda state: names_step(state, True))))
     return work()
 
 

@@ -17,8 +17,8 @@ const GAP = 0.2
 const FULL_INK = 0.88
 const GROUND = 0.42
 const DARK = [28, 26, 24]
-const COLOURS = { blue: [31, 62, 122], green: [28, 88, 62], red: [142, 38, 34] }
-const COLOURS_ON_DARK = { blue: [150, 185, 240], green: [150, 214, 178], red: [240, 160, 150] }
+export const COLOURS = { blue: [31, 62, 122], green: [28, 88, 62], red: [142, 38, 34] }
+export const COLOURS_ON_DARK = { blue: [150, 185, 240], green: [150, 214, 178], red: [240, 160, 150] }
 
 const clamp = (value, least, most) => Math.min(most, Math.max(least, value))
 const clock = () => performance.now()
@@ -143,7 +143,7 @@ export function lookAt(data, wide, box, h) {
   return { paper, whole, isFlat: isFlat && noise < 1, ink, least, most, across, down, inked }
 }
 
-function inkColour(data, wide, box, { ink, most, across, down }) {
+export function inkColour(data, wide, box, { ink, most, across, down }) {
   const sums = [0, 0, 0, 0]
   for (let y = 0; y < down; y += 1) for (let x = 0; x < across; x += 1) {
     if (ink[y * across + x] < FULL_INK * most) continue
@@ -340,7 +340,7 @@ export function letGo() {
   layer = null
 }
 
-const isDark = ([r, g, b]) => 0.3 * r + 0.59 * g + 0.11 * b < 110
+export const isDark = ([r, g, b]) => 0.3 * r + 0.59 * g + 0.11 * b < 110
 
 function printDown(pen, line, { x, toRow, scale, px, wide, low, high }) {
   for (const box of line.boxes) {
@@ -383,6 +383,7 @@ export async function overprint(picture, sheet, { faceOf, ink = 'print', faint =
     const { before, after, left, right } = neighbours(line, bases)
     return { before: toY(before * sheet.H), after: toY(after * sheet.H), left: toX(left * sheet.W), right: toX(right * sheet.W) }
   }
+  const ledBy = new Set(sheet.lines.filter(({ leader }) => leader).map(({ block }) => block))
   const inks = new Map()
   const sprites = new Map()
   const taken = []
@@ -392,9 +393,10 @@ export async function overprint(picture, sheet, { faceOf, ink = 'print', faint =
     let inked = 0
     let isWhole = true
     for (const line of block.lines) {
-      for (const part of line.initial ? [line, { ...line.initial, h: line.h }] : [line]) {
+      for (const part of [line, ...(line.initial ? [{ ...line.initial, h: line.h }] : []), ...(line.leader && ledBy.has(block) ? [{ ...line.leader, until: line.until, y0: line.y0, y1: line.y1, h: line.h, dx: line.dx }] : [])]) {
         const h = part.h * sheet.H * scale
         const box = isScan && part === line && !line.down ? snug(data, width, height, { base: toY(line.base * sheet.H) }, boxOf(acrossColumn(line, block, bases)), h, near(line), block.isEdge || block.kind === 'head' ? RUN_APART : RUN_ON) : boxOf(part)
+        if (part.until) box.x1 = Math.min(box.x1, Math.round(toX((part.until + (line.dx ?? 0)) * sheet.W)))
         if (!isThere(box)) { isWhole = false; continue }
         const look = lookAt(data, width, box, h)
         under ??= look.whole
@@ -452,6 +454,7 @@ export async function overprint(picture, sheet, { faceOf, ink = 'print', faint =
         continue
       }
       const y = toY(line.y) - from
+      if (line.leader) for (let x = line.leader.last - line.leader.step; x > line.leader.from; x -= line.leader.step) if (x + 0.25 * line.size < line.leader.until) pen.fillText('.', toX(x), y)
       for (const box of line.boxes) {
         const x = toX(box.x)
         if (x > width || x + box.w * scale < -px) continue
