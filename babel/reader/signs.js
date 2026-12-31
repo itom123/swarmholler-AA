@@ -14,33 +14,48 @@ export function endHint() {
   hint = null
 }
 
-export function sign({ id, icon, before, press, settings }) {
-  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'ib r', id, innerHTML: icon, hidden: true })
-  button.dataset.sign = ''
-  before.before(button)
+export function twoPresses(button, { press, open }) {
   let held = null
+  let begun = Infinity
   let isHeld = false
-  const open = () => {
-    isHeld = true
-    endHint()
-    settings()
-  }
-  button.addEventListener('pointerdown', () => {
-    isHeld = false
+  const hold = () => {
     clearTimeout(held)
-    held = setTimeout(open, PRESS_MS)
+    if (isHeld) return
+    isHeld = true
+    open()
+  }
+  button.addEventListener('pointerdown', ({ timeStamp }) => {
+    isHeld = false
+    begun = timeStamp
+    clearTimeout(held)
+    held = setTimeout(hold, PRESS_MS)
   })
-  for (const name of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(name, () => clearTimeout(held))
+  button.addEventListener('pointerup', ({ timeStamp }) => {
+    clearTimeout(held)
+    if (timeStamp - begun >= PRESS_MS) hold()
+  })
+  for (const name of ['pointerleave', 'pointercancel']) {
+    button.addEventListener(name, () => {
+      clearTimeout(held)
+      begun = Infinity
+    })
+  }
   button.addEventListener('contextmenu', (event) => {
     event.preventDefault()
-    clearTimeout(held)
-    if (!isHeld) open()
+    hold()
   })
   button.addEventListener('click', ({ detail }) => {
     const isAfterHold = isHeld && detail > 0
     isHeld = false
     if (!isAfterHold) press()
   })
+}
+
+export function sign({ id, icon, before, press, settings }) {
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'ib r', id, innerHTML: icon, hidden: true })
+  button.dataset.sign = ''
+  before.before(button)
+  twoPresses(button, { press, open: () => { endHint(); settings() } })
   return {
     button,
     show({ isHidden, isOn, isBusy, name }) {

@@ -109,7 +109,7 @@ class Page {
       ])
     }
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
-    for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+    return Promise.all(['mousePressed', 'mouseReleased'].map((type) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })))
   }
 
   drag(from, to) {
@@ -1956,9 +1956,9 @@ async function xray() {
     return { name: el.querySelector('h2').textContent, first: el.querySelector('.first')?.textContent ?? '', is: el.querySelector('.is').textContent, ties: el.querySelectorAll('.ties button').length, facts: el.querySelectorAll('.facts button').length, isInside: left >= 0 && top >= 0 && right <= window.innerWidth && bottom <= window.innerHeight }
   }, { inside: true, ms: SLOW_MS })
   const tapAt = async (on, [x, y]) => {
-    if (on.phone) { await on.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); return on.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
+    if (on.phone) return Promise.all([on.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }), on.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })])
     await on.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
-    for (const type of ['mousePressed', 'mouseReleased']) await on.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+    return Promise.all(['mousePressed', 'mouseReleased'].map((type) => on.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })))
   }
   const named = (text, isTold) => (isTold ? text.replace(/[^\W\d_]+/g, (word) => [...word].reverse().join('')) : text)
   const NAMES = { lantern: 'The light of the watch.', Orchard: 'The trees behind the wall.' }
