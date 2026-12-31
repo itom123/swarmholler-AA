@@ -52,18 +52,38 @@ The translation is painted **into the picture of the page**. It is not a layer a
 - **A justified text** gets even spaces: no very loose line, no loose line beside a tight one, no three hyphens on top of each other, and no short last line. The letters can move apart or together by a very small part.
 - **A ragged text gets a shape.** Its edge moves in and out by about one letter to three, without steps, wedges, blocks or holes, and almost without hyphens. A narrow column, a caption and a text that is ragged in the original get this edge.
 - **A heading is balanced.** Its lines have about the same length, and it breaks at the sense.
-- **Words that belong together stay together:** "Dr. Ferrand", "12 km", initials, and small words such as *a*, *de* and *в* at the end of a line. `LIGHT` in `lines.js` has the small words of each language. In Hindi, a small word belongs to the word before it (`FOLLOWS`), so it does not start a line. The lists of Hungarian, Romanian, Finnish, Greek, Turkish, Vietnamese, Indonesian, Hebrew, Arabic, Persian and Hindi come from [good-rag](#what-we-took-from-good-rag).
+- **Words that belong together stay together.** `bindOf` in `lines.js` gives each space a strength, and the way through the paragraph pays for it:
+  - A small word stays with the next word. `LIGHT` has three groups for each language: articles, prepositions, and light words such as *and*. An article is the strongest.
+  - In Hindi, Korean, Persian, Turkish and Hungarian, some words belong to the word before them (`FOLLOWS`), such as 수 in 할 수. They do not start a line.
+  - A dash does not start a line, except after a full stop, where it starts a new speech.
+  - "Dr. Ferrand", "12 km", 12 with 公里, initials, and an item with its number, such as "(a)", stay whole. A name stays whole if the shape permits it.
+  - In Chinese, 的 and 了 stay with the word before, and 不 and 很 with the word after. This is as strong as a word that stays whole.
 - **A poem stays a poem.** Each verse keeps its line. If it is too long, the rest goes to a new line with a deeper indent.
 - **A contents page stays one.** Its entries have one size, the dots are set again, and the page numbers stay in their column.
 - **Signs hang out** of the edge a little, so that the edge looks straight.
 
 ### What we took from good-rag
 
-[good-rag](https://github.com/jeanxcrj/good-rag) breaks the ragged lines of web pages. We compared version 0.4.5 with `lines.js` on 31 December 2026, with the same made-up paragraphs, typeface and widths.
+[good-rag](https://github.com/jeanxcrj/good-rag) breaks the ragged lines of web pages. We compared version 0.4.5 with `lines.js` on 31 December 2026, with the same paragraphs, typeface and widths. Our way through the paragraph stayed. It learned these things:
 
-- **We took its word lists** for the 11 languages that had none here. Lines that end with a word that belongs to the next line, or start with one that belongs to the line before, went from 19.6 % to 1.0 %. Of 144 ragged paragraphs, 7 became one line longer. Justified text kept its length.
-- **We did not take its engine.** Its edge is more even (3 % of the width between the longest and the shortest line, ours 11 %), because it changes the space between letters and words in each line. A book has one spacing, so here they stay natural. Without these changes, 30 % of its lines end with a small word, and 8 % of ours do.
-- **We did not make our edge more even.** Each step in this direction brought lines back that end with a small word.
+- **The word lists** of good-rag, together with ours, for 25 languages, and the three groups.
+- **The rules** for dashes, items, names, numbers in Chinese and Japanese, and words that belong to the word before.
+
+We measured ragged text in 6 languages, and set the strengths with them. Then we measured 16 other languages.
+
+| Part of the lines | 6 languages | 16 other languages |
+|---|---|---|
+| End with a word that belongs to the next line | 9.2 %, now 4.3 % | 7.7 %, now 4.0 % |
+| Go in steps to one side | 4.6 %, now 3.6 % | 4.0 %, now 3.5 % |
+| End where the line before ends | 14.3 %, now 12.4 % | 15.7 %, now 13.1 % |
+| Longest to shortest line, in the width | 12.7 %, now 13.9 % | 9.9 %, now 10.6 % |
+
+Justified text did not get looser.
+
+We did not take these things:
+
+- **Its even edge.** It changes the space between letters and words in each line. A book has one spacing. Without these changes, 30 % of its lines end with a small word.
+- **Its extra cost for deep notches.** About 2,800 tries with other costs gave no calmer edge without more lines that end with a small word.
 
 The lists are a copy. Nothing follows newer versions of the project.
 
