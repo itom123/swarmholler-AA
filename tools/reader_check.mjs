@@ -335,6 +335,12 @@ const isOpen = (page, part) => page.until(`${part} at rest`, (window, _folio, pa
   return el.checkVisibility() && !el.getAnimations().length
 }, { ms: SLOW_MS, inside: true, values: [part] })
 const atRest = (page) => page.until('the end of the jump', (_window, { reader }) => !reader.fan && !reader.flights.length, { ms: SLOW_MS, inside: true })
+const isPainted = (page) => page.until('the last frame of the book', (_window, folio) => folio.dirty === 0, { ms: SLOW_MS, inside: true })
+const inTheOriginal = (page) => page.until('the book in its own language', (_window, { translation }) => {
+  if (!translation.isHere()) return false
+  if (translation.isWanted()) translation.toggle(false)
+  return !translation.isWanted()
+}, { ms: SLOW_MS, inside: true })
 
 async function desktop() {
   const page = await Page.open({ still: false })
@@ -1777,6 +1783,7 @@ async function translation() {
   }, { ms: SLOW_MS, inside: true, values: [to] })
   const seen = async (name) => {
     await wait(900)
+    await isPainted(page)
     await page.see(name)
     const boxes = await page.inside((_window, { reader }) => Object.values(reader.spreadPages()).filter(Boolean).map((n) => [reader.pagePx(n, 0.12, 0.2), reader.pagePx(n, 0.88, 0.8)]))
     return page.run((boxes) => boxes.flatMap(([[x0, y0], [x1, y1]]) => Array.from({ length: 1600 }, (_, k) => window.seenAt(x0 + ((x1 - x0) * (k % 40)) / 40, y0 + ((y1 - y0) * Math.floor(k / 40)) / 40))), boxes)
@@ -1964,6 +1971,7 @@ async function xray() {
   const opened = await check('one press marks the names of the book on its pages', async () => {
     await page.visit(`/read/${pdf.id}`)
     await page.reading(pdf.id)
+    await inTheOriginal(page)
     await page.inside((_window, { reader }) => reader.goToPage(12))
     await atRest(page)
     await pressSign(page, 'rb-xray')
@@ -2028,6 +2036,7 @@ async function xray() {
     await page.until('no marks', (window, { reader, xray }) => window.document.getElementById('rb-xray').getAttribute('aria-pressed') === 'false' && Object.values(reader.spreadPages()).filter(Boolean).every((n) => !xray.linksOn(n).length), { inside: true })
     await page.visit(`/read/${epub.id}`)
     await page.reading(epub.id)
+    await inTheOriginal(page)
     await page.inside((_window, { reader }) => reader.goToPage(Math.round(reader.meta.pages * 0.5)))
     await atRest(page)
     await pressSign(page, 'rb-xray')
