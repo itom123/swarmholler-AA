@@ -8,6 +8,7 @@ const WIDE_WORDS = { gap: [0.6, 3], rows: 3, few: 1.2, many: 3.5, even: 0.4, col
 const SOLID = [1.12, 0.84]
 const STRAIGHT = 0.006
 const RAISED = { letters: 4, up: 0.75, gap: 0.6, least: 0.12 }
+const MARGIN = { number: /^\s*\S{0,2}\d+\S{0,2}\s+/, letter: /\s+[\p{Ll}\p{Lu}]\s*$/u, gap: 1 }
 const FILLED = 0.9
 const NOTE = /^\s*\d{1,3}\s*$/
 const NOTED = /[\p{L}\p{P}]\s*$/u
@@ -225,7 +226,10 @@ function withoutMargins(lines, words) {
     const edgeAt = (share, name) => beside.map((other) => other[name]).sort((one, other) => one - other)[Math.floor(share * beside.length)]
     const [left, right] = [edgeAt(0.3, 'x0'), edgeAt(0.7, 'x1')]
     const text = words.str.slice(line.a, line.b)
-    const [first, last] = [/^\s*\S{0,2}\d+\S{0,2}\s+/.exec(text), /\s\S*\d\S{0,2}\s*$/.exec(text)]
+    const lone = MARGIN.letter.exec(text)
+    const isLone = lone && (words.xs[line.a + text.trimEnd().length - 1] - words.xe[line.a + lone.index - 1]) * (words.place || 0.66) > MARGIN.gap * line.h
+    const isItem = line.h > SMALLER * median(beside.map(({ h }) => h)) && beside.some((other) => Math.abs(other.x0 - line.x0) < STRAIGHT && other.base - line.base > LEVEL * line.h && other.base - line.base < FAR * line.h && !MARGIN.number.test(words.str.slice(other.a, other.b)))
+    const [first, last] = [isItem ? null : MARGIN.number.exec(text), /\s\S*\d\S{0,2}\s*$/.exec(text) ?? (isLone ? lone : null)]
     const cut = { ...line }
     if (last && line.x1 > right + 0.02 && words.xs[line.a + last.index + 1] > right - 0.004) Object.assign(cut, { b: line.a + last.index, x1: words.xe[line.a + last.index - 1] ?? right })
     if (first && line.x0 < left - 0.02 && words.xe[line.a + first[0].trimEnd().length - 1] < left + 0.004 && first[0].length < text.length) Object.assign(cut, { a: line.a + first[0].length, x0: words.xs[line.a + first[0].length] ?? left })
