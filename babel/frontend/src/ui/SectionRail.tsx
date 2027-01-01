@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { GlassLayer } from '@/components/liquid-glass'
+import { T } from '@/library/copy'
 import { currentSection, lensAt, pickSection, railStart, releasePick, seeSection, type SectionId } from '@/library/section-spy'
 import { LensTabs } from './LensTabs'
-import { SECTION_LOOK } from './section-look'
+import { orbOf, SECTION_LOOK } from './section-look'
 import { SourceOrb } from './SourceOrb'
 import { useMedia } from './use-wide'
 
@@ -102,7 +103,9 @@ export function SectionRail({ sections, isHeaderHeld, children }: { sections: Ra
             className="lens-tabs--orbs"
             tabs={sections.map((section) => {
               const look = SECTION_LOOK[section.id]
-              return { value: section.id, label: look.label, icon: <SourceOrb tone={section.deep ? 'deep' : look.tone} icon={look.icon} />, tone: look.tone, count: section.count, controls: section.id, name: `${look.name}: ${section.count}` }
+              const orb = orbOf(section.id, section.deep)
+              const name = section.deep && section.id === 'sec-copies' ? T.copiesStage.deep : look.name
+              return { value: section.id, label: look.label, icon: <SourceOrb tone={orb.tone} icon={orb.icon} />, tone: look.tone, count: section.count, controls: section.id, name: `${name}: ${section.count}` }
             })}
           />
         </nav>

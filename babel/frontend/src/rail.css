@@ -5,6 +5,28 @@ svg.orb.orb {
   height: var(--orb, 26px);
 }
 
+:root {
+  --white-light: 0 0 7px 3px #fff, 0 1px 18px 9px rgba(0, 0, 0, 0.15);
+  --white-halo: radial-gradient(closest-side, #fff 60%, rgba(255, 255, 255, 0.75) 74%, rgba(255, 255, 255, 0.25) 89%, rgba(255, 255, 255, 0));
+  --white-sign: 0 0 6px 2px #fff, 0 1px 12px 4px rgba(0, 0, 0, 0.14);
+}
+
+[data-theme='dark'] {
+  --white-light: 0 0 8px 1px rgba(255, 255, 255, 0.85), 0 0 20px 2px rgba(255, 255, 255, 0.35);
+  --white-halo: radial-gradient(closest-side, rgba(255, 255, 255, 0.75) 58%, rgba(255, 255, 255, 0.28) 78%, rgba(255, 255, 255, 0));
+  --white-sign: var(--white-light);
+}
+
+.signpost {
+  --orb: 24px;
+
+  display: block;
+  width: var(--orb);
+  margin-top: 12px;
+  border-radius: 50%;
+  box-shadow: var(--white-sign);
+}
+
 svg.orb.orb svg {
   width: 14px;
   height: 14px;
@@ -276,11 +298,57 @@ svg.orb.orb svg {
   animation: deep-dawn 0.7s ease-out;
 }
 
-.section-chip[data-deep] .section-chip__word {
+.section-chip[data-copies-deep] .section-chip__orb {
+  box-shadow: var(--white-light);
+}
+
+.section-chip[data-copies-deep] .section-chip__orb::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -10px;
+  border-radius: inherit;
+  background: var(--white-halo);
+  animation: deep-dawn 0.7s ease-out;
+}
+
+.section-chip[data-copies-deep] {
+  anchor-name: --copies-chip;
+}
+
+.section-filter > * > .section-filter__gleam {
+  display: none;
+}
+
+@supports (anchor-name: --copies-chip) {
+  .section-filter > * > .section-filter__gleam {
+    position: absolute;
+    inset: 0 anchor(--copies-chip right) 0 anchor(--copies-chip left);
+    display: block;
+    padding: 1px 0;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0), #fff 24%, rgba(255, 255, 255, 0) 88%);
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    pointer-events: none;
+    animation: deep-dawn 0.7s ease-out;
+  }
+}
+
+.section-filter > * > :is(.section-filter__gleam, .section-filter__rim) {
+  transition: inset 0.18s ease-out;
+}
+
+.section-filter > [style*='scale: 1.0'] > :is(.section-filter__gleam, .section-filter__rim) {
+  inset-block: -4px;
+}
+
+.section-chip[data-deep] .section-chip__word,
+.section-chip[data-copies-deep] .section-chip__word {
   position: relative;
   z-index: 1;
 }
 
+.section-chip[data-copies-deep][aria-busy='true'] .section-chip__orb::before,
+.section-filter:has([data-copies-deep][aria-busy='true']) .section-filter__gleam,
 .section-chip[data-deep][aria-busy='true'] .section-chip__orb::before,
 .section-filter:has([data-deep][aria-busy='true']) .section-filter__rim {
   animation: deep-breath 1.8s ease-in-out infinite;
@@ -343,6 +411,10 @@ svg.orb.orb svg {
   animation: spin 0.9s linear infinite;
 }
 
+.section-chip[data-copies-deep][aria-busy='true'] .section-chip__orb::after {
+  color: #1f1f1f;
+}
+
 @media (max-width: 899px) {
   .section-chip.section-chip {
     gap: var(--icon-gap);
@@ -382,7 +454,8 @@ svg.orb.orb svg {
   .rail,
   .section-chip__on,
   .section-chip__off,
-  .section-chip__orb {
+  .section-chip__orb,
+  .section-filter > * > :is(.section-filter__gleam, .section-filter__rim) {
     transition: none;
   }
 

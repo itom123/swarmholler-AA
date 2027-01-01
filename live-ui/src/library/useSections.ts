@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { readChoice, readDeep, saveChoice, saveDeep, shownSections, turn, type Choice } from './section-filter'
+import { readChoice, readCopiesMode, readDeep, saveChoice, saveCopiesMode, saveDeep, shownSections, turn, type Choice, type CopiesMode } from './section-filter'
 import type { SectionId } from './section-spy'
 
 const store = () => { try { return window.localStorage } catch { return undefined } }
@@ -32,4 +32,18 @@ export function useDeep() {
     setDeep(next)
   }, [])
   return { deep, deepen }
+}
+
+export function useCopiesMode() {
+  const [copiesMode, setCopiesModeState] = useState<CopiesMode>(() => readCopiesMode(store()))
+  useEffect(() => {
+    const look = () => setCopiesModeState(readCopiesMode(store()))
+    window.addEventListener('storage', look)
+    return () => window.removeEventListener('storage', look)
+  }, [])
+  const setCopiesMode = useCallback((next: CopiesMode) => {
+    saveCopiesMode(store(), next)
+    setCopiesModeState(next)
+  }, [])
+  return { copiesMode, setCopiesMode }
 }
