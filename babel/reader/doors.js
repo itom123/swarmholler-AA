@@ -11,14 +11,14 @@ const SPINES = 3
 const NOTHING = { at: 'none' }
 const DEEDS = { here: 'Read', nowhere: 'Add to vault', coming: 'On its way', failed: 'Try again' }
 const BADGES = { nowhere: ICON.plus, coming: RING, failed: ICON.reset }
-const STEADY = new Set(['none', 'waits', 'coming'])
+const STEADY = new Set(['none', 'waits', 'coming', 'shown'])
 
 export const doors = { version: 0, headOf: () => null, rowOf: () => null, spinesOf: () => null, isFar: () => false, look() {} }
 
-const element = (tag, name, words) => Object.assign(document.createElement(tag), name ? { className: name } : {}, words === undefined ? {} : { textContent: words })
+export const element = (tag, name, words) => Object.assign(document.createElement(tag), name ? { className: name } : {}, words === undefined ? {} : { textContent: words })
 const named = ({ title, by, year }) => [title, by, year].filter(Boolean).join(', ')
 
-function button(name, press) {
+export function button(name, press) {
   const at = element('button', name)
   at.type = 'button'
   at.dataset.ours = ''
@@ -30,6 +30,44 @@ function sleeve(...inside) {
   const at = element('span', 'sleeve')
   at.append(...inside)
   return at
+}
+
+export function figure(lent, { standing, press, name = 'far' }) {
+  const at = button('door', () => {
+    const now = standing()
+    if (STEADY.has(now.at)) return
+    press(now)
+    dress()
+  })
+  const cover = sleeve()
+  const badge = element('i', 'badge')
+  let face = ''
+  at.append(cover, badge)
+
+  function dress() {
+    const now = standing()
+    const { item, said, share } = now
+    const isHere = now.at === 'here'
+    const next = isHere && item ? item : said ? `${said.title}|${said.by}` : ''
+    if (face !== next) {
+      const isArrival = (isHere || now.at === 'nowhere' || now.at === 'shown') && at.dataset.at !== undefined && (!!face || at.dataset.at === 'far')
+      face = next
+      cover.replaceChildren(...(!said ? [] : isHere && item ? [lent.picture(item)] : [lent.jacket(said)]))
+      if (isArrival) at.dataset.came = ''
+    }
+    if (at.dataset.at !== now.at) {
+      at.dataset.at = now.at
+      badge.innerHTML = now.at === 'far' ? `${orb(name)}${ICON.loupe}` : BADGES[now.at] ?? ''
+      at.disabled = now.at === 'waits' || now.at === 'coming' || now.at === 'shown'
+    }
+    at.toggleAttribute('data-busy', now.at === 'far' && now.isAsked)
+    at.toggleAttribute('data-lost', now.at === 'coming' && share === null)
+    at.style.setProperty('--done', now.at === 'coming' ? share ?? 0 : isHere || now.at === 'shown' ? 1 : 0)
+    const words = now.at === 'far' ? 'Look beyond your indexes' : now.at === 'waits' ? 'Looking for an edition' : [DEEDS[now.at], named(said ?? {})].filter(Boolean).join(': ')
+    if (now.at !== 'none' && at.getAttribute('aria-label') !== words) nameIt(at, words)
+  }
+
+  return { at, dress }
 }
 
 export function connect(app) {
@@ -94,7 +132,6 @@ export function connect(app) {
     const some = mine
     const door = some.known.get(id)
     door.isAsked = true
-    dress(some.figures.get(id))
     const found = await ask(some, { id, far: true })
     if (!isHere(some)) return
     const rows = found?.[id].rows
@@ -121,50 +158,19 @@ export function connect(app) {
     return !door.isFar && host.beyond?.isFor(mine.item) ? { at: 'far', isAsked: !!door.isAsked } : NOTHING
   }
 
-  function press(id) {
-    const { at, item, said, isFar } = standing(id)
-    if (STEADY.has(at)) return
+  function press(id, { at, item, said, isFar }) {
     if (at === 'far') return void lookFar(id)
     if (at === 'here') card.close()
     if (at === 'here' && item) lent.enter(item)
     else lent.take(said.row, isFar)
-    dress(mine.figures.get(id))
-  }
-
-  function dress(figure) {
-    if (!figure) return
-    const { at: button, id } = figure
-    const now = standing(id)
-    const { at, item, said, share } = now
-    const face = at === 'here' && item ? item : said ? `${said.title}|${said.by}` : ''
-    if (figure.face !== face) {
-      const isArrival = at === 'here' && !!figure.face
-      figure.face = face
-      figure.sleeve.replaceChildren(...(!said ? [] : at === 'here' && item ? [lent.picture(item)] : [lent.jacket(said)]))
-      if (isArrival) button.dataset.came = ''
-    }
-    if (button.dataset.at !== at) {
-      button.dataset.at = at
-      figure.badge.innerHTML = at === 'far' ? `${orb('far')}${ICON.loupe}` : BADGES[at] ?? ''
-      button.disabled = at === 'waits' || at === 'coming'
-    }
-    button.toggleAttribute('data-busy', at === 'far' && now.isAsked)
-    button.toggleAttribute('data-lost', at === 'coming' && share === null)
-    button.style.setProperty('--done', at === 'coming' ? share ?? 0 : at === 'here' ? 1 : 0)
-    const words = at === 'far' ? 'Look beyond your indexes' : at === 'waits' ? 'Looking for an edition' : `${DEEDS[at]}: ${named(said)}`
-    if (at !== 'none' && button.getAttribute('aria-label') !== words) nameIt(button, words)
   }
 
   function headOf({ id, kind }) {
     if (kind !== 'work' || standing(id).at === 'none') return null
-    if (!mine.figures.has(id)) {
-      const figure = { id, at: button('door', () => press(id)), sleeve: sleeve(), badge: element('i', 'badge'), face: '' }
-      figure.at.append(figure.sleeve, figure.badge)
-      mine.figures.set(id, figure)
-    }
-    const figure = mine.figures.get(id)
-    dress(figure)
-    return figure.at
+    if (!mine.figures.has(id)) mine.figures.set(id, figure(lent, { standing: () => standing(id), press: (now) => press(id, now) }))
+    const own = mine.figures.get(id)
+    own.dress()
+    return own.at
   }
 
   function volumeOf(book) {
@@ -206,6 +212,6 @@ export function connect(app) {
   }
 
   xray.listeners.add(follow)
-  host.beyond?.watch(() => { for (const figure of mine?.figures.values() ?? []) if (figure.at.isConnected) dress(figure) })
+  host.beyond?.watch(() => { for (const { at, dress } of mine?.figures.values() ?? []) if (at.isConnected) dress() })
   Object.assign(doors, { headOf, rowOf, spinesOf, look, isFar: (id) => { const { at, isFar } = standing(id); return !!isFar && at !== 'none' } })
 }

@@ -54,6 +54,7 @@ import original_pages  # noqa: E402
 import paper_api  # noqa: E402
 import paper_index  # noqa: E402
 import page_reports  # noqa: E402
+import precedent_shelf  # noqa: E402
 import reading_shelf  # noqa: E402
 import recognise  # noqa: E402
 import shared_accounts
@@ -2933,6 +2934,7 @@ def run_server():
     FACES.start(DATA_DIR / "typefaces")
     TRANSLATOR.start(DATA_DIR / "translations", has_file)
     XRAYS.start(DATA_DIR)
+    XRAYS.library = functools.partial(precedent_shelf.near, DATA_DIR)
     DOORS.start(DATA_DIR)
     paper_index.start()
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")

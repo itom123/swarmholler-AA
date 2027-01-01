@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 import httpx
 
 import echoes
+import precedent
 
 ROOT = Path(__file__).resolve().parent
 RULES = ROOT / "translate_book" / "rules.md"
@@ -202,6 +203,8 @@ class Book:
         if not rows:
             return
         with self.lock:
+            swaps, others = self._swaps()
+            rows = {key: [precedent.swapped(text, swaps, others) for text in texts] for key, texts in rows.items()} if swaps else rows
             self.folder.mkdir(parents=True, exist_ok=True)
             lines = "".join(json.dumps({"k": key, "s": sentences} | ({"x": level} if level else {}), ensure_ascii=False, separators=(",", ":")) + "\n" for key, sentences in rows.items())
             with self.file.open("a", encoding="utf-8", newline="") as out:
@@ -232,6 +235,26 @@ class Book:
                     self.terms[source] = term_of(source, target)
                 self.terms[source] |= {"category": kind, "gender": gender or "unknown", "confidence": "high"}
             self._keep_glossary()
+
+    def correct(self, changes: dict[str, str], swaps: dict[str, str]) -> None:
+        with self.lock:
+            for source, target in changes.items():
+                old = self.terms.get(source) or term_of(source, target)
+                self.terms[source] = old | {"target": target, "confidence": "high"}
+            for term in self.terms.values():
+                if term["target"] in swaps.values():
+                    term["was"] = sorted({*term.get("was", []), *(old for old, new in swaps.items() if new == term["target"])})
+            self._keep_glossary()
+            touched = {key: texts for key, texts in self.texts.items() if any(old in text for old in swaps for text in texts)}
+            if self.to not in precedent.SWAPPED:
+                self.keep(touched, 0)
+                return
+            for level in {self.levels.get(key, 0) for key in touched}:
+                self.keep({key: texts for key, texts in touched.items() if self.levels.get(key, 0) == level}, level)
+
+    def _swaps(self) -> tuple[dict[str, str], list[str]]:
+        swaps = {old: term["target"] for term in self.terms.values() for old in term.get("was", [])} if self.to in precedent.SWAPPED else {}
+        return swaps, [term["target"] for term in self.terms.values()] if swaps else []
 
     def _keep_glossary(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)

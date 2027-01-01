@@ -34,6 +34,7 @@ import { connect as showTabs } from './tabs.js'
 import { connect as offerTongues } from './tongues.js'
 import { connect as goDeeper } from './deeper.js'
 import { connect as openDoors } from './doors.js'
+import { connect as followPublished } from './published.js'
 import { connect as tellAbout } from './about.js'
 import { connect as listNames } from './namelist.js'
 import { connect as translate } from './translate.js'
@@ -155,6 +156,7 @@ async function start() {
   seeThrough(app)
   listNames(app)
   openDoors(app)
+  followPublished(app)
   lookBeyond(app)
   lookInYourBooks(app)
   ours.connect(app)

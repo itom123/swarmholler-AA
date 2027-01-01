@@ -233,9 +233,23 @@ def hear_echoes(user: dict[str, object]) -> dict[str, object]:
     return {"echoes": [[number, backwards(words)] for number, words, _ in user["rows: id, words, some places"]]}
 
 
+def know_the_titles(user: dict[str, object]) -> dict[str, object]:
+    return {"titles": [backwards(user["book"]["title"])], "author": backwards(user["book"]["author"])}
+
+
+def printed(name: str) -> str:
+    return f"{backwards(name)[:-1]}y"
+
+
+def know_the_forms(user: dict[str, object]) -> dict[str, object]:
+    return {"forms": [[number, [printed(name), *(f"{backwards(name)} {extra}" for extra in "abcd")]] for number, name, *_ in user["rows: id, name, kind, what it is, form"]]}
+
+
 def answer_backwards(said: list[dict[str, str]], _warmth: float) -> str:
     system, user = said[0]["content"], json.loads(said[1]["content"])
-    tasks = (('"keep"', lambda user: {"keep": [row[0] for row in user["rows: id, term, mentions, is"]]}), ('"echoes"', hear_echoes), ('"manner"', carry_names), ('"ids"', settle_names), ('"notes"', lambda user: {"notes": [[number, backwards(text)] for number, text in user["notes"]]}), ('"gist"', read_names))
+    if '"titles"' in system and "German" not in system:
+        return json.dumps({"titles": []})
+    tasks = (('"titles"', know_the_titles), ('"forms"', know_the_forms), ('"keep"', lambda user: {"keep": [row[0] for row in user["rows: id, term, mentions, is"]]}), ('"echoes"', hear_echoes), ('"manner"', carry_names), ('"ids"', settle_names), ('"notes"', lambda user: {"notes": [[number, backwards(text)] for number, text in user["notes"]]}), ('"gist"', read_names))
     return json.dumps(next((task for sign, task in tasks if sign in system), translate_text)(user))
 
 
@@ -283,6 +297,22 @@ def open_doors(server, items: dict[str, dict[str, str]]) -> None:
         return {one["id"]: door for one in names if one["kind"] == "work"}
 
     server.doors.doors = found
+
+
+def find_a_translation(server) -> None:
+    beyond, budget = (importlib.import_module(name) for name in ("beyond", "deep_index"))
+    before = beyond.ask_index
+
+    def answer(context, user, part: str, asked: dict) -> tuple[int, list[dict], str]:
+        if part != "precedent":
+            return before(context, user, part, asked)
+        counts = [9 if form.endswith("y") else 1 if form[-2:-1] == " " else 0 for form in asked["forms"]]
+        return 200, [{"title": asked["titles"][0], "author": asked["authors"][0], "year": "1991", "lang": "de", "format": "epub", "content_type": "book", "md5": "d" * 32, "name": "d.epub", "btih": "d" * 40, "source_id": "md5:d", "download_id": "md5:d", "parts": 90, "counts": counts}], "3000000"
+
+    beyond.ask_index = answer
+    with server.db() as conn:
+        conn.execute("UPDATE deep_rules SET search_enabled=1, daily_nanodollars=? WHERE id=1", (budget.NANO,))
+        conn.commit()
 
 
 def find_lines(server, known: dict[str, str]) -> str:
@@ -484,6 +514,7 @@ def main() -> int:
         sign = home / "print"
         threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()
         line = find_lines(server, items["epub"]) if "beyond" in args.parts else None
+        find_a_translation(server)
         place_of_a_line = read_the_pages(server, items["pdf"]) if "own" in args.parts else None
         design = home / "design"
         if "covers" in args.parts:

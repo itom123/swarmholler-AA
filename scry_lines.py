@@ -30,6 +30,7 @@ LONGEST_LINE = 1200
 SENTENCE_UNITS = {False: 6, True: 10}
 OWN_WORK = 0.9
 EDITIONS = 8
+FORMS = 600
 PARTS_OF_EACH = 3
 TYPED = frozenset(("epub", "mobi", "azw3", "fb2", "txt"))
 SIGNS, SIGN = 12, 3
@@ -418,6 +419,43 @@ def edition(purse, wanted, count):
         if closest:
             found.setdefault(number, []).append(closest)
     return [{**cards[number], "line": line} for number, parts in found.items() if (line := clear_best(parts))]
+
+
+def counted(purse, titles, authors, forms):
+    titles, writer = [title for title in titles if title_test(title)][:3], author_test(authors)
+    if not titles or not writer or not forms:
+        return []
+    rows = purse.ask(
+        f"SELECT {FIELDS}, 0 FROM books.catalog WHERE family='files' AND startsWith(record_id,'md5:') AND ({' OR '.join(title_test(title) for title in titles)}) AND {writer} LIMIT 200"
+    )
+    cards = {card["md5"]: card for card in chosen([hit for hit in (record(row, None) for row in rows) if hit.get("md5")], titles)}
+    if not cards:
+        return []
+    counts = purse.ask(
+        f"SELECT book_id, count(), [{','.join(f'countIf(position(text,{literal(form)})>0)' for form in forms)}] FROM books.passages "
+        f"WHERE book_id IN ({','.join(map(literal, cards))}) GROUP BY book_id LIMIT {EDITIONS}",
+        OF_EDITIONS,
+    )
+    return [{**cards[number], "parts": parts, "counts": found} for number, parts, found in counts if number in cards]
+
+
+def precedent(titles, authors, forms):
+    purse = Purse()
+    try:
+        return counted(purse, titles, authors, forms), purse.spent
+    except ScryError as refused:
+        refused.spent = purse.spent
+        raise
+
+
+def wanted_precedent(said):
+    def texts(name, count, most):
+        values = said.get(name)
+        found = [" ".join(value.split()) for value in values if isinstance(value, str)] if isinstance(values, list) else []
+        return list(dict.fromkeys(value for value in found if 0 < len(value) <= most))[:count]
+
+    wanted = texts("titles", 4, 200), texts("authors", 4, 120), texts("forms", FORMS, 60)
+    return wanted if all(wanted) else None
 
 
 def clear_best(parts):

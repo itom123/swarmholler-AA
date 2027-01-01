@@ -32,6 +32,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `babel/translator.py`, `translation_api.py`, `typefaces.py` | The words and the typefaces of a [translation](TRANSLATION.md) |
 | `babel/xray.py` | The index of people, places and terms for the [X-ray](XRAY.md) |
 | `babel/echoes.py` | The words that return in a book, for one [translation](TRANSLATION.md#echoes) each |
+| `babel/precedent.py`, `precedent_shelf.py` | The [names as a published translation prints them](TRANSLATION.md#names-as-published) |
 | `tools/reader_check.py`, `reader_check.mjs`, `reader_answers.mjs`, `made_up_books.py` | The CI check: read made-up books in Chrome |
 
 | Module in `babel/reader/` | Task |
@@ -66,7 +67,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `tablet.js` | The [notes of the tablet](PAPER.md#in-the-reader) as a layer of the pages |
 | `lights.js` | The colours of highlighters, for the reader and for [notebooks](PAPER.md#notebooks) |
 | `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large, or the original of a translated sentence |
-| `translate.js`, `caps.js`, `flow.js`, `wording.js`, `fit.js`, `lines.js`, `typeface.js`, `visible.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js` | [The translation](TRANSLATION.md) in the lines of a page |
+| `translate.js`, `caps.js`, `flow.js`, `wording.js`, `fit.js`, `lines.js`, `typeface.js`, `visible.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js`, `published.js` | [The translation](TRANSLATION.md) in the lines of a page |
 | `beyond.js`, `excerpt.js`, `seek.js` | [Beyond the open book](DEEP_INDEX.md#beyond-the-open-book): the glow of the loupe, the finds under it, and the opening of a book at a line |
 | `own.js` | [The pages of your other books](BOOK_PAGES.md), under the finds of the open book |
 | `xray.js`, `names.js`, `marking.js`, `nameline.js`, `namecard.js`, `namelist.js`, `doors.js`, `pearl.js` | [The X-ray](XRAY.md): the names on a page, their marks and their cards |

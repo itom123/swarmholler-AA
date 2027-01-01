@@ -48,7 +48,7 @@ class Reader:
 
     def __call__(self, said, warmth):
         system, user = said[0]["content"], json.loads(said[1]["content"])
-        task = "sift" if '"keep"' in system else "choose" if "Choose the echoes" in system else "say" if '"echoes"' in system else "carry" if '"manner"' in system else "settle" if '"ids"' in system else "more" if '"notes"' in system else "read" if '"gist"' in system else "text"
+        task = "sift" if '"keep"' in system else "choose" if "Choose the echoes" in system else "say" if '"echoes"' in system else "carry" if '"manner"' in system else "settle" if '"ids"' in system else "more" if '"notes"' in system else "read" if '"gist"' in system else "titles" if '"titles"' in system else "forms" if '"forms"' in system else "text"
         self.asked.append((task, user, system))
         answer = self.changed.get(task, getattr(self, task))
         if isinstance(answer, Exception):
@@ -77,6 +77,12 @@ class Reader:
 
     def more(self, user):
         return {"notes": [[number, text + " KO"] for number, text in user["notes"]]}
+
+    def titles(self, user):
+        return {"titles": [], "author": ""}
+
+    def forms(self, user):
+        return {"forms": []}
 
     def text(self, user):
         return {"paragraphs": [{"id": row["id"], "sentences": [[" ".join(text.split()[:3]), f"[{text}]"] for text in row["sentences"]]} for row in user["paragraphs"]], "terms": []}

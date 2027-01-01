@@ -142,6 +142,12 @@ class WebAppTests(unittest.TestCase):
             wanted = [{"language": "fr", "titles": ["La Lanterne"], "authors": ["Aiko Tanabe"], "said": "La lanterne du port"}]
             self.assertEqual(ask("/archive/editions", wanted=wanted), (200, "3000", rows))
             self.assertEqual(ask("/archive/editions", wanted="all"), (400, None, {"error": "Name the editions."}))
+            forms = {"titles": ["La Lanterne"], "authors": ["Aiko Tanabe"], "forms": ["Meridew"]}
+            with patch.object(webapp.scry_lines, "precedent", return_value=(rows, 2_000)) as counted:
+                self.assertEqual(ask("/archive/precedent", **forms), (200, "2000", rows))
+                self.assertEqual(ask("/archive/precedent", **forms), (200, "0", rows))
+                self.assertEqual(ask("/archive/precedent", titles=[])[0], 400)
+            counted.assert_called_once_with(["La Lanterne"], ["Aiko Tanabe"], ["Meridew"])
         self.assertEqual((quotes.call_args.args[:3], quotes.call_args.args[4]), ((line, "The Harbour Book", ""), True))
         self.assertEqual(enrich.call_count, 2)
 

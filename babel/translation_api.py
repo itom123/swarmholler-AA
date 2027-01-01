@@ -8,6 +8,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import beyond
+import deep_index
+import precedent
 import reading_shelf
 import translator
 import xray
@@ -181,6 +184,19 @@ def shown(choice: dict[str, Any]) -> dict[str, Any]:
     return choice | {"books": {name: book | {"left": left(book)} for name, book in choice.get("books", {}).items()}}
 
 
+def followed(context, conn: sqlite3.Connection, user, item: sqlite3.Row, job: xray.Job, is_far: bool) -> dict[str, Any]:
+    def count(titles: list[str], authors: list[str], forms: list[str]) -> list[precedent.Witness]:
+        rows = beyond.find(context, conn, user, "precedent", {"titles": titles, "authors": authors, "forms": forms})
+        return [precedent.Witness({key: value for key, value in row.items() if key not in ("counts", "parts")}, dict(zip(forms, row["counts"]))) for row in rows if len(row.get("counts") or []) == len(forms)]
+
+    may_ask = beyond.is_published(item) and deep_index.budget(conn, user["id"])["enabled"]
+    conn.rollback()
+    if is_far and not may_ask:
+        raise context.ApiError(403, "private_paper", "The words of a private paper stay here.")
+    answer = context.XRAYS.follow(job, count) if is_far else context.XRAYS.standing(job)
+    return {"state": "none"} if answer["state"] == "open" and not may_ask else answer
+
+
 def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, context) -> None:
     if handler.headers.get("X-Library-Account") != str(user["id"]):
         raise context.ApiError(403, "other_account", "This translation belongs to another account.")
@@ -201,7 +217,7 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
             patch["books"] = {name: book for name, book in patch["books"].items() if name not in new or reading_shelf.file_named(conn, user, name)}
         handler.send_json(200, {"choice": shown(choices.change(user["id"], patch))})
         return
-    if method != "POST" or path not in ("/direction", "/text", "/xray", "/xray/more"):
+    if method != "POST" or path not in ("/direction", "/text", "/xray", "/xray/more", "/precedent"):
         raise context.ApiError(404, "not_found", "Nothing here.")
     said = handler.read_json(MOST_BODY)
     book, to = said.get("book"), said.get("to")
@@ -227,6 +243,7 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
     if to and to not in own.get("used", []):
         raise context.ApiError(409, "no_direction", "Choose this language for the book first.")
     details, share = about(conn, file["item_id"]), share_of(said.get("at"))
+    item = conn.execute("SELECT * FROM items WHERE id=?", (file["item_id"],)).fetchone()
     stored = xray.Stored(file["sha256"], Path(context._long_path(context.resolve_storage_path(file["storage_key"]))), (file["extension"] or "").lower().lstrip("."))
     conn.rollback()
     try:
@@ -234,6 +251,9 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
             stage = said.get("stage") if said.get("stage") in xray.STAGES else xray.STAGES[0]
             answer = context.XRAYS.see(xray.Job(user["id"], stored, details, to, stage, share or 0.0), have=str(said.get("have") or "")[:16])
             handler.send_json(200, {**answer, "message": XRAY_MESSAGES.get(answer["trouble"] or "")})
+            return
+        if path == "/precedent":
+            handler.send_json(200, followed(context, conn, user, item, xray.Job(user["id"], stored, details, to, "whole", 0.0), said.get("far") is True))
             return
         if path == "/xray/more":
             handler.send_json(200, {"more": context.XRAYS.more(user["id"], stored, to, ids)})

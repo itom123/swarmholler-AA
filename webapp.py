@@ -574,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         if content_type.lower() != "application/json":
             return self._json_error(415, "Expected application/json")
         path = urlsplit(self.path).path
-        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies"):
+        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions", "/archive/precedent") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies"):
             return self._json_error(404, "Not found")
         try:
             args = self._read_json()
@@ -698,6 +698,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._quotes(args)
         if path == "/archive/editions":
             return self._editions(args)
+        if path == "/archive/precedent":
+            return self._precedent(args)
         return self._deeper(args)
 
     def _deeper(self, args):
@@ -726,6 +728,12 @@ class Handler(BaseHTTPRequestHandler):
             return rows, cost
 
         self._from_deep_index("editions", (json.dumps(wanted, sort_keys=True),), ask)
+
+    def _precedent(self, args):
+        wanted = scry_lines.wanted_precedent(args)
+        if not wanted:
+            return self._json_error(400, "Name the translation and the forms.")
+        self._from_deep_index("precedent", (json.dumps(wanted),), lambda: scry_lines.precedent(*wanted))
 
     def _from_deep_index(self, kind, asked, ask):
         rows = self.app.deep.get((kind, *asked))

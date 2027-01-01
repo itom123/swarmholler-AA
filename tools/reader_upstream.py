@@ -61,7 +61,7 @@ OUR_OWN = {
     "data-again", "data-alone", "data-away", "data-busy", "data-choice", "data-cut", "data-deep", "data-drawn", "data-elsewhere", "data-first", "data-form", "data-forms", "data-glows", "data-glass-highlight", "data-glass-host", "data-glass-moving",
     "data-glass-ready", "data-growing", "data-held", "data-hint", "data-ink", "data-leaving", "data-lens", "data-level", "data-list", "data-lit", "data-lost", "data-new", "data-ours", "data-part", "data-prints", "data-script", "data-sign", "data-stay",
     "data-aside", "data-at", "data-came", "data-switch", "data-tone", "data-turning", "data-value", "data-way", "data-words", "absolute", "badge", "behind", "chosen", "comeBack", "credit", "deed", "dock", "door", "doors", "f-beyond", "f-own", "f-pile", "facts", "film", "from-tablet", "halo", "isElsewhere", "isLooking", "isOriginal", "lamp", "lamplight", "onward", "sleeve", "sleeves",
-    "library", "link-mark", "marks", "name-card", "offerStrip", "orb", "panel-back", "pointer-events-none", "print", "pulse", "rb-strip", "rb-tablet", "rb-translate", "rb-xray", "seat", "showEdge", "tabBoxes", "tablet", "tablet-slip",
+    "library", "link-mark", "marks", "name-card", "offerStrip", "orb", "panel-back", "pointer-events-none", "print", "pulse", "edition", "swaps", "swaps-rest", "rb-strip", "rb-tablet", "rb-translate", "rb-xray", "seat", "showEdge", "tabBoxes", "tablet", "tablet-slip",
     "tabletPages", "ties", "xray",
 }
 

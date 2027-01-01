@@ -209,7 +209,7 @@ export function connect(app) {
   translation.names = { isOn: isMarked, marks, ink: () => choice().ink }
 
   Object.assign(xray, {
-    change, choice, show, isOn, isSaid, press, direction,
+    change, choice, show, isOn, isSaid, press, direction, again: () => void bring(),
     warm, tongue: translation.tongue, shareHere: () => translation.shareOf(Math.max(1, ...translation.visible()) + 0.5), pagesHere: () => { const here = translation.visible(); return here.length ? here : [1] },
     items: () => book?.items ?? [], item: (id) => book?.byId.get(id) ?? null, book: () => book, places: () => book?.places ?? new Map(),
     linksOn: (n) => (isMarked(n) ? book.pages.get(n)?.touch ?? [] : []),
