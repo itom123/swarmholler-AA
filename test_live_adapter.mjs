@@ -290,6 +290,14 @@ test('new finds come first, and the pages lose and repeat no record', async () =
   assert.deepEqual(service.asked().map(({ body }) => body), [{ q: 'glass towns', title: '', author: '' }], 'one question is paid for once')
 })
 
+test('only a find of the Deep Index credits Scry, and each record keeps its size', async () => {
+  const size = { filesize: 5_242_880 }
+  globalThis.fetch = async (input) => json((String(input).includes('/archive') ? found(1) : local(0, 1)).map((row) => ({ ...row, ...size })))
+  const { items } = await createLiveAdapter().search(asks(1))
+  assert.deepEqual(items.map(({ links }) => links.some(({ href }) => href === 'https://scry.io')), [true, false])
+  assert.deepEqual(items.map((item) => item.size), [5_242_880, 5_242_880])
+})
+
 test('more new finds than one page holds', async () => {
   deepService({ rows: 10, deep: json(found(60)) })
   const adapter = createLiveAdapter()

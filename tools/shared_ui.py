@@ -38,6 +38,7 @@ SHARED = (
     "src/library/search-address.ts",
     "src/library/section-filter.ts",
     "src/library/section-spy.ts",
+    "src/library/size.ts",
     "src/library/time.ts",
     "src/library/types.ts",
     "src/library/useHandoff.ts",

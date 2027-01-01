@@ -134,6 +134,23 @@
     linear-gradient(145deg, rgba(30, 30, 58, 0.5), rgba(14, 40, 58, 0.4));
 }
 
+.chip.chip--scry {
+  padding: 0;
+  background: none;
+  color: var(--ink-3);
+}
+
+.chip--scry::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 46%, #fff, rgba(255, 255, 255, 0) 58%),
+    conic-gradient(from 45deg, #ffb52e, #ff3fa4, #12c8ff, #7c5cff, #ffb52e);
+  box-shadow: 0 0 0 0.5px rgba(70, 40, 140, 0.35);
+}
+
 .rec.rec--github {
   border-color: rgba(125, 77, 240, 0.2);
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.66), rgba(236, 228, 255, 0.46));

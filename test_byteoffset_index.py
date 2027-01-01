@@ -56,6 +56,17 @@ class ByteoffsetIndexTests(unittest.TestCase):
         self.assertIsNone(byteoffset_index.locate("f" * 32, self.cache, self.db))
         self.assertEqual(byteoffset_index.status(self.db)["count"], 3)
 
+    def test_a_size_is_the_way_to_the_next_file(self):
+        lines = [
+            json.dumps({"metadata": {"md5": digest, "torrent_filename": "pack.torrent", "byte_start": start}}) + "\n"
+            for digest, start in (("1" * 32, 512), ("2" * 32, 5632))
+        ]
+        self.meta.write_bytes(zstd.compress("".join(lines).encode()))
+        byteoffset_index.build(self.meta, self.inventory, self.db)
+        sizes = [byteoffset_index.size(digest, self.db) for digest in ("1" * 32, "2" * 32, "3" * 32, "no digest")]
+        self.assertEqual(sizes, [4608, 0, 0, 0])
+        self.assertEqual(byteoffset_index.size("1" * 32, self.root / "absent.db"), 0)
+
     def test_generic_length_detection_for_tar_padded_epub(self):
         import hashlib
 

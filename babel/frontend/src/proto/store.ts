@@ -258,11 +258,7 @@ export function initials(name: string): string {
   return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase()
 }
 
-export function formatSize(bytes: number): string {
-  if (bytes >= 1000 * MiB) return `${(bytes / GiB).toFixed(1)}\u00a0GB`
-  if (bytes >= 1000 * 1024) return `${(bytes / MiB).toFixed(1)}\u00a0MB`
-  return `${Math.max(1, Math.round(bytes / 1024))}\u00a0KB`
-}
+export { formatSize } from '@/library/size'
 
 const DEFAULT_SETTINGS: Settings = {
   maxFileMiB: 1024, quotaGiB: 20, inviteDays: 7, resetMinutes: 60, softDeleteDays: 7,

@@ -18,6 +18,8 @@ The Index icon in the source bar has three states. A press goes to the next one.
 - The account panel of the profile page shows what is left of the budget for today.
 - A guide with pictures explains this once, on the first visit to the search page. `guides_seen` keeps who saw it.
 
+Each new find has the sign **Scry** as its last tag, and the link "Data via Scry" in its menu. The terms of Scry ask for a credit with a link that everyone can see. Do not remove the sign.
+
 The order of the new finds: the title that was asked for, then the other titles that agree. Under an ISBN, the usual title comes first. Solutions, answers, summaries and study guides come after their book, unless the search asks for them. `companions()` in `federation.py` decides this: the title must have such a word, hold the whole title of a different find, and name the same author.
 
 If the Deep Index refuses or is silent, the usual results stay and a short message tells why. If the budget is used up, the glow also goes out.

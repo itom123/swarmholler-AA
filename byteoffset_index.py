@@ -24,6 +24,7 @@ ROOT = data_root()
 DB = ROOT / "byteoffset_map.db"
 INVENTORY = ROOT / "aa-index" / "torrents.json"
 CACHE = ROOT / "manifests"
+TAR_HEADER = 512
 
 
 def records(path):
@@ -147,6 +148,21 @@ def lookup(md5, db_path=DB):
         return dict(row) if row else None
     except sqlite3.Error:
         return None
+
+
+def size(md5, db_path=DB):
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", md5) or not Path(db_path).is_file():
+        return 0
+    try:
+        with closing(_connect(db_path)) as db:
+            row = db.execute(
+                "select (select min(n.byte_start) from byteoffsets n where n.btih=b.btih and n.byte_start>b.byte_start)"
+                "-b.byte_start from byteoffsets b where b.md5=?",
+                (bytes.fromhex(md5),),
+            ).fetchone()
+    except sqlite3.Error:
+        return 0
+    return max(0, (row and row[0] or 0) - TAR_HEADER)
 
 
 @lru_cache(maxsize=512)

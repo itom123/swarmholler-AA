@@ -50,6 +50,7 @@ class ReverseIndex(unittest.TestCase):
         self.assertEqual(archive_map.build(self.inventory, [self.path, self.path]), 0)
         rows = archive_map.lookup(self.digest.upper())
         self.assertEqual([r["index"] for r in rows], [2, 3])
+        self.assertEqual([archive_map.size(digest) for digest in (self.digest, "0" * 32, "no digest")], [1, 0, 0])
         self.assertEqual(rows[0]["extension"], "pdf")
         self.assertEqual(archive_map.select(self.path, rows[0]), (2, 1))
         with self.assertRaises(ValueError):

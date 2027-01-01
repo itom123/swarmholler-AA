@@ -200,6 +200,17 @@ def sync_stats(inventory_path=INVENTORY, db_path=DB):
     return len(records)
 
 
+def size(md5):
+    if not DB.is_file() or not re.fullmatch("[a-fA-F0-9]{32}", md5):
+        return 0
+    try:
+        with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute("select size from files where md5=? limit 1", (bytes.fromhex(md5),)).fetchone()
+    except sqlite3.Error:
+        return 0
+    return row[0] if row else 0
+
+
 def release_meta(btih, db_path=DB):
     if not btih:
         return None
