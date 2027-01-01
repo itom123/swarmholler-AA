@@ -20,7 +20,6 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-sets-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
-os.environ["BABEL_BOX_SETS"] = "1"
 os.environ["BABEL_READING_ROOM_ROOT"] = str(Path(_TMP) / "room")
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
@@ -41,6 +40,10 @@ server.init_db()
 OLD = "2000-01-01T00:00:00.000Z"
 WORDS = "The tide came in over the made up harbour and nobody counted the boats. "
 COVER = b"\xff\xd8\xffcover"
+
+
+def setUpModule():
+    unittest.enterModuleContext(mock.patch.dict(os.environ, {"BABEL_BOX_SETS": "1"}))
 
 
 def tearDownModule():

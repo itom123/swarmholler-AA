@@ -55,6 +55,7 @@ import paper_api  # noqa: E402
 import paper_index  # noqa: E402
 import page_reports  # noqa: E402
 import reading_shelf  # noqa: E402
+import recognise  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
 import tablet  # noqa: E402
@@ -2348,6 +2349,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/doors":
             doors.handle(self, conn, self.require_user(conn), method, HERE)
+            return
+
+        if path == "/recognise":
+            recognise.handle(self, conn, self.require_user(conn), method, HERE)
             return
 
         if path == "/beyond":

@@ -23,6 +23,7 @@ const notes = await from('notes')
 const inside = await from('book-pages')
 const { paginate } = await from('page-size')
 const { bestDoor, shortTitle } = await from('door-choice')
+const choice = await from('edition-choice')
 
 test('a note opens the matching PDF page only, never a tablet EPUB position', () => {
   const original = { format: 'pdf', page: 15, sourcePage: 12 }
@@ -749,4 +750,35 @@ test('the first page shows the titles and a taste of the pages; the next ones fo
   const pages = [1, 2, 3].map((page) => paginate(list, page, 25, 5))
   assert.deepEqual(pages.map(({ items, page, pages: all, from }) => [items[0], items.length, page, all, from]), [[0, 5, 1, 3, 0], [5, 25, 2, 3, 5], [30, 1, 3, 3, 30]])
   assert.deepEqual([paginate([], 1).pages, paginate(list, 9).page, paginate(list.slice(0, 25), 1).pages, paginate(list, 2).from], [1, 2, 1, 25])
+})
+
+test('an edition fills its fields, another one takes its place, and a second press gives the old ones back', () => {
+  const meta = { title: 'Ledger', authors: ['A'], year: null, publisher: 'Own Press', isbn: '' }
+  const first = choice.editionPatch({ year: 1987, publisher: 'Harbour Press', isbn: '9780306406157', proof: [] }, null, true)
+  const other = choice.editionPatch({ year: 1991, publisher: null, isbn: null, proof: [] }, null, true)
+  assert.deepEqual(other, { year: 1991 })
+  const one = choice.chosen(meta, {}, {}, first)
+  const taken = { ...meta, ...one.patch }
+  assert.equal(choice.isTaken(taken, first), true)
+  const two = choice.chosen(taken, one.before, first, other)
+  assert.deepEqual({ ...taken, ...two.patch }, { ...meta, year: 1991 })
+  assert.deepEqual({ ...taken, ...two.patch, ...choice.chosen({ ...taken, ...two.patch }, two.before, other, null).patch }, meta)
+})
+
+test('a field that was typed after the choice keeps its words', () => {
+  const first = { year: 1987, publisher: 'Harbour Press' }
+  const { patch, before } = choice.chosen({ year: null, publisher: '' }, {}, {}, first)
+  const typed = { ...patch, publisher: 'Typed Press' }
+  assert.deepEqual(choice.chosen(typed, before, first, null).patch, { year: null })
+})
+
+test('an excerpt gets the name of its book, and an article its journal', () => {
+  const book = { title: 'The Winter Garden', authors: ['Aiko Tanabe'], kind: 'book', item: null, isNear: false }
+  assert.deepEqual(choice.workPatch(book, false), { journalName: 'The Winter Garden' })
+  assert.deepEqual(choice.workPatch(book, true), { title: 'The Winter Garden', authors: ['Aiko Tanabe'] })
+  const translated = { ...book, subtitle: 'Notes', authors: ['Aiko Tanabe', 'Rowan Ellery'] }
+  assert.deepEqual(choice.editionPatch({ year: 1987, publisher: null, isbn: null, authors: ['Tanabe, Aiko'], proof: [] }, translated, true), { title: 'The Winter Garden', subtitle: 'Notes', authors: ['Aiko Tanabe'], year: 1987 })
+  const article = { ...book, kind: 'journal', article: { journal_name: 'Tide Studies', year: 1999, volume: '4', issue: null, doi: '10.1/x', authors: [] } }
+  assert.deepEqual(choice.workPatch(article, false), { title: 'The Winter Garden', authors: ['Aiko Tanabe'], journalName: 'Tide Studies', year: 1999, volume: '4', doi: '10.1/x' })
+  assert.equal(choice.keyOf('The  Winter Garden!', ['Tanabe, A.']), choice.keyOf('the winter garden', ['tanabe a']))
 })

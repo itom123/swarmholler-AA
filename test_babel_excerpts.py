@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-excerpts-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
-os.environ["BABEL_BOX_SETS"] = "0"
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
 os.environ["LOCALAPPDATA"] = str(Path(_TMP) / "local")
@@ -32,6 +31,10 @@ import server  # noqa: E402
 server.init_db()
 
 SOUNDS = [first + second for first in "bdfgklmnprst" for second in "aeiou"]
+
+
+def setUpModule():
+    unittest.enterModuleContext(mock.patch.dict(os.environ, {"BABEL_BOX_SETS": "0"}))
 
 
 def tearDownModule():

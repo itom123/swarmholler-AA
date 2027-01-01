@@ -142,7 +142,7 @@ class WebAppTests(unittest.TestCase):
             wanted = [{"language": "fr", "titles": ["La Lanterne"], "authors": ["Aiko Tanabe"], "said": "La lanterne du port"}]
             self.assertEqual(ask("/archive/editions", wanted=wanted), (200, "3000", rows))
             self.assertEqual(ask("/archive/editions", wanted="all"), (400, None, {"error": "Name the editions."}))
-        self.assertEqual(quotes.call_args.args[:3], (line, "The Harbour Book", ""))
+        self.assertEqual((quotes.call_args.args[:3], quotes.call_args.args[4]), ((line, "The Harbour Book", ""), True))
         self.assertEqual(enrich.call_count, 2)
 
     def test_a_short_line_says_so(self):

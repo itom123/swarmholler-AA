@@ -44,6 +44,21 @@ The loupe in "Find in this book" has the same glow. The first press of the loupe
 - A line that was asked before comes back at once and costs nothing, until the book closes.
 - The loupe stays plain if the Deep Index is off, and for a private paper: a private item without an ISBN, a DOI and a publisher.
 
+### A book that recognises itself
+
+"Edit details" has a loupe in the field of the title. It finds the details of a book in two steps.
+
+1. **Plain loupe: the editions.** It asks Open Library, the Library of Congress and Crossref for the editions of this title and author. Year, publisher and ISBN have a yellow mark if the file prints them. The edition with the most marks comes first. A press on an edition fills the fields, a second press gives the old details back. Nothing is saved before "Save".
+2. **Glowing loupe: the words of the file.** It is there at once if the title is empty, and after the first step if the title is known. The library takes two sentences from pages far apart and looks for the book that has both. It looks in the vault first, which costs nothing, and then in the Deep Index (about one cent). If two pages do not decide, a third one does. The panel shows the work and the two sentences with their pages, then its editions.
+
+- **Two pages must agree.** A sentence that stands in a different book can be a quotation. The same title and author on two pages far apart is no accident.
+- A sentence must be whole, with 11 to 30 words, without numbers, and each of its longer words must stand on other pages of the library too. This leaves out misreadings of a scan.
+- The publisher and the year count as printed only on the title pages and the imprint page. The ISBN counts on the first 14 and the last 6 pages.
+- For an article, the same press gives the journal, the volume, the pages and the DOI. For an excerpt, it gives the name of the book.
+- The glow needs the Deep Index. Without it, the loupe stays plain and asks the vault only.
+
+Tried on 1 January 2027 with eight books and one article that are in the library. Seven books in two languages and the article came back with the right title and author, for 0.2 to 1.4 cents and in 2 to 7 seconds. One of them, a part of a novel, needed its third sentence. A book of poems was not found.
+
 ## For the librarian
 
 **Sources → Deep Index** shows the Scry credit that is left, the cost and the searches of today, and the members who used it. Two settings: a switch for all members, and the budget for each member a day. The budget is 1 dollar at first. It starts again at midnight, in the time zone of the library computer.
@@ -60,6 +75,8 @@ The budgets of all members together can be more than the credit. Scry sells the 
 | `scry_lines.py` | Finds who has a line (`quotes`) and how an edition says it (`editions`). It asks for a few rare words of the line and proves each answer against the whole line. |
 | `webapp.py` `POST /archive/quotes`, `/archive/editions` | The same two questions over HTTP, with the same cost header and the same memory of one day. |
 | `babel/beyond.py` | `POST /api/v2/beyond` for members: takes the budget, refuses private papers, and asks the language model for the titles of the other editions. |
+| `babel/recognise.py` | `POST /api/v2/recognise`: picks the sentences, compares the answers, and finds which edition the file prints. |
+| `babel/frontend/src/views/member/recogniser.tsx` | The loupe and the panel in "Edit details". |
 | `babel/reader/beyond.js`, `excerpt.js` | The glow in the reader and the finds under it. |
 | `babel/frontend/src/library/beyond.ts` | Tells the reader which finds are in the vault, and adds the others. |
 | `babel/deep_index.py` | The budget. It reserves 4 cents before a search and writes the true cost after it, so that searches at the same time cannot pass the limit by much. |
