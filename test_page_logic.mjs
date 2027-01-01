@@ -541,7 +541,8 @@ test('repositories come before files, and each match has its own key', () => {
   assert.deepEqual([splitPath('src/deep/a.py'), splitPath('a.py')], [{ folder: 'src/deep', name: 'a.py' }, { folder: '', name: 'a.py' }])
 })
 
-const { readChoice, saveChoice, shownSections, turn } = await from('section-filter')
+const { nextIndex, readChoice, readDeep, saveChoice, saveDeep, shownSections, turn } = await from('section-filter')
+const { moneyLeft, moneySpent } = await from('money')
 const SECTIONS = ['sec-library', 'sec-notes', 'sec-github', 'sec-zlib', 'sec-copies', 'sec-index']
 
 test('GitHub is off until the reader switches it on, and the choice is remembered', () => {
@@ -559,6 +560,31 @@ test('one section always stays on, also for a person who does not see GitHub', (
   assert.equal(turn(only, SECTIONS, 'sec-github'), only)
   const others = SECTIONS.filter((id) => id !== 'sec-github')
   assert.deepEqual(shownSections(only, others), others)
+})
+
+test('Index is on, glows, is off, and is on again', () => {
+  const walk = (canDeepen, isLast) => [1, 2, 3].reduce((seen) => [...seen, nextIndex(seen.at(-1), canDeepen, isLast)], ['on'])
+  assert.deepEqual(walk(true, false), ['on', 'deep', 'off', 'on'])
+  assert.deepEqual(walk(false, false), ['on', 'off', 'on', 'off'])
+  assert.deepEqual(walk(true, true), ['on', 'deep', 'on', 'deep'], 'the only source is never off')
+  assert.deepEqual(walk(false, true), ['on', 'on', 'on', 'on'])
+})
+
+test('the glow is remembered, and is off at first', () => {
+  const store = new Map()
+  const shelf = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }
+  assert.equal(readDeep(shelf), false)
+  saveDeep(shelf, true)
+  assert.equal(readDeep(shelf), true)
+  saveDeep(shelf, false)
+  assert.equal(readDeep(shelf), false)
+  assert.equal(readDeep(undefined), false)
+  assert.equal(readDeep({ getItem: () => { throw new Error('closed') } }), false)
+})
+
+test('money never shows more than is left, and never hides a small cost', () => {
+  assert.deepEqual([1, 0.9918, 0.29, 0.004, 0].map(moneyLeft), ['$1.00', '$0.99', '$0.29', '<$0.01', '$0.00'])
+  assert.deepEqual([0, 0.0082, 0.0164, 0.126].map(moneySpent), ['$0.00', '<$0.01', '$0.02', '$0.13'])
 })
 
 test('a damaged or missing choice is no problem', () => {

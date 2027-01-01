@@ -33,6 +33,35 @@ CREATE TABLE IF NOT EXISTS user_live_limits (
   updated_by   INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS deep_rules (
+  id                INTEGER PRIMARY KEY CHECK (id = 1),
+  search_enabled    INTEGER NOT NULL DEFAULT 1 CHECK (search_enabled IN (0, 1)),
+  daily_nanodollars INTEGER NOT NULL DEFAULT 1000000000 CHECK (daily_nanodollars BETWEEN 0 AND 100000000000),
+  updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_by        INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+
+INSERT OR IGNORE INTO deep_rules(id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS deep_searches (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  at          TEXT NOT NULL,
+  nanodollars INTEGER NOT NULL CHECK (nanodollars >= 0),
+  results     INTEGER,
+  duration_ms INTEGER,
+  outcome     TEXT NOT NULL DEFAULT 'running' CHECK (outcome IN ('running', 'ok', 'refused', 'failed'))
+);
+CREATE INDEX IF NOT EXISTS deep_searches_by_member ON deep_searches(user_id, at);
+CREATE INDEX IF NOT EXISTS deep_searches_by_time ON deep_searches(at);
+
+CREATE TABLE IF NOT EXISTS guides_seen (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  guide   TEXT NOT NULL CHECK (guide IN ('deep-index')),
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, guide)
+);
+
 CREATE TABLE IF NOT EXISTS upload_sessions (
   id                    TEXT PRIMARY KEY,
   owner_id              INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -1,13 +1,9 @@
 import type { FoundDetails, FoundResult } from './found-name'
 
-export type SourceKind = 'aggregate' | 'local' | 'remote'
-
 export type Source = {
   code: string
   label: string
-  kind: SourceKind
   optional?: boolean
-  unavailable?: boolean
   queryLabel: string
   placeholder?: string
   description: string
@@ -43,6 +39,7 @@ export type LibraryRecord = {
   size?: number
   batch?: string
   seeders?: number
+  deep?: true
   fileMapped: boolean
   checksum?: string
   note?: string
@@ -77,8 +74,7 @@ export type SearchRequest = {
   q: string
   title: string
   author: string
-  collection: string
-  format: string
+  deep: boolean
   page: number
   signal?: AbortSignal
 }
@@ -87,7 +83,7 @@ export type SearchResult = {
   page: number
   page_size: number
   has_more: boolean
-  remote: boolean
+  notice?: Notice
   took_ms: number
   items: LibraryRecord[]
   ahead: LibraryRecord[]
@@ -95,16 +91,16 @@ export type SearchResult = {
 
 export type QueueResult = { job_id: string; already?: boolean; file_url?: string }
 
-export type RemoteOptions = { collection: string[]; format: string[] }
+export type Notice = { text: string; closed: boolean }
 
-export type FailCode = 'OFFLINE' | 'REMOTE_DOWN' | 'SEARCH_FAILED' | 'QUEUE_FAILED'
+export type FailCode = 'OFFLINE' | 'SEARCH_FAILED' | 'QUEUE_FAILED'
 
 export type LibraryError = Error & { code?: FailCode; status?: number }
 
 export type SpellSuggestion = { q: string; title: string; author: string; text: string }
 
 export type Adapter = {
-  sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions }>
+  sources(): Promise<{ sources: Source[]; can_deepen: boolean }>
   search(req: SearchRequest): Promise<SearchResult>
   queue(record: LibraryRecord, action: Action, details?: FoundDetails): Promise<QueueResult>
   jobs(options?: { full?: boolean }): Promise<{ jobs: Job[] }>

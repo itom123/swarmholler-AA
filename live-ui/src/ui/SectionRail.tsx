@@ -6,7 +6,7 @@ import { SECTION_LOOK } from './section-look'
 import { SourceOrb } from './SourceOrb'
 import { useMedia } from './use-wide'
 
-export type RailSection = { id: SectionId; count: string; ready: boolean }
+export type RailSection = { id: SectionId; count: string; ready: boolean; deep?: boolean }
 
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '])
 
@@ -102,7 +102,7 @@ export function SectionRail({ sections, isHeaderHeld, children }: { sections: Ra
             className="lens-tabs--orbs"
             tabs={sections.map((section) => {
               const look = SECTION_LOOK[section.id]
-              return { value: section.id, label: look.label, icon: <SourceOrb tone={look.tone} icon={look.icon} />, tone: look.tone, count: section.count, controls: section.id, name: `${look.name}: ${section.count}` }
+              return { value: section.id, label: look.label, icon: <SourceOrb tone={section.deep ? 'deep' : look.tone} icon={look.icon} />, tone: look.tone, count: section.count, controls: section.id, name: `${look.name}: ${section.count}` }
             })}
           />
         </nav>

@@ -202,6 +202,19 @@ class ScryAnswers(unittest.TestCase):
                 scry_lookup.read_answer(refusal(code))
             self.assertEqual((caught.exception.code, caught.exception.status), (code, status))
 
+    def test_the_cost_is_counted_also_for_a_refusal(self):
+        spent = []
+        with patch("scry_lookup.scry_sql", side_effect=['{"rows":[],"spend_nanodollars":7}', ScryError("rate_limited", 3)]):
+            lookup("glass", "", "", 5, spent=spent)
+            with self.assertRaises(ScryError):
+                lookup("glass", "", "", 5, spent=spent)
+        self.assertEqual(spent, [7, 3])
+
+    def test_the_credit_is_all_money_that_can_pay_for_a_search(self):
+        account = '{"jev_credit_balance_nanodollars":2000,"paid_balance_nanodollars":5,"promo_credit_balance_nanodollars":0,"scry_credit_balance_nanodollars":400}'
+        with patch.object(scry_lookup, "ask_scry", return_value=account):
+            self.assertEqual(scry_lookup.scry_credit(), 405)
+
     def test_an_answer_in_a_stream(self):
         answer = json.dumps({"result": {"content": [{"text": '{"rows":[]}'}], "isError": False}})
         self.assertEqual(scry_lookup.read_answer("event: message\ndata: " + answer + "\n\n"), '{"rows":[]}')

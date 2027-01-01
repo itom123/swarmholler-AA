@@ -2,6 +2,7 @@ import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
 import { arrivesAs, isConverted } from './found.ts'
 import { languageName, plainTitle, typeName } from './names.ts'
+import { createPageCache } from './page-cache.ts'
 import { SECTION_PAGE_SIZE } from './page-size.ts'
 import type {
   Action,
@@ -13,17 +14,22 @@ import type {
   JobStatus,
   LibraryError,
   LibraryRecord,
+  Notice,
   QueueResult,
   RecordLink,
-  RemoteOptions,
   SearchRequest,
   SearchResult,
   Source,
 } from './types'
 
 const PAGE_SIZE = SECTION_PAGE_SIZE
-const REMOTE_LIMIT = 60
+const DEEP_WAIT_MS = 15_000
+const DEEP_KEPT = 40
 const REQUEST_TIMEOUT_MS = 8000
+const DEEP_CODE = 'D6'
+const DEEP_CATALOG = 'archive'
+const DEEP_SILENT = 'The Deep Index did not answer.'
+const DEEP_CLOSED = [402, 403]
 
 type RawRow = Record<string, unknown>
 type RawJob = Record<string, unknown>
@@ -33,7 +39,6 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
   all: {
     code: 'D0',
     label: 'All local',
-    kind: 'aggregate',
     queryLabel: 'Title, author or identifier',
     placeholder: 'Title, author, DOI, ISBN or MD5',
     description: 'Runs one query across every enabled local index and groups identical records.',
@@ -42,7 +47,6 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
   native: {
     code: 'D1',
     label: 'D1',
-    kind: 'local',
     queryLabel: 'Title, author, DOI, ISBN or MD5',
     description: 'Searches local index D1 only.',
     examples: ['Cryptography', 'Quantum optics'],
@@ -50,7 +54,6 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
   books: {
     code: 'D2',
     label: 'D2',
-    kind: 'local',
     queryLabel: 'Title, author or MD5',
     description: 'Searches local index D2 only.',
     examples: ['Ursula Le Guin', 'Elliptic curves', 'Invisible cities'],
@@ -58,7 +61,6 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
   libgen: {
     code: 'D3',
     label: 'D3',
-    kind: 'local',
     queryLabel: 'Title, author or MD5',
     description: 'Searches local index D3 only.',
     examples: ['Linear algebra', 'Dostoevsky'],
@@ -66,7 +68,6 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
   zlib3: {
     code: 'D4',
     label: 'D4',
-    kind: 'local',
     queryLabel: 'Title, author or MD5',
     description: 'Searches local index D4 only.',
     examples: ['Topology', 'Ursula Le Guin'],
@@ -74,24 +75,13 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
   arxiv: {
     code: 'D5',
     label: 'D5',
-    kind: 'local',
     queryLabel: 'Title, author or ID',
     description: 'Searches local index D5 only.',
     examples: ['Attention is all you need', 'Quantum gravity', 'Graph isomorphism'],
   },
-  archive: {
-    code: 'D6',
-    label: 'D6 · Remote',
-    kind: 'remote',
-    queryLabel: 'Title, author, DOI, ISBN or MD5',
-    placeholder: 'Search remote lookup',
-    description: 'Runs a remote lookup only when you press Search. Query terms leave the library host and may use account credits.',
-    examples: [],
-  },
   iacr: {
     code: 'D7',
     label: 'D7',
-    kind: 'local',
     optional: true,
     queryLabel: 'Title, author or ID',
     description: 'Searches optional local index D7 only.',
@@ -107,32 +97,6 @@ const CODE_TO_CATALOG: Record<string, string> = {
   D4: 'zlib3',
   D5: 'arxiv',
   D7: 'iacr',
-}
-
-const COLLECTION_OPTIONS = [
-  { label: 'All collections', value: 'all' },
-  { label: 'Files', value: 'files' },
-  { label: 'Journal articles', value: 'journals' },
-  { label: 'Bibliographic records', value: 'metadata' },
-] as const
-
-const FORMAT_OPTIONS = [
-  { label: 'All formats', value: '' },
-  { label: 'Nonfiction', value: 'book_nonfiction' },
-  { label: 'Fiction', value: 'book_fiction' },
-  { label: 'Magazines', value: 'magazine' },
-  { label: 'Standards', value: 'standards_document' },
-  { label: 'Comics', value: 'book_comic' },
-  { label: 'Musical scores', value: 'musical_score' },
-  { label: 'Journal articles', value: 'journal_article' },
-] as const
-
-const COLLECTION_VALUES = new Map<string, string>(COLLECTION_OPTIONS.map((o) => [o.label, o.value]))
-const FORMAT_VALUES = new Map<string, string>(FORMAT_OPTIONS.map((o) => [o.label, o.value]))
-
-const REMOTE_OPTIONS: RemoteOptions = {
-  collection: COLLECTION_OPTIONS.map((o) => o.label),
-  format: FORMAT_OPTIONS.map((o) => o.label),
 }
 
 const text = (value: unknown): string => (value == null ? '' : String(value).trim())
@@ -182,8 +146,8 @@ function addLink(links: RecordLink[], label: string, hrefRaw: unknown, external:
   links.push({ label, href, external })
 }
 
-function mapRecord(row: RawRow, selectedCode: string, position: number, remote: boolean): LibraryRecord {
-  const origin = remote ? 'D6' : selectedCode === 'D0' ? originCode(row) : selectedCode
+function mapRecord(row: RawRow, selectedCode: string, position: number): LibraryRecord {
+  const origin = selectedCode === 'D0' ? originCode(row) : selectedCode
   const rawId = text(row.record_id) || text(row.md5) || text(row.source_id) || String(position)
   const key = `${selectedCode}:${position}:${rawId}`.replace(/\s+/g, '').slice(0, 190)
   const actions: Action[] = []
@@ -260,6 +224,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number, remote: 
   return {
     key,
     source: origin,
+    ...(selectedCode === DEEP_CODE && { deep: true as const }),
     sources: selectedCode === 'D0' ? [origin] : undefined,
     title: plainTitle(text(row.title)) || 'Untitled',
     authors: author ? [author] : [],
@@ -349,13 +314,15 @@ async function readJson(res: Response): Promise<unknown> {
 }
 
 function errorMessage(data: unknown, fallback: string): string {
-  if (data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
-    return publicWording((data as { error: string }).error)
-  }
-  return fallback
+  const told = data && typeof data === 'object' ? (data as { error?: unknown }).error : undefined
+  const words = told && typeof told === 'object' ? (told as { message?: unknown }).message : told
+  return typeof words === 'string' ? publicWording(words) : fallback
 }
 
-export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter {
+type Deep = { rows: RawRow[]; notice?: Notice }
+
+export function createLiveAdapter(): Adapter {
+  const deepFound = createPageCache<RawRow[]>(DEEP_KEPT)
   const JOB_LIMIT = 14
   let jobCursor: number | null = null
   let entries = new Map<string, { job: Job; updatedAt: number }>()
@@ -400,8 +367,32 @@ export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter
       .map((entry) => entry.job)
   }
 
+  async function deeper({ q, title, author, signal }: SearchRequest): Promise<Deep> {
+    const key = [q, title, author].join('\u0001').toLowerCase()
+    const known = deepFound.get(key)
+    if (known) return { rows: known }
+    const limit = AbortSignal.timeout(DEEP_WAIT_MS)
+    try {
+      const res = await fetch('/archive', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...csrfHeader() },
+        body: JSON.stringify({ q, title, author }),
+      })
+      const data = await readJson(res)
+      if (!res.ok || !Array.isArray(data)) return { rows: [], notice: { text: errorMessage(data, DEEP_SILENT), closed: DEEP_CLOSED.includes(res.status) } }
+      deepFound.set(key, data as RawRow[])
+      return { rows: data as RawRow[] }
+    } catch (err) {
+      if (signal?.aborted) throw err
+      return { rows: [], notice: { text: DEEP_SILENT, closed: false } }
+    }
+  }
+
   return {
-    async sources(): Promise<{ sources: Source[]; remote_options: RemoteOptions }> {
+    async sources(): Promise<{ sources: Source[]; can_deepen: boolean }> {
       const t = timed()
       let keys: unknown
       try {
@@ -424,14 +415,13 @@ export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter
         if (!def || seen.has(def.code)) continue
         seen.add(def.code)
         const { optional, ...rest } = def
-        sources.push({ ...rest, ...(optional && { optional }), ...(def.kind === 'remote' && !remoteReady && { unavailable: true }) })
+        sources.push({ ...rest, ...(optional && { optional }) })
       }
       if (!sources.length) throw fail('OFFLINE', 'No source is enabled.')
-      return { sources, remote_options: REMOTE_OPTIONS }
+      return { sources, can_deepen: keys.includes(DEEP_CATALOG) }
     },
 
     async suggest(req) {
-      if (req.source === 'D6') return null
       const params = new URLSearchParams({ catalog: CODE_TO_CATALOG[req.source] ?? 'all', q: req.q, title: req.title, author: req.author })
       try {
         const res = await fetch('/api/suggest?' + params.toString(), { cache: 'no-store', credentials: 'same-origin', signal: req.signal, headers: { Accept: 'application/json' } })
@@ -447,52 +437,12 @@ export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter
 
     async search(req: SearchRequest): Promise<SearchResult> {
       const started = performance.now()
-      const remote = req.source === 'D6'
-
-      if (remote) {
-        let res: Response
-        try {
-          res = await fetch('/archive', {
-            method: 'POST',
-            cache: 'no-store',
-            credentials: 'same-origin',
-            signal: req.signal,
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...csrfHeader() },
-            body: JSON.stringify({
-              q: req.q,
-              title: req.title,
-              author: req.author,
-              family: COLLECTION_VALUES.get(req.collection) ?? req.collection ?? 'all',
-              type: FORMAT_VALUES.get(req.format) ?? req.format ?? '',
-            }),
-          })
-        } catch (err) {
-          if (isAbort(err)) throw err
-          throw fail('OFFLINE', 'The library service is offline.')
-        }
-        if (!res.ok) {
-          const data = await readJson(res)
-          const err = fail('REMOTE_DOWN', errorMessage(data, `Remote lookup unavailable (${res.status})`))
-          err.status = res.status
-          throw err
-        }
-        const data = await res.json() as unknown
-        const rows = Array.isArray(data) ? (data as RawRow[]) : []
-        const items = rows.slice(0, REMOTE_LIMIT).map((row, i) => mapRecord(row, 'D6', i, true))
-        return {
-          page: 1,
-          page_size: REMOTE_LIMIT,
-          has_more: false,
-          remote: true,
-          took_ms: Math.round(performance.now() - started),
-          items,
-          ahead: [],
-        }
-      }
-
       const catalog = CODE_TO_CATALOG[req.source] ?? 'all'
       const page = Math.max(1, Math.floor(req.page || 1))
-      const offset = (page - 1) * PAGE_SIZE
+      const start = (page - 1) * PAGE_SIZE
+      const found = page === 1 || !req.deep ? null : await deeper(req)
+      const offset = Math.max(0, start - (found?.rows.length ?? 0))
+      const asked = found ?? (req.deep ? deeper(req) : { rows: [] })
       const params = new URLSearchParams({
         catalog,
         offset: String(offset),
@@ -520,16 +470,19 @@ export function createLiveAdapter({ remote: remoteReady = false } = {}): Adapter
       }
       const data = await res.json() as unknown
       const rows = Array.isArray(data) ? (data as RawRow[]) : []
-      const hasMore = rows.length > PAGE_SIZE
-      const records = rows.map((row, i) => mapRecord(row, req.source, offset + i, false))
+      const { rows: extra, notice }: Deep = await asked
+      const shown = [
+        ...extra.slice(start).map((row, i) => mapRecord(row, DEEP_CODE, start + i)),
+        ...rows.map((row, i) => mapRecord(row, req.source, offset + i)),
+      ]
       return {
         page,
         page_size: PAGE_SIZE,
-        has_more: hasMore,
-        remote: false,
+        has_more: shown.length > PAGE_SIZE,
+        ...(notice && { notice }),
         took_ms: Math.round(performance.now() - started),
-        items: records.slice(0, PAGE_SIZE),
-        ahead: records.slice(PAGE_SIZE, PAGE_SIZE * 2),
+        items: shown.slice(0, PAGE_SIZE),
+        ahead: shown.slice(PAGE_SIZE, PAGE_SIZE * 2),
       }
     },
 

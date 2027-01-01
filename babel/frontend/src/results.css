@@ -118,6 +118,22 @@
   background: linear-gradient(145deg, rgba(20, 50, 92, 0.5), rgba(14, 36, 70, 0.36));
 }
 
+.rec.rec--deep {
+  border-color: rgba(124, 92, 255, 0.26);
+  background:
+    radial-gradient(130% 190% at 0 0, rgba(124, 92, 255, 0.13), transparent 52%),
+    radial-gradient(120% 190% at 100% 100%, rgba(255, 63, 164, 0.1), transparent 50%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.7), rgba(232, 248, 255, 0.5));
+}
+
+[data-theme='dark'] .rec.rec--deep {
+  border-color: rgba(167, 150, 255, 0.3);
+  background:
+    radial-gradient(130% 190% at 0 0, rgba(124, 92, 255, 0.24), transparent 52%),
+    radial-gradient(120% 190% at 100% 100%, rgba(255, 63, 164, 0.14), transparent 50%),
+    linear-gradient(145deg, rgba(30, 30, 58, 0.5), rgba(14, 40, 58, 0.4));
+}
+
 .rec.rec--github {
   border-color: rgba(125, 77, 240, 0.2);
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.66), rgba(236, 228, 255, 0.46));

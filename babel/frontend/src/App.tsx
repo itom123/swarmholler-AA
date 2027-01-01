@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { createLiveApi } from '@/library/live-api'
 import type { SearchTerms } from '@/library/search-address'
 import type { Adapter } from '@/library/types'
@@ -8,6 +8,7 @@ import { useRepositorySearch } from '@/library/useRepositorySearch'
 import { useVault } from '@/library/useVault'
 import { isEntry, isMine, searchUploads } from '@/library/user-library'
 import { useStore, viewerOf } from '@/proto/store'
+import { DeepGuide } from '@/ui/DeepGuide'
 import { wordsOf } from '@/ui/Hit'
 import { SearchScreen } from '@/ui/SearchScreen'
 import { Shelf } from '@/ui/Shelf'
@@ -23,6 +24,9 @@ export function App({ adapter }: { adapter: Adapter }) {
   const items = useStore((s) => s.items)
   const loaded = useStore((s) => s.loaded)
   const vault = useVault()
+  const deep = useStore((s) => s.deepIndex)
+  const [teaches, setTeaches] = useState(false)
+  if (!teaches && deep?.enabled && !deep.taught) setTeaches(true)
   const seesRepositories = useStore((s) => !!s.beta?.includes('repositories'))
   const { matches, stale, words, onTerms } = useRepositorySearch(seesRepositories)
   const repositories = useMemo(() => (seesRepositories ? {
@@ -52,5 +56,5 @@ export function App({ adapter }: { adapter: Adapter }) {
       files: loaded ? new Set(matches.map(({ item }) => item.file.sha256)) : undefined,
     }
   }, [items, loaded, viewerId])
-  return <SearchScreen adapter={adapter} liveApi={liveApi} find={find} shelf={recent.length > 0 && <Shelf items={recent} />} vault={vault} repositories={repositories} notes={notes} />
+  return <SearchScreen adapter={adapter} liveApi={liveApi} find={find} shelf={recent.length > 0 && <Shelf items={recent} />} vault={vault} repositories={repositories} notes={notes} lesson={teaches && deep && <DeepGuide budget={deep} />} />
 }

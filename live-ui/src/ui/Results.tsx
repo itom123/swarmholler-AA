@@ -6,15 +6,14 @@ import { deedsFor, detailsOfRecord, formatOf, isTaken, kindOf, namesOfRecord, ty
 import { foundAs } from '@/library/found-name'
 import { shortAuthors } from '@/library/names'
 import type { Action, LibraryRecord, Source } from '@/library/types'
-import type { ActState, Library } from '@/library/useLibrary'
-import { usePaged } from '@/library/paging'
-import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, GlobeIcon, IndexIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
+import type { ActState, FailKind, Library } from '@/library/useLibrary'
+import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, IndexIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
 import { FoundActions, useRoom } from './FoundActions'
 import { HereChip } from './HereChip'
 import { Hit, wordsOf } from './Hit'
-import { ListPager } from './ListPager'
 import { MoreMenu, type MenuEntry } from './MoreMenu'
 import { SectionHead } from './SectionHead'
+import type { SourceTone } from './SourceOrb'
 import { INK, SOFT } from './tones'
 
 type Queue = (rec: LibraryRecord, a: Action, offer?: boolean) => Promise<void>
@@ -25,7 +24,6 @@ type Props = {
   onTry: (q: string) => void
   onQueue: Queue
   vault?: Vault
-  onLocal: () => void
   onClear: () => void
   uploadedSlot: ReactNode
   notesSlot?: ReactNode
@@ -35,20 +33,20 @@ type Props = {
   othersShown: boolean
   liveSlot: ReactNode
   copiesSlot?: ReactNode
-  onRemote?: () => void
   onRefresh: () => void
   onPage: (dir: number) => void
   refreshing: boolean
 }
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onLocal, onClear, uploadedSlot, notesSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, copiesSlot, onRemote, onRefresh, onPage, refreshing }, ref) {
+const toneOf = (lib: Library): SourceTone => (lib.view.shown?.deep ? 'deep' : 'index')
+
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onClear, uploadedSlot, notesSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, copiesSlot, onRefresh, onPage, refreshing }, ref) {
   const { view, src } = lib
   const room = useRoom()
-  const remote = usePaged(view.remote ? view.items : [], view.shownKey ?? '')
-  const items = view.remote ? remote.items : view.items
-  const from = view.remote ? remote.from : (view.page - 1) * view.pageSize
+  const { items } = view
+  const from = (view.page - 1) * view.pageSize
   const width = from + items.length > 99 ? 3 : 2
-  const paged = view.phase === 'results' && !view.remote && (view.page > 1 || view.hasMore)
+  const paged = view.phase === 'results' && (view.page > 1 || view.hasMore)
   const words = useMemo(() => wordsOf(view.shown), [view.shown])
   const idle = view.phase === 'initial' && !othersShown
 
@@ -73,13 +71,11 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
       <div id="sec-index" data-paged="" data-stale={stale || undefined}>
         {idle && (shelf || <Initial src={src} onTry={onTry} />)}
         {view.phase === 'searching' && <Searching />}
-        {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} refusal={view.refusal} onRetry={lib.submit} onLocal={onLocal} />}
-        {view.phase === 'none' && (hasIndex || !othersShown) && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onLocal={onLocal} onRemote={onRemote} onClear={onClear} />}
+        {view.phase === 'error' && <Fail kind={view.fail ?? 'search'} refusal={view.refusal} onRetry={lib.submit} />}
+        {view.phase === 'none' && (hasIndex || !othersShown) && <NoMatches lib={lib} compact={othersShown} onTry={onTry} onClear={onClear} />}
         {view.phase === 'results' && (
           <section className="lane" aria-labelledby="index-title">
-            <SectionHead tone="index" icon={IndexIcon} title={T.sections.index} id="index-title" from={from} count={items.length}>
-              {onRemote && <GlassButton size="sm" material="tinted" className={SOFT} icon={<GlobeIcon />} iconPosition="start" onClick={onRemote}>{T.useRemote}</GlassButton>}
-            </SectionHead>
+            <SectionHead tone={toneOf(lib)} icon={IndexIcon} title={T.sections.index} id="index-title" from={from} count={items.length} />
             <ol className="recs" data-paging={view.paging && !view.early ? 'true' : 'false'} aria-busy={view.paging}>
               {items.map((rec, i) => (
                 <RecordCard key={rec.key} rec={rec} n={from + i + 1} width={width} words={words} acts={lib.acts} onQueue={onQueue} found={vault && { vault, room, onForget: lib.forget }} />
@@ -90,7 +86,6 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
                 <Pager label={fill(T.page, { p: view.page })} ariaLabel={T.indexPagesA11y} canPrev={view.page > 1} canNext={view.hasMore} busy={view.paging} onPrev={() => onPage(-1)} onNext={() => onPage(1)} />
               </footer>
             )}
-            {view.remote && <ListPager page={remote.page} pages={remote.pages} step={remote.step} label={T.indexPagesA11y} className="lane__foot" />}
           </section>
         )}
       </div>
@@ -99,11 +94,10 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
 })
 
 function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
-  const remote = src.kind === 'remote'
   return (
-    <div className="pre" data-kind={src.kind}>
-      <span className="pre__tile" aria-hidden>{remote ? <GlobeIcon className="size-7" /> : <BooksIcon className="size-7" />}</span>
-      {!remote && src.examples.length > 0 && (
+    <div className="pre">
+      <span className="pre__tile" aria-hidden><BooksIcon className="size-7" /></span>
+      {src.examples.length > 0 && (
         <div className="try" role="group" aria-label={T.tryLabel}>
           {src.examples.map((q) => (
             <GlassButton key={q} size="md" material="tinted" className={SOFT} icon={<SearchIcon />} iconPosition="start" onClick={() => onTry(q)}>{q}</GlassButton>
@@ -114,26 +108,23 @@ function Initial({ src, onTry }: { src: Source; onTry: (q: string) => void }) {
   )
 }
 
-function NoMatches({ lib, compact, onTry, onLocal, onRemote, onClear }: { lib: Library; compact: boolean; onTry: (q: string) => void; onLocal: () => void; onRemote?: () => void; onClear: () => void }) {
-  const { src, view } = lib
-  const shown = view.shown
+function NoMatches({ lib, compact, onTry, onClear }: { lib: Library; compact: boolean; onTry: (q: string) => void; onClear: () => void }) {
+  const { shown } = lib.view
   const q = (shown?.q || [shown?.title, shown?.author].filter(Boolean).join(' ') || '').trim()
   const shownQ = q.length > 60 ? q.slice(0, 57) + '…' : q
   const last = (shown?.q ?? '').trim().split(/\s+/).pop() ?? ''
-  const prefix = shown?.q && src.kind !== 'remote' && /^[\p{L}\p{N}]{3,}$/u.test(last) ? shown.q.trim() + '*' : null
+  const prefix = shown?.q && /^[\p{L}\p{N}]{3,}$/u.test(last) ? shown.q.trim() + '*' : null
   const actions = (
     <div className="nomatch__acts">
       {prefix && <GlassButton size="md" material="tinted" className={SOFT} icon={<SearchIcon />} iconPosition="start" onClick={() => onTry(prefix)}>{prefix}</GlassButton>}
-      {src.code !== 'D0' && <GlassButton size="md" material="tinted" className={SOFT} icon={<BooksIcon />} iconPosition="start" onClick={onLocal}>{T.useLocal}</GlassButton>}
-      {onRemote && <GlassButton size="md" material="tinted" className={SOFT} icon={<GlobeIcon />} iconPosition="start" onClick={onRemote}>{T.useRemote}</GlassButton>}
       {!compact && <GlassButton size="md" material="tinted" className={SOFT} icon={<CloseIcon />} iconPosition="start" onClick={onClear}>{T.clearSearch}</GlassButton>}
     </div>
   )
   if (compact) {
     return (
       <section className="lane lane--empty" role="status" aria-label={T.sections.index}>
-        <SectionHead tone="index" icon={IndexIcon} title={T.sections.index}><span className="lane-head__none">{T.none}</span></SectionHead>
-        {(prefix || onRemote || src.code !== 'D0') && actions}
+        <SectionHead tone={toneOf(lib)} icon={IndexIcon} title={T.sections.index}><span className="lane-head__none">{T.none}</span></SectionHead>
+        {prefix && actions}
       </section>
     )
   }
@@ -169,16 +160,15 @@ function Searching() {
   )
 }
 
-function Fail({ kind, refusal, onRetry, onLocal }: { kind: 'search' | 'offline' | 'remote'; refusal: { status: number; text: string } | null; onRetry: () => Promise<void>; onLocal: () => void }) {
+function Fail({ kind, refusal, onRetry }: { kind: FailKind; refusal: { status: number; text: string } | null; onRetry: () => Promise<void> }) {
   return (
-    <div className={`callout callout--${kind === 'remote' ? 'warn' : 'crit'} fail`} role="alert">
+    <div className="callout callout--crit fail" role="alert">
       <p className="callout__head">
-        {kind === 'offline' ? <OfflineIcon className="size-5" /> : kind === 'remote' ? <GlobeIcon className="size-5" /> : <AlertIcon className="size-5" />}
-        {refusal ? refusal.text || T.refusedTitle : kind === 'offline' ? T.offlineTitle : kind === 'remote' ? T.remoteTitle : T.failTitle}
+        {kind === 'offline' ? <OfflineIcon className="size-5" /> : <AlertIcon className="size-5" />}
+        {refusal ? refusal.text || T.refusedTitle : kind === 'offline' ? T.offlineTitle : T.failTitle}
       </p>
       <div className="fail__acts">
         {refusal?.status !== 400 && <GlassButton size="md" material="tinted" className={INK} onClick={() => void onRetry().catch(() => {})}>{T.retry}</GlassButton>}
-        {kind === 'remote' && <GlassButton size="md" material="tinted" className={SOFT} onClick={onLocal}>{T.useLocal}</GlassButton>}
       </div>
     </div>
   )
@@ -228,7 +218,7 @@ export function RecordCard({
   const own = found && first?.result && <FoundRecord {...found} rec={rec} first={first} st={st} entries={entries.length > 1 ? entries : []} onQueue={onQueue} />
 
   return (
-    <li className="rec" data-source={rec.source}>
+    <li className={rec.deep ? 'rec rec--deep' : 'rec'} data-source={rec.source}>
       <span className="rec__n">{pad(n, width)}</span>
       <div className="rec__body">
         <h4 className="rec__title"><Hit text={rec.title} words={words} /></h4>

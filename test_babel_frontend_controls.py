@@ -27,6 +27,16 @@ class FaviconTests(unittest.TestCase):
         self.assertTrue(site_icons.find("/apple-touch-icon.png").body.startswith(b"\x89PNG"))
         self.assertIsNone(site_icons.find("/"))
 
+    def test_the_guide_to_the_deep_index_has_all_its_pictures(self):
+        steps = re.search(r"const STEPS = \[([^\]]+)\]", (FRONTEND / "ui" / "DeepGuide.tsx").read_text(encoding="utf-8"))[1]
+        named = {f"deep-index-{step}-{shape}-{theme}.webp" for step in re.findall(r"'([a-z]+)'", steps) for shape in ("wide", "narrow") for theme in ("light", "dark")}
+        self.assertEqual({path.name for path in (ROOT / "babel" / "guide").iterdir()}, named)
+        for name in named:
+            picture = site_icons.find(f"/guide/{name}")
+            self.assertEqual((picture.mime, picture.body[8:12]), ("image/webp", b"WEBP"), name)
+        for address in ("/guide/", "/guide/none.webp", "/guide/../server.py", "/guide/%2e%2e/server.py"):
+            self.assertIsNone(site_icons.find(address), address)
+
     def test_the_book_favicon_keeps_its_colours(self):
         icon = ET.parse(FRONTEND / "favicon.svg").getroot()
         self.assertEqual(icon.get("viewBox"), "0 0 64 64")
@@ -272,7 +282,7 @@ class DesignRuleTests(unittest.TestCase):
             self.assertNotRegex(source, r"useEffect\(\(\) => (?:set|replace)", name)
         for name in ("views/admin/settings.tsx", "views/admin/sources.tsx", "ui/LiveControls.tsx"):
             self.assertNotIn("<NumberRow", (FRONTEND / name).read_text(encoding="utf-8"), name)
-        self.assertIn("const shown = typed ?? String(saved)", (FRONTEND / "ui" / "parts.tsx").read_text(encoding="utf-8"))
+        self.assertIn("const shown = typed ?? (money ? saved.toFixed(2) : String(saved))", (FRONTEND / "ui" / "parts.tsx").read_text(encoding="utf-8"))
 
     def test_glass_starts_before_the_kit_needs_it(self):
         for root in self.ROOTS:

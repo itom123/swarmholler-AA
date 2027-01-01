@@ -43,6 +43,7 @@ import beta  # noqa: E402
 import covers  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
+import deep_index  # noqa: E402
 from library_feed import OF_FILES, LibraryFeed, as_kept  # noqa: E402
 import jackets
 import metadata_quality  # noqa: E402
@@ -269,6 +270,14 @@ def live_limit_of(conn: sqlite3.Connection, user) -> int | None:
 
 
 LIVE_MODES = ("zlive", "manycopies")
+
+
+def rows_in(data: bytes) -> int | None:
+    try:
+        found = json.loads(data)
+    except ValueError:
+        return None
+    return len(found) if isinstance(found, list) else None
 
 
 def job_request(client: str, live_limit: int | None, asked: dict) -> dict:
@@ -1176,6 +1185,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
         },
         "worker": worker_health(conn), "backups": backups_list() if is_admin else [],
         "arrivals": arrivals.section(HERE, conn, uid, FOLLOWER.share_of) if user else [],
+        "deepIndex": deep_index.budget(conn, uid) if user else None,
         "turnstileSiteKey": turnstile_site_key(),
     }
     if features := [*beta.features_of(conn, user), *([paper_api.FEATURE] if paper_api.is_shown(HERE, conn, user) else [])]:
@@ -1566,6 +1576,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_json(err)
         except reading_shelf.Refused as err:
             self.send_error_json(ApiError(err.status, err.code, err.message, extra=err.extra))
+        except deep_index.Refused as err:
+            self.send_error_json(ApiError(err.status, err.code, err.message))
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.log_message('"%s" ended before the answer', self.requestline)
         except Exception:
@@ -1653,6 +1665,7 @@ class Handler(BaseHTTPRequestHandler):
         target_path = path
         target_query = query
         asked: dict | None = None
+        deep_search = 0
         details = None
         leaving: list[str] = []
         listed = 25
@@ -1691,13 +1704,19 @@ class Handler(BaseHTTPRequestHandler):
             headers["X-Swarmholler-Client"] = member_client
         if is_live_read and member_live_limit is not None:
             headers["X-Swarmholler-Live-Limit"] = str(member_live_limit)
+        if path == "/archive" and method == "POST":
+            headers["X-Swarmholler-Client"] = member_client
+            deep_search = self.with_db(deep_index.begin, member_id)
         req = urllib.request.Request(target, data=body, headers=headers, method=method)
         unavailable = {"error": {"code": "legacy_unavailable", "message": "The catalogue service is not answering right now."}}
+        started = time.monotonic()
         try:
             source = urllib.request.urlopen(req, timeout=300)
         except urllib.error.HTTPError as refused:
             source = refused
         except Exception:
+            if deep_search:
+                self.with_db(deep_index.settle, deep_search, "failed")
             self.send_json(502, unavailable)
             return
         with source:
@@ -1711,6 +1730,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             status_code = source.status
             resp_headers = source.headers
+        if deep_search:
+            self.with_db(deep_index.settle, deep_search, "ok" if status_code < 400 else "refused", resp_headers.get(deep_index.COST_HEADER), rows_in(data) if status_code < 400 else None, round((time.monotonic() - started) * 1000))
+        if path == "/catalogs" and status_code == 200 and not self.with_db(deep_index.rules)[0]:
+            data = json.dumps([name for name in json.loads(data) if name != "archive"]).encode("utf-8")
         if asked is not None and status_code < 400:
             self.note_requested_job(member_id, asked, details, data)
         if leaving and status_code < 400:
@@ -2082,6 +2105,12 @@ class Handler(BaseHTTPRequestHandler):
                 vals.append(u["id"]); conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", vals); audit(conn, u["id"], "profile.update", "user", u["id"]); conn.commit()
             self.send_json(200, {"ok": True})
             return
+        if method == "POST" and path == "/me/deep-index/taught":
+            u = self.require_user(conn)
+            self.read_json()
+            deep_index.taught(conn, u["id"])
+            self.send_json(200, {"ok": True})
+            return
         if method == "POST" and path == "/me/password":
             u = self.require_user(conn)
             body = self.read_json()
@@ -2339,6 +2368,17 @@ class Handler(BaseHTTPRequestHandler):
             audit(conn, u["id"], "live.settings.update", "settings", "source-z-live", {"keys": sorted(patch)})
             conn.commit()
             self.send_json(200, status_payload); return
+        if path == "/admin/deep-index" and method in ("GET", "POST"):
+            if method == "POST":
+                changed = deep_index.change(conn, u["id"], self.read_json())
+                audit(conn, u["id"], "live.settings.update", "settings", "deep-index", {"keys": changed})
+                conn.commit()
+            try:
+                account = legacy_admin_call("GET", "/api/admin/deep-index", timeout=30.0)
+            except ApiError as silent:
+                account = {"has_key": True, "credit": None, "error": silent.message}
+            credit = account.get("credit")
+            self.send_json(200, {**deep_index.overview(conn), "has_key": account.get("has_key"), "credit": None if credit is None else deep_index.dollars(credit), "error": account.get("error")}); return
         if path == "/admin/manycopies" and method == "GET":
             self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
         if path == "/admin/manycopies" and method == "POST":

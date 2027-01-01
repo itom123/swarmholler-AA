@@ -1,6 +1,7 @@
 import type { SectionId } from './section-spy'
 
 const KEY = 'swarmholler.sections'
+const DEEP_KEY = 'swarmholler.deep'
 const OFF_AT_FIRST: readonly SectionId[] = ['sec-github']
 
 export type Choice = Partial<Record<SectionId, boolean>>
@@ -16,6 +17,18 @@ export function readChoice(store: Store | undefined): Choice {
 
 export function saveChoice(store: Store | undefined, choice: Choice): void {
   try { store?.setItem(KEY, JSON.stringify(choice)) } catch { }
+}
+
+export const readDeep = (store: Store | undefined): boolean => { try { return store?.getItem(DEEP_KEY) === 'on' } catch { return false } }
+export function saveDeep(store: Store | undefined, deep: boolean): void {
+  try { store?.setItem(DEEP_KEY, deep ? 'on' : 'off') } catch { }
+}
+
+export type IndexMode = 'off' | 'on' | 'deep'
+
+export function nextIndex(mode: IndexMode, canDeepen: boolean, isLast: boolean): IndexMode {
+  if (mode === 'on' && canDeepen) return 'deep'
+  return mode === 'off' || isLast ? 'on' : 'off'
 }
 
 export function shownSections(choice: Choice, present: readonly SectionId[]): SectionId[] {

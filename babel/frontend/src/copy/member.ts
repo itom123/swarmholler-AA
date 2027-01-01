@@ -25,6 +25,8 @@ export const MB = {
     username: 'Username',
     storage: 'Storage',
     storageUsed: '{used} of {quota}',
+    deepIndex: 'Deep Index',
+    deepLeft: '{left} of {limit} left today',
     all: 'All',
     empty: 'Your vault is empty',
     vaultFilter: 'Vault filter',

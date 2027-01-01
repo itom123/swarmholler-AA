@@ -8,7 +8,7 @@ By default, non-loopback clients are accepted only from a local `/24`; `--allow-
 
 ## What a reachable allowed client can do
 
-- Search local catalogs and call remote lookup (`POST /archive`), subject to a per-IP rate limit (one start per 2 s, 60/hour). Remote lookup can spend the operator's upstream credit.
+- Search local catalogs and call the Deep Index (`POST /archive`), subject to a rate limit for each client (one start per second, 60/hour). The Deep Index spends the operator's upstream credit. Through Babel, each member also has a daily budget ([DEEP_INDEX.md](DEEP_INDEX.md)).
 - Queue jobs; queueing does not require a client token, but `GET /api/jobs` and `DELETE /api/jobs` require a nonblank client identifier.
 - Read `GET /api/jobs/<id>` and fetch `GET /api/jobs/<id>/file` if it knows the 122-bit job ID. These are capability links and are not client-token checked. Job IDs are not enumerable through the list route without a client token.
 - Read `/api/info`, `/api/health`, `/status`, `/catalogs`, and `/search`.

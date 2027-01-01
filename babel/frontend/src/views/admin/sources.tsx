@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { Chip, Empty, Facts, Panel, Stamp, TextArea, TextField, type ChipTone } from '@/ui/kit'
 import { copiesFacts, CopiesSwitches, hostFacts, LiveSwitches, SourceChip } from '@/ui/LiveControls'
 import { MoreMenu } from '@/ui/MoreMenu'
+import { DeepIndexPanel, type DeepHost } from './deep-index'
 
 type Account = {
   alias: string
@@ -32,6 +33,7 @@ const SZ = AD.sourcez
 const H = LZ.host
 const PATH = '/api/v2/admin/live'
 const COPIES_PATH = '/api/v2/admin/manycopies'
+const DEEP_PATH = '/api/v2/admin/deep-index'
 const SHOWN = 12
 const time = (value?: string | null) => (value ? Date.parse(value) : 0)
 
@@ -62,10 +64,11 @@ const toldOf = (operation = '', how?: string, results?: number | null, ms?: numb
   how: [how, results != null && SZ.results(results), ms != null && `${ms} ms`].filter((part) => part && part !== 'ok').join(' · '),
 })
 
-function happened(live: LiveHost | null, copies: CopiesHost | null): Event[] {
+function happened(live: LiveHost | null, copies: CopiesHost | null, deep: DeepHost | null): Event[] {
   return [
     ...(live?.events ?? []).map((event) => ({ source: H.title, at: event.ts * 1000, ...toldOf(event.operation, event.exit_class ?? event.outcome, event.result_count, event.duration_ms) })),
     ...(copies?.events ?? []).map((event) => ({ source: MC.title, at: event.at * 1000, ...toldOf(event.op, event.exit_class, event.rows, event.duration_ms) })),
+    ...(deep?.events ?? []).map((event) => ({ source: AD.deep.title, at: Date.parse(event.at), ...toldOf('search', AD.deep.outcome[event.outcome] ?? event.outcome, event.results, event.duration_ms) })),
   ].sort((a, b) => b.at - a.at).slice(0, SHOWN)
 }
 
@@ -73,13 +76,14 @@ export function SourcesPage() {
   const [live, setLive] = useState<LiveHost | null>(null)
   const [pool, setPool] = useState<Pool | null>(null)
   const [copies, setCopies] = useState<CopiesHost | null>(null)
+  const [deep, setDeep] = useState<DeepHost | null>(null)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<Open>(null)
 
   const load = useCallback(async () => {
     setFailed(false)
-    const got = await Promise.allSettled([send(PATH, 'GET').then(setLive), send(`${PATH}/accounts`, 'GET').then(setPool), send(COPIES_PATH, 'GET').then(setCopies)])
+    const got = await Promise.allSettled([send(PATH, 'GET').then(setLive), send(`${PATH}/accounts`, 'GET').then(setPool), send(COPIES_PATH, 'GET').then(setCopies), send(DEEP_PATH, 'GET').then(setDeep)])
     setFailed(got[0].status === 'rejected' && got[2].status === 'rejected')
   }, [])
   useEffect(() => { void load() }, [load])
@@ -102,9 +106,10 @@ export function SourcesPage() {
 
   const accounts = pool?.accounts ?? []
   const attention = accounts.filter(lookOf).length
-  const events = happened(live, copies)
+  const events = happened(live, copies, deep)
   const save = (patch: Partial<LiveFlags>) => run(send(PATH, 'POST', patch), (next: LiveHost | LiveFlags) => setLive((now) => ('flags' in next ? next : now && { ...now, flags: next })), H.saved)
   const saveCopies = (patch: Partial<CopiesFlags>) => run(send(COPIES_PATH, 'POST', patch), setCopies, H.saved)
+  const saveDeep = (patch: Partial<DeepHost['flags']>) => run(send(DEEP_PATH, 'POST', patch), setDeep, H.saved)
   const account = (path: string, done: string, method = 'POST') => run(send(`${PATH}/accounts${path}`, method, method === 'POST' ? {} : undefined), setPool, done)
   const menu = (name: string, path: string, show: (answer: LiveHost & CopiesHost) => void) => (
     <MoreMenu
@@ -196,6 +201,7 @@ export function SourcesPage() {
           </div>
         )}
       </Panel>
+      {deep && <DeepIndexPanel host={deep} busy={busy} onSave={(patch) => saveDeep(patch).catch(() => {})} />}
       <Panel title={AD.overview.activity}>
         {events.length === 0 ? <Empty title={AD.overview.noActivity} /> : (
           <div className="librarian-activity">

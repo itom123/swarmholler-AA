@@ -30,8 +30,9 @@ SAME_ANSWER_SECONDS = 86_400
 
 
 class ScryError(ValueError):
-    def __init__(self, code=""):
+    def __init__(self, code="", spent=0):
         self.code = code
+        self.spent = spent
         self.status, message = REFUSALS.get(code, DOWN)
         super().__init__(message)
 
@@ -66,12 +67,29 @@ def read_answer(raw):
     result = json.loads(raw)["result"]
     text = result["content"][0]["text"]
     if result.get("isError") or text.startswith('{"error"'):
-        body, _ = json.JSONDecoder().raw_decode(text)
-        raise ScryError(body["error"]["code"])
+        refusal = json.JSONDecoder().raw_decode(text)[0]["error"]
+        raise ScryError(refusal["code"], (refusal.get("details") or {}).get("spend_nanodollars") or 0)
     return text
 
 
 def scry_sql(sql, max_seconds):
+    return ask_scry(
+        "sql",
+        {
+            "sql": sql,
+            "max_seconds": max_seconds,
+            "budget_nanodollars": BUDGET_NANODOLLARS,
+            "max_staleness_seconds": SAME_ANSWER_SECONDS,
+        },
+    )
+
+
+def scry_credit():
+    account = ask_scry("whoami", {})
+    return sum(int(value) for value in re.findall(r'"(?:scry_credit|promo_credit|paid)_balance_nanodollars":\s*(\d+)', account))
+
+
+def ask_scry(tool, arguments):
     key = scry_key()
     if not key:
         raise NoKey()
@@ -79,15 +97,7 @@ def scry_sql(sql, max_seconds):
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": {
-            "name": "sql",
-            "arguments": {
-                "sql": sql,
-                "max_seconds": max_seconds,
-                "budget_nanodollars": BUDGET_NANODOLLARS,
-                "max_staleness_seconds": SAME_ANSWER_SECONDS,
-            },
-        },
+        "params": {"name": tool, "arguments": arguments},
     }
     req = urllib.request.Request(
         "https://mcp.scry.io",
@@ -233,7 +243,7 @@ def record(row, requested_doi):
     return hit
 
 
-def lookup(q, title, author, limit, family="files", content_type=None):
+def lookup(q, title, author, limit, family="files", content_type=None, spent=None):
     if family not in FAMILIES:
         raise ValueError("Unknown Scry family")
     q = q.strip()
@@ -295,7 +305,14 @@ def lookup(q, title, author, limit, family="files", content_type=None):
         + f""" LIMIT {CONSIDERED})
     ORDER BY closeness DESC, title='' ASC, lengthUTF8(title) ASC, record_id ASC LIMIT {max(1, min(int(limit), 100))}"""
     )
-    result = json.loads(scry_sql(sql, max_seconds=10))
+    try:
+        result = json.loads(scry_sql(sql, max_seconds=10))
+    except ScryError as refused:
+        if spent is not None:
+            spent.append(refused.spent)
+        raise
+    if spent is not None:
+        spent.append(result.get("spend_nanodollars") or 0)
     if result.get("deadline_partial"):
         print("Scry timed out. Results may be incomplete.", file=sys.stderr)
     hits = [record(row, doi) for row in result["rows"]]

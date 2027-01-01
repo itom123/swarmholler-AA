@@ -1,0 +1,122 @@
+.guide.guide {
+  width: min(41rem, calc(100% - 2rem));
+}
+
+.guide__steps {
+  align-self: center;
+  border-radius: 999px;
+  background: linear-gradient(var(--track), var(--track));
+}
+
+.guide__steps .lens-tab__icon {
+  --orb: 26px;
+}
+
+.guide__steps.guide__steps .lens-tab {
+  flex-direction: row;
+  gap: var(--icon-gap);
+  min-width: 44px;
+  min-height: 40px;
+  padding: 0 14px 0 7px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.guide__stage {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  aspect-ratio: 820 / 430;
+  overflow: hidden;
+  border-radius: 20px;
+  box-shadow: 0 0 0 1px var(--line), 0 12px 32px -18px rgba(15, 18, 30, 0.5);
+}
+
+.guide__shot {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.guide__shot[data-shown='true'] {
+  opacity: 1;
+}
+
+.guide__shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.guide__spot {
+  position: absolute;
+  top: var(--wide-y);
+  left: var(--wide-x);
+  width: 42px;
+  height: 42px;
+  margin: -21px 0 0 -21px;
+  border: 2.5px solid var(--accent);
+  border-radius: 999px;
+  animation: guide-press 1.8s 0.3s ease-out infinite both;
+  pointer-events: none;
+}
+
+.guide__spot[data-step='budget'] {
+  width: 94%;
+  height: 44px;
+  margin: -22px 0 0 -47%;
+  border-radius: 14px;
+  animation: guide-row 0.5s 0.3s ease-out both;
+}
+
+.guide__words {
+  display: grid;
+  gap: 4px;
+  outline: none;
+}
+
+.guide__text.guide__text {
+  min-height: 40px;
+  margin: 0;
+}
+
+@keyframes guide-press {
+  0% { opacity: 0; transform: scale(1.5); }
+  35% { opacity: 1; transform: scale(0.86); }
+  50% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.25); }
+}
+
+@keyframes guide-row {
+  from { opacity: 0; transform: scale(1.04); }
+}
+
+@media (max-width: 639px) {
+  .guide__steps.guide__steps .lens-tab:not([aria-selected='true']) {
+    padding: 0;
+  }
+
+  .guide__stage {
+    aspect-ratio: 390 / 330;
+  }
+
+  .guide__spot {
+    top: var(--narrow-y);
+    left: var(--narrow-x);
+  }
+
+  .guide__text.guide__text {
+    min-height: 60px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guide__shot {
+    transition: none;
+  }
+
+  .guide__spot {
+    animation: none;
+  }
+}
