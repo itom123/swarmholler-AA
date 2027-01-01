@@ -1,13 +1,12 @@
 import { ICON, nameIt } from '../js/icons.js'
 import { call } from './account.js'
-import { isLine, openingsOf, partsOf, plainLine } from './excerpt.js'
+import { isLine, partsOf, plainLine } from './excerpt.js'
 import { itemOf } from './forms.js'
 import { host } from './realm.js'
 import { twoPresses } from './signs.js'
 import { translation } from './translate.js'
 
 const PAUSE_MS = 900
-const SEEK_MS = 160
 const KEPT = 24
 const RELEASE = ['pointerup', 'pointercancel', 'mouseup', 'click']
 const RELEASE_MS = 60
@@ -29,27 +28,6 @@ const ORB = `<svg class="orb" viewBox="0 0 24 24" fill="none" aria-hidden="true"
 </svg>`
 
 const RING = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="way" cx="12" cy="12" r="9"/><circle class="gone" cx="12" cy="12" r="9" pathLength="1"/></svg>'
-
-export function seek({ reader, ui }, line) {
-  const { visit, text } = reader
-  if (!text) return
-  const openings = openingsOf(line)
-  let stop = () => {}
-  if (ui.panelMode) ui.closePanel()
-  const look = () => {
-    if (!reader.isOpen || reader.visit !== visit) return stop()
-    if (reader.phase !== 'reading') return void setTimeout(look, SEEK_MS)
-    const at = openings.findIndex((words) => text.find(words, 1).length)
-    if (at < 0 || at && !text.ready) return text.ready && stop()
-    stop()
-    reader.lookFor(openings[at])
-    reader.goToFind(0)
-    ui.syncFinder()
-  }
-  text.hurry()
-  stop = text.onRead(look)
-  look()
-}
 
 function swallowRelease() {
   const end = () => { for (const name of RELEASE) removeEventListener(name, swallow, true) }
