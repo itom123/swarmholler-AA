@@ -259,7 +259,8 @@ svg.orb.orb svg {
   border-radius: inherit;
   background: conic-gradient(from -45deg, #7c5cff, #ffb52e, #ff3fa4, #12c8ff, #7c5cff);
   filter: blur(8px);
-  animation: deep-breath 3.6s ease-in-out infinite;
+  opacity: 0.75;
+  animation: deep-dawn 0.7s ease-out;
 }
 
 .section-filter > * > .section-filter__rim {
@@ -270,8 +271,9 @@ svg.orb.orb svg {
   border-radius: 0 999px 999px 0;
   background: linear-gradient(90deg, transparent, rgba(124, 92, 255, 0.9) 34%, rgba(255, 63, 164, 0.85) 62%, rgba(255, 181, 46, 0.85) 84%, rgba(18, 200, 255, 0.8));
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0.75;
   pointer-events: none;
-  animation: deep-rim 3.6s ease-in-out infinite;
+  animation: deep-dawn 0.7s ease-out;
 }
 
 .section-chip[data-deep] .section-chip__word {
@@ -279,27 +281,23 @@ svg.orb.orb svg {
   z-index: 1;
 }
 
-.section-chip[data-deep] .orb__lights {
-  transform-origin: 12px 12px;
-  animation: deep-turn 16s linear infinite;
+.section-chip[data-deep][aria-busy='true'] .section-chip__orb::before,
+.section-filter:has([data-deep][aria-busy='true']) .section-filter__rim {
+  animation: deep-breath 1.8s ease-in-out infinite;
 }
 
 .section-chip[data-deep] .orb__shine {
   animation: deep-shine 0.9s 0.15s ease-out both;
 }
 
+@keyframes deep-dawn {
+  from { opacity: 0; }
+  50% { opacity: 1; }
+}
+
 @keyframes deep-breath {
-  0%, 100% { opacity: 0.5; transform: scale(0.94); }
-  50% { opacity: 0.85; transform: scale(1.06); }
-}
-
-@keyframes deep-rim {
   0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.85; }
-}
-
-@keyframes deep-turn {
-  to { transform: rotate(360deg); }
+  50% { opacity: 1; }
 }
 
 @keyframes deep-shine {
@@ -388,11 +386,9 @@ svg.orb.orb svg {
     transition: none;
   }
 
-  .section-chip[aria-busy='true'] .section-chip__orb::after,
-  .section-filter > * > .section-filter__rim,
-  .section-chip[data-deep] .section-chip__orb::before,
-  .section-chip[data-deep] .orb__lights,
-  .section-chip[data-deep] .orb__shine {
-    animation: none;
+  .section-filter *,
+  .section-filter *::before,
+  .section-filter *::after {
+    animation: none !important;
   }
 }

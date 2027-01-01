@@ -59,9 +59,7 @@ function GlowingOrb({ paint, icon: Icon }: { paint: string; icon: SourceIcon }) 
       </linearGradient>
       <clipPath id={`${paint}-ball`}><circle cx="12" cy="12" r="12" /></clipPath>
       <circle cx="12" cy="12" r="12" fill="#f3eeff" />
-      <g className="orb__lights">
-        {LIGHTS.map(({ hue }, i) => <circle key={hue} cx="12" cy="12" r="12" fill={`url(#${paint}-${i})`} />)}
-      </g>
+      {LIGHTS.map(({ hue }, i) => <circle key={hue} cx="12" cy="12" r="12" fill={`url(#${paint}-${i})`} />)}
       <circle cx="12" cy="12" r="12" fill={`url(#${paint}-core)`} />
       <g clipPath={`url(#${paint}-ball)`}>
         <rect className="orb__shine" x="-16" y="-6" width="10" height="36" fill={`url(#${paint}-shine)`} />
