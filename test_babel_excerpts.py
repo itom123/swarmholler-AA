@@ -191,6 +191,15 @@ class Excerpts(unittest.TestCase):
         self.work()
         self.assertEqual(self.left(), {new})
 
+    def test_a_private_copy_with_marks_or_a_thesis_does_not_become_public(self):
+        for drawn, extra, gone in ((True, "{}", []), (False, '{"thesis_file": "x"}', ["The Clean Book"]), (False, "{}", ["The Clean Book"])):
+            self.setUp()
+            self.add("The Clean Book", BOOK[:28], visibility="public")
+            own = self.add("The Book of the Librarian", BOOK, extra=extra)
+            with self.subTest(drawn=drawn, extra=extra), mock.patch.object(self.lane, "has_drawings", lambda item: drawn and item["id"] == own):
+                self.assertEqual(self.work(), gone)
+                self.assertEqual(self.conn.execute("SELECT visibility FROM items WHERE id=?", (own,)).fetchone()[0], "public" if gone and extra == "{}" else "private")
+
     def test_the_copy_that_somebody_uses_stays(self):
         old = self.add("The Whole Book", BOOK, visibility="public")
         new = self.add("The Whole Book", BOOK)

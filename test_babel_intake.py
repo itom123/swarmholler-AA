@@ -23,8 +23,12 @@ import book_text  # noqa: E402
 import details  # noqa: E402
 import excerpts  # noqa: E402
 import intake  # noqa: E402
+import published  # noqa: E402
 import remarkable  # noqa: E402
 import server  # noqa: E402
+
+
+TITLE_PAGE = "A Study of Gardens by Ada Maker. A thesis submitted in partial fulfilment of the requirements of Made University for the degree of Doctor of Philosophy. November 2016"
 
 
 def tearDownModule():
@@ -33,7 +37,7 @@ def tearDownModule():
 
 class Reader:
     child, data = None, None
-    share, trouble, drawn = 1.0, None, 0
+    share, trouble, drawn, front = 1.0, None, 0, ()
 
     def ask(self, task, path, wanted=None):
         if self.trouble:
@@ -42,7 +46,7 @@ class Reader:
             return {"drawn": self.drawn}
         if task == "share":
             return {"pages": 500, "letters": 700_000, "share": self.share}
-        return {"pages": 80, "letters": 120_000, "passages": ["made up words"] * 60, "is_pdf": True, "front": []}
+        return {"pages": 80, "letters": 120_000, "passages": ["made up words"] * 60, "is_pdf": True, "front": list(self.front)}
 
     def interrupt(self):
         pass
@@ -102,16 +106,34 @@ class Intake(unittest.TestCase):
         self.assertEqual(self.lane.left_out, ["Invented Loam: The Future of Gardens"])
 
     def test_a_new_book_becomes_public_only_after_the_check(self):
+        self.be_librarian()
         self.add("Another Tale", range(5000, 7000), authors='["Bo Other"]', year=1999, publisher="Made")
         self.reader.share = 0.0
         item_id = self.add("A New Tale", range(300), arrival="waiting", authors='["Ada Maker"]', year=2020, publisher="Made")
-        self.lane.step(self.conn)
-        item = self.item(item_id)
-        self.assertEqual((item["visibility"], item["extra"]["arrival"], bool(item["published_at"])), ("public", "checked", True))
+        states = []
+        for _ in range(2):
+            self.lane.step(self.conn)
+            item = self.item(item_id)
+            states.append((item["visibility"], item["extra"]["arrival"], bool(item["published_at"])))
+        self.assertEqual(states, [("private", "checked", False), ("public", "checked", True)])
 
-    def own(self, title="A Book of the Librarian", **columns):
+    def test_a_new_file_from_google_drive_with_marks_or_a_thesis_stays_private(self):
+        self.be_librarian()
+        self.reader.share = 0.0
+        for drawn, front, reason in ((2, (), intake.MARKED), (0, (TITLE_PAGE,), intake.THESIS)):
+            self.reader.drawn, self.reader.front = drawn, front
+            item_id = self.add("A New Tale", range(300), arrival="waiting", authors='["Ada Maker"]', year=2020, publisher="Made")
+            self.lane.step(self.conn), self.lane.step(self.conn)
+            item = self.item(item_id)
+            with self.subTest(reason=reason):
+                self.assertEqual((item["visibility"], item["extra"]["arrival"], reason in item["extra"]), ("private", "checked", True))
+
+    def be_librarian(self):
         if not self.conn.execute("SELECT 1 FROM audit_log WHERE action='user.bootstrap_admin'").fetchone():
             server.audit(self.conn, 1, "user.bootstrap_admin", "user", 1)
+
+    def own(self, title="A Book of the Librarian", **columns):
+        self.be_librarian()
         return self.add(title, **{"visibility": "private", "authors": '["Ada Maker"]', "year": 2020, "publisher": "Made", **columns})
 
     def seen(self, item_id):
@@ -125,10 +147,55 @@ class Intake(unittest.TestCase):
         said = self.conn.execute("SELECT detail_json FROM audit_log WHERE action='item.publish' AND target_id=?", (item_id,)).fetchone()
         self.assertEqual(json.loads(said["detail_json"]), {"by": "intake"})
 
+    def test_an_article_of_the_librarian_becomes_public_by_itself(self):
+        self.assertEqual(self.seen(self.own("An Article", kind="journal", journal_name="Made Studies")), "public")
+
+    def test_a_thesis_never_becomes_public_by_itself(self):
+        self.reader.front = ("", TITLE_PAGE)
+        by_page = [self.own("A Study of Gardens"), self.own("A Study of Loam", kind="journal")]
+        self.assertEqual({self.seen(item_id) for item_id in by_page}, {"private"})
+        self.reader.front = ()
+        by_details = self.own("A Study of Sand", description="A doctoral dissertation on made up sand.")
+        self.assertEqual((self.seen(by_details), self.seen(by_details)), ("private", "private"))
+        self.assertEqual((self.lane.private[intake.THESIS], self.lane.step(self.conn)), (["A Study of Gardens", "A Study of Loam", "A Study of Sand"], False))
+        told = []
+        self.lane.tells_at = 0.0
+        with mock.patch.object(intake.notices, "tell", lambda *words: told.append(words)):
+            self.lane.tell(), self.lane.tell()
+        self.assertEqual([len(words[1]) for words in told], [3])
+
+    def test_the_title_page_of_a_thesis_is_known(self):
+        for page, wanted in (
+            (TITLE_PAGE, True),
+            ("A$Study$of$Loam by$Ada$Maker A$Dissertation$submitted$to$the$Faculty$of$the$Graduate$School,$Made$University", True),
+            ("Submitted in accordance with the requirements for the degree of Doctor of Philosophy\nThe University of Made Up", True),
+            ("4 Doctoral Dissertation in Garden Studies. Dissertation series: Loam. " + "Made up words of the imprint. " * 20, True),
+            ("Loam and Sand\nAda Maker\nPhD thesis, Made University, 2015", True),
+            ("Inaugural-Dissertation zur Erlangung der Doktorwürde, vorgelegt von Ada Maker", True),
+            ("Thèse pour obtenir le grade de docteur, présentée par Ada Maker", True),
+            ("某某大学 博士学位论文 花园研究 研究生：某某 指导教师：某某", True),
+            ("After writing my PhD thesis, I thought I would never write a book again. " + "Made up words of a preface. " * 30, False),
+            ("为了准备博士论文，我重拾这条线索并再次回到花园。" * 20, False),
+            ("This thesis of natural law is well known, and it was presented at length by others.", False),
+            ("Loam: Published by Made Press. First written as a doctoral thesis. " + "Made up words of the imprint. " * 20, False),
+            ("A foreword. This book is a dissertation submitted to the Faculty of Made University. " + "Made up words of a foreword. " * 60, False),
+        ):
+            with self.subTest(page=page[:60]):
+                self.assertEqual(published.is_thesis(["", page]), wanted)
+        self.assertFalse(published.is_thesis([""] * published.TITLE_PAGES + [TITLE_PAGE]))
+
+    def test_details_that_call_the_work_a_thesis_are_known(self):
+        for said, wanted in (
+            ("A doctoral dissertation in garden studies.", True), ("PhD thesis, Made University", True), ("A Made University doctoral dissertation", True), ("Master’s thesis", True),
+            ("First written as a doctoral dissertation and published later.", False), ("A guide to the doctoral thesis.", False), ("A study based on a PhD thesis.", False), (None, False),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(published.calls_itself_a_thesis(None, said), wanted)
+
     def test_a_file_with_marks_stays_private_and_is_named_once(self):
         self.reader.drawn = 3
         item_id = self.own()
-        self.assertEqual((self.seen(item_id), self.lane.marked), ("private", ["A Book of the Librarian"]))
+        self.assertEqual((self.seen(item_id), self.lane.private[intake.MARKED]), ("private", ["A Book of the Librarian"]))
         self.reader.drawn = 0
         self.assertEqual(self.seen(item_id), "private")
         self.conn.execute("UPDATE item_files SET sha256=? WHERE item_id=?", ("ab" * 32, item_id))
@@ -143,7 +210,7 @@ class Intake(unittest.TestCase):
 
     def test_what_a_person_or_the_rules_keep_private_stays(self):
         kept = [
-            self.own("Private again", published_at=server.now_iso()), self.own("An article", kind="journal"), self.own("In the trash", deleted_at=server.now_iso()),
+            self.own("Private again", published_at=server.now_iso()), self.own("An article again", kind="journal", published_at=server.now_iso()), self.own("In the trash", deleted_at=server.now_iso()),
             self.own("Without details", state="queued"), self.own("To be reviewed", state="review"),
         ]
         waits = self.own("Not compared yet")

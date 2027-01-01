@@ -82,6 +82,10 @@ def is_closed(item: sqlite3.Row) -> bool:
     return extra_of(item).get("route") == "wifi" or extra_of(item).get("arrival") == "waiting"
 
 
+def opens(kept: sqlite3.Row, spare: sqlite3.Row) -> bool:
+    return spare["visibility"] == "public" and kept["visibility"] != "public" and "thesis_file" not in extra_of(kept)
+
+
 def choose(conn: sqlite3.Connection, one: sqlite3.Row, two: sqlite3.Row, words: tuple[int, int], has_drawings: Callable[[sqlite3.Row], bool]) -> tuple[sqlite3.Row, sqlite3.Row] | None:
     if any(is_closed(item) or was_restored(conn, item) for item in (one, two)):
         return None
@@ -93,7 +97,7 @@ def choose(conn: sqlite3.Connection, one: sqlite3.Row, two: sqlite3.Row, words: 
     first, second = sorted(((one, words[0]), (two, words[1])), key=worth)
     for (kept, size), (spare, other) in ((first, second), (second, first)):
         is_free = other <= size * FULLER and not has_reader(conn, spare)
-        if is_free and not (spare["storage_key"].startswith(server.UPLOAD_KEY_PREFIX) and has_drawings(spare)):
+        if is_free and not (spare["storage_key"].startswith(server.UPLOAD_KEY_PREFIX) and has_drawings(spare)) and not (opens(kept, spare) and has_drawings(kept)):
             return kept, spare
     return None
 
@@ -106,7 +110,7 @@ def merge(conn: sqlite3.Connection, kept: sqlite3.Row, spare: sqlite3.Row) -> bo
         if not moved:
             return False
         taken = {field: spare[field] for field in FILLED if kept[field] in (None, "", "[]") and spare[field] not in (None, "", "[]")} if kept["kind"] == spare["kind"] else {}
-        if spare["visibility"] == "public" and kept["visibility"] != "public":
+        if opens(kept, spare):
             taken = {**taken, "visibility": "public", "published_at": now}
         if taken:
             conn.execute(f"UPDATE items SET {', '.join(f'{field}=?' for field in taken)}, updated_at=? WHERE id=?", (*taken.values(), now, kept["id"]))
