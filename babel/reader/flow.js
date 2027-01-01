@@ -414,12 +414,15 @@ function isVerse(lines, { left, right }, edge) {
   return short >= VERSE_SHORT * lines.length && lines.filter(({ text }) => CAPITAL.test(text)).length >= VERSE_SHORT * lines.length
 }
 
+const spreadOf = (values) => Math.max(...values) - Math.min(...values)
+
 function alignOf(lines, { left, right }) {
   const [before, after] = [Math.min(...lines.map((line) => edgeOf(line) - left)), Math.min(...lines.map(({ x1 }) => right - x1))]
   const wide = right - left
   const isStraight = lines.length > 2 && Math.max(...lines.slice(1).map(({ x0 }) => x0)) - Math.min(...lines.slice(1).map(({ x0 }) => x0)) < STRAIGHT
   if (!isStraight && Math.min(before, after) > 0.04 * wide && Math.abs(before - after) < 0.06 * wide) return 'middle'
-  return !isStraight && before > 0.25 * wide && after < 0.03 * wide ? 'right' : 'left'
+  const isEvenRight = spreadOf(lines.map(({ x1 }) => x1)) <= Math.max(STRAIGHT, spreadOf(lines.map(({ x0 }) => x0)))
+  return !isStraight && isEvenRight && before > 0.25 * wide && after < 0.03 * wide ? 'right' : 'left'
 }
 
 function isUnder(line, before) {

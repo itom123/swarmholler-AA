@@ -290,3 +290,12 @@ test('a right column with a straight edge is set from its left, also below a tit
   assert.ok(right.column.left > 0.5)
 })
 
+test('a small text at the right edge is set from the right only if its right edge is the even one', () => {
+  const body = [...LONG, ...NEXT].map((text, k) => ({ text, base: 0.5 + 0.022 * k }))
+  const label = (edges) => blocksOf(page([...body, ...edges.map(([x0, x1], k) => ({ text: ['Lamps of the harbour', 'boats along the wall', 'and bells of the town'][k], x0, x1, h: 0.009, base: 0.3 + 0.011 * k }))])).at(-1)
+  const ragged = label([[0.7, 0.84], [0.7, 0.89], [0.708, 0.86]])
+  assert.equal(ragged.align, 'left')
+  assert.ok(ragged.column.left > 0.69)
+  assert.equal(label([[0.76, 0.89], [0.7, 0.89], [0.73, 0.89]]).align, 'right')
+})
+
