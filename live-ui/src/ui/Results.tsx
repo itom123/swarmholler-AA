@@ -5,6 +5,7 @@ import { T, fill, pad } from '@/library/copy'
 import { deedsFor, detailsOfRecord, formatOf, isTaken, kindOf, namesOfRecord, type Deed, type Vault } from '@/library/found'
 import { foundAs } from '@/library/found-name'
 import { shortAuthors } from '@/library/names'
+import { formatSize } from '@/library/size'
 import type { Action, LibraryRecord, Source } from '@/library/types'
 import type { ActState, FailKind, Library } from '@/library/useLibrary'
 import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, IndexIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
@@ -228,8 +229,10 @@ export function RecordCard({
           {rec.type && <li className="chip">{rec.type}</li>}
           {rec.year && <li className="chip">{rec.year}</li>}
           {rec.language && <li className="chip">{rec.language}</li>}
+          {rec.size && <li className="chip">{formatSize(rec.size)}</li>}
           {first && <HereChip vault={found?.vault} names={namesOfRecord(rec)} details={detailsOfRecord(rec, first)} />}
           {rec.seeders === 0 && <li className="chip chip--warn">{T.noSeeds}</li>}
+          {rec.deep && <li className="chip chip--scry">{T.scry}</li>}
         </ul>
         {note?.note && (
           <p className="live" aria-live="polite" data-tone={note.tone ?? 'busy'}>

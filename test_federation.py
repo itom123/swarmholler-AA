@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import actions
+import archive_map
+import byteoffset_index
 import federation
 import releases
 import scimag
@@ -52,6 +54,26 @@ class Routing(unittest.TestCase):
         with patch.object(scry_lookup, "lookup", side_effect=lambda *a: found[a[4]]):
             rows = federation.remote("Ada Maker Glass Towns", "", "", 10)
         self.assertEqual([hit["record_id"] for hit in rows], ["1", "3", "5", "2"])
+
+    def test_a_row_gets_the_size_that_this_computer_knows(self):
+        rows = [
+            {"md5": "listed", "btih": "a"},
+            {"md5": "packed", "btih": "a"},
+            {"md5": "unknown", "btih": "a"},
+            {"md5": "listed", "btih": "a", "filesize": 7},
+            {"md5": "listed", "btih": "a", "filesize_reported": 8},
+            {"title": "A card without a file"},
+            {"doi": "10.1/one"},
+        ]
+        with (
+            patch.object(archive_map, "size", side_effect={"listed": 100}.get),
+            patch.object(byteoffset_index, "size", side_effect={"packed": 200}.get),
+            patch.object(archive_map, "release_meta", return_value=None),
+            patch.object(federation.aa_dois, "contains", return_value=False),
+            patch.object(scimag, "lookup", return_value=[{"md5": "b", "filesize": 300}]),
+        ):
+            federation.enrich(rows, None)
+        self.assertEqual([row.get("filesize") for row in rows], [100, 200, None, 7, None, None, 300])
 
     def ordered(self, *books, asked=()):
         rows = [self.remote_hit(number, title, author) for number, (title, author) in enumerate(books)]

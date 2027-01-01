@@ -28,6 +28,7 @@ const DEEP_KEPT = 40
 const REQUEST_TIMEOUT_MS = 8000
 const DEEP_CODE = 'D6'
 const DEEP_CATALOG = 'archive'
+const SCRY_CREDIT = 'Data via Scry'
 const DEEP_SILENT = 'The Deep Index did not answer.'
 const DEEP_CLOSED = [402, 403]
 
@@ -206,6 +207,9 @@ function mapRecord(row: RawRow, selectedCode: string, position: number): Library
     links.push({ label: 'External copy', href: `https://www.gutenberg.org/ebooks/${-row.source_id}`, external: true })
   }
 
+  const deep = selectedCode === DEEP_CODE
+  if (deep) links.push({ label: SCRY_CREDIT, href: 'https://scry.io', external: true })
+
   let note: string | undefined
   if (Array.isArray(row.scimag) && row.scimag.length > 0) {
     note = row.scimag_match === true ? 'Alternate copy matched to this record.' : 'Alternate record available.'
@@ -224,7 +228,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number): Library
   return {
     key,
     source: origin,
-    ...(selectedCode === DEEP_CODE && { deep: true as const }),
+    ...(deep && { deep: true as const }),
     sources: selectedCode === 'D0' ? [origin] : undefined,
     title: plainTitle(text(row.title)) || 'Untitled',
     authors: author ? [author] : [],

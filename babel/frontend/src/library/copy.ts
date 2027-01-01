@@ -82,6 +82,7 @@ export const T = {
   copied: 'Checksum copied.',
   copyFailed: 'Could not copy.',
   noSeeds: 'No seeds',
+  scry: 'Scry',
   note: {
     sending: 'Queuing…',
     queued: 'In Downloads',

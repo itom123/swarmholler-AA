@@ -270,6 +270,16 @@ def sources(book_search, digest, native_cache=None):
     return viable
 
 
+def file_size(row):
+    import archive_map
+    import byteoffset_index
+
+    if digest := row.get("md5"):
+        return archive_map.size(digest) or byteoffset_index.size(digest)
+    copies = row.get("scimag") or []
+    return copies[0].get("filesize", 0) if len(copies) == 1 else 0
+
+
 def enrich(rows, book_search):
     import scimag
 
@@ -324,4 +334,6 @@ def enrich(rows, book_search):
 
             meta = archive_map.release_meta(row["btih"]) or {}
             row.setdefault("seeders", int(meta.get("seeders") or 0))
+        if not (row.get("filesize") or row.get("filesize_reported")) and (size := file_size(row)):
+            row["filesize"] = size
     return rows
