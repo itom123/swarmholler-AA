@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { readChoice, saveChoice, shownSections, turn, type Choice } from './section-filter'
+import { readChoice, readDeep, saveChoice, saveDeep, shownSections, turn, type Choice } from './section-filter'
 import type { SectionId } from './section-spy'
 
 const store = () => { try { return window.localStorage } catch { return undefined } }
@@ -18,4 +18,18 @@ export function useSections(present: readonly SectionId[]) {
     setChoice(next)
   }, [choice, present])
   return { on, toggle }
+}
+
+export function useDeep() {
+  const [deep, setDeep] = useState(() => readDeep(store()))
+  useEffect(() => {
+    const look = () => setDeep(readDeep(store()))
+    window.addEventListener('storage', look)
+    return () => window.removeEventListener('storage', look)
+  }, [])
+  const deepen = useCallback((next: boolean) => {
+    saveDeep(store(), next)
+    setDeep(next)
+  }, [])
+  return { deep, deepen }
 }

@@ -24,7 +24,7 @@ Attribution and update steps: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTIC
 | Call | Request |
 |---|---|
 | `sources()` | `GET /catalogs` |
-| `search()` | `GET /search?catalog=…&offset=…&q=…&title=…&author=…`; `POST /archive` for `D6 · Remote` |
+| `search()` | `GET /search?catalog=…&offset=…&q=…&title=…&author=…`; with the Deep Index, `POST /archive` too |
 | `suggest()` | `GET /api/suggest?…` |
 | `queue()` | `POST /api/jobs` |
 | `jobs({ full })` | `GET /api/jobs?client=…&limit=14`, with `&since=<cursor>` for changes only |
@@ -33,7 +33,7 @@ Attribution and update steps: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTIC
 | live lookup | `GET /api/live/status`, `/api/live/search`, `/api/live/book` |
 | Many Copies | `GET /api/live/manycopies/status`, `/api/live/manycopies/search` |
 
-The page always searches all local indexes together. It shows no `D` codes. The remote index `D6` has one button, `Search remote`, at the Index section.
+The page always searches all local indexes together. It shows no `D` codes. The Deep Index (`D6`) is the glowing state of the Index icon: [`../docs/DEEP_INDEX.md`](../docs/DEEP_INDEX.md).
 
 ## Build
 

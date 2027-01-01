@@ -247,6 +247,66 @@ svg.orb.orb svg {
   --glow: rgba(60, 60, 67, 0.4);
 }
 
+.section-chip[data-deep] .section-chip__orb {
+  box-shadow: 0 0 7px rgba(255, 255, 255, 0.9), 0 3px 12px -2px rgba(124, 92, 255, 0.7);
+}
+
+.section-chip[data-deep] .section-chip__orb::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -8px;
+  border-radius: inherit;
+  background: conic-gradient(from -45deg, #7c5cff, #ffb52e, #ff3fa4, #12c8ff, #7c5cff);
+  filter: blur(8px);
+  animation: deep-breath 3.6s ease-in-out infinite;
+}
+
+.section-filter > * > .section-filter__rim {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 148px;
+  padding: 1px 1px 1px 0;
+  border-radius: 0 999px 999px 0;
+  background: linear-gradient(90deg, transparent, rgba(124, 92, 255, 0.9) 34%, rgba(255, 63, 164, 0.85) 62%, rgba(255, 181, 46, 0.85) 84%, rgba(18, 200, 255, 0.8));
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+  animation: deep-rim 3.6s ease-in-out infinite;
+}
+
+.section-chip[data-deep] .section-chip__word {
+  position: relative;
+  z-index: 1;
+}
+
+.section-chip[data-deep] .orb__lights {
+  transform-origin: 12px 12px;
+  animation: deep-turn 16s linear infinite;
+}
+
+.section-chip[data-deep] .orb__shine {
+  animation: deep-shine 0.9s 0.15s ease-out both;
+}
+
+@keyframes deep-breath {
+  0%, 100% { opacity: 0.5; transform: scale(0.94); }
+  50% { opacity: 0.85; transform: scale(1.06); }
+}
+
+@keyframes deep-rim {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+
+@keyframes deep-turn {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes deep-shine {
+  from { transform: skewX(-18deg) translateX(0); }
+  to { transform: skewX(-18deg) translateX(48px); }
+}
+
 .section-chip__on,
 .section-chip__off {
   display: grid;
@@ -303,6 +363,11 @@ svg.orb.orb svg {
     border-radius: 28px;
   }
 
+  .section-filter > * > .section-filter__rim {
+    width: 32%;
+    border-radius: 0 28px 28px 0;
+  }
+
   .section-chip.section-chip {
     flex: 1 1 0;
     flex-direction: column;
@@ -323,7 +388,11 @@ svg.orb.orb svg {
     transition: none;
   }
 
-  .section-chip[aria-busy='true'] .section-chip__orb::after {
+  .section-chip[aria-busy='true'] .section-chip__orb::after,
+  .section-filter > * > .section-filter__rim,
+  .section-chip[data-deep] .section-chip__orb::before,
+  .section-chip[data-deep] .orb__lights,
+  .section-chip[data-deep] .orb__shine {
     animation: none;
   }
 }

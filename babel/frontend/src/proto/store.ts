@@ -206,6 +206,8 @@ export type Backup = { name: string; size: number; trigger: 'manual' | 'before_w
 
 export type LibraryAccess = 'locked' | 'pending' | 'rejected' | 'granted'
 
+export type DeepBudget = { enabled: boolean; limit: number; left: number; resetAt: number; taught: boolean }
+
 export type State = {
   libraryAccess?: LibraryAccess
   loaded: boolean
@@ -219,6 +221,7 @@ export type State = {
   settings: Settings
   worker: WorkerHealth
   backups: Backup[]
+  deepIndex?: DeepBudget | null
   turnstileSiteKey?: string | null
   beta?: string[]
 }
@@ -473,6 +476,11 @@ export const actions = {
 
   async apply(note: string) {
     await changeAccess('/api/v2/auth/apply', { note: note.trim() || undefined })
+  },
+
+  async deepIndexTaught() {
+    const known = (s: State): State => (s.deepIndex ? { ...s, deepIndex: { ...s.deepIndex, taught: true } } : s)
+    await write(() => send('/api/v2/me/deep-index/taught', 'POST', {}), known).catch(() => {})
   },
 
   async signOut() {

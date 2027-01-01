@@ -7,6 +7,7 @@ import aa_dois
 from data_home import data_root
 
 ROOT = data_root()
+KNOWN_HERE = 500
 LOCAL = {
     "native": "native_aa",
     "books": "swarmholler",
@@ -117,20 +118,22 @@ def closest(rows):
         yield hit
 
 
-def remote(q, title, author, limit, family="all", content_type=None):
+def remote(q, title, author, limit, family="all", content_type=None, spent=None):
     from scry_lookup import ScryError, lookup, parse_doi, parse_isbn
 
-    if family != "all":
-        return lookup(q, title, author, limit, family, content_type)
+    if family not in ("all", "held"):
+        return lookup(q, title, author, limit, family, content_type, spent)
     families = ["journals"] if parse_doi(q) else ["files", "journals", "metadata"]
     if re.fullmatch(r"(?:md5:)?[a-f0-9]{32}", q, re.I):
         families = ["files", "journals"]
     elif parse_isbn(q):
         families = ["files", "metadata"]
+    if family == "held":
+        families = [name for name in families if name != "metadata"]
 
     def run(f):
         try:
-            return lookup(q, title, author, limit, f, content_type)
+            return lookup(q, title, author, limit, f, content_type, spent)
         except ScryError as refused:
             return refused
 
@@ -140,6 +143,32 @@ def remote(q, title, author, limit, family="all", content_type=None):
     if not groups:
         raise answers[0]
     return list(closest(merge(groups)))[:limit]
+
+
+def deeper(book_search, q, title, author, limit=60):
+    def here():
+        try:
+            return local(book_search, "all", q, title, author, limit=KNOWN_HERE)
+        except ValueError:
+            return []
+
+    spent = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        known = pool.submit(here)
+        try:
+            found = remote(q, title, author, limit, "held", spent=spent)
+            known = known.result()
+            if not found and not known:
+                return remote(q, title, author, limit, "metadata", spent=spent), sum(spent)
+        except ValueError as refused:
+            refused.spent = sum(spent)
+            raise
+    digests = {row["md5"] for row in known if row.get("md5")}
+    papers = {row["doi"] for row in known if row.get("doi")}
+    new = [row for row in found if (row["md5"] not in digests if row.get("md5") else row.get("doi") not in papers)]
+    enrich(new, book_search)
+    at_hand = [row for row in new if row.get("btih") or row.get("doi")]
+    return at_hand or ([] if known else new), sum(spent)
 
 
 def sources(book_search, digest, native_cache=None):

@@ -5,12 +5,12 @@ import { createPageCache } from './page-cache'
 import { SECTION_PAGE_SIZE } from './page-size'
 import { DEFAULT_SOURCE, hasTerms, type SearchTerms } from './search-address'
 import type { FoundDetails } from './found-name'
-import type { Action, Adapter, Job, LibraryError, LibraryRecord, RemoteOptions, SearchRequest, SearchResult, Source, SpellSuggestion } from './types'
+import type { Action, Adapter, Job, LibraryError, LibraryRecord, Notice, SearchRequest, SearchResult, Source, SpellSuggestion } from './types'
 
-export type Form = { q: string; title: string; author: string; collection: string; format: string }
+export type Form = { q: string; title: string; author: string }
 export type Params = Omit<SearchRequest, 'page' | 'signal'>
 export type Phase = 'initial' | 'searching' | 'results' | 'none' | 'error'
-export type FailKind = 'search' | 'offline' | 'remote'
+export type FailKind = 'search' | 'offline'
 export type ActState = { state: 'busy' | 'queued' | 'error'; tone?: 'ok' | 'have' | 'crit'; note?: string }
 
 export type View = {
@@ -23,33 +23,31 @@ export type View = {
   page: number
   pageSize: number
   hasMore: boolean
-  remote: boolean
   fail: FailKind | null
   refusal: { status: number; text: string } | null
 }
 
-const START: View = { phase: 'initial', paging: false, early: false, shown: null, shownKey: null, items: [], page: 1, pageSize: SECTION_PAGE_SIZE, hasMore: false, remote: false, fail: null, refusal: null }
+const START: View = { phase: 'initial', paging: false, early: false, shown: null, shownKey: null, items: [], page: 1, pageSize: SECTION_PAGE_SIZE, hasMore: false, fail: null, refusal: null }
 
 const SOURCES_RETRY_MS = 1000
 const SOURCES_RETRY_MAX_MS = 15_000
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
 
-export const keyOf = (p: Params) => [p.source, p.q.toLowerCase(), p.title.toLowerCase(), p.author.toLowerCase(), p.collection, p.format].join('\u0001')
-const pageKey = (p: Params, page: number) => `${keyOf(p)}\u0001${page}`
+export const keyOf = (p: Params) => [p.source, p.q.toLowerCase(), p.title.toLowerCase(), p.author.toLowerCase()].join('\u0001')
+const pageKey = (p: Params, page: number) => `${keyOf(p)}\u0001${p.deep}\u0001${page}`
 
-const FALLBACK: Source = { code: DEFAULT_SOURCE, label: 'All local', kind: 'aggregate', queryLabel: 'Title, author or identifier', description: '', examples: [] }
+const FALLBACK: Source = { code: DEFAULT_SOURCE, label: 'All local', queryLabel: 'Title, author or identifier', description: '', examples: [] }
 
 const shownAs = (p: Params, res: SearchResult): View => ({
   phase: res.items.length ? 'results' : 'none', paging: false, early: false, shown: p, shownKey: keyOf(p), items: res.items,
-  page: res.page, pageSize: res.page_size, hasMore: res.has_more, remote: res.remote, fail: null, refusal: null,
+  page: res.page, pageSize: res.page_size, hasMore: res.has_more, fail: null, refusal: null,
 })
 
-export function useLibrary(adapter: Adapter) {
+export function useLibrary(adapter: Adapter, wantsDeep: boolean, onNotice: (notice: Notice) => void) {
   const [sources, setSources] = useState<Source[]>([])
-  const [remoteOptions, setRemoteOptions] = useState<RemoteOptions>({ collection: [], format: [] })
-  const [source, setSource] = useState(DEFAULT_SOURCE)
-  const [form, setForm] = useState<Form>({ q: '', title: '', author: '', collection: '', format: '' })
+  const [canDeepen, setCanDeepen] = useState(false)
+  const [form, setForm] = useState<Form>({ q: '', title: '', author: '' })
   const [view, setView] = useState<View>(START)
   const [acts, setActs] = useState<Record<string, ActState>>({})
   const [jobs, setJobs] = useState<Job[]>([])
@@ -57,21 +55,17 @@ export function useLibrary(adapter: Adapter) {
   const [ready, setReady] = useState(false)
   const [suggestion, setSuggestion] = useState<{ key: string; s: SpellSuggestion } | null>(null)
   const seq = useRef(0)
+  const asked = useRef<Params | null>(null)
+  const tell = useRef(onNotice)
+  tell.current = onNotice
   const ctrl = useRef<AbortController | null>(null)
   const [pages] = useState(() => createPageCache<SearchResult>())
 
-  const src = sources.find((s) => s.code === source) ?? FALLBACK
-  const remote = src.kind === 'remote'
+  const src = sources.find((s) => s.code === DEFAULT_SOURCE) ?? FALLBACK
+  const deep = wantsDeep && canDeepen
   const params: Params = useMemo(
-    () => ({
-      source,
-      q: norm(form.q),
-      title: norm(form.title),
-      author: norm(form.author),
-      collection: remote ? form.collection : '',
-      format: remote ? form.format : '',
-    }),
-    [source, form, remote],
+    () => ({ source: DEFAULT_SOURCE, q: norm(form.q), title: norm(form.title), author: norm(form.author), deep }),
+    [form, deep],
   )
   const formKey = keyOf(params)
   const empty = !hasTerms(params)
@@ -83,11 +77,10 @@ export function useLibrary(adapter: Adapter) {
     let here = true
     const load = async (attempt: number) => {
       try {
-        const { sources: found, remote_options: options } = await adapter.sources()
+        const { sources: found, can_deepen: more } = await adapter.sources()
         if (!here) return
         setSources(found)
-        setRemoteOptions(options)
-        setForm((f) => ({ ...f, collection: f.collection || (options.collection[0] ?? ''), format: f.format || (options.format[0] ?? '') }))
+        setCanDeepen(more)
         setOnline(true)
       } catch {
         if (!here) return
@@ -112,14 +105,16 @@ export function useLibrary(adapter: Adapter) {
   }, [adapter])
 
   const run = useCallback(
-    (p: Params, page: number, fresh = false): Promise<void> => {
+    (p: Params, page: number, how: 'new' | 'kept' | 'fresh' = 'new'): Promise<void> => {
       ctrl.current?.abort()
       const c = new AbortController()
       ctrl.current = c
       const id = ++seq.current
       const key = pageKey(p, page)
-      const turning = page > 1 || fresh
-      if (page === 1 && !fresh) suggest(p, id, c.signal)
+      const fresh = how === 'fresh'
+      const turning = page > 1 || how !== 'new'
+      asked.current = p
+      if (page === 1 && !turning) suggest(p, id, c.signal)
       const ready = fresh ? undefined : pages.get(key)
       if (ready) {
         setView(shownAs(p, ready))
@@ -133,13 +128,16 @@ export function useLibrary(adapter: Adapter) {
       return adapter.search({ ...p, page, signal: c.signal }).then(
         (res) => {
           if (id !== seq.current) return
-          pages.set(key, res)
+          const { notice } = res
+          if (!notice) pages.set(key, res)
+          if (notice?.closed) asked.current = { ...p, deep: false }
           setOnline(true)
-          setView(shownAs(p, res))
+          setView(shownAs(asked.current ?? p, res))
+          if (notice) tell.current(notice)
         },
         (err: LibraryError) => {
           if (id !== seq.current || err?.name === 'AbortError') return
-          const fail: FailKind = err?.code === 'OFFLINE' ? 'offline' : err?.code === 'REMOTE_DOWN' ? 'remote' : 'search'
+          const fail: FailKind = err?.code === 'OFFLINE' ? 'offline' : 'search'
           if (fail === 'offline') setOnline(false)
           const { status = 0 } = err
           const refusal = status >= 400 && status < 500 ? { status, text: err.message } : null
@@ -154,25 +152,30 @@ export function useLibrary(adapter: Adapter) {
 
   const submit = useCallback(() => run(params, 1), [run, params])
 
+  const again = useCallback(() => {
+    if (!asked.current || asked.current.deep === deep) return Promise.resolve()
+    return run({ ...asked.current, deep }, 1, settled ? 'kept' : 'new')
+  }, [run, deep, settled])
+
   const settleEmpty = useCallback(() => {
     ctrl.current?.abort()
     seq.current++
+    asked.current = null
     setSuggestion(null)
     setView({ ...START, phase: 'none', shown: params, shownKey: keyOf(params) })
   }, [params])
 
   const fill = useCallback((terms: SearchTerms) => {
-    const known = sources.find((s) => s.code === terms.source)
     ctrl.current?.abort()
     seq.current++
-    setSource(known?.kind === 'remote' && !known.unavailable ? known.code : DEFAULT_SOURCE)
-    setForm((f) => ({ ...f, q: terms.q, title: terms.title, author: terms.author }))
+    asked.current = null
+    setForm({ q: terms.q, title: terms.title, author: terms.author })
     if (!hasTerms(terms)) setView(START)
-  }, [sources])
+  }, [])
 
   const goPage = useCallback(
     (dir: number) => {
-      if (!view.shown || view.phase !== 'results' || view.paging || view.remote) return Promise.resolve()
+      if (!view.shown || view.phase !== 'results' || view.paging) return Promise.resolve()
       const next = view.page + dir
       if (next < 1 || (dir > 0 && !view.hasMore)) return Promise.resolve()
       return run(view.shown, next)
@@ -182,21 +185,8 @@ export function useLibrary(adapter: Adapter) {
 
   const reload = useCallback(() => {
     if (view.paging || view.phase === 'searching') return Promise.resolve()
-    return run(view.shown ?? params, view.phase === 'results' && !view.remote ? view.page : 1, view.phase !== 'error')
+    return run(view.shown ?? params, view.phase === 'results' ? view.page : 1, view.phase === 'error' ? 'new' : 'fresh')
   }, [run, view, params])
-
-  const selectSource = useCallback(
-    (code: string) => {
-      const next = sources.find((s) => s.code === code)
-      if (code === source || next?.unavailable) return false
-      ctrl.current?.abort()
-      seq.current++
-      setSource(code)
-      setView(START)
-      return !empty && next?.kind !== 'remote'
-    },
-    [source, sources, empty],
-  )
 
   const [{ poll, start, stop }] = useState(() => createJobPoll(async (full) => (await adapter.jobs({ full })).jobs, setJobs, setOnline))
   useEffect(() => {
@@ -230,8 +220,8 @@ export function useLibrary(adapter: Adapter) {
   const cancelJob = useCallback((id: string) => adapter.cancelJob(id).finally(() => poll(true)), [adapter, poll])
 
   return {
-    ready, sources, src, remote, remoteOptions, source, form, setForm, view, acts, jobs, online,
-    params, formKey, empty, settled, lit, submit, settleEmpty, fill, goPage, reload, selectSource,
+    ready, src, canDeepen, form, setForm, view, acts, jobs, online,
+    params, formKey, empty, settled, lit, submit, again, settleEmpty, fill, goPage, reload,
     suggestion: suggestion && suggestion.key === view.shownKey ? suggestion.s : null, queue, forget, poll, clearJobs, cancelJob,
   }
 }

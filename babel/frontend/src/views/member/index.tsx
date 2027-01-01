@@ -34,6 +34,7 @@ import { ReadLink } from '@/ui/ReadLink'
 import { Shelf } from '@/ui/Shelf'
 import { INK } from '@/ui/tones'
 import { useRetry } from '@/ui/useRetry'
+import { moneyLeft } from '@/library/money'
 import { NotFound } from '@/views/access'
 import './member.css'
 
@@ -237,6 +238,7 @@ export function ProfileHome() {
   const items = useStore((s) => s.items)
   const arrivals = useStore((s) => s.arrivals)
   const quota = useStore((s) => s.settings.quotaGiB)
+  const deep = useStore((s) => s.deepIndex)
   const route = useRoute()
   const [kind, setKind] = useState<Kind>('book')
   const [filter, setFilter] = useState<Shown>('all')
@@ -294,6 +296,7 @@ export function ProfileHome() {
           <ValueRow label={MB.profile.username}>{viewer.username}</ValueRow>
           <ValueRow label={MB.profile.email}>{viewer.email}</ValueRow>
           <ValueRow label={MB.profile.storage}>{memberFill(MB.profile.storageUsed, { used, quota: `${quota}\u00a0GB` })}</ValueRow>
+          {deep?.enabled && <ValueRow label={MB.profile.deepIndex}>{memberFill(MB.profile.deepLeft, { left: moneyLeft(deep.left), limit: moneyLeft(deep.limit) })}</ValueRow>}
           <SwitchRow label={MB.profile.publicName} checked={viewer.showOnPublic} onChange={(checked) => void actions.updateProfile({ showOnPublic: checked })} />
         </Rows>
       </Panel>

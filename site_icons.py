@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -12,6 +13,7 @@ ICONS = {
     "/apple-touch-icon.png": TOUCH,
     "/apple-touch-icon-precomposed.png": TOUCH,
 }
+GUIDE = re.compile(r"/guide/([a-z-]+\.webp)")
 
 
 class Icon(NamedTuple):
@@ -20,7 +22,8 @@ class Icon(NamedTuple):
 
 
 def find(path: str) -> Icon | None:
-    if path not in ICONS:
+    picture = GUIDE.fullmatch(path)
+    name, mime = (f"babel/guide/{picture[1]}", "image/webp") if picture else ICONS.get(path, ("", ""))
+    if not name or not (ROOT / name).is_file():
         return None
-    name, mime = ICONS[path]
     return Icon((ROOT / name).read_bytes(), mime)

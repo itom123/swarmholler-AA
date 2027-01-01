@@ -53,6 +53,42 @@ class Routing(unittest.TestCase):
             rows = federation.remote("Ada Maker Glass Towns", "", "", 10)
         self.assertEqual([hit["record_id"] for hit in rows], ["1", "3", "5", "2"])
 
+    def deeper(self, here, **found):
+        found = {"files": [], "journals": [], "metadata": [], **found}
+
+        def lookup(q, title, author, limit, family, kind, spent):
+            spent.append(5)
+            return [dict(hit) for hit in found[family]]
+
+        def enrich(rows, _search):
+            for row in rows:
+                if row.get("md5", "").startswith("mapped"):
+                    row["btih"] = "a" * 40
+
+        with (
+            patch.object(scry_lookup, "lookup", side_effect=lookup),
+            patch.object(federation, "local", side_effect=here if isinstance(here, Exception) else None, return_value=here),
+            patch.object(federation, "enrich", side_effect=enrich),
+        ):
+            rows, cost = federation.deeper(None, "glass", "", "")
+        return [row["record_id"] for row in rows], cost
+
+    def test_the_deep_index_gives_only_what_is_new_and_can_be_had(self):
+        files = [{**self.remote_hit(n, "Glass"), "md5": digest} for n, digest in enumerate(("mapped-known", "mapped-new", "nowhere"))]
+        self.assertEqual(self.deeper([{"md5": "mapped-known"}], files=files), (["1"], 10))
+        self.assertEqual(self.deeper(ValueError("No catalogs installed"), files=files), (["0", "1"], 10))
+        self.assertEqual(self.deeper([], files=files[2:]), (["2"], 10))
+        self.assertEqual(self.deeper([{"md5": "other"}], files=files[2:]), ([], 10))
+
+    def test_a_paper_that_is_here_is_not_new(self):
+        papers = [{**self.remote_hit(n, "Glass", family="journals"), "doi": doi} for n, doi in enumerate(("10.1/known", "10.1/new"))]
+        self.assertEqual(self.deeper([{"doi": "10.1/known"}], journals=papers), (["1"], 10))
+
+    def test_library_cards_show_only_if_nothing_else_is_found(self):
+        cards = [self.remote_hit(9, "Glass", family="metadata")]
+        self.assertEqual(self.deeper([], metadata=cards), (["9"], 15))
+        self.assertEqual(self.deeper([{"md5": "other"}], metadata=cards), ([], 10))
+
     def test_one_silent_part_does_not_hide_the_others(self):
         def lookup(*asked):
             if asked[4] == "metadata" or silent:

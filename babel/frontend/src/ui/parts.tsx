@@ -44,6 +44,7 @@ export function Panel({ title, to, actions, toolbar, children, className = '', i
 }
 
 export const digits = (value: string) => value.replace(/[^0-9]/g, '')
+const amount = (value: string) => value.replace(',', '.').replace(/[^0-9.]/g, '').replace(/(\.\d{0,2}).*$/, '$1')
 
 export function Rows({ children }: { children: ReactNode }) {
   return <div className="rows">{children}</div>
@@ -53,11 +54,11 @@ export function ValueRow({ label, children }: { label: string; children: ReactNo
   return <div className="row"><span className="row__label">{label}</span><span className="row__value">{children}</span></div>
 }
 
-export function NumberSetting({ label, name, unit, saved, least = 0, most, never, disabled, onSave }: { label: string; name: string; unit?: string; saved: number; least?: number; most: number; never?: string; disabled?: boolean; onSave: (value: number) => Promise<unknown> }) {
+export function NumberSetting({ label, name, unit, money = false, saved, least = 0, most, never, disabled, onSave }: { label: string; name: string; unit?: string; money?: boolean; saved: number; least?: number; most: number; never?: string; disabled?: boolean; onSave: (value: number) => Promise<unknown> }) {
   const [typed, setTyped] = useState<string | null>(null)
-  const shown = typed ?? String(saved)
+  const shown = typed ?? (money ? saved.toFixed(2) : String(saved))
   const value = Number(shown)
-  const wrong = shown === '' || value < least || value > most
+  const wrong = shown === '' || !(value >= least && value <= most)
   const save = () => {
     if (typed === null || wrong) return
     if (value === saved) return setTyped(null)
@@ -72,15 +73,16 @@ export function NumberSetting({ label, name, unit, saved, least = 0, most, never
         name={name}
         value={shown}
         disabled={disabled}
-        onValueChange={(next: string) => setTyped(digits(next))}
+        onValueChange={(next: string) => setTyped((money ? amount : digits)(next))}
         onBlur={save}
         onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
           if (event.key === 'Enter') save()
           if (event.key === 'Escape') setTyped(null)
         }}
-        inputMode="numeric"
+        inputMode={money ? 'decimal' : 'numeric'}
         autoComplete="off"
         clearable={false}
+        start={money ? '$' : undefined}
         end={never && value === 0 && shown !== '' ? never : unit}
         className="row__field"
         aria-invalid={wrong || undefined}

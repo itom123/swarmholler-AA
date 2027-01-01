@@ -12,7 +12,7 @@ import { GearIcon } from '@/ui/icons'
 import { SearchScreen } from '@/ui/SearchScreen'
 import { HostSettings } from './HostSettings'
 
-const adapter = createLiveAdapter({ remote: true })
+const adapter = createLiveAdapter()
 const liveApi = createLiveApi({ host: true })
 
 export function App() {

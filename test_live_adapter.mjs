@@ -193,7 +193,7 @@ test('a JSON error from a search carries the HTTP status for the view', async ()
   globalThis.fetch = async () => new Response(JSON.stringify({ error: 'Try narrower search terms' }), { status: 400, headers: { 'Content-Type': 'application/json' } })
   const adapter = createLiveAdapter()
   await assert.rejects(
-    () => adapter.search({ source: 'D0', q: 'x', title: '', author: '', collection: '', format: '', page: 1 }),
+    () => adapter.search({ source: 'D0', q: 'x', title: '', author: '', deep: false, page: 1 }),
     (err) => err.code === 'SEARCH_FAILED' && err.status === 400 && err.message === 'Try narrower search terms',
   )
 })
@@ -239,14 +239,85 @@ test('members never ask for or see the host settings', async () => {
 
 test('a search brings the start of the next page with it', async () => {
   globalThis.fetch = async () => json(Array.from({ length: 41 }, (_, i) => ({ title: `Record ${i}`, md5: String(i).padStart(32, '0') })))
-  const result = await createLiveAdapter().search({ source: 'D0', q: 'x', title: '', author: '', collection: '', format: '', page: 1 })
+  const result = await createLiveAdapter().search({ source: 'D0', q: 'x', title: '', author: '', deep: false, page: 1 })
   assert.deepEqual([result.items.length, result.ahead.length, result.has_more], [25, 16, true])
   assert.equal(result.ahead[0].title, 'Record 25')
 })
 
-test('only the direct page may use the remote index', async () => {
-  globalThis.fetch = async () => json(['all', 'books', 'archive'])
-  const remote = async (options) => (await createLiveAdapter(options).sources()).sources.find((source) => source.code === 'D6')
-  assert.equal((await remote()).unavailable, true)
-  assert.equal((await remote({ remote: true })).unavailable, undefined)
+const local = (from, count) => Array.from({ length: count }, (_, i) => ({ title: `Record ${from + i}`, md5: String(from + i).padStart(32, '0') }))
+const found = (count) => Array.from({ length: count }, (_, i) => ({ title: `New ${i}`, md5: String(900 + i).padStart(32, '0') }))
+
+function deepService({ rows = 200, deep = json(found(12)) } = {}) {
+  const calls = []
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input), 'http://127.0.0.1')
+    calls.push({ path: url.pathname, offset: Number(url.searchParams.get('offset')), body: init.body && JSON.parse(init.body) })
+    if (url.pathname === '/archive') return typeof deep === 'function' ? deep() : deep.clone()
+    const from = Number(url.searchParams.get('offset'))
+    return json(local(from, Math.max(0, Math.min(41, rows - from))))
+  }
+  return { calls, asked: () => calls.filter(({ path }) => path === '/archive') }
+}
+const asks = (page, more = {}) => ({ source: 'D0', q: 'glass towns', title: '', author: '', deep: true, page, ...more })
+
+test('the page knows if it can search deeper, and the Deep Index is no source of its own', async () => {
+  for (const [list, can] of [[['all', 'books', 'archive'], true], [['all', 'books'], false]]) {
+    globalThis.fetch = async () => json(list)
+    const { sources, can_deepen } = await createLiveAdapter().sources()
+    assert.equal(can_deepen, can)
+    assert.deepEqual(sources.map(({ code }) => code), ['D0', 'D2'])
+  }
+})
+
+test('a usual search never asks the Deep Index', async () => {
+  const service = deepService()
+  const result = await createLiveAdapter().search(asks(1, { deep: false }))
+  assert.equal(service.asked().length, 0)
+  assert.ok(result.items.every(({ deep }) => !deep))
+})
+
+test('new finds come first, and the pages lose and repeat no record', async () => {
+  const service = deepService({ rows: 60 })
+  const adapter = createLiveAdapter()
+  const pages = []
+  for (let page = 1; page <= 3; page += 1) pages.push(await adapter.search(asks(page)))
+  const titles = pages.flatMap(({ items }) => items.map(({ title }) => title))
+  assert.deepEqual(titles, [...found(12), ...local(0, 60)].map(({ title }) => title))
+  assert.deepEqual(pages.map(({ has_more }) => has_more), [true, true, false])
+  assert.equal(pages[0].ahead[0].title, pages[1].items[0].title)
+  assert.deepEqual(pages[0].items.slice(11, 13).map(({ deep, source }) => [deep, source]), [[true, 'D6'], [undefined, 'D1']])
+  assert.equal(new Set(pages.flatMap(({ items }) => items.map(({ key }) => key))).size, 72)
+  assert.deepEqual(service.asked().map(({ body }) => body), [{ q: 'glass towns', title: '', author: '' }], 'one question is paid for once')
+})
+
+test('more new finds than one page holds', async () => {
+  deepService({ rows: 10, deep: json(found(60)) })
+  const adapter = createLiveAdapter()
+  const pages = []
+  for (let page = 1; page <= 3; page += 1) pages.push(await adapter.search(asks(page)))
+  assert.deepEqual(pages.flatMap(({ items }) => items.map(({ title }) => title)), [...found(60), ...local(0, 10)].map(({ title }) => title))
+})
+
+test('the usual results stay if the Deep Index refuses or is silent', async () => {
+  const refusal = (status, error) => new Response(JSON.stringify({ error }), { status, headers: { 'Content-Type': 'application/json' } })
+  for (const [deep, text, closed] of [
+    [refusal(402, { code: 'deep_budget', message: 'Your budget is used up.' }), 'Your budget is used up.', true],
+    [refusal(403, { code: 'deep_off', message: 'The Deep Index is off.' }), 'The Deep Index is off.', true],
+    [refusal(502, 'Try again in a moment.'), 'Try again in a moment.', false],
+    [() => { throw new TypeError('no line') }, 'The Deep Index did not answer.', false],
+  ]) {
+    const service = deepService({ deep })
+    const adapter = createLiveAdapter()
+    const result = await adapter.search(asks(1))
+    assert.deepEqual(result.notice, { text, closed })
+    assert.equal(result.items.length, 25)
+    await adapter.search(asks(1))
+    assert.equal(service.asked().length, 2, 'a refusal is not kept')
+  }
+})
+
+test('a search that stops also stops the Deep Index', async () => {
+  const stop = new AbortController()
+  deepService({ deep: () => { stop.abort(); throw stop.signal.reason } })
+  await assert.rejects(() => createLiveAdapter().search(asks(1, { signal: stop.signal })), { name: 'AbortError' })
 })

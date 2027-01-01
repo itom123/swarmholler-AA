@@ -7,7 +7,8 @@ import { copiesApi } from '@/library/copies'
 import { guardEchoes } from '@/library/echo'
 import { detailsOfRecord, isTaken, noticeAtEnd, type Vault } from '@/library/found'
 import { addressOf, hasTerms, termsOf, type SearchTerms } from '@/library/search-address'
-import type { Action, Adapter, LibraryError, LibraryRecord, QueueResult, SpellSuggestion } from '@/library/types'
+import { nextIndex } from '@/library/section-filter'
+import type { Action, Adapter, LibraryError, LibraryRecord, Notice, QueueResult, SpellSuggestion } from '@/library/types'
 import { useLiveZ } from '@/library/useLiveZ'
 import type { LiveApi } from '@/library/live-types'
 import { isActive } from '@/library/jobs'
@@ -15,7 +16,7 @@ import { saveFile, useHandoff } from '@/library/useHandoff'
 import type { SectionId } from '@/library/section-spy'
 import { useLibrary, type Library } from '@/library/useLibrary'
 import { useManyCopies } from '@/library/useManyCopies'
-import { useSections } from '@/library/useSections'
+import { useDeep, useSections } from '@/library/useSections'
 import { Downloads } from './Downloads'
 import { CheckIcon, DownloadIcon } from './icons'
 import { LiveZ } from './LiveZ'
@@ -29,6 +30,7 @@ import { SearchBar, SearchTop } from './SearchArea'
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 const NOWHERE = '/'
 const OFFER_MS = 8000
+const DEEPEN_MS = 800
 
 export type LocalMatches = { count: number; list: ReactNode; files?: ReadonlySet<string> }
 const RAIL_HEIGHT = 56
@@ -44,14 +46,20 @@ type Props = {
   vault?: Vault
   repositories?: RepositoryLane
   notes?: RepositoryLane
+  lesson?: ReactNode
 }
 
-export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, repositories: lane, notes: notesLane }: Props) {
+export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, repositories: lane, notes: notesLane, lesson }: Props) {
   const hasLocal = !!findLocal
   const hasLane = !!lane
   const hasNotes = !!notesLane
-  const lib = useLibrary(adapter)
-  const { params, view, fill: fillForm } = lib
+  const { deep, deepen } = useDeep()
+  const onNotice = ({ text, closed }: Notice) => {
+    if (closed) deepen(false)
+    toast.error(text)
+  }
+  const lib = useLibrary(adapter, deep, onNotice)
+  const { params, view, fill: fillForm, again } = lib
   const words = params.q || [params.title, params.author].filter(Boolean).join(' ')
   const live = useLiveZ(liveApi, words)
   const copies = useManyCopies(copiesApi, words)
@@ -195,28 +203,39 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
 
   const onPageFailed = (err: LibraryError) => { toast.error(T.toast.pageFailed, { description: err.message }) }
   const onPage = (dir: number) => { lib.goPage(dir).catch(onPageFailed) }
+  useEffect(() => {
+    if (!hasIndex || !wasAsked.current) return
+    const timer = window.setTimeout(() => { again().catch((err: LibraryError) => toast.error(T.toast.pageFailed, { description: err.message })) }, params.deep ? DEEPEN_MS : 0)
+    return () => window.clearTimeout(timer)
+  }, [params.deep, hasIndex, again])
   const onRefresh = () => {
     lookAnew()
     if (hasIndex) lib.reload().catch(onPageFailed)
     if (hasZ && live.started) live.refresh()
     if (copies.started) copies.refresh()
   }
+  const isAlone = on.size === 1
+  const onIndex = () => {
+    const mode = !hasIndex ? 'off' : params.deep ? 'deep' : 'on'
+    const next = nextIndex(mode, lib.canDeepen, isAlone)
+    if ((next === 'off') === hasIndex) toggle('sec-index')
+    deepen(next === 'deep')
+    if (!isAsked) return
+    if (next === 'off') lib.settleEmpty()
+    else if (mode === 'off') lib.submit().catch(onPageFailed)
+  }
   const onToggle = (id: SectionId) => {
+    if (id === 'sec-index') return onIndex()
     const adds = !on.has(id)
-    if (!adds && on.size === 1) return
+    if (!adds && isAlone) return
     toggle(id)
     if (id === 'sec-zlib') {
       if (!adds) live.reset()
       else if (lib.lit) live.begin()
     }
-    if (id === 'sec-index' && (lib.lit || view.phase === 'searching')) {
-      if (adds) lib.submit().catch(onPageFailed)
-      else lib.settleEmpty()
-    }
   }
 
   const onSuggest = (s: SpellSuggestion) => search({ ...s, source: params.source })
-  const onSource = (code: string) => { if (lib.selectSource(code)) pressSearch() }
   const onTry = (q: string) => search({ source: params.source, q, title: '', author: '' })
 
   const expectFile = useHandoff(lib.jobs)
@@ -338,7 +357,6 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     ...(copies.loading ? ['sec-copies' as const] : []),
     ...(view.phase === 'searching' || view.paging ? ['sec-index' as const] : []),
   ])
-  const remote = !lib.remote && lib.sources.find((s) => s.kind === 'remote' && !s.unavailable)
   const matches = local?.count ?? 0
   const repositoryMatches = repositories?.count ?? 0
   const noteMatches = notes?.count ?? 0
@@ -348,13 +366,13 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     ...(repositories ? [{ id: 'sec-github' as const, count: lib.empty ? '–' : `${repositoryMatches}${repositories.more ? '+' : ''}`, ready: repositoryMatches > 0 }] : []),
     ...(hasZ ? [{ id: 'sec-zlib' as const, count: zlibCount, ready: live.started }] : []),
     ...(hasCopies ? [{ id: 'sec-copies' as const, count: copiesCount, ready: copies.started }] : []),
-    ...(hasIndex ? [{ id: 'sec-index' as const, count: indexCount, ready: view.phase !== 'initial' }] : []),
+    ...(hasIndex ? [{ id: 'sec-index' as const, count: indexCount, ready: view.phase !== 'initial', deep: params.deep }] : []),
   ]
 
   return (
     <main className="page">
       <div className="page-band">
-        <SearchTop lib={lib} filter={<SectionFilter present={present} on={on} busy={busy} onToggle={onToggle} />} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} onLocal={() => onSource('D0')} />
+        <SearchTop filter={<SectionFilter present={present} on={on} busy={busy} deepens={lib.canDeepen} isDeep={hasIndex && params.deep} onToggle={onToggle} />} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} />
       </div>
       <div ref={sentinel} className="sentinel" aria-hidden />
       <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />
@@ -375,7 +393,6 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
             onTry={onTry}
             onQueue={onQueue}
             vault={vault}
-            onLocal={() => onSource('D0')}
             onClear={() => search({ source: params.source, q: '', title: '', author: '' })}
             shelf={shelf}
             uploadedSlot={matches > 0 && local?.list}
@@ -385,13 +402,13 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
             othersShown={matches > 0 || noteMatches > 0 || repositoryMatches > 0 || copies.started || (hasZ && live.started && (live.rows.length > 0 || live.loading))}
             liveSlot={hasZ && <LiveZ lookup={live} alone={view.phase === 'none' && !matches && !noteMatches && !repositoryMatches && !copies.started} vault={vault} jobs={lib.jobs} onQueued={onLiveQueued} />}
             copiesSlot={hasCopies ? <ManyCopies copies={copies} vault={vault} onQueued={onLiveQueued} /> : undefined}
-            onRemote={remote ? () => onSource(remote.code) : undefined}
             onPage={onPage}
             onRefresh={onRefresh}
             refreshing={view.paging || live.refreshing || live.paging || (copies.loading && !!copies.page)}
           />
         </div>
       </div>
+      {lib.canDeepen && lesson}
     </main>
   )
 }

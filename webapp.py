@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -203,6 +203,33 @@ def display_urls(bind_host, port):
     return primary, ([] if loopback else [primary])
 
 
+DEEP_COST = "X-Deep-Index-Cost"
+DEEP_ANSWERS = 300
+
+
+class Remembered:
+    def __init__(self, limit, seconds):
+        self.limit, self.seconds = limit, seconds
+        self._kept = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            at, value = self._kept.get(key, (None, None))
+            if at is None or time.monotonic() - at > self.seconds:
+                self._kept.pop(key, None)
+                return None
+            self._kept.move_to_end(key)
+            return value
+
+    def put(self, key, value):
+        with self._lock:
+            self._kept[key] = (time.monotonic(), value)
+            self._kept.move_to_end(key)
+            while len(self._kept) > self.limit:
+                self._kept.popitem(last=False)
+
+
 class Application:
     def __init__(
         self,
@@ -261,6 +288,7 @@ class Application:
         self._status_ttl = max(1.0, float(status_ttl))
         self._lookup_lock = threading.Lock()
         self._lookup_calls = defaultdict(deque)
+        self.deep = Remembered(DEEP_ANSWERS, scry_lookup.SAME_ANSWER_SECONDS)
         self.page = served_page.ServedPage()
 
     def set_port(self, port):
@@ -295,7 +323,7 @@ class Application:
             calls = self._lookup_calls[str(address or "")]
             while calls and now - calls[0] >= 3600.0:
                 calls.popleft()
-            if calls and now - calls[-1] < 2.0:
+            if calls and now - calls[-1] < 1.0:
                 return False
             if len(calls) >= 60:
                 return False
@@ -496,10 +524,10 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
-    def _json(self, payload, status=200):
+    def _json(self, payload, status=200, headers=None):
         body, encoding = served_page.pack(json.dumps(payload, ensure_ascii=False).encode("utf-8"), self.headers)
         try:
-            self._send_bytes(body, "application/json; charset=utf-8", status=status, headers=encoding)
+            self._send_bytes(body, "application/json; charset=utf-8", status=status, headers={**(headers or {}), **encoding})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
@@ -659,29 +687,30 @@ class Handler(BaseHTTPRequestHandler):
             )
             return self._json({"job": job}, status=202)
 
-        if not self.app.allow_lookup(self.client_address[0]):
-            return self._json_error(429, "Too many remote lookups. Wait a moment.")
-        LOG.info("remote lookup peer=%s", self.client_address[0])
-        try:
-            family = args.get("family", "all")
-            rows = fed.remote(
-                args.get("q", ""),
-                args.get("title", ""),
-                args.get("author", ""),
-                60,
-                family,
-                args.get("type") or None,
-            )
-            data = fed.enrich(rows, self.app.search)
-        except scry_lookup.ScryError as exc:
-            LOG.warning("remote lookup refused code=%s", exc.code or "none")
-            return self._json_error(exc.status, str(exc))
-        except ValueError as exc:
-            return self._json_error(400, str(exc))
-        except Exception:
-            LOG.exception("remote lookup failed")
-            return self._json_error(502, scry_lookup.DOWN[1])
-        return self._json(data)
+        return self._deeper(args)
+
+    def _deeper(self, args):
+        terms = [" ".join(str(args.get(name) or "").split()) for name in ("q", "title", "author")]
+        asked = tuple(term.lower() for term in terms)
+        rows = self.app.deep.get(asked)
+        cost = 0
+        if rows is None:
+            asker = self.headers.get("X-Swarmholler-Client") or self.client_address[0]
+            if not self.app.allow_lookup(asker):
+                return self._json_error(429, "Too many searches of the Deep Index. Wait a moment.")
+            LOG.info("deep index peer=%s", self.client_address[0])
+            try:
+                rows, cost = fed.deeper(self.app.search, *terms)
+            except scry_lookup.ScryError as exc:
+                LOG.warning("deep index refused code=%s", exc.code or "none")
+                return self._json({"error": str(exc)}, status=exc.status, headers={DEEP_COST: str(exc.spent)})
+            except ValueError as exc:
+                return self._json_error(400, str(exc))
+            except Exception:
+                LOG.exception("deep index failed")
+                return self._json_error(502, scry_lookup.DOWN[1])
+            self.app.deep.put(asked, rows)
+        return self._json(rows, headers={DEEP_COST: str(cost)})
 
     @ACTIVITY.counted
     def do_DELETE(self):
@@ -848,6 +877,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_error(400, "invalid_id")
             book = self.app.live.book(book_id)
             return self._json(book) if book is not None else self._json_error(404, "Book not found in live cache")
+
+        if path == "/api/admin/deep-index":
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            if not scry_lookup.scry_key():
+                return self._json({"has_key": False, "credit": None, "error": None})
+            try:
+                return self._json({"has_key": True, "credit": scry_lookup.scry_credit(), "error": None})
+            except scry_lookup.ScryError as exc:
+                return self._json({"has_key": True, "credit": None, "error": str(exc)})
 
         if path.startswith("/api/admin/manycopies"):
             if not self._is_live_admin_client():

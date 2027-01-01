@@ -108,6 +108,31 @@ class WebAppTests(unittest.TestCase):
             with patch.object(scry_lookup, "scry_key", return_value=key):
                 self.assertEqual("archive" in json.loads(self.request("GET", "/catalogs")[2]), offered)
 
+    def deep(self, **asked):
+        status, headers, raw = self.request("POST", "/archive", asked, {"X-Swarmholler-Client": "member"})
+        return status, headers.get(webapp.DEEP_COST.lower()), json.loads(raw)
+
+    def test_the_same_deep_search_is_paid_once(self):
+        rows = [{"title": "Glass Towns"}]
+        with patch.object(webapp.fed, "deeper", return_value=(rows, 7_000_000)) as asked:
+            self.assertEqual(self.deep(q="Glass  Towns"), (200, "7000000", rows))
+            self.assertEqual(self.deep(q="glass towns"), (200, "0", rows))
+            self.assertEqual(self.deep(q="other"), (429, None, {"error": "Too many searches of the Deep Index. Wait a moment."}))
+        self.assertEqual(asked.call_args.args[1:], ("Glass Towns", "", ""))
+
+    def test_a_refused_deep_search_tells_its_cost(self):
+        refused = scry_lookup.ScryError("query_exposure_exhausted", 21_000_000)
+        with patch.object(webapp.fed, "deeper", side_effect=refused):
+            status, cost, told = self.deep(q="the")
+        self.assertEqual((status, cost), (400, "21000000"))
+        self.assertIn("too wide", told["error"])
+
+    def test_the_credit_is_for_the_librarian_only(self):
+        with patch.object(scry_lookup, "scry_key", return_value="made-up"), patch.object(scry_lookup, "scry_credit", return_value=4_000_000_000):
+            self.assertEqual(self.request("GET", "/api/admin/deep-index")[0], 403)
+            answer = self.request("GET", "/api/admin/deep-index", headers={"X-Swarmholler-Admin": "1"})
+        self.assertEqual((answer[0], json.loads(answer[2])["credit"]), (200, 4_000_000_000))
+
     def test_the_remote_index_says_why_it_refuses(self):
         for number, (failure, status, words) in enumerate((
             (scry_lookup.ScryError("insufficient_credits"), 402, "no credit"),
