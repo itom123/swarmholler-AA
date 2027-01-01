@@ -13,6 +13,7 @@ from pathlib import Path
 
 import server  # isort: skip
 import backlog
+import beta
 import excerpts
 import notices
 import original_pages
@@ -23,6 +24,7 @@ from watchdog import Watched
 
 ARRIVAL, GAPS = "arrival", "gaps"
 WAITING, CHECKED = "waiting", "checked"
+MARKED = "marked_file"
 ASKED, LOOKED = "asked", "looked"
 DRIVE_FOLDER = "reading-room/Incoming/"
 READABLE = ("pdf", "epub", "txt", "fb2", "mobi", "azw3", "djvu")
@@ -59,6 +61,14 @@ def arrived(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         f"SELECT {OF_THE_FILE} FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.deleted_at IS NULL AND i.metadata_state='ready' "
         f"AND json_extract(i.extra,'$.{ARRIVAL}')=? {has_marks} ORDER BY i.created_at, i.id", (WAITING,)).fetchall()
+
+
+def to_open(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    has_marks = "AND (f.extension NOT IN ('pdf','epub') OR EXISTS (SELECT 1 FROM text_marks t WHERE t.sha256=f.sha256 AND t.status IN ('done','failed')))" if excerpts.is_on() else ""
+    return conn.execute(
+        f"SELECT {OF_THE_FILE} FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.kind='book' AND i.visibility='private' AND i.published_at IS NULL AND i.deleted_at IS NULL "
+        f"AND i.metadata_state='ready' AND json_extract(i.extra,'$.{ARRIVAL}') IS NOT '{WAITING}' AND json_extract(i.extra,'$.{MARKED}') IS NOT f.sha256 {has_marks} "
+        "AND NOT EXISTS (SELECT 1 FROM remarkable_documents r WHERE r.item_id=i.id AND r.status='added') ORDER BY i.created_at, i.id", (beta.owner_id(conn),)).fetchall()
 
 
 def with_the_same_words(conn: sqlite3.Connection, data: Path, item: sqlite3.Row) -> list[sqlite3.Row]:
@@ -142,6 +152,7 @@ class Lane(Watched):
         self.halt = threading.Event()
         self.waits: dict[str, float] = {}
         self.left_out: list[str] = []
+        self.marked: list[str] = []
         self.tells_at = 0.0
         self.asked = 0
         self.rests_until = 0.0
@@ -152,7 +163,7 @@ class Lane(Watched):
     def step(self, conn: sqlite3.Connection) -> bool:
         item = next((row for row in arrived(conn) if self.waits.get(row["id"], 0.0) <= time.monotonic()), None)
         if not item:
-            return self.look_for_gaps(conn)
+            return self.open_one(conn) or self.look_for_gaps(conn)
         try:
             twin = the_same_book(conn, self.reader, item, self.beat)
         except (Unread, ValueError, OSError, subprocess.SubprocessError, RuntimeError) as problem:
@@ -173,6 +184,30 @@ class Lane(Watched):
         print("a book from Google Drive is in the library", flush=True)
         return True
 
+    def open_one(self, conn: sqlite3.Connection) -> bool:
+        item = next((row for row in to_open(conn) if self.waits.get(row["id"], 0.0) <= time.monotonic()), None)
+        if not item:
+            return False
+        try:
+            marks = self.reader.ask("drawn", place_of(item))["drawn"]
+        except (ValueError, OSError, subprocess.SubprocessError, RuntimeError):
+            conn.rollback()
+            sys.stderr.write(traceback.format_exc())
+            self.waits[item["id"]] = time.monotonic() + TROUBLE_SECONDS
+            return True
+        with vault.writing(conn):
+            if conn.execute("SELECT 1 FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.id=? AND f.sha256=? AND i.visibility='private' AND i.deleted_at IS NULL", (item["id"], item["sha256"])).fetchone():
+                if marks:
+                    mark(conn, item, MARKED, item["sha256"])
+                    self.tells_at = self.tells_at if self.left_out or self.marked else time.monotonic() + NOTICE_SECONDS
+                    self.marked.append(item["title"])
+                else:
+                    now = server.now_iso()
+                    conn.execute("UPDATE items SET visibility='public', published_at=?, updated_at=? WHERE id=?", (now, now, item["id"]))
+                    server.audit(conn, None, "item.publish", "item", item["id"], {"by": "intake"})
+        print("a book of the librarian " + ("stays private: its file has marks" if marks else "is public"), flush=True)
+        return True
+
     def look_for_gaps(self, conn: sqlite3.Connection) -> bool:
         if time.monotonic() < self.rests_until:
             return False
@@ -184,9 +219,13 @@ class Lane(Watched):
         return True
 
     def tell(self) -> None:
-        if self.left_out and time.monotonic() >= self.tells_at:
+        if time.monotonic() < self.tells_at:
+            return
+        if self.left_out:
             notices.tell("Not added from Google Drive: you have this book", self.left_out, "The file stays on Google Drive.")
-            self.left_out = []
+        if self.marked:
+            notices.tell("Private: the file has highlights or notes in it", self.marked, "Other members would see them. You can make the book public yourself.")
+        self.left_out, self.marked = [], []
 
     def interrupt(self) -> None:
         self.reader.interrupt()
