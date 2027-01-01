@@ -179,7 +179,8 @@ def closeness(phrase, words):
     named = " OR ".join(within("title", word) for word in words)
     if len(words) > 1:
         named += " OR (" + " AND ".join(within(names, word) for word in words) + ")"
-    return f"4*({bare_title}='{' '.join(phrase)}')+{ALL_WORDS}*({everywhere})+({named})"
+    same_title = f"4*({bare_title}='{' '.join(phrase)}')+" if phrase else ""
+    return f"{same_title}{ALL_WORDS}*({everywhere})+({named})"
 
 
 def agreeing_first(hits):
@@ -187,7 +188,7 @@ def agreeing_first(hits):
     shared = Counter(word for title in titles for word in title)
     for hit, title in zip(hits, titles):
         share = sum(shared[word] for word in title) / (len(title) * len(hits)) if title else 0
-        hit["closeness"] = ALL_WORDS * (share >= 1 / 3)
+        hit["closeness"] = ALL_WORDS + round(share, 1) if share >= 1 / 3 else 0
     return sorted(hits, key=lambda hit: -hit["closeness"])
 
 

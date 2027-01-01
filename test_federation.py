@@ -53,6 +53,33 @@ class Routing(unittest.TestCase):
             rows = federation.remote("Ada Maker Glass Towns", "", "", 10)
         self.assertEqual([hit["record_id"] for hit in rows], ["1", "3", "5", "2"])
 
+    def ordered(self, *books, asked=()):
+        rows = [self.remote_hit(number, title, author) for number, (title, author) in enumerate(books)]
+        return [hit["title"] for hit in federation.closest(rows, asked)]
+
+    def test_the_book_comes_before_its_solutions(self):
+        book, late = ("Tides and Harbours, Third Edition", "Ada Maker"), ("Tides and Harbours: A Long Second Title", "Maker, Ada")
+        for companion in [
+            ("Tides and harbours [solutions]", "Ada Maker"),
+            ("Answers to Tides and Harbours", "A. Maker"),
+            ("Manual to Maker's Tides and Harbours", "Otto Helper"),
+        ]:
+            with self.subTest(companion[0]):
+                self.assertEqual(self.ordered(companion, book, late), [book[0], late[0], companion[0]])
+        self.assertEqual(self.ordered(("潮汐学习题解答", "王海"), ("潮汐学（第三版）上册", "王海")), ["潮汐学（第三版）上册", "潮汐学习题解答"])
+
+    def test_solutions_come_first_if_they_are_asked_for(self):
+        books = ("Tides [solutions]", "Ada Maker"), ("Tides, Third Edition", "Ada Maker")
+        self.assertEqual(self.ordered(*books, asked=["tides", "solutions"])[0], "Tides [solutions]")
+        manual = ("Solutions Manual for Tides", "Otto Helper, Ada Maker")
+        self.assertEqual(self.ordered(manual, ("Tides and Other Seas, with Solutions", "Ada Maker"), ("Tides", "Ada Maker"), asked=["tides", "solutions"])[1], manual[0])
+        most = [("Tides: Solutions", "Ada Maker"), ("Tides Solutions", "Ada Maker"), ("Tides, a Book by Itself", "Ada Maker")]
+        self.assertEqual(self.ordered(*most)[-1], "Tides, a Book by Itself")
+
+    def test_a_book_with_such_a_word_in_its_own_name_keeps_its_place(self):
+        books = ("The Salt Solution", "Ada Maker"), ("The Harbour at Night", "Ada Maker"), ("Salt, a Short History", "Otto Helper")
+        self.assertEqual(self.ordered(*books), [title for title, _ in books])
+
     def deeper(self, here, **found):
         found = {"files": [], "journals": [], "metadata": [], **found}
 
