@@ -7,6 +7,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -132,6 +134,23 @@ def base_for_login(args: argparse.Namespace, root: Path) -> tuple[str, str, str]
     if state.get("base_url"):
         return str(state.get("library") or ""), str(state["base_url"]), str(state.get("start_url") or urljoin(str(state["base_url"]), "home.action"))
     raise CliError("usage", "Pass --library <slug>, or --start-url <reader-or-home URL>.")
+
+
+def chrome_executable() -> str | None:
+    override = str(os.environ.get("SWARMHOLLER_CHROME") or "").strip()
+    candidates = [override] if override else []
+    if os.name == "nt":
+        for root in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
+            if root:
+                candidates.append(str(Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe"))
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
+        resolved = shutil.which(name)
+        if resolved:
+            candidates.append(resolved)
+    for value in candidates:
+        if value and Path(value).is_file():
+            return value
+    return None
 
 
 def action_url(base: str, action: str, query: dict | None = None) -> str:
@@ -303,9 +322,56 @@ def extract_search_anchors(page) -> tuple[list[dict], bool]:
 
 
 def command_login(args: argparse.Namespace) -> dict:
-    from playwright.sync_api import sync_playwright
     root = data_dir(args.data_dir)
     library, base, start_url = base_for_login(args, root)
+    if args.wait_seconds is None:
+        chrome = chrome_executable()
+        if not chrome:
+            raise CliError("browser", "Chrome was not found. Set SWARMHOLLER_CHROME to chrome.exe or install Google Chrome.")
+        profile = root / "chrome-profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        print(
+            "Normal Chrome is opening with a dedicated ProQuest profile. Complete the RCA sign-in or library handoff. "
+            "When the Ebook Central page is open, close the Chrome window. The CLI will verify the session automatically.",
+            file=sys.stderr,
+        )
+        command = [
+            chrome,
+            f"--user-data-dir={profile}",
+            "--profile-directory=Default",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--new-window",
+            start_url,
+        ]
+        try:
+            process = subprocess.Popen(command)
+            process.wait()
+        except KeyboardInterrupt as exc:
+            try:
+                process.terminate()
+            except Exception:
+                pass
+            raise CliError("cancelled", "Login was interrupted.") from exc
+        with sync_playwright() as playwright:
+            context = launch_context(playwright, root, headless=True)
+            try:
+                if not verify_authenticated(context, base):
+                    raise CliError("signed_out", "The Chrome window closed without an Ebook Central session. Run login again and keep the Ebook Central page open before closing Chrome.")
+                payload = {
+                    "version": VERSION,
+                    "library": library,
+                    "base_url": base,
+                    "start_url": start_url,
+                    "logged_in_at": now(),
+                    "verified_at": now(),
+                }
+                atomic_json(state_path(root), payload)
+                save_storage(context, root)
+                return {"ok": True, "signed_in": True, "library": library, "base_url": base}
+            finally:
+                context.close()
+    from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
         context = launch_context(playwright, root, headless=False)
         try:

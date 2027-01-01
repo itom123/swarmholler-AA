@@ -50,7 +50,7 @@ For a proxy host, use the proxy URL and keep its `/lib/<library-slug>/` path. Fo
 .venv\Scripts\python.exe proquest_cli.py login --library rcauk
 ```
 
-The command opens a normal headed Chrome window with a dedicated profile. Sign in through the library's normal SSO/MFA. When the Ebook Central home/search page is visible, return to the terminal and press Enter.
+The command opens the installed Google Chrome in a normal browser window with a dedicated profile. Sign in through RCA's normal SSO/MFA. When the Ebook Central page is open, close that Chrome window. The CLI then verifies the saved session headlessly and records it. This is a normal Chrome window, not a Playwright-controlled page, so Summon links, popups and SSO redirects behave as they do in everyday browsing.
 
 When the institution enters Ebook Central through Summon or another discovery layer, open the login window on that discovery search page and keep `--library` as the ProQuest slug:
 
@@ -58,7 +58,9 @@ When the institution enters Ebook Central through Summon or another discovery la
 .venv\Scripts\python.exe proquest_cli.py login --library rcauk --entry-url "https://rca.summon.serialssolutions.com/#!/search?pn=1&ho=t&include.ft.matches=f&l=en&q=guattari"
 ```
 
-Sign in through RCA Moodle/SSO in that window, open a Summon result if the library requires that step, then press Enter. Verification still runs against `https://ebookcentral.proquest.com/lib/rcauk/`; the Summon URL is the entry page only. A deep Summon link with a long token can expire, so use the stable search URL instead.
+Sign in through RCA Moodle/SSO in that window, open a Summon result and follow its full-text link to Ebook Central, then close the Chrome window. Verification still runs against `https://ebookcentral.proquest.com/lib/rcauk/`; the Summon URL is the entry page only. A deep Summon link with a long token can expire, so use the stable search URL instead.
+
+The direct `--library` command is the preferred first attempt because Ebook Central itself redirects to the RCA login page. The Summon entry is the fallback for institutions whose Ebook Central access only works after a Summon handoff. If an older ProQuest Chrome window is still open, close it before running login again.
 
 The login command writes:
 
