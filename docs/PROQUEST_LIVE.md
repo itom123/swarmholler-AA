@@ -52,6 +52,14 @@ For a proxy host, use the proxy URL and keep its `/lib/<library-slug>/` path. Fo
 
 The command opens a normal headed Chrome window with a dedicated profile. Sign in through the library's normal SSO/MFA. When the Ebook Central home/search page is visible, return to the terminal and press Enter.
 
+When the institution enters Ebook Central through Summon or another discovery layer, open the login window on that discovery search page and keep `--library` as the ProQuest slug:
+
+```powershell
+.venv\Scripts\python.exe proquest_cli.py login --library rcauk --entry-url "https://rca.summon.serialssolutions.com/#!/search?pn=1&ho=t&include.ft.matches=f&l=en&q=guattari"
+```
+
+Sign in through RCA Moodle/SSO in that window, open a Summon result if the library requires that step, then press Enter. Verification still runs against `https://ebookcentral.proquest.com/lib/rcauk/`; the Summon URL is the entry page only. A deep Summon link with a long token can expire, so use the stable search URL instead.
+
 The login command writes:
 
 - `<data-dir>/state.json` — library slug and base URL. No cookies or tokens.

@@ -118,15 +118,20 @@ def base_from_url(value: str) -> tuple[str, str]:
 
 def base_for_login(args: argparse.Namespace, root: Path) -> tuple[str, str, str]:
     state = read_state(root)
+    entry_url = str(getattr(args, "entry_url", "") or "").strip()
+    start_url = str(getattr(args, "start_url", "") or "").strip()
+    if args.library:
+        base = urljoin(DEFAULT_BASE, f"lib/{args.library}/")
+        chosen = entry_url or start_url
+        return args.library, base, chosen or urljoin(base, "home.action")
+    if entry_url:
+        raise CliError("usage", "Pass --library <slug> with --entry-url.")
     if args.start_url:
         library, base = base_from_url(args.start_url)
         return library, base, args.start_url
-    if args.library:
-        base = urljoin(DEFAULT_BASE, f"lib/{args.library}/")
-        return args.library, base, urljoin(base, "home.action")
     if state.get("base_url"):
         return str(state.get("library") or ""), str(state["base_url"]), str(state.get("start_url") or urljoin(str(state["base_url"]), "home.action"))
-    raise CliError("usage", "Pass --library <slug> or --start-url <reader-or-home URL>.")
+    raise CliError("usage", "Pass --library <slug>, or --start-url <reader-or-home URL>.")
 
 
 def action_url(base: str, action: str, query: dict | None = None) -> str:
@@ -868,6 +873,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     login = sub.add_parser("login")
     login.add_argument("--library", default="")
+    login.add_argument("--entry-url", default="")
     login.add_argument("--start-url", default="")
     login.add_argument("--wait-seconds", type=float, default=None)
     login.add_argument("--json", action="store_true")
