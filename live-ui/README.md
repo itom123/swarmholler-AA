@@ -33,7 +33,7 @@ Attribution and update steps: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTIC
 | live lookup | `GET /api/live/status`, `/api/live/search`, `/api/live/book` |
 | Many Copies | `GET /api/live/manycopies/status`, `/api/live/manycopies/search` |
 
-The page always searches all local indexes together. It shows no `D` codes. The remote index `D6` has one button, `Search remote`, at the Index section.
+The page always searches all local indexes together. It shows no `D` codes. The remote index `D6` has one button, `Search remote`, at the Index section. One press searches.
 
 ## Build
 

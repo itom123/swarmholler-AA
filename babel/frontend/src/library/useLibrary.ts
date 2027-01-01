@@ -193,7 +193,7 @@ export function useLibrary(adapter: Adapter) {
       seq.current++
       setSource(code)
       setView(START)
-      return !empty && next?.kind !== 'remote'
+      return !empty
     },
     [source, sources, empty],
   )
