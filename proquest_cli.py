@@ -322,6 +322,7 @@ def extract_search_anchors(page) -> tuple[list[dict], bool]:
 
 
 def command_login(args: argparse.Namespace) -> dict:
+    from playwright.sync_api import sync_playwright
     root = data_dir(args.data_dir)
     library, base, start_url = base_for_login(args, root)
     if args.wait_seconds is None:
@@ -371,7 +372,6 @@ def command_login(args: argparse.Namespace) -> dict:
                 return {"ok": True, "signed_in": True, "library": library, "base_url": base}
             finally:
                 context.close()
-    from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
         context = launch_context(playwright, root, headless=False)
         try:
