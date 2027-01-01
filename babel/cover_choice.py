@@ -77,7 +77,8 @@ def choose(pictures: list[dict]) -> dict:
     if not usable:
         return {"none": "no picture is large enough"}
     if stored := [one for one in usable if one["source"] == STORE]:
-        return {"sure": best(stored)["name"]}
+        whole = [one for one in stored if not has_bars(one)]
+        return {"sure": best(whole)["name"]} if whole else {"none": "the picture is a photo of the goods"}
     rich = [one for one in usable if not is_bare(one["small"]) and not is_title_page(one) and not has_bars(one)]
     alike = groups(rich or usable)
     sure = [group for group in alike if is_agreed(group)]
