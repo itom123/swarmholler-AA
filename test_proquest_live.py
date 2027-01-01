@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import proquest_cli
 import proquest_live
 from proquest_live import Config, ProQuestError, ProQuestLive, normalize_query, validate_doc_id
 
@@ -66,6 +70,65 @@ class ProQuestLiveTestCase(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def real(self):
+        return ProQuestLive(Config(self.root, flags_path=self.config.flags_path, cache_path=self.config.cache_path, stage_path=self.config.stage_path, data_dir=self.config.data_dir))
+
+    def test_the_real_command_line_tells_who_is_signed_in(self):
+        self.assertEqual(self.real().status()["available"], "signed_out")
+        proquest_cli.atomic_json(proquest_cli.state_path(self.config.data_dir), {"library": "bibliothèque-图书馆", "base_url": "https://ebookcentral.proquest.com/lib/example/"})
+        status = self.real().status()
+        self.assertEqual((status["available"], status["library"]), ("ready", "bibliothèque-图书馆"))
+
+    def test_the_command_line_accepts_each_call_of_the_adapter(self):
+        self.live.search("-- help")
+        self.live.search("-x", page=2)
+        self.live.detail("6234902")
+        self.live.download("6234902", self.root / "stage")
+        self.live.status()
+        self.live.admin_check()
+        seen = []
+        for command, args, _ in self.runner.calls:
+            line = self.real()._command_line(command, args)
+            self.assertEqual(Path(line[1]), Path(proquest_cli.__file__).resolve())
+            seen.append(proquest_cli.build_parser().parse_args(line[2:]))
+        self.assertEqual([call.command for call in seen], ["search", "search", "detail", "download", "status", "status"])
+        self.assertEqual([call.query for call in seen[:2]], ["-- help", "-x"])
+        self.assertEqual({call.data_dir for call in seen}, {str(self.config.data_dir)})
+
+    def test_a_page_counts_as_the_site_shows_it_and_a_subtitle_follows_its_colon(self):
+        self.runner.rows[0]["title"] = "A Synthetic Book : Notes ; Letters"
+        page = self.live.search("synthetic")
+        self.assertEqual((page["page_size"], page["rows"][0]["title"]), (10, "A Synthetic Book: Notes; Letters"))
+
+    def test_the_login_is_read_where_the_login_command_saves_it(self):
+        kept = {name: value for name, value in os.environ.items() if not name.startswith("SWARMHOLLER_PROQUEST_")}
+        with patch.dict(os.environ, kept, clear=True):
+            self.assertEqual(Config(self.root).data_dir, proquest_cli.data_dir(None))
+
+    def test_a_running_search_holds_up_neither_the_status_nor_a_download(self):
+        entered, leave, answer = threading.Event(), threading.Event(), self.runner.__call__
+        self.live.search("known")
+        def slow(command, args, timeout):
+            if command == "search" and "--query=slow" in args:
+                entered.set()
+                leave.wait(10)
+            return answer(command, args, timeout)
+        self.live.runner = slow
+        search = threading.Thread(target=self.live.search, args=("slow",))
+        search.start()
+        try:
+            self.assertTrue(entered.wait(10))
+            self.assertEqual(self.live.status()["available"], "ready")
+            self.assertEqual(self.live.download("6234902", self.root / "stage")["pages"], 3)
+            with patch.object(proquest_live, "CLI_WAIT_SECONDS", 0.05):
+                with self.assertRaises(ProQuestError) as caught:
+                    self.live.search("other")
+                self.assertEqual(caught.exception.code, "busy")
+                self.assertEqual(self.live.search("known", refresh=True)["state"], "stale")
+        finally:
+            leave.set()
+            search.join(10)
 
     def test_defaults_are_enabled_and_status_reports_ready(self):
         self.assertTrue(self.config.flags["search_enabled"])

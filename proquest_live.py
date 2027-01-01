@@ -18,10 +18,14 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from data_home import data_root
+from proquest_cli import DEFAULT_DATA_DIR
 
 LOG = logging.getLogger(__name__)
 ROOT = data_root()
+CLI = Path(__file__).resolve().with_name("proquest_cli.py")
+CLI_WAIT_SECONDS = 30.0
 MAX_ROWS = 20
+SITE_ROWS = 10
 MAX_PAGE = 1000
 MAX_QUERY_LENGTH = 300
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
@@ -52,7 +56,7 @@ def member_message(code: str) -> str:
         "not_found": "Search for this ProQuest book first.",
         "invalid_id": "That ProQuest book reference is not valid.",
         "confirm_required": "Confirm the ProQuest download before continuing.",
-        "busy": "A ProQuest download is already running.",
+        "busy": "ProQuest is busy. Try again in a moment.",
         "cancelled": "The ProQuest request was cancelled.",
         "verification_failed": "The ProQuest PDF failed verification.",
         "too_large": "The ProQuest PDF is too large.",
@@ -112,7 +116,7 @@ def normalize_row(raw: Mapping[str, Any], now: float | None = None) -> dict[str,
         "id": doc_id,
         "uid": f"proquest:{doc_id}",
         "doc_id": doc_id,
-        "title": _text(raw.get("title") or doc_id, 500),
+        "title": re.sub(r"\s+([:;])\s", r"\1 ", _text(raw.get("title") or doc_id, 500)),
         "authors": authors,
         "author": _text(raw.get("author") or ", ".join(authors), 600),
         "publisher": _text(raw.get("publisher"), 300) or None,
@@ -160,14 +164,14 @@ class Config:
         self.flags_path = Path(flags_path or os.environ.get("SWARMHOLLER_PROQUEST_FLAGS") or self.root / "proquest_live.json").resolve()
         self.cache_path = Path(cache_path or os.environ.get("SWARMHOLLER_PROQUEST_CACHE") or self.root / "proquest_live.db").resolve()
         self.stage_path = Path(stage_path or os.environ.get("SWARMHOLLER_PROQUEST_STAGE") or self.root / "downloads" / ".proquest-staging").resolve()
-        self.data_dir = Path(data_dir or os.environ.get("SWARMHOLLER_PROQUEST_DATA") or self.root / "data" / "proquest").resolve()
+        self.data_dir = Path(data_dir or os.environ.get("SWARMHOLLER_PROQUEST_DATA") or DEFAULT_DATA_DIR).expanduser().resolve()
         override = binary or os.environ.get("SWARMHOLLER_PROQUEST_BIN")
         if isinstance(override, str) and override.strip():
             self.command = [sys.executable, override.strip()] if override.strip().lower().endswith(".py") else [override.strip()]
         elif isinstance(override, Sequence) and not isinstance(override, (str, bytes)):
             self.command = [str(item) for item in override]
         else:
-            self.command = [sys.executable, str(self.root / "proquest_cli.py")]
+            self.command = [sys.executable, str(CLI)]
         self._flags = dict(self.DEFAULTS)
         self.reload_flags()
 
@@ -373,13 +377,19 @@ class ProQuestLive:
     def cache(self, value: ProQuestCache) -> None:
         self._cache = value
 
+    def _command_line(self, command: str, args: list[str]) -> list[str]:
+        return [*self.config.command, "--data-dir", str(self.config.data_dir), command, "--json", *args]
+
     def _run_cli(self, command: str, args: list[str], timeout: float) -> tuple[int, str, str]:
         try:
             result = subprocess.run(
-                [*self.config.command, command, "--data-dir", str(self.config.data_dir), "--json", *args],
+                self._command_line(command, args),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 cwd=str(self.config.root),
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             )
@@ -392,8 +402,14 @@ class ProQuestLive:
             raise ProQuestError("network") from exc
 
     def _call(self, command: str, args: list[str], timeout: float) -> dict[str, Any]:
-        with self._cli_lock:
+        takes_turns = command in {"search", "detail"}
+        if takes_turns and not self._cli_lock.acquire(timeout=CLI_WAIT_SECONDS):
+            raise ProQuestError("busy")
+        try:
             code, stdout, stderr = self.runner(command, args, timeout)
+        finally:
+            if takes_turns:
+                self._cli_lock.release()
         payload: Any = None
         try:
             payload = json.loads(stdout) if stdout.strip() else None
@@ -446,7 +462,7 @@ class ProQuestLive:
             "cached_at": self._iso(cached_at),
             "q": q,
             "page": int(page),
-            "page_size": int(self.config.flags.get("max_rows") or MAX_ROWS),
+            "page_size": min(SITE_ROWS, int(self.config.flags.get("max_rows") or MAX_ROWS)),
             "has_more": bool(has_more),
             "next_page": int(page) + 1 if has_more else None,
             "rows": [self._row(row) for row in rows],
@@ -478,10 +494,10 @@ class ProQuestLive:
             raise ProQuestError("rate_limited", retry_after=retry_after)
         started = time.monotonic()
         try:
-            payload = self._call("search", ["--query", q, "--page", str(page), "--limit", str(limit)], float(flags.get("timeout_seconds") or 180))
+            payload = self._call("search", [f"--query={q}", "--page", str(page), "--limit", str(limit)], float(flags.get("timeout_seconds") or 180))
         except ProQuestError as exc:
             self.cache.event("search", duration_ms=int((time.monotonic() - started) * 1000), exit_class=exc.code)
-            if cached and exc.code in {"network", "upstream", "timeout", "signed_out"}:
+            if cached and exc.code in {"network", "upstream", "timeout", "signed_out", "busy"}:
                 return self._page("stale", float(cached["fetched_at"]), q, page, cached["rows"], cached["has_more"], exc.code)
             raise
         rows = []

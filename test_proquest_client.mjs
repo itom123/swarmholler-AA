@@ -36,13 +36,14 @@ test('ProQuest search and queue use their JSON endpoints', async () => {
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init })
     if (String(url).includes('/search?')) {
-      return new Response(JSON.stringify({ state: 'fresh', cached_at: '2027-01-01T00:00:00Z', has_more: true, next_page: 2, rows: [raw] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      return new Response(JSON.stringify({ state: 'fresh', cached_at: '2027-01-01T00:00:00Z', has_more: true, next_page: 2, page_size: 10, rows: [raw] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
     return new Response(JSON.stringify({ job: { id: 'a'.repeat(32), status: 'queued' } }), { status: 202, headers: { 'Content-Type': 'application/json' } })
   }
   const page = await proQuestApi.search({ q: 'synthetic', page: 1 })
   assert.equal(page.page, 1)
   assert.equal(page.next, 2)
+  assert.equal(page.size, 10)
   assert.equal(page.rows[0].doc_id, '6234902')
   assert.match(calls[0].url, /\/api\/live\/proquest\/search\?q=synthetic&page=1/)
   const made = await proQuestApi.queue(page.rows[0])

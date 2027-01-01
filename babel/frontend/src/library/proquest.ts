@@ -18,7 +18,7 @@ export type ProQuestRow = {
   detail_url: string
   reader_url: string
 }
-export type ProQuestPage = { page: number; next: number | null; rows: ProQuestRow[]; savedAt: number | null }
+export type ProQuestPage = { page: number; size: number; next: number | null; rows: ProQuestRow[]; savedAt: number | null }
 export type ProQuestError = Error & { code: string }
 export type ProQuestApi = {
   status(): Promise<ProQuestStatus>
@@ -86,6 +86,7 @@ export const proQuestApi: ProQuestApi = {
     const at = Date.parse(text(said.cached_at))
     return {
       page,
+      size: Number(said.page_size) || 10,
       next: Number.isFinite(nextPage) && nextPage > page ? nextPage : null,
       rows: (Array.isArray(said.rows) ? said.rows : []).map(rowOf).filter((row) => row !== null),
       savedAt: said.state === 'stale' && Number.isFinite(at) ? at : null,

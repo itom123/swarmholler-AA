@@ -20,7 +20,6 @@ import { INK, SOFT } from './tones.ts'
 type Queued = (made: QueueResult, title: string, offer?: boolean) => void
 type Props = { lookup: ProQuestLookup; onQueued: Queued }
 
-const PAGE_SIZE = 20
 const NOWHERE = { at: 'nowhere', jobId: null } as const
 const saying = (codes: Record<string, string>, code: string) => codes[code] ?? codes.silent
 const quiet = () => {}
@@ -38,7 +37,7 @@ export function ProQuest({ lookup, onQueued }: Props) {
   }, [place])
   if (!lookup.started) return null
   const rows = page?.rows ?? []
-  const from = page ? (page.page - 1) * PAGE_SIZE : 0
+  const from = page ? (page.page - 1) * page.size : 0
   const width = from + rows.length > 99 ? 3 : 2
   const empty = !loading && !error && rows.length === 0
   return (
