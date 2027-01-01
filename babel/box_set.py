@@ -36,6 +36,7 @@ LINKED = re.compile(rb"(<a\b[^>]*?)\s+href\s*=\s*([\"'])(.*?)\2", re.S | re.I)
 ADDRESSED = re.compile(rb"(?:src|href|data|poster)\s*=\s*[\"']([^\"']+)[\"']", re.I)
 STYLED = re.compile(rb"url\(\s*[\"']?([^\"')]+)|@import\s+[\"']([^\"']+)", re.I)
 COUNTED = re.compile(r"\s*[（(【\[]\s*(?:套装|全|共)+\s*[\d一二三四五六七八九十]+\s*[册冊本卷部]\s*[）)】\]]\s*$")
+NUMBERED = re.compile(r"^\s*\d{1,2}\s*[.．、]\s*(?=[^\W\d])")
 A_PICTURE = re.compile(r"(?i)\.(?:jpe?g|png|webp)$")
 MOST_BEFORE_THE_COVER = 100
 COVER_PAGES = 4
@@ -180,7 +181,7 @@ def books_in(reading: Reading, starts: list[tuple[str, int]] | None, said: set[i
             found[-1] = found[-1]._replace(last=last)
         elif size > MOST_LOOSE:
             return []
-    books = [book._replace(title=COUNTED.sub("", book.title) or book.title) for book in joined(found)]
+    books = [book._replace(title=NUMBERED.sub("", COUNTED.sub("", book.title)) or book.title) for book in joined(found)]
     if len(books) in said and len({key(book.title) for book in books}) == len(books) > 1 and reading.letters(0, books[0].first) <= MOST_LOOSE and all(reading.letters(book.first, book.last) >= LEAST_STATED for book in books):
         return books
     proven = [book for book in books if book.isbns or book.catalogued]

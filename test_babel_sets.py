@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-sets-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_BOX_SETS"] = "1"
 os.environ["BABEL_READING_ROOM_ROOT"] = str(Path(_TMP) / "room")
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
@@ -137,8 +138,8 @@ class WhatIsASet(Files):
     def test_the_number_of_books_is_read(self):
         self.assertEqual([box_set.number_of(text) for text in ("7", "三", "十", "十二", "二十", "三十二")], [7, 3, 10, 12, 20, 32])
 
-    def test_the_count_of_the_volumes_leaves_the_title(self):
-        self.assertEqual(self.titles([book("潮汐（共2册）", 11), book("港口", 12)]), ["潮汐", "港口"])
+    def test_the_count_of_the_volumes_and_the_number_of_the_part_leave_the_title(self):
+        self.assertEqual(self.titles([book("潮汐（共2册）", 11), book("2.港口", 12), book("3.5 Tides", 13)]), ["潮汐", "港口", "3.5 Tides"])
 
 
 class TheCut(Files):

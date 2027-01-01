@@ -227,7 +227,7 @@ The owner decided on 1 January 2027: a file that holds several books becomes one
 
 A set with notes, or in the vault of a member, stays whole. A set whose contents do not separate its books stays whole too.
 
-On 46 real sets, the lane found all 385 books and lost no word. On the library of the owner (686 EPUB files), it found one set of five books, and it called no other book a set.
+On 46 real sets, the lane found all 385 books and lost no word. On the library of the owner (686 EPUB and 3,624 PDF files), it found two sets, one of five and one of 14 books. It called no other book a set.
 
 `BABEL_BOX_SETS=0` stops the lane.
 

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-formats-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
+os.environ["BABEL_BOX_SETS"] = "0"
 os.environ["BABEL_READING_ROOM_ROOT"] = str(Path(_TMP) / "room")
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
