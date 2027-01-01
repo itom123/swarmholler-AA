@@ -132,6 +132,8 @@ An error leaves no item and no file. After `no_space`, `too_large` and `unreadab
 
 **If the worker cannot read a new file to its end.** This can come from a PC without free memory, and not from the file. The worker tries again some minutes later, as often as for a catalogue that does not answer. Only then the entry fails.
 
+**If the model refuses a book.** The service can refuse a book for its subject, for example political history. The worker then asks once more with only the first pages. If the service refuses these too, the worker uses the catalogues for the printed ISBN.
+
 ## Kept books
 
 **One book is one entry and one file, for all members.** A kept book is a row in `kept_books`: the member, the item, the details that this member changed, and the time. It needs no space of the member.
