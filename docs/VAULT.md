@@ -130,6 +130,8 @@ While an arrival waits, the follower writes nothing into the database, because e
 
 An error leaves no item and no file. After `no_space`, `too_large` and `unreadable`, "Try again" uses the file of the same job if it is still there.
 
+**If the worker cannot read a new file to its end.** This can come from a PC without free memory, and not from the file. The worker tries again some minutes later, as often as for a catalogue that does not answer. Only then the entry fails.
+
 ## Kept books
 
 **One book is one entry and one file, for all members.** A kept book is a row in `kept_books`: the member, the item, the details that this member changed, and the time. It needs no space of the member.
