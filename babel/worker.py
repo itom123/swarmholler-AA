@@ -291,6 +291,8 @@ def _extract_child(path: str, ext: str) -> int:
 
 
 class Pulse:
+    held: set[int] = set()
+
     def __init__(self, job_id: int):
         self.job_id = job_id
         self.progress: int | None = None
@@ -298,12 +300,14 @@ class Pulse:
         self._thread = threading.Thread(target=self._run, name=f"pulse-{job_id}", daemon=True)
 
     def __enter__(self):
+        self.held.add(self.job_id)
         self._thread.start()
         return self
 
     def __exit__(self, *exc):
         self._stop.set()
         self._thread.join(timeout=PULSE_SECONDS * 2)
+        self.held.discard(self.job_id)
         return False
 
     def _run(self):
@@ -327,10 +331,10 @@ def reclaim_orphans(conn, silent_seconds: float = ORPHAN_SECONDS) -> int:
     now = server.now_iso()
     stale = server.iso_after(seconds=-silent_seconds)
     rows = conn.execute(
-        "SELECT id,item_id,attempts,max_attempts FROM enrichment_jobs WHERE status='running' AND (worker_id IS NULL OR worker_id<>?) "
-        "AND (last_heartbeat_at IS NULL OR last_heartbeat_at<?)",
-        (WORKER_ID, stale),
+        "SELECT id,item_id,attempts,max_attempts FROM enrichment_jobs WHERE status='running' AND (last_heartbeat_at IS NULL OR last_heartbeat_at<?)",
+        (stale,),
     ).fetchall()
+    rows = [row for row in rows if row["id"] not in Pulse.held]
     for row in rows:
         if row["attempts"] < row["max_attempts"]:
             conn.execute("UPDATE enrichment_jobs SET status='queued', phase='extract', progress=0, worker_id=NULL, lease_expires_at=NULL, available_at=? WHERE id=? AND status='running'", (now, row["id"]))

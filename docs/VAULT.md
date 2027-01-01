@@ -130,7 +130,7 @@ While an arrival waits, the follower writes nothing into the database, because e
 
 An error leaves no item and no file. After `no_space`, `too_large` and `unreadable`, "Try again" uses the file of the same job if it is still there.
 
-**If the worker cannot read a new file to its end.** This can come from a PC without free memory, and not from the file. The worker tries again some minutes later, as often as for a catalogue that does not answer. Only then the entry fails.
+**If the worker cannot read a new file to its end.** This can come from a PC without free memory, and not from the file. The worker tries again some minutes later, as often as for a catalogue that does not answer. Only then the entry fails. A job that gives no sign of life for 90 seconds goes back into the queue, also if the worker that lost it still runs.
 
 ## Kept books
 
