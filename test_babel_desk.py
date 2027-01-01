@@ -234,6 +234,21 @@ class Books(Members):
         self.assertIn("star", self.call("find_lines", words=["zeppelin"])["note"])
         self.assertIn("at least one word", self.refused("find_lines", words=["", "  "]))
 
+    def test_a_page_has_the_number_that_is_printed_on_it(self):
+        leaves = [*(["A title page with enough words on it to stand in the index."] * 4), *(f"{number} THE WINTER HARBOUR {FILLER} {'The pilot kept nine brass keys.' if number == 12 else ''}" if number % 2 else f"{FILLER} {'The pilot kept nine brass keys.' if number == 12 else ''} {number}" for number in range(1, 31))]
+        with contextlib.closing(book_pages.connect(Path(self.tmp))) as index:
+            book_pages.add(index, "0" * 64, leaves, 1.0)
+        try:
+            [line] = self.call("find_lines", words="pilot brass keys")["lines"]
+            self.assertEqual((line["page"], line["printed_page"]), (16, 12))
+            self.assertEqual([(page["page"], page["printed_page"]) for page in self.call("read_pages", book=HARBOUR, page=16, count=2)["pages"]], [(16, 12), (17, 13)])
+            self.call("lay_on_the_shelf", question="Which keys?", finds=[{"book": HARBOUR, "line": "The pilot kept nine brass keys.", "reason": "It counts them."}])
+            self.assertEqual(self.page("GET", "/answers")[1]["answers"][0]["finds"][0]["printed_page"], 12)
+            self.assertEqual(self.call("read_pages", book=HARBOUR, page=2)["pages"], [{"page": 2, "text": leaves[1]}])
+        finally:
+            with contextlib.closing(book_pages.connect(Path(self.tmp))) as index:
+                book_pages.add(index, "0" * 64, PAGES, 1.0)
+
     def test_the_closest_pages_are_told_if_none_has_all_the_words(self):
         found = self.call("find_lines", words="candles breakwater")
         self.assertTrue(found["lines"])

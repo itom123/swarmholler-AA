@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 
 import beyond
 import book_pages
+import printed_numbers
 import reading_shelf
 
 READ = ("pdf", "epub", "txt")
@@ -99,11 +100,16 @@ def read_to(rows: Iterable[sqlite3.Row], count: int) -> tuple[dict[int, list[str
     return texts, ""
 
 
+def printed_on(index: sqlite3.Connection, kept: Kept, numbers: Iterable[int]) -> dict[int, dict[str, int]]:
+    return {page: {"printed_page": number} for page, number in printed_numbers.printed(index, kept.sha256, numbers).items()} if kept.extension == "pdf" else {}
+
+
 def pages(data: Path, kept: Kept, first: int, count: int, skip: int, most: int) -> dict[str, Any]:
     with contextlib.closing(book_pages.connect(data, True)) as index:
         rows = index.execute("SELECT p.number, p.text FROM pages p JOIN books b ON b.key=p.book WHERE b.sha256=? AND p.number>=? ORDER BY p.key", (kept.sha256, first))
         texts, next_text = read_to(rows, count)
         last = index.execute("SELECT max(p.number) FROM pages p JOIN books b ON b.key=p.book WHERE b.sha256=?", (kept.sha256,)).fetchone()[0]
+        printed = printed_on(index, kept, texts)
     if last is None:
         raise Missing("The words of this book are not in the index yet, or its pages are pictures without words.")
     numbers = sorted(texts)
@@ -115,7 +121,7 @@ def pages(data: Path, kept: Kept, first: int, count: int, skip: int, most: int) 
         if not part:
             break
         end = skip + len(part)
-        found.append({kept.place: number, "text": part.strip(), **({"more": end} if end < len(text) else {})})
+        found.append({kept.place: number, **printed.get(number, {}), "text": part.strip(), **({"more": end} if end < len(text) else {})})
         left -= len(part)
         if end < len(text) or left < 200:
             break
@@ -124,7 +130,7 @@ def pages(data: Path, kept: Kept, first: int, count: int, skip: int, most: int) 
 
 
 def without_the_next(text: str, after: str) -> str:
-    shared = next((size for size in range(min(len(text), len(after), book_pages.TAIL), 11, -1) if text.endswith(after[:size])), 0)
+    shared = next((size for size in range(min(len(text) - 1, len(after), book_pages.TAIL), 11, -1) if text.endswith(after[:size])), 0)
     return text[:len(text) - shared].rstrip()
 
 
@@ -196,6 +202,7 @@ def proof(data: Path, kept: Kept, line: str) -> dict[str, Any] | None:
         try:
             found = search.exactly(said) if book_pages.terms_of(said) else []
             found = found or (search.with_line(said) if book_pages.is_sentence(said) else [])
+            printed = printed_on(index, kept, [found[0].number]).get(found[0].number, {}) if found else {}
         except sqlite3.OperationalError:
             return None
-    return book_pages.told(found[0], kept.row["id"], kept.extension) if found else None
+    return {**book_pages.told(found[0], kept.row["id"], kept.extension), **printed} if found else None

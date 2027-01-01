@@ -32,6 +32,8 @@ To take the access away, select **Remove** in the menu of the agent. Its key sto
 
 Each answer of a tool names the book, the page and an address that opens the book there.
 
+A PDF has two numbers for a page. `page` is its place in the file. `printed_page` is the number that stands on the page, and the one for a citation. The library finds it from the text: if half of the 21 pages around it have a number at the head or the foot with the same distance to their place in the file, this distance is right. If not, there is no `printed_page`. In a sample of 400 PDFs, 295 of the 352 books with 40 pages or more had one.
+
 ## The rules
 
 - **A line must stand in its book.** The library looks for each line of an answer in the book before it takes the answer. If one line does not stand there, it refuses the whole answer and tells the agent which one. A book from outside needs a line that `look_beyond` gave.
@@ -52,6 +54,7 @@ A key has the form `ba_` and 43 signs. The library shows it once, and keeps only
 | `babel/desk_keys.py` | The keys and the limits |
 | `babel/desk_books.py` | Which books an agent can see, their pages, names and marks, and the proof of a line |
 | `babel/desk_answers.py` | The answers on the shelf |
+| `babel/printed_numbers.py` | The number that stands on a page |
 | `babel/frontend/src/views/reading/Answers.tsx` | The answers on the page Reading |
 | `babel/frontend/src/views/member/agents.tsx` | The list of agents and the dialog |
 | `babel/frontend/src/library/agent-desk.ts`, `desk.ts` | The command, the addresses of lines, and the talk with the server |

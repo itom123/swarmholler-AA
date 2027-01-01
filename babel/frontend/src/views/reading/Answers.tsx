@@ -54,11 +54,12 @@ function OwnFind({ find, index }: { find: OwnFound; index: number }) {
   const item = useItem(find.item)
   if (!item) return null
   const { meta, name } = indexed(item)
+  const page = find.printed_page ?? find.page
   return (
     <li className="find" style={at(index)}>
       <A to={addressOf(find)} className="find__open" onPointerEnter={startReader} onFocus={startReader} onClick={() => noteCover(item.id)}>
         <Cover book={item} sizes={COVER} />
-        <Told title={name} by={[byline(meta.authors), find.page && SHELF.page(find.page)].filter(Boolean).join(' · ')} find={find} />
+        <Told title={name} by={[byline(meta.authors), page && SHELF.page(page)].filter(Boolean).join(' · ')} find={find} />
       </A>
     </li>
   )

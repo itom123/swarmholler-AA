@@ -1,7 +1,7 @@
 import type { FoundLine } from './types'
 
 export type DeskLine = FoundLine & { seek?: string }
-export type OwnFound = { item: string; page?: number; chapter?: number; line: DeskLine; reason: string }
+export type OwnFound = { item: string; page?: number; printed_page?: number; chapter?: number; line: DeskLine; reason: string }
 export type FarFound = { row: Record<string, unknown>; line: DeskLine; reason: string }
 export type DeskFind = OwnFound | FarFound
 export type Answer = { id: string; question: string; createdAt: string; isNew: boolean; finds: DeskFind[] }
