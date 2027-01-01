@@ -50,6 +50,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `manuscript.js`, `repack.js` | [Prepare a copy of an EPUB](#how-an-epub-is-set) for the engine |
 | `prints.js` | Finds the [page numbers of the print](#the-page-numbers-of-the-print) in it |
 | `setter.js` | Our rules for the page, in the worker of the engine |
+| `sorts.js`, `chinese.js` | Bring the [signs of the title page and the page of rights](#signs-of-the-title-page), and the rules for a list of contents in Chinese |
 | `numbers.js`, `labels.js`, `printed.js`, `quote.js` | Name the pages, find a printed page, and copy a quotation with its page |
 | `links.js`, `anchors.js` | [Links in a book](#links-in-a-book): what a tap does, and where the links are on a page |
 | `tracer.js`, `trail.js` | Find the links of an EPUB, in a worker of their own |
@@ -198,6 +199,14 @@ The engine makes a good page from clean text, but an EPUB file is not clean. `ma
 Text is only moved or left out by these rules. `test_reader_prints.mjs` checks them with made-up files.
 
 **Editions.** `text.edition` in the record says by which rules a text was set: 0 is the engine alone, 1 the first version with printed numbers, 2 the present rules (`EDITION` in `manuscript.js`). A book of an older edition is set again at its next opening. The engine moves the place, the bookmarks and the notes with their words. For this, each paragraph must keep its number: the rules mark a paragraph that has to go, and the setter leaves it out after the engine has counted. Another device first sets the book in its old edition, so that the notes find their pages, and then moves them. Thus the setter must stay able to make each older edition exactly.
+
+### Signs of the title page
+
+The engine loads Chinese type in packs, and only the packs with the signs of the chapters. The title page and the page of rights have more signs: the translator, the publisher, an address. The engine printed a sign that was not loaded as "*". `sorts.js` collects the signs of these pages and the names in the package, loads their packs, and gives the type to the engine before it sets the book. This is also right for a book in Latin letters that names a publisher in other letters. Without a network the book opens as before.
+
+In a Chinese list of contents the engine removed the space between the number of a chapter and its title. The space stays now, but not between two single signs, which are one word ("前 言"). In simplified Chinese the list has the heading "目录" and the notes "注".
+
+`test_reader_sorts.mjs` checks this with made-up names.
 
 ## The page numbers of the print
 

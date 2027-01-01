@@ -1,11 +1,13 @@
 import { Book } from '../js/type/compose.js'
-import { LNUM, SUP } from '../js/type/faces.js'
+import { LNUM, openFace, SUP } from '../js/type/faces.js'
 import { unzip } from '../js/type/markup.js'
 import { STYLES } from '../js/type/styles.js'
 import '../js/type/worker.js'
+import { isChinese, isSimplified, ownWord, ownWords, withGap } from './chinese.js'
 import { EDITION, LABEL, manuscript } from './manuscript.js'
 import { ALOUD, DROP, highest, OPENING, ROOM, SIGNS, signsIn, SPLIT } from './prints.js'
 import { repack } from './repack.js'
+import { lend, namesOf, packsIn, sortsFor } from './sorts.js'
 
 const QUIET = [0.34, 0.34, 0.34]
 const NUMBER = 0.78
@@ -37,8 +39,10 @@ let free = 0
 let done = null
 let asked = 0
 let extra = null
+let sorts = null
 
 const extras = new Map()
+const lent = new Map()
 for (const style of Object.values(STYLES)) {
   if (style.noteRule === 'none') style.noteRule = 'full'
   if (style.title?.left) style.title.subI = 1
@@ -134,7 +138,7 @@ function sort(story) {
   for (const note of story.notes.values()) for (const block of note) if (block.runs) block.runs = without(block.runs, [])
 }
 
-const { arrange, contentsPages, fillPage, footFolio, front, items, make, margin, numeral, one, opening, page, printOpening, printRows, putLine, putWords, runningHead } = Book.prototype
+const { arrange, contentsPages, fillPage, footFolio, front, items, make, margin, numeral, one, opening, page, printOpening, printRows, putLine, putWords, runningHead, tracked } = Book.prototype
 const isOurs = (item) => item.margin && signsIn(item.margin).length > 0
 
 const isNew = (book) => ours(book).edition === EDITION
@@ -146,6 +150,10 @@ Book.prototype.items = function (runs, how) {
   const { calls } = ours(this)
   if (calls) for (const item of made) if (item.note && !item.mute && calls.has(item.note)) item.w = widthOf(this, calls.get(item.note))
   return made
+}
+
+Book.prototype.tracked = function (runs, ...how) {
+  return tracked.call(this, ours(this).isSimple ? runs.map((run) => ({ ...run, t: ownWord(run.t) })) : runs, ...how)
 }
 
 function cutAfter(runs, count) {
@@ -280,7 +288,7 @@ function creditsOf(more, src) {
 
 Book.prototype.arrange = function (story, look) {
   sort(story)
-  Object.assign(ours(this), { edition: asked, extra })
+  Object.assign(ours(this), { edition: asked, extra, isSimple: !!story.han && asked === EDITION && isSimplified(story) })
   const made = arrange.call(this, story, look).filter(({ isEmpty }) => !isEmpty)
   if (!isNew(this)) return made
   if (!look.numerals && look.notes !== 'end') {
@@ -448,7 +456,8 @@ function onFewerPages(book, pdf, list, job) {
 
 Book.prototype.contentsPages = function (pdf, list) {
   const { printed, starts } = ours(this)
-  const shown = printed ? list.map((line, k) => ({ ...line, page: k })) : list
+  const named = isNew(this) && this.story.han ? list.map((line) => ({ ...line, title: withGap(line.title) })) : list
+  const shown = printed ? named.map((line, k) => ({ ...line, page: k })) : named
   if (printed) ours(this).listed = list.map(({ i }) => starts.get(i)).map((sign) => (sign === undefined || sign === null ? '' : nameOf(sign)))
   const job = () => contentsPages.call(this, pdf, shown)
   try {
@@ -551,6 +560,7 @@ Book.prototype.make = function (how) {
   ours(this).begins = []
   ours(this).lines = []
   done = null
+  if (sorts && isNew(this)) lend(this.type, sorts, this.look.han0 === 'kai')
   const made = make.call(this, how)
   if (!ours(this).printed) return made
   const labels = [...Array(made.front).fill(''), ...ours(this).printed.map(together)]
@@ -574,11 +584,35 @@ self.postMessage = (message, ...how) => {
   return send(message, ...how)
 }
 
+const TYPE = new URL('../assets/type/', import.meta.url)
+let packs = null
+
+async function got(name) {
+  const answer = await fetch(new URL(name, TYPE))
+  if (!answer.ok) throw new Error(`${name} is missing`)
+  return answer
+}
+
+const openSorts = (name) => openFace(name, async (one) => new Uint8Array(await (await got(`${one}.bin`)).arrayBuffer()))
+
+function packsOnce() {
+  packs ??= got('han.txt').then((answer) => answer.text()).then(packsIn)
+  packs.catch(() => { packs = null })
+  return packs
+}
+
+async function sortsOf(archive, { subtitle, others, rights, credits, aside }) {
+  const words = [await namesOf(archive), subtitle, ...others, rights, ...credits, aside].join('\n')
+  return sortsFor(isChinese(words) ? words + ownWords : words, packsOnce, openSorts).catch(() => null)
+}
+
 async function prepared(file, key, edition) {
   const bytes = new Uint8Array(file.bytes)
   try {
     if (free > ROOM) free = 0
-    const copy = await manuscript(unzip(bytes), free, edition)
+    const archive = unzip(bytes)
+    const copy = await manuscript(archive, free, edition)
+    if (copy && edition === EDITION) lent.set(key, await sortsOf(archive, copy))
     if (!copy?.changed.size) return file
     const { labels, changed, subtitle, others, rights, credits } = copy
     labels?.forEach((name, k) => names.set(free + k, name))
@@ -604,6 +638,7 @@ self.onmessage = (event) => {
     await quiet
     asked = edition
     extra = extras.get(key) ?? null
+    sorts = lent.get(key) ?? null
     let end
     quiet = new Promise((over) => { end = over })
     ends.set(rest.id, end)
