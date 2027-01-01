@@ -15,6 +15,7 @@ PADDED = 0.9
 PAPER, GREY, INK, MOST_INK = 225, 26, 150, 0.06
 COPY = "archive"
 SHOP = "shop"
+STORE = "weread"
 
 
 def likeness(one: list[int], two: list[int]) -> float:
@@ -75,6 +76,8 @@ def choose(pictures: list[dict]) -> dict:
     usable = [one for one in pictures if max(one["width"], one["height"]) >= LEAST_EDGE and SHAPES[0] <= one["width"] / one["height"] <= SHAPES[1]]
     if not usable:
         return {"none": "no picture is large enough"}
+    if stored := [one for one in usable if one["source"] == STORE]:
+        return {"sure": best(stored)["name"]}
     rich = [one for one in usable if not is_bare(one["small"]) and not is_title_page(one) and not has_bars(one)]
     alike = groups(rich or usable)
     sure = [group for group in alike if is_agreed(group)]

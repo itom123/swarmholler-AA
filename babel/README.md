@@ -361,7 +361,7 @@ The worker makes one cover for each file, for new books and for the books that a
 | `covers.py` | The state of each file, in the table `covers`, and the place of its pictures |
 | `cover_lane.py` | The lane of the worker: the order, the attempts and the clean-up |
 | `cover_make.py`, `press/cover.js` | Finds the cover and draws it in all sizes, in a child process |
-| `cover_search.py`, `cover_find.py`, `cover_choice.py`, `press/likeness.js` | [Covers from outside](#covers-from-outside) |
+| `cover_search.py`, `cover_find.py`, `weread.py`, `cover_choice.py`, `press/likeness.js` | [Covers from outside](#covers-from-outside) |
 | `cover_sense.py`, `cover_model.json` | Decide if a page is a cover, and where the cover lies on the page |
 | `frontend/src/ui/Cover.tsx` | [Shows it](../docs/UI.md#10-design-rules), or the jacket that we design for a book without one |
 
@@ -406,6 +406,8 @@ Many scans and digital editions start with the title page. The owner decided on 
 3. **The choice** (`cover_choice.py`). The pictures are compared in the closed browser. Title pages, plain cloth and small pictures do not count. If two independent sources show the same cover, it is the cover. If they show different covers, for example of the hardback and the paperback, there is no cover: a wrong version is worse than none. Open Library and the Internet Archive count as one source.
 4. **The words.** The [OCR engine](#scans) reads each chosen picture on this PC. A stand-in such as "cover coming soon" is refused. A picture that only one source has must show the title of the book, or its author if Open Library has the ISBN under this title. A picture that names another volume is refused. A picture that names an edition ("Expanded Edition") needs a proof in the book: the same edition, or the ISBN of the picture, on its first pages.
 5. **Use.** The picture gets the same sizes as all covers. `covers.reason` starts with `found:` and names the source and the ISBN. The original stays in `data/cover-search/`, so a new file of the same book needs no new search.
+
+**Chinese books.** Open Library and the bookshop have almost no Chinese editions. Thus the first source for a book with a Chinese title is the public catalogue of WeRead (`weread.py`). Its page for a book names the ISBN of the print. Only a page with exactly the ISBN of the entry counts, and the picture of the publisher there is the cover without a second source. If there is no such page, the search continues as above.
 
 A search is made once. It is made again if title, authors, ISBN, year or publisher of the entry change, or if `RECIPE` in `cover_search.py` changes. The cover stays until the new answer is there, and goes if it is not sure any more. A source that refuses to answer is asked later: its silence does not count as "no picture", because it could have a different one. A book whose pages are [still being read](#full-text-of-a-scan) waits, unless the entry has an ISBN. A service that is away costs no attempt. Only the ISBN, or title and first author, leave the PC. `BABEL_COVER_SEARCH=0` sets it to off.
 

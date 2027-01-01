@@ -149,19 +149,29 @@ def missing(payload: dict) -> list[str]:
     return [field for field in NEEDED if not payload.get(field)]
 
 
-def ask(url: str, **params):
+def answer_of(url: str, **params) -> httpx.Response | None:
     for pause in PAUSES:
         time.sleep(pause)
         try:
-            answer = httpx.get(url, params=params, headers={"User-Agent": AGENT}, follow_redirects=True,
+            answer = httpx.get(url, params=params or None, headers={"User-Agent": AGENT}, follow_redirects=True,
                                timeout=float(os.environ.get("BABEL_CATALOGUE_TIMEOUT_SECONDS", "20")))
         except httpx.TransportError:
             continue
         if answer.status_code == 200:
-            return answer.json()
+            return answer
         if answer.status_code != 429 and answer.status_code < 500:
             return None
     raise Unreachable(url.split("/")[2])
+
+
+def ask(url: str, **params):
+    answer = answer_of(url, **params)
+    return None if answer is None else answer.json()
+
+
+def page(url: str) -> str | None:
+    answer = answer_of(url)
+    return None if answer is None else answer.text
 
 
 def first_year(value) -> int | None:

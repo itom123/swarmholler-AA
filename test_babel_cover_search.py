@@ -31,6 +31,7 @@ import covers  # noqa: E402
 import ocr_engine  # noqa: E402
 import ocr_render  # noqa: E402
 import server  # noqa: E402
+import weread  # noqa: E402
 
 server.init_db()
 
@@ -162,6 +163,23 @@ class Editions(unittest.TestCase):
         with mock.patch.object(catalogue, "ask", side_effect=ask):
             self.assertEqual([edition.covers for edition in cover_find.editions(self.ITEM, ["Copyright 1950 by Made University Press. All rights reserved. Printed in Madeland."])], [(1,)])
             self.assertEqual(cover_find.editions(self.ITEM, ["No sign of a publisher"]), [])
+
+    def test_a_chinese_book_gets_the_cover_of_exactly_its_number(self):
+        item = {"title": "虚构的花园", "authors": ["某人"], "isbn": "9780306406157", "year": 2016, "publisher": "虚构出版社"}
+        books = [{"bookInfo": {"title": title, "publisher": "虚构出版社", "cover": f"https://pictures.example/{number}/s_{number}.jpg", "deepLink": f"{link}/book-detail?v={number}"}}
+                 for number, title, link in ((1, "虚构的花园（新版）", weread.SHELF), (2, "虚构的花园（某丛书）", weread.SHELF), (3, "虚构的花园", "https://elsewhere.example"), (4, "另一本书", weread.SHELF))]
+        pages = {f"{weread.SHELF}/book-detail?v=1": 'isbn:"9780306406164"', f"{weread.SHELF}/book-detail?v=2": 'publishTime:"2016-02-01",isbn:"978-0-306-40615-7"'}
+        with mock.patch.object(catalogue, "ask", return_value={"books": books}), mock.patch.object(catalogue, "page", side_effect=pages.__getitem__):
+            edition, = cover_find.editions(item, [])
+        self.assertEqual((edition.isbn, edition.year, edition.picture), ("9780306406157", 2016, "https://pictures.example/2/t9_2.jpg"))
+        picture, = cover_find.pictures_of(edition, lambda url: url.encode())
+        self.assertEqual(picture, ("weread", "9780306406157", b"https://pictures.example/2/t9_2.jpg"))
+        self.assertEqual(found((picture.source, picture.isbn, PAPER)), {"sure": "0"})
+
+    def test_the_store_is_asked_only_for_chinese_books_with_one_number(self):
+        with mock.patch.object(catalogue, "ask", side_effect=AssertionError):
+            self.assertIsNone(cover_find.by_store(["9780306406157"], {"title": "The Made Book"}))
+            self.assertIsNone(cover_find.by_store(["9780306406157", "9780306406164"], {"title": "虚构的花园"}))
 
     def test_the_slow_archive_is_asked_last(self):
         edition = cover_find.Edition("9780306406157", "x", 1999, "x", (7,), "copy")
