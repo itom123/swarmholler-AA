@@ -13,8 +13,8 @@ A local, user-authenticated ProQuest Ebook Central source with a headless CLI an
 - `babel/server.py` — adds `proquest` to live job auditing/forwarding and proxies `/api/v2/admin/proquest*` to the local admin endpoints.
 - `babel/frontend/src/library/proquest.ts` and `useProQuest.ts` — functional client for the search and queue routes.
 - `babel/frontend/src/ui/ProQuest.tsx` — functional ProQuest result block rendered inside the Copies section during the `deep` stage.
-- `section-filter.ts`, `useSections.ts`, `SectionFilter.tsx`, `Results.tsx`, `SearchScreen.tsx`, `types.ts` and `live-adapter.ts` — add the persisted Copies three-stage mode (`off`, `on`, `deep`) and the `ProQuest` job label.
-- `docs/COPIES_UXUI_HANDOVER.md` — visual brief for the next UXUI agent: white monochrome glow, scry/signpost result icon and three-stage Copies chip.
+- `section-filter.ts`, `useSections.ts`, `SectionFilter.tsx`, `SearchScreen.tsx`, `types.ts` and `live-adapter.ts` — add the persisted Copies three-stage mode (`off`, `on`, `deep`) and the `ProQuest` job label.
+- `docs/COPIES_UXUI_HANDOVER.md` — the brief for the white glow, the signpost and the three-stage Copies chip, and what was made of it.
 - `test_proquest_live.py` — adapter/cache/error tests with a fake CLI.
 - `test_proquest_api.py` — HTTP, confirmation gate and job-to-ready-file tests.
 - `tools/proquest_fixture_test.py` — end-to-end Playwright test against a local synthetic Ebook Central fixture, with its own synthetic page images.
@@ -191,7 +191,7 @@ It passed on the authoring machine with headless Chrome against a local fixture:
 - Zoom-in clicks require the reader's zoom button. If a proxy omits it, set `zoom_steps` to zero and rely on the tier loaded at the current zoom; the CLI does not upscale.
 - The CLI calls page images sequentially. Large books take time and the browser context is one Chrome instance; the adapter serialises CLI calls with a process lock.
 - The browser still renders page images during the walk and the PDF stage holds the ordered image list in memory. The final production path should stream page bytes into the PDF writer.
-- ProQuest results are functional inside the Copies lane. `on` shows Many Copies only; `deep` adds ProQuest and starts its search; `off` hides Copies. The stage persists under `swarmholler.copiesMode`. ProQuest cards offer Download plus Open on ProQuest. It does not add vault-specific Deed flows yet; `onQueued` hands the job to the existing Downloads flow. The white-glow and signpost visual treatment is handed off in `docs/COPIES_UXUI_HANDOVER.md`.
+- ProQuest results are functional inside the Copies lane. `on` shows Many Copies only; `deep` adds ProQuest and starts its search; `off` hides Copies. The stage persists under `swarmholler.copiesMode`. A change to `deep` after a search waits 0.8 seconds before it asks ProQuest, so that a press through to `off` does not start a browser. ProQuest cards offer Download plus Open on ProQuest. It does not add vault-specific Deed flows yet; `onQueued` hands the job to the existing Downloads flow.
 - The ProQuest profile, storage state and downloaded PDFs must stay outside this public repository. Tests generate only synthetic pages in temporary directories.
 
 ## Suggested PR review order

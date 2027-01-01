@@ -8,8 +8,7 @@ import { proQuestApi } from '@/library/proquest'
 import { guardEchoes } from '@/library/echo'
 import { detailsOfRecord, isTaken, noticeAtEnd, type Vault } from '@/library/found'
 import { addressOf, hasTerms, termsOf, type SearchTerms } from '@/library/search-address'
-import { nextIndex } from '@/library/section-filter'
-import { nextCopies } from '@/library/section-filter'
+import { nextCopies, nextIndex } from '@/library/section-filter'
 import type { Action, Adapter, LibraryError, LibraryRecord, Notice, QueueResult, SpellSuggestion } from '@/library/types'
 import { useLiveZ } from '@/library/useLiveZ'
 import type { LiveApi } from '@/library/live-types'
@@ -78,6 +77,7 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
   const notes = on.has('sec-notes') ? notesLane : undefined
   const hasZ = on.has('sec-zlib')
   const hasCopies = on.has('sec-copies')
+  const asksCopies = hasCopies && copiesReady
   const copiesDeep = hasCopies && copiesMode === 'deep' && proquestReady
   const hasIndex = on.has('sec-index')
   const route = useRoute()
@@ -152,23 +152,21 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
   const isAsked = lib.lit || view.phase === 'searching'
   const wasAsked = useRef(isAsked)
   wasAsked.current = isAsked
-  const hadCopies = useRef(hasCopies)
+  const askedCopies = useRef(asksCopies)
   useEffect(() => {
-    if (hadCopies.current === hasCopies) return
-    hadCopies.current = hasCopies
-    if (!hasCopies) resetCopies()
-    else if (wasAsked.current && copiesReady) beginCopies()
-  }, [hasCopies, beginCopies, resetCopies, copiesReady])
-  const hadCopiesDeep = useRef(false)
+    if (askedCopies.current === asksCopies) return
+    askedCopies.current = asksCopies
+    if (!asksCopies) resetCopies()
+    else if (wasAsked.current) beginCopies()
+  }, [asksCopies, beginCopies, resetCopies])
+  const hasProQuest = useRef(proquest.started)
+  hasProQuest.current = proquest.started
   useEffect(() => {
-    if (hadCopiesDeep.current === copiesDeep) return
-    hadCopiesDeep.current = copiesDeep
-    if (copiesDeep) {
-      if (wasAsked.current && !proquest.started) beginProQuest()
-    } else {
-      resetProQuest()
-    }
-  }, [copiesDeep, beginProQuest, resetProQuest, proquest.started])
+    if (!copiesDeep) return resetProQuest()
+    if (!wasAsked.current || hasProQuest.current) return
+    const timer = window.setTimeout(() => { if (!hasProQuest.current) beginProQuest() }, DEEPEN_MS)
+    return () => window.clearTimeout(timer)
+  }, [copiesDeep, beginProQuest, resetProQuest])
   useEffect(() => {
     const terms = termsOf(new URLSearchParams(location.search))
     const wanted = addressOf(terms)
@@ -210,10 +208,8 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     lookAnew()
     const run = hasIndex ? lib.submit() : Promise.resolve(lib.settleEmpty())
     if (hasZ) live.begin()
-    if (hasCopies) {
-      if (copiesReady) copies.begin()
-      if (copiesDeep) proquest.begin()
-    }
+    if (asksCopies) copies.begin()
+    if (copiesDeep) proquest.begin()
     run.then(
       () => {
         const top = results.current?.getBoundingClientRect().top ?? 0
@@ -244,13 +240,6 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     const next = nextCopies(mode, proquestReady, isAlone)
     if ((next === 'off') === hasCopies) toggle('sec-copies')
     setCopiesMode(next)
-    if (next === 'off') {
-      resetCopies()
-      resetProQuest()
-      return
-    }
-    if (lib.lit && copiesReady && !copies.started) beginCopies()
-    if (next !== 'deep') resetProQuest()
   }
   const onIndex = () => {
     const mode = !hasIndex ? 'off' : params.deep ? 'deep' : 'on'
@@ -406,14 +395,14 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
     ...(notes ? [{ id: 'sec-notes' as const, count: lib.empty ? '–' : `${noteMatches}${notes.more ? '+' : ''}`, ready: noteMatches > 0 }] : []),
     ...(repositories ? [{ id: 'sec-github' as const, count: lib.empty ? '–' : `${repositoryMatches}${repositories.more ? '+' : ''}`, ready: repositoryMatches > 0 }] : []),
     ...(hasZ ? [{ id: 'sec-zlib' as const, count: zlibCount, ready: live.started }] : []),
-    ...(hasCopies ? [{ id: 'sec-copies' as const, count: copiesCount, ready: copies.started || (copiesDeep && proquest.started) }] : []),
+    ...(hasCopies ? [{ id: 'sec-copies' as const, count: copiesCount, ready: copies.started || (copiesDeep && proquest.started), deep: copiesDeep }] : []),
     ...(hasIndex ? [{ id: 'sec-index' as const, count: indexCount, ready: view.phase !== 'initial', deep: params.deep }] : []),
   ]
 
   return (
     <main className="page">
       <div className="page-band">
-        <SearchTop filter={<SectionFilter present={present} on={on} busy={busy} deepens={lib.canDeepen} isDeep={hasIndex && params.deep} isCopiesDeep={copiesDeep} onToggle={onToggle} />} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} />
+        <SearchTop filter={<SectionFilter present={present} on={on} busy={busy} deepens={lib.canDeepen} isDeep={hasIndex && params.deep} copiesDeepen={proquestReady} isCopiesDeep={copiesDeep} onToggle={onToggle} />} fieldsOpen={fieldsOpen} onToggleFields={() => setFieldsOpen((open) => !open)} />
       </div>
       <div ref={sentinel} className="sentinel" aria-hidden />
       <SearchBar ref={bar} lib={lib} fieldsOpen={fieldsOpen} stuck={stuck} status={<Status lib={lib} />} onSearch={onSearch} onSuggest={onSuggest} />

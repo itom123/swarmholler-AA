@@ -123,3 +123,26 @@ export const MC = {
     silent: 'The source did not answer',
   } as Record<string, string>,
 } as const
+
+export const PQ = {
+  title: 'ProQuest Ebook Central',
+  sign: 'ProQuest library copy',
+  pagesA11y: 'ProQuest pages',
+  openSite: 'Open on ProQuest',
+  openRecord: (title: string) => `Open “${title}” on ProQuest`,
+  trouble: {
+    disabled: 'ProQuest is turned off.',
+    signed_out: 'ProQuest needs a new sign-in. Ask an admin.',
+    rate_limited: 'Wait a moment before searching again.',
+    timeout: 'ProQuest took too long.',
+    silent: 'ProQuest did not answer.',
+  } as Record<string, string>,
+  why: {
+    disabled: 'Downloads are turned off',
+    signed_out: 'ProQuest needs a new sign-in',
+    not_found: 'Search for this book again',
+    full: 'Too many downloads at once',
+    timeout: 'ProQuest took too long',
+    silent: 'ProQuest did not answer',
+  } as Record<string, string>,
+} as const

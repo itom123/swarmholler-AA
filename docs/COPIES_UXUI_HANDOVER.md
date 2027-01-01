@@ -1,6 +1,22 @@
 # Copies UXUI handover
 
-Status: functional contract for the next UXUI agent. No visual treatment is claimed complete here.
+Status: done on 1 January 2027. The brief below stays as the contract. The rules for later changes are in [UI.md](UI.md#10-design-rules).
+
+## What was made
+
+- **One sign.** A white pearl with a signpost (`SignpostIcon`, tone `proquest` in `ui/SourceOrb.tsx`). It stands in the chip, in the rail, at the head of the ProQuest results and below the number of each result. The chip changes its sign as well as its light, so the stage does not depend on the glow.
+- **One light.** The tokens `--white-*` in `rail.css` hold the glow for light and dark pages. It is steady at rest and breathes only while a search runs.
+- **The cards** (`rec--proquest`) are white and grey. Their main button is black on a light page and white on a dark page. Many Copies keeps its colour.
+- **Words.** They are in `PQ` in `library/live-copy.ts` and `copiesStage` in `library/copy.ts`. The chip is named "Copies with library results" in the deep stage, and a hidden status tells each stage after a press.
+
+Faults of the functional version that the checklist found, and that are corrected:
+
+- The chip was disabled when Copies was the only source, so it could not go to `deep`.
+- If the status of ProQuest came before the status of Many Copies, a search from the address never asked Many Copies.
+- Copies asked Many Copies twice when it came back from `off`.
+- A press through `deep` to `off` started a ProQuest search.
+- The reason "busy" of a refused download had no text of its own.
+- On a phone, the long button pushed the three dots over the edge of the card.
 
 ## Product intent
 
@@ -39,14 +55,14 @@ The stage is persisted in local storage and must survive refresh. The functional
   - The Copies wrapper has `className="copies-stage"` and `data-copies-stage="on|deep"`.
   - ProQuest starts only for `deep`, and resets for `on` and `off`.
 - `babel/frontend/src/ui/SectionFilter.tsx`
-  - Receives optional `isCopiesDeep`.
+  - Receives `isCopiesDeep` and `copiesDeepen` (ProQuest search is enabled).
   - The Copies chip receives `data-copies-deep="true"` in the deep stage.
 - `babel/frontend/src/ui/Results.tsx`
   - Renders one `#sec-copies` region. There is no separate `#sec-proquest` source chip.
 - `babel/frontend/src/ui/ManyCopies.tsx`
   - Existing Copies card surface.
 - `babel/frontend/src/ui/ProQuest.tsx`
-  - ProQuest cards currently use `rec rec--copies`, `data-source="PROQUEST"`, and a heading titled `ProQuest Ebook Central`.
+  - ProQuest cards use `rec rec--proquest`, `data-source="PROQUEST"`, and a heading titled `ProQuest Ebook Central`.
 
 Do not change API routes, job modes, storage keys or privacy rules while doing the visual pass.
 
@@ -81,17 +97,17 @@ Do not change API routes, job modes, storage keys or privacy rules while doing t
 
 ## Visual QA checklist
 
-- [ ] Off: no Copies region, no ProQuest query, chip unlit.
-- [ ] On: Copies region shows Many Copies only; ProQuest block absent; no whitish deep glow.
-- [ ] Deep: Copies region shows Many Copies and ProQuest; chip/orb has bright white monochrome glow; no rainbow color.
-- [ ] Every ProQuest result has the scry/signpost icon near its title/meta row.
-- [ ] Glow is monochrome, readable and accessible in light and dark themes and at phone width.
-- [ ] Click cycle follows `on -> deep -> off -> on` when other sources are visible and ProQuest is enabled.
-- [ ] When ProQuest search is disabled, the cycle is `on -> off -> on` and no dead deep state is exposed.
-- [ ] When Copies is the last source, it stays on and cycles `on <-> deep` with ProQuest enabled.
-- [ ] Loading, signed-out, stale and error states are readable; the glow does not mask them.
-- [ ] Reduced motion turns off any animated bloom; keyboard/focus order is unchanged.
-- [ ] No institution slug, personal data, cookies or user paths appear in UI copy or fixtures.
+- [x] Off: no Copies region, no ProQuest query, chip unlit.
+- [x] On: Copies region shows Many Copies only; ProQuest block absent; no whitish deep glow.
+- [x] Deep: Copies region shows Many Copies and ProQuest; chip/orb has bright white monochrome glow; no rainbow color.
+- [x] Every ProQuest result has the scry/signpost icon near its title/meta row.
+- [x] Glow is monochrome, readable and accessible in light and dark themes and at phone width.
+- [x] Click cycle follows `on -> deep -> off -> on` when other sources are visible and ProQuest is enabled.
+- [x] When ProQuest search is disabled, the cycle is `on -> off -> on` and no dead deep state is exposed.
+- [x] When Copies is the last source, it stays on and cycles `on <-> deep` with ProQuest enabled.
+- [x] Loading, signed-out, stale and error states are readable; the glow does not mask them.
+- [x] Reduced motion turns off any animated bloom; keyboard/focus order is unchanged.
+- [x] No institution slug, personal data, cookies or user paths appear in UI copy or fixtures.
 
 ## Files the UXUI agent is expected to touch
 
