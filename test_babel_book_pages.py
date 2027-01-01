@@ -95,7 +95,7 @@ class TheSearch(Made):
     def test_the_line_shows_its_words_and_where_to_open(self):
         line = Search(self.conn, None).find("trim lantern")[0].line
         self.assertEqual([line["hit"][first:last] for first, last in line["marks"]], ["lantern", "trim"])
-        self.assertTrue(line["before"].startswith("\u2026") and line["after"].endswith("\u2026"))
+        self.assertTrue(line["before"].startswith("\u2026") and line["after"].startswith(" together every evening."))
         self.assertTrue(line["seek"].startswith("lantern we trim together every evening"))
         self.assertLessEqual(sum(len(line[part]) for part in ("before", "hit", "after")), book_pages.SHOWN + 2)
         self.assertNotIn("\u2026", line["seek"])
@@ -114,6 +114,21 @@ class TheSearch(Made):
         listed = "; ".join(f"pelican, {at}, {at + 3}" for at in range(40, 90))
         self.add(d=[listed], e=[f"{FILLER} A pelican slept. {FILLER}", listed], f=[listed, listed])
         self.assertEqual(self.found("pelican")[0], ("e", 1, "pelican"))
+
+    def test_a_line_begins_and_ends_with_its_sentence_if_there_is_room(self):
+        text = "Nobody came. On p. 12 the lantern burns (see below). It rained all night. " + "And then nothing else was written down for many a long year " * 5
+        line = book_pages.around(text, text.index("lantern"), text.index(" burns"))
+        self.assertEqual(line["before"] + line["hit"] + line["after"], "On p. 12 the lantern burns (see below). It rained all night.")
+        chinese = "\u6ca1\u4eba\u6765\u3002\u90a3\u76cf\u706f\u7b3c\u4eae\u7740\u3002" + "\u540e\u6765\u4ec0\u4e48\u4e5f\u6ca1\u6709" * 20
+        line = book_pages.around(chinese, 6, 8)
+        self.assertEqual((line["before"], line["hit"], line["after"][:3]), ("\u90a3\u76cf", "\u706f\u7b3c", "\u4eae\u7740\u3002"))
+
+    def test_a_word_at_the_head_of_a_page_belongs_to_that_page(self):
+        self.add(d=[FILLER, f"A pelican slept on the roof. {FILLER} {FILLER}", FILLER])
+        found = Search(self.conn, None).find("pelican")[0]
+        self.assertEqual((found.number, found.line["before"], found.line["marks"]), (2, "A ", [(0, 7)]))
+        self.assertEqual(self.found("pelican slept on the roof")[0][:2], ("d", 2))
+        self.assertEqual(self.found('"a pelican slept"')[0][:2], ("d", 2))
 
     def test_a_long_line_keeps_a_little_room_around_it(self):
         line = book_pages.shown("before " * 40, "word " * 80, "after " * 40)

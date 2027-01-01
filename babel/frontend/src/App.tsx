@@ -3,6 +3,8 @@ import { createLiveApi } from '@/library/live-api'
 import type { SearchTerms } from '@/library/search-address'
 import type { Adapter } from '@/library/types'
 import { pagesOf } from '@/library/notes'
+import { ownFinds } from '@/library/book-pages'
+import { useBookPages } from '@/library/useBookPages'
 import { useNotes } from '@/library/useNotes'
 import { useRepositorySearch } from '@/library/useRepositorySearch'
 import { useVault } from '@/library/useVault'
@@ -48,13 +50,15 @@ export function App({ adapter }: { adapter: Adapter }) {
     onTerms: onNoteTerms,
   } : undefined
   const recent = useMemo(() => items.filter((item) => item.deletedAt === null && isEntry(item) && (item.visibility === 'public' || isMine(item, viewerId ?? null))).slice(0, ON_SHELF), [items, viewerId])
+  const { finds, isLine, onTyped } = useBookPages()
   const find = useCallback((terms: SearchTerms, among?: ReadonlySet<string>) => {
     const matches = searchUploads(items, viewerId, terms).filter(({ item }) => !among || among.has(item.file.sha256))
+    const inside = ownFinds(finds, items, viewerId ?? null, new Set(matches.map(({ item }) => item.id)))
     return {
-      count: matches.length,
-      list: <UploadedResults matches={matches} words={wordsOf(terms)} />,
+      count: matches.length + inside.length,
+      list: <UploadedResults matches={matches} words={wordsOf(terms)} finds={inside} isLine={isLine} />,
       files: loaded ? new Set(matches.map(({ item }) => item.file.sha256)) : undefined,
     }
-  }, [items, loaded, viewerId])
-  return <SearchScreen adapter={adapter} liveApi={liveApi} find={find} shelf={recent.length > 0 && <Shelf items={recent} />} vault={vault} repositories={repositories} notes={notes} lesson={teaches && deep && <DeepGuide budget={deep} />} />
+  }, [items, loaded, viewerId, finds, isLine])
+  return <SearchScreen adapter={adapter} liveApi={liveApi} find={find} onTyped={onTyped} shelf={recent.length > 0 && <Shelf items={recent} />} vault={vault} repositories={repositories} notes={notes} lesson={teaches && deep && <DeepGuide budget={deep} />} />
 }

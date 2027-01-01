@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import html
 import importlib
@@ -37,7 +38,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation", "xray", "beyond", "pieces")
+PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation", "xray", "beyond", "own", "pieces")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
@@ -295,6 +296,17 @@ def find_lines(server, known: dict[str, str]) -> str:
     return line
 
 
+def read_the_pages(server, pdf: dict[str, str]) -> dict[str, object]:
+    lane_of, pages_of = (importlib.import_module(name) for name in ("book_pages_lane", "xray"))
+    lane = lane_of.Lane(server.DATA_DIR, lambda stored, data: pages_in_pdf(stored.path) if stored.extension == "pdf" else pages_of.pages_of(stored, data))
+    lane_of.book_pages.create(lane.data)
+    with contextlib.closing(server.db()) as conn, contextlib.closing(lane_of.book_pages.connect(lane.data)) as index:
+        lane.round(conn, index)
+        key = conn.execute("SELECT storage_key FROM item_files WHERE item_id=?", (pdf["id"],)).fetchone()[0]
+    page = 9
+    return {"page": page, "line": " ".join(pages_in_pdf(server.VAULT / key)[page - 1].split()[20:29])}
+
+
 def said_in(server, book: dict[str, str]) -> list[list[str]]:
     with server.db() as conn:
         key = conn.execute("SELECT storage_key FROM item_files WHERE item_id=?", (book["id"],)).fetchone()[0]
@@ -461,12 +473,13 @@ def main() -> int:
         sign = home / "print"
         threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()
         line = find_lines(server, items["epub"]) if "beyond" in args.parts else None
+        place_of_a_line = read_the_pages(server, items["pdf"]) if "own" in args.parts else None
         design = home / "design"
         if "covers" in args.parts:
             threading.Thread(target=design_when, args=(design, server, items["txt"]), daemon=True).start()
         site = serve(server)
         setup = {
-            "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "notebook": notebook, "line": line, "chapters": CHAPTERS, "chrome": chrome,
+            "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "notebook": notebook, "line": line, "own": place_of_a_line, "chapters": CHAPTERS, "chrome": chrome,
             "profile": str(home / "profile"), "print": str(sign), "design": str(design), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None, "parts": args.parts,
         }
         code = subprocess.run(["node", "--no-warnings", str(ROOT / "tools" / "reader_check.mjs"), json.dumps(setup)]).returncode

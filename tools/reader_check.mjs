@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 import { report, until, wait, within } from './reader_answers.mjs'
 
-const { base, session, items, notebook: garden, line: knownLine, chapters, chrome, profile, print, design, graphics, pictures, parts } = JSON.parse(process.argv[2])
+const { base, session, items, notebook: garden, line: knownLine, own: knownPlace, chapters, chrome, profile, print, design, graphics, pictures, parts } = JSON.parse(process.argv[2])
 const SLOW_MS = graphics === 'device' ? 40_000 : 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
@@ -2188,6 +2188,65 @@ async function beyond() {
   return small.close()
 }
 
+const WORD_OF_ALL = 'lantern'
+
+async function own() {
+  const { pdf, epub, txt } = items
+  const open = async (page, item, words) => {
+    await page.visit(`/read/${item.id}`)
+    await page.reading(item.id)
+    await page.inside((_window, { ui }, words) => ui.openSearch(words), words)
+  }
+  const books = (page, least = 1) => page.until('our other books', (window, _app, least) => {
+    const all = [...window.document.querySelectorAll('#f-own .volume')]
+    return all.length >= least && all.map((el) => [el.querySelector('cite').textContent, [...el.querySelectorAll('b')].map((b) => b.textContent).join(' '), !!el.querySelector('.sleeve :is(img, canvas)')])
+  }, { ms: SLOW_MS, inside: true, values: [least] })
+  const settled = (page, item) => page.until('the find in the other book', (_window, { reader }) => reader.search?.at >= 0 && { q: reader.search.q, page: reader.search.hits[reader.search.at].n, here: reader.pageHere() }, { ms: SLOW_MS, inside: true }).then(async (at) => { await page.reading(item.id); return at })
+  const look = async (page) => [await tooBig(page, '#panel'), await letters(page, '#panel'), await strangers(page)]
+  const page = await Page.open()
+  await check('a word that is all over this book leads to the other books too', async () => {
+    await open(page, epub, WORD_OF_ALL)
+    const pile = await page.until('the covers below', (window) => { const at = window.document.getElementById('f-pile'); return at.checkVisibility() && [at.getAttribute('aria-label'), at.querySelectorAll('.sleeve').length] }, { ms: SLOW_MS, inside: true })
+    await page.picture('own')
+    await page.tap('the covers below', (window) => window.document.getElementById('f-pile'), { inside: true })
+    const all = await books(page)
+    await wait(600)
+    await page.picture('own-aside')
+    const hides = await page.inside((window) => !window.document.getElementById('f-finds').checkVisibility())
+    return [
+      same('the button', /^In \d+ of your other books$/.test(pile[0]) && pile[1] > 0, true), same('this book makes room', hides, true), same('this book is not among them', all.some(([title]) => title === epub.title), false),
+      same('the covers and the words', all.every(([, said, hasCover]) => hasCover && said.toLowerCase().includes(WORD_OF_ALL)), true), ...await look(page)]
+  })
+  await check('the button leads back, and a find opens its book at the word', async () => {
+    await page.tap('the cover of this book', (window) => window.document.getElementById('f-pile'), { inside: true })
+    const back = await page.inside((window) => window.document.getElementById('f-finds').checkVisibility())
+    await page.tap('the covers below', (window) => window.document.getElementById('f-pile'), { inside: true })
+    await page.tap('the text', (window, _app, title) => { const at = [...window.document.querySelectorAll('#f-own .volume')].find((el) => el.querySelector('cite').textContent === title); at?.scrollIntoView({ block: 'center' }); return at }, { inside: true, values: [txt.title] })
+    const at = await settled(page, txt)
+    await page.picture('own-opened')
+    return [same('this book is back', back, true), same('the word', at.q.toLowerCase(), WORD_OF_ALL)]
+  })
+  await check('a line opens the other book at its page', async () => {
+    await open(page, epub, knownPlace.line)
+    const all = await books(page)
+    await page.tap('the other book', (window) => window.document.querySelector('#f-own .volume'), { inside: true })
+    const at = await settled(page, pdf)
+    return [same('the book', all.map(([title]) => title), [pdf.title]), same('the page', at.page, knownPlace.page)]
+  })
+  tell('no errors in our other books', page.problems.filter((text) => !EXPECTED.test(text)))
+  await page.close()
+  const small = await Page.open({ width: 360, height: 740, phone: true, theme: 'dark' })
+  await check('a phone leads to the other books too', async () => {
+    await open(small, epub, knownPlace.line)
+    const all = await books(small)
+    await wait(600)
+    await small.picture('own-phone')
+    return [same('the book', all.length, 1), ...await look(small)]
+  })
+  tell('no errors in our other books on a phone', small.problems.filter((text) => !EXPECTED.test(text)))
+  return small.close()
+}
+
 async function pieces() {
   const { scan } = items
   const page = await Page.open()
@@ -2259,7 +2318,7 @@ async function pieces() {
   return page.close()
 }
 
-const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation, xray, beyond, pieces }
+const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation, xray, beyond, own, pieces }
 const began = Date.now()
 await run(parts.map((part) => STEPS[part]))
 await within(STEP_MS, 'Chrome (end)', send('Browser.close')).catch(() => {})

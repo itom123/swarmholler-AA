@@ -7,7 +7,7 @@ import type { FoundLine } from './types'
 import { indexed } from './user-library'
 
 export type Find = Record<string, unknown> & { line: FoundLine }
-export type FindCard = { title: string; by: string; year: string; at: 'here' | 'coming' | 'failed' | 'nowhere'; share: number | null; can: boolean }
+export type FindCard = { title: string; by: string; year: string; at: 'here' | 'coming' | 'failed' | 'nowhere'; share: number | null; can: boolean; item: string | null }
 
 const SHOWN_AUTHORS = 2
 const EDITORIAL = /\s*(?:[[(（【〔][^\])）】〕]{0,24}[\])）】〕])\s*/g
@@ -56,7 +56,7 @@ function lookedAt(find: Find) {
 
 export function cardsOf(finds: readonly Find[]): FindCard[] {
   return finds.map((find) => {
-    const { record, action, place, isHere } = lookedAt(find)
+    const { record, action, names, details, place, isHere } = lookedAt(find)
     const venue = isJournal(find) && typeof find.journal === 'string' ? find.journal : ''
     return {
       title: record.title,
@@ -64,6 +64,7 @@ export function cardsOf(finds: readonly Find[]): FindCard[] {
       year: record.year ?? '',
       at: isHere ? 'here' : place?.at ?? 'nowhere',
       share: place?.at === 'coming' ? place.share : null,
+      item: isHere ? itemLike(names, details, current().items)?.id ?? null : null,
       can: !!action && !!vault && deedsFor(formatOf(record, action), kindOf(record, action), vault).includes('add'),
     }
   })

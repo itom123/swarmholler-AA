@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { headOf, isLine, openingsOf, partsOf, plainLine, tailOf } from './babel/reader/excerpt.js'
+import { headOf, isAsked, isLine, openingsOf, partsOf, piecesOf, plainLine, tailOf } from './babel/reader/excerpt.js'
 
 const LINE = 'The lantern of the harbour is what we already carry, the lantern we trim together every evening'
 
@@ -30,4 +30,14 @@ test('a long quotation keeps its beginning and its end', () => {
 test('a book is opened at the words that its text has', () => {
   assert.deepEqual(openingsOf(LINE), ['The lantern of the harbour is what', 'The lantern of the', 'trim together every evening'])
   assert.deepEqual(openingsOf('港口的灯笼是我们每天晚上一起修剪的'), ['港口的灯笼是我们每天晚上一起', '港口的灯笼是我', '上一起修剪的'.padStart(7, '晚')])
+})
+
+test('three letters or one sign are enough to ask our own books', () => {
+  assert.deepEqual(['la', 'lan', '灯', '등', 'x'.repeat(1300)].map(isAsked), [false, true, true, true, false])
+})
+
+test('only the words that were looked for are marked', () => {
+  const line = { before: 'The ', hit: 'lantern we trim', after: ' together', marks: [[0, 7], [11, 15]] }
+  assert.deepEqual(piecesOf(line), [['The ', false], ['lantern', true], [' we ', false], ['trim', true], [' together', false]])
+  assert.deepEqual(piecesOf({ before: '', hit: '灯笼', after: '', marks: [[0, 2]] }), [['灯笼', true]])
 })

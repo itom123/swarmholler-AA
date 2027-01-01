@@ -7,6 +7,7 @@ import { connect as lookBeyond } from './beyond.js'
 import * as books from './books.js'
 import { connect as lightTheDesk } from './desk.js'
 import { connect as offerForms } from './change.js'
+import { connect as lookInYourBooks } from './own.js'
 import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
 import { connect as lookAtEdges } from './glance.js'
@@ -153,6 +154,7 @@ async function start() {
   seeThrough(app)
   listNames(app)
   lookBeyond(app)
+  lookInYourBooks(app)
   ours.connect(app)
   markOnce(app.reader)
   lookAtEdges(app)

@@ -1,7 +1,9 @@
 const WIDE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g
+const WIDE_ENOUGH = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/
 const WORD = /[^\W_]+|[^\x00-\x7f]+/g
 const LEAST = { words: 4, signs: 6 }
 const MOST = 1200
+const LEAST_LETTERS = 3
 const ROOM = { before: 110, after: 150, hit: 76, start: 36, end: 30 }
 
 export const plainLine = (text) => text.replace(/\s+/g, ' ').trim()
@@ -10,6 +12,18 @@ export function isLine(text) {
   const signs = text.match(WIDE)?.length ?? 0
   const words = text.replace(WIDE, ' ').match(WORD)?.length ?? 0
   return text.length <= MOST && (signs >= LEAST.signs || words >= LEAST.words)
+}
+
+export const isAsked = (text) => text.length <= MOST && (text.length >= LEAST_LETTERS || WIDE_ENOUGH.test(text))
+
+export function piecesOf({ before, hit, after, marks }) {
+  const pieces = [[before, false]]
+  let at = 0
+  for (const [from, to] of marks) {
+    pieces.push([hit.slice(at, from), false], [hit.slice(from, to), true])
+    at = to
+  }
+  return [...pieces, [hit.slice(at) + after, false]].filter(([text]) => text)
 }
 
 const atWord = (text, from) => { const space = text.indexOf(' '); return space >= 0 && space < from ? text.slice(space + 1) : text }

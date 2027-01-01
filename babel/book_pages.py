@@ -21,9 +21,10 @@ KINDS = ("pdf", "epub", "txt")
 LONGEST_PART, PART = 3600, 1800
 TAIL = 160
 LEAST_LETTERS = 200
-SHOWN, BEFORE, LEAST_ROOM = 250, 100, 36
+SHOWN, BEFORE, LEAST_ROOM = 210, 84, 32
 SEEN = 90
 TRIED_PAGES = 4
+CLOSED = ".!?\"\u201d\u2019)\u3002\uff01\uff1f\u300d\u2026"
 MOST_SIGNS, LISTED = 0.16, 0.4
 EDGES = " ,.;:!?)\u3001\u3002\uff0c\uff1b\uff1a\uff01\uff1f\uff09\u201d\u300d"
 WINDOW = 140
@@ -66,6 +67,7 @@ UNIT = re.compile(rf"[{FAR_EAST}]|[^\W_{FAR_EAST}]+")
 TERM = re.compile(rf"[{FAR_EAST}]+|[^\W_{FAR_EAST}]+")
 BROKEN = re.compile(r"(?<=[^\W\d_])(?:[-\u00ad\u2010]\s*\n\s*|[\u0002\ufffe]\s*)(?=[^\W\d_])")
 SPLIT = re.compile(rf"(?<=[{WIDE}])\s+(?=[{WIDE}])")
+SENTENCE = re.compile(r"[.!?\u2026][\"\u201d\u2019)\]]*\s+(?=[\"\u201c\u2018(\[]*[^\W\d_a-z])|[\u3002\uff01\uff1f][\u201d\u300d\u300f]?")
 ENDS = (". ", "。", "! ", "? ", "” ", " ")
 
 
@@ -126,7 +128,7 @@ def cut(text: str) -> list[str]:
 def parts_of(pages: list[str]) -> list[tuple[int, str]]:
     parts = [(number, part) for number, page in enumerate(pages, 1) for part in cut(tidy(page)) if part]
     following = [text for _, text in parts[1:]] + [""]
-    return [(number, f"{text} {after[:TAIL]}".strip()) for (number, text), after in zip(parts, following)]
+    return [(number, f"{text} {whole_words(after, TAIL)}".strip()) for (number, text), after in zip(parts, following)]
 
 
 def pairs(run: str) -> str:
@@ -264,10 +266,15 @@ def shown(before: str, hit: str, after: str, marks: list[tuple[int, int]] | None
     size = 2 if len(LETTER.findall(hit)) * 2 > len(hit) else 1
     most, least = SHOWN // size - len(hit), LEAST_ROOM // size
     ahead = whole_words(before, max(least, min(BEFORE // size, most - BEFORE // size)), True)
+    starts = [found.end() for found in SENTENCE.finditer(ahead)]
+    is_start = bool(starts) or len(ahead) == len(before)
+    ahead = ahead[starts[-1]:] if starts else ahead
     behind = whole_words(after, max(least, most - len(ahead)))
+    ends = [found.end() for found in SENTENCE.finditer(behind) if found.end() >= least]
+    is_end = bool(ends) or len(behind) == len(after) and after.rstrip()[-1:] in CLOSED
+    behind = behind[:ends[-1]].rstrip() if ends else behind
     return {
-        "before": ahead if len(ahead) == len(before) else "\u2026" + ahead.lstrip(EDGES), "hit": hit,
-        "after": behind if len(behind) == len(after) else behind.rstrip(EDGES) + "\u2026",
+        "before": ahead if is_start else "\u2026" + ahead.lstrip(EDGES), "hit": hit, "after": behind if is_end else behind.rstrip(EDGES) + "\u2026",
         "marks": marks or [(0, len(hit))], "seek": whole_words(hit + after, SEEN // size)}
 
 
@@ -305,6 +312,19 @@ class Search:
     def text(self, key: int) -> str:
         return text_of(self.conn.execute("SELECT text FROM pages WHERE key=?", (key,)).fetchone())
 
+    def place(self, row: sqlite3.Row, text: str, spot: tuple[int, ...]) -> tuple[int, str, int]:
+        if spot[0] < len(text) - TAIL - 1:
+            return row["number"], text, 0
+        following = self.conn.execute("SELECT n.number, n.text FROM pages n JOIN pages p ON p.key=? AND n.book=p.book AND n.key=p.key+1", (row["key"],)).fetchone()
+        whole = text_of(following) if following else ""
+        at = whole.find(text[spot[0]:])
+        return (following["number"], whole, at - spot[0]) if 0 <= at < TAIL else (row["number"], text, 0)
+
+    def found(self, row: sqlite3.Row, text: str, spot: tuple[int, int, list[tuple[int, int]]], count: int = 1) -> Found:
+        number, page, by = self.place(row, text, spot)
+        start, end, marks = spot
+        return Found(row["sha256"], number, count, around(page, start + by, end + by, [(first + by, last + by) for first, last in marks]))
+
     def count(self, word: str) -> int:
         row = self.conn.execute("SELECT doc FROM said WHERE term=?", (fold(word),)).fetchone()
         return row["doc"] if row else 0
@@ -314,10 +334,11 @@ class Search:
         first = None
         for row in pages[:TRIED_PAGES]:
             text = self.text(row["key"])
-            spot = len(signs) > 1 and standing(text, signs) or closest(text, terms)
+            whole = standing(text, signs) if len(signs) > 1 else None
+            spot = (*whole, [whole]) if whole else closest(text, terms)
             if not spot:
                 continue
-            found = Found(row["sha256"], row["number"], len(pages), around(text, *spot))
+            found = self.found(row, text, spot, len(pages))
             if is_prose(found.line):
                 return place, found
             first = first or found
@@ -357,7 +378,7 @@ class Search:
 
     def find(self, query: str) -> list[Found]:
         phrase = quoted(query)
-        if phrase or is_sentence(query):
+        if is_line(query):
             return self.exactly(phrase or query) or self.with_line(phrase or query)
         said = terms_of(query)
         terms = telling(said)
@@ -376,7 +397,7 @@ class Search:
                 continue
             page = self.text(row["key"])
             if spot := standing(page, signs):
-                works[row["sha256"]] = Found(row["sha256"], row["number"], 1, around(page, *spot))
+                works[row["sha256"]] = self.found(row, page, (*spot, [spot]))
         return list(works.values())[:BOOKS]
 
 
@@ -399,6 +420,10 @@ def in_time(index: sqlite3.Connection, seconds: float) -> None:
     index.set_progress_handler(lambda: time.monotonic() > until, STEPS)
 
 
+def is_line(query: str) -> bool:
+    return bool(quoted(query)) or is_sentence(query)
+
+
 def told(found: Found, item: str, extension: str) -> dict[str, Any]:
     return {"item": item, "page" if extension == "pdf" else "chapter": found.number, "count": found.count, "line": found.line}
 
@@ -406,7 +431,7 @@ def told(found: Found, item: str, extension: str) -> dict[str, Any]:
 def answer(data: Path, conn: sqlite3.Connection, user, query: str, but: str = "") -> dict[str, Any]:
     books = books_of(conn, user)
     if not is_made(data) or not query.strip():
-        return {"finds": []}
+        return {"finds": [], "isLine": False}
     with contextlib.closing(connect(data, True)) as index:
         in_time(index, SECONDS)
         try:
@@ -415,4 +440,4 @@ def answer(data: Path, conn: sqlite3.Connection, user, query: str, but: str = ""
             if "interrupted" not in str(trouble):
                 raise
             finds = []
-    return {"finds": [told(found, *books[found.sha256]) for found in finds if found.sha256 in books]}
+    return {"finds": [told(found, *books[found.sha256]) for found in finds if found.sha256 in books], "isLine": is_line(query)}
