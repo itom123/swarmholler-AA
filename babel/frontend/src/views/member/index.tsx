@@ -105,7 +105,7 @@ function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer =
         <span className="fld__label">{MB.fields.authors}{filled('authors') && <SuggestedMark />}</span>
         {authors.map((author, index) => (
           <div className="mb-author" key={index}>
-            <GlassField size="lg" aria-label={memberFill(MB.common.authorNumber, { number: index + 1 })} value={author} onValueChange={(next: string) => set('authors', authors.map((name, i) => (i === index ? next : name)))} clearable={false} className="w-full" />
+            <GlassField size="lg" aria-label={memberFill(MB.common.authorNumber, { number: index + 1 })} value={author} onValueChange={(next: string) => set('authors', authors.map((name, i) => (i === index ? next : name)))} clearable={false} className="w-full min-w-0 !shrink" />
             {authors.length > 1 && <GlassButton size="lg" className="w-12 !px-0" aria-label={memberFill(MB.common.removeAuthor, { number: index + 1 })} onClick={() => set('authors', authors.filter((_, i) => i !== index))}><CloseIcon /></GlassButton>}
           </div>
         ))}
