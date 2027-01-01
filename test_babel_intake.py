@@ -152,7 +152,8 @@ class Intake(unittest.TestCase):
         other = self.own("Of a member")
         self.conn.execute("UPDATE items SET owner_id=2 WHERE id=?", (other,))
         self.conn.commit()
-        self.assertEqual({self.seen(item_id) for item_id in [*kept, waits, other]}, {"private"})
+        with mock.patch.object(excerpts, "is_on", return_value=True):
+            self.assertEqual({self.seen(item_id) for item_id in [*kept, waits, other]}, {"private"})
 
     def test_a_file_that_cannot_be_read_stays_private_and_others_go_on(self):
         first, second = self.own("Damaged"), self.own("Whole")
