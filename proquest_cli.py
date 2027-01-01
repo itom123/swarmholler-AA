@@ -164,7 +164,10 @@ def action_url(base: str, action: str, query: dict | None = None) -> str:
 
 
 def clean_text(value: object, limit: int = 2000) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+    text = str(value or "")
+    text = re.sub(r"(?<=\w)\ufffd(?=\w)", "'", text)
+    text = text.replace("\ufffd", "")
+    return re.sub(r"\s+", " ", text).strip()[:limit]
 
 
 def is_login_url(value: str) -> bool:

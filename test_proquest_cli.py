@@ -36,6 +36,10 @@ class ProQuestCliLoginTests(unittest.TestCase):
                 proquest_cli.base_for_login(args, Path(folder))
         self.assertEqual(caught.exception.code, "usage")
 
+    def test_replacement_character_in_possessive_apostrophe_is_repaired(self):
+        self.assertEqual(proquest_cli.clean_text("Angela Carter\ufffds Fiction"), "Angela Carter's Fiction")
+        self.assertEqual(proquest_cli.clean_text("Bad\ufffdTitle\ufffd"), "Bad'Title")
+
 
 if __name__ == "__main__":
     unittest.main()
