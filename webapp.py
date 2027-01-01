@@ -22,6 +22,7 @@ from data_home import data_root
 import federation as fed
 import served_page
 import site_icons
+import scry_lines
 import scry_lookup
 import sg_tunnel
 from download_jobs import (
@@ -205,6 +206,12 @@ def display_urls(bind_host, port):
 
 DEEP_COST = "X-Deep-Index-Cost"
 DEEP_ANSWERS = 300
+
+
+def _how_common():
+    import spelling
+
+    return spelling.word_counter()
 
 
 class Remembered:
@@ -567,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         if content_type.lower() != "application/json":
             return self._json_error(415, "Expected application/json")
         path = urlsplit(self.path).path
-        if path not in ("/api/jobs", "/archive") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies"):
+        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies"):
             return self._json_error(404, "Not found")
         try:
             args = self._read_json()
@@ -687,20 +694,48 @@ class Handler(BaseHTTPRequestHandler):
             )
             return self._json({"job": job}, status=202)
 
+        if path == "/archive/quotes":
+            return self._quotes(args)
+        if path == "/archive/editions":
+            return self._editions(args)
         return self._deeper(args)
 
     def _deeper(self, args):
         terms = [" ".join(str(args.get(name) or "").split()) for name in ("q", "title", "author")]
-        asked = tuple(term.lower() for term in terms)
-        rows = self.app.deep.get(asked)
+        self._from_deep_index("search", tuple(term.lower() for term in terms), lambda: fed.deeper(self.app.search, *terms, count=_how_common()))
+
+    def _quotes(self, args):
+        text, title, author = (" ".join(str(args.get(name) or "").split()) for name in ("text", "title", "author"))
+
+        def ask():
+            rows, cost = scry_lines.quotes(text, title[:300], author[:300], _how_common())
+            fed.enrich(rows, self.app.search)
+            return rows, cost
+
+        self._from_deep_index("quotes", (text, title, author), ask)
+
+    def _editions(self, args):
+        wanted = scry_lines.wanted_editions(args.get("wanted"))
+        if not wanted:
+            return self._json_error(400, "Name the editions.")
+
+        def ask():
+            rows, cost = scry_lines.editions(wanted, _how_common())
+            fed.enrich(rows, self.app.search)
+            return rows, cost
+
+        self._from_deep_index("editions", (json.dumps(wanted, sort_keys=True),), ask)
+
+    def _from_deep_index(self, kind, asked, ask):
+        rows = self.app.deep.get((kind, *asked))
         cost = 0
         if rows is None:
             asker = self.headers.get("X-Swarmholler-Client") or self.client_address[0]
-            if not self.app.allow_lookup(asker):
+            if not self.app.allow_lookup(f"{asker} {kind}"):
                 return self._json_error(429, "Too many searches of the Deep Index. Wait a moment.")
-            LOG.info("deep index peer=%s", self.client_address[0])
+            LOG.info("deep index %s peer=%s", kind, self.client_address[0])
             try:
-                rows, cost = fed.deeper(self.app.search, *terms)
+                rows, cost = ask()
             except scry_lookup.ScryError as exc:
                 LOG.warning("deep index refused code=%s", exc.code or "none")
                 return self._json({"error": str(exc)}, status=exc.status, headers={DEEP_COST: str(exc.spent)})
@@ -709,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 LOG.exception("deep index failed")
                 return self._json_error(502, scry_lookup.DOWN[1])
-            self.app.deep.put(asked, rows)
+            self.app.deep.put((kind, *asked), rows)
         return self._json(rows, headers={DEEP_COST: str(cost)})
 
     @ACTIVITY.counted

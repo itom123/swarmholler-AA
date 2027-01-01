@@ -7,7 +7,7 @@ import { T } from './copy'
 import { downloadPath } from './file-actions'
 import { isHere, keepsFile, spotOfJob, spotOfNames, stockOf, zlibWaiting, type Place, type Spot, type Vault } from './found'
 import { foundAs, type FoundDetails, type FoundResult } from './found-name'
-import { openArrival, openBook, READABLE, startReader, useReaderVersion } from './reader'
+import { openArrival, openAtLine, openBook, READABLE, startReader, useReaderVersion } from './reader'
 
 const SAME_CLICK_MS = 500
 
@@ -80,7 +80,7 @@ export function useVault(): Vault {
     const linkOf = (item: Item) => (reads(item.file.ext) ? <ReadLink item={item}>{T.vault.read}</ReadLink> : null)
 
     const placeOf = (spot: Spot<Item, Arrival>, names: readonly string[]): Place => {
-      if (spot.at === 'here') return { at: 'here', file: downloadPath(spot.item), link: linkOf(spot.item), open: () => openBook(spot.item) }
+      if (spot.at === 'here') return { at: 'here', file: downloadPath(spot.item), link: linkOf(spot.item), open: (line) => (line ? openAtLine(spot.item, line) : openBook(spot.item)) }
       if (spot.at === 'coming') return { at: 'coming', share: spot.arrival.share, stop: () => void actions.dropArrival(spot.arrival.id).catch(sayWhy) }
       const name = names.find((known) => known in asked)
       if (name !== undefined) {

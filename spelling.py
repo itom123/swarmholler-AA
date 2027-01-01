@@ -93,6 +93,14 @@ def load(path: Path = DICTIONARY) -> SymSpell | None:
     return symspell
 
 
+def word_counter():
+    symspell = _state["symspell"]
+    if symspell is None:
+        warm()
+        return None
+    return lambda word: symspell.words.get(normalize(word), 0)
+
+
 def warm(path: Path = DICTIONARY) -> None:
     with _state_lock:
         if _state["symspell"] is not None or _state["loading"] or not path.is_file():

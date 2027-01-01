@@ -298,6 +298,16 @@ test('only a find of the Deep Index credits Scry, and each record keeps its size
   assert.deepEqual(items.map((item) => item.size), [5_242_880, 5_242_880])
 })
 
+test('a find by its words shows them, with a little of what stands around', async () => {
+  const line = { before: `${'long before '.repeat(12)}she says: `, hit: 'the lantern is what we carry', after: `, and then ${'much later '.repeat(20)}`, share: 1 }
+  globalThis.fetch = async (input) => json((String(input).includes('/archive') ? found(3) : local(0, 1)).map((row, k) => ({ ...row, line: [line, { hit: ' ' }, 'text'][k] })))
+  const { items } = await createLiveAdapter().search(asks(1))
+  assert.deepEqual(items.map((item) => item.line?.hit), ['the lantern is what we carry', undefined, undefined, undefined])
+  assert.match(items[0].line.before, /^…(?:long |before )+she says: $/)
+  assert.match(items[0].line.after, /^, and then (?:much |later )+(?:much|later)…$/)
+  assert.ok(items[0].line.before.length < 80 && items[0].line.after.length < 120)
+})
+
 test('more new finds than one page holds', async () => {
   deepService({ rows: 10, deep: json(found(60)) })
   const adapter = createLiveAdapter()

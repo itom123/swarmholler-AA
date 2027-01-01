@@ -326,7 +326,7 @@ function FoundAnswers({ lookup, row, desk }: { lookup: LiveLookup; row: LiveRow;
       <GlassDialogFooter>
         {close}
         {answer(T.vault.download, () => saveFile(place.file), !place.link)}
-        {place.link && answer(T.vault.read, place.open, true)}
+        {place.link && answer(T.vault.read, () => place.open(), true)}
       </GlassDialogFooter>
     )
   }

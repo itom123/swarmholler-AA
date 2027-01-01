@@ -1,0 +1,83 @@
+import { toast } from '@/app/toast'
+import { current, type Item } from '@/proto/store'
+import { deedsFor, detailsOfRecord, formatOf, isTaken, itemLike, kindOf, namesOfRecord, type Names, type Vault } from './found'
+import type { FoundDetails } from './found-name'
+import { recordOfDeep } from './live-adapter'
+import type { FoundLine } from './types'
+import { indexed } from './user-library'
+
+export type Find = Record<string, unknown> & { line: FoundLine }
+export type FindCard = { title: string; by: string; year: string; at: 'here' | 'coming' | 'failed' | 'nowhere'; share: number | null; can: boolean }
+
+const SHOWN_AUTHORS = 2
+const EDITORIAL = /\s*(?:[[(（【〔][^\])）】〕]{0,24}[\])）】〕])\s*/g
+
+let vault: Vault | null = null
+let tell = () => {}
+const asked = new Map<string, Names>()
+
+export function lendVault(next: Vault | null) {
+  vault = next
+  for (const [name, names] of asked) {
+    const place = vault?.place(names)
+    if (place?.at === 'coming') continue
+    asked.delete(name)
+    if (place?.at === 'failed') toast.error(place.why)
+  }
+  tell()
+}
+
+export function watchFinds(listener: () => void) {
+  tell = listener
+}
+
+export function mayLookBeyond(item: Item): boolean {
+  const { isbn, doi, publisher } = indexed(item).meta
+  return current().deepIndex?.enabled === true && item.deletedAt === null && (item.visibility === 'public' || [isbn, doi, publisher].some((value) => value.trim() !== ''))
+}
+
+const isJournal = (find: Find) => find.family === 'journals'
+
+export function writersOf(authors: readonly string[]): string {
+  const names = authors.flatMap((line) => line.split(/[;；]/)).map((name) => name.replace(EDITORIAL, ' ').trim()).filter(Boolean)
+  const turned = names.map((name) => (/^[^,]+,\s*[^,\d]+$/.test(name) ? name.split(',').reverse().map((part) => part.trim()).join(' ') : name))
+  return turned.length > SHOWN_AUTHORS ? `${turned[0]} et al.` : turned.join(' and ')
+}
+
+function lookedAt(find: Find) {
+  const record = recordOfDeep(find)
+  const [action] = record.actions
+  const names = namesOfRecord(record)
+  const details: FoundDetails = action ? detailsOfRecord(record, action) : { title: record.title, authors: record.authors, year: record.year ? Number(record.year) : null, kind: 'book' }
+  const place = action ? vault?.place(names) : undefined
+  const isHere = place?.at === 'here' || !!vault?.here(names, details)
+  return { record, action, names, details, place, isHere }
+}
+
+export function cardsOf(finds: readonly Find[]): FindCard[] {
+  return finds.map((find) => {
+    const { record, action, place, isHere } = lookedAt(find)
+    const venue = isJournal(find) && typeof find.journal === 'string' ? find.journal : ''
+    return {
+      title: record.title,
+      by: [writersOf(record.authors), venue].filter(Boolean).join(' · '),
+      year: record.year ?? '',
+      at: isHere ? 'here' : place?.at ?? 'nowhere',
+      share: place?.at === 'coming' ? place.share : null,
+      can: !!action && !!vault && deedsFor(formatOf(record, action), kindOf(record, action), vault).includes('add'),
+    }
+  })
+}
+
+export function take(find: Find, open: (item: Item, line: string) => void) {
+  if (!vault) return
+  const { record, action, names, details, place, isHere } = lookedAt(find)
+  if (isHere) {
+    const item = itemLike(names, details, current().items)
+    if (item) return open(item, find.line.hit)
+    if (place?.at === 'here') return place.open(find.line.hit)
+  }
+  if (!action?.result || place && isTaken(place)) return
+  void vault.add(action.result, detailsOfRecord(record, action))
+  asked.set(names.own.join(), names)
+}

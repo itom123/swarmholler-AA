@@ -127,6 +127,28 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual((status, cost), (400, "21000000"))
         self.assertIn("too wide", told["error"])
 
+    def test_a_line_is_looked_for_once_and_not_too_often(self):
+        line = "The lantern of the harbour is what we already carry"
+        rows = [{"title": "Glass Towns", "line": {"before": "", "hit": line, "after": "", "share": 1.0}}]
+
+        def ask(path, **body):
+            status, headers, raw = self.request("POST", path, body, {"X-Swarmholler-Client": "member"})
+            return status, headers.get(webapp.DEEP_COST.lower()), json.loads(raw)
+
+        with patch.object(webapp.scry_lines, "quotes", return_value=(rows, 5_000)) as quotes, patch.object(webapp.scry_lines, "editions", return_value=(rows, 3_000)), patch.object(webapp.fed, "enrich") as enrich:
+            self.assertEqual(ask("/archive/quotes", text=line, title="The Harbour Book"), (200, "5000", rows))
+            self.assertEqual(ask("/archive/quotes", text=line, title="The Harbour Book"), (200, "0", rows))
+            self.assertEqual(ask("/archive/quotes", text=line + " home")[0], 429)
+            wanted = [{"language": "fr", "titles": ["La Lanterne"], "authors": ["Aiko Tanabe"], "said": "La lanterne du port"}]
+            self.assertEqual(ask("/archive/editions", wanted=wanted), (200, "3000", rows))
+            self.assertEqual(ask("/archive/editions", wanted="all"), (400, None, {"error": "Name the editions."}))
+        self.assertEqual(quotes.call_args.args[:3], (line, "The Harbour Book", ""))
+        self.assertEqual(enrich.call_count, 2)
+
+    def test_a_short_line_says_so(self):
+        status, _, raw = self.request("POST", "/archive/quotes", {"text": "The lantern"})
+        self.assertEqual((status, json.loads(raw)), (400, {"error": "Select a whole line."}))
+
     def test_the_credit_is_for_the_librarian_only(self):
         with patch.object(scry_lookup, "scry_key", return_value="made-up"), patch.object(scry_lookup, "scry_credit", return_value=4_000_000_000):
             self.assertEqual(self.request("GET", "/api/admin/deep-index")[0], 403)

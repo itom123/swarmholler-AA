@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { CONTROLS, PARTS } from '../babel/reader/parts.js'
 import { report, until, wait, within } from './reader_answers.mjs'
 
-const { base, session, items, notebook: garden, chapters, chrome, profile, print, design, graphics, pictures, parts } = JSON.parse(process.argv[2])
+const { base, session, items, notebook: garden, line: knownLine, chapters, chrome, profile, print, design, graphics, pictures, parts } = JSON.parse(process.argv[2])
 const SLOW_MS = graphics === 'device' ? 40_000 : 120_000
 const STEP_MS = 30_000
 const LOOK_AGAIN_MS = 120
@@ -2119,6 +2119,75 @@ async function xray() {
   return small.close()
 }
 
+const AFTER_PICK_MS = 400
+
+async function beyond() {
+  const { pdf, epub } = items
+  const pickLine = (page) => page.inside(async (window, { reader }) => {
+    const n = reader.pageHere()
+    const words = await new Promise((done) => { const now = reader.text.words(n, done); if (now) done(now) })
+    const { a, b } = words.lines.find(({ a, b }) => b - a > 30)
+    reader.pick(n, words, a, b - 1)
+    reader.offerPicked()
+    return reader.pickedText()
+  })
+  const open = async (page) => {
+    await page.visit(`/read/${pdf.id}`)
+    await page.reading(pdf.id)
+    await inTheOriginal(page)
+    await page.inside((_window, { reader }) => reader.goToPage(12))
+    await atRest(page)
+    const text = await pickLine(page)
+    await wait(AFTER_PICK_MS)
+    await page.tap('the loupe over the words', (window) => window.document.querySelector('#picked [data-act="find"]'), { inside: true })
+    await page.until('the line in this book', (window) => window.document.querySelectorAll('#f-finds > *').length > 0, { ms: SLOW_MS, inside: true })
+    return text
+  }
+  const glow = (window) => window.document.querySelector('.find .glow')
+  const found = (page) => page.until('the books with this line', (window) => {
+    const all = [...window.document.querySelectorAll('#f-beyond figure')]
+    return all.length && !window.document.querySelector('#f-beyond .waits') && all.map((el) => ({ hit: el.querySelector('b').textContent, title: el.querySelector('cite').textContent, at: el.querySelector('.source').dataset.at }))
+  }, { ms: SLOW_MS, inside: true })
+  const look = async (page) => [await tooBig(page, '#panel'), await letters(page, '#panel'), await strangers(page)]
+  const page = await Page.open()
+  await check('the second press of the loupe looks beyond the book, and each find shows the line', async () => {
+    await open(page)
+    const quiet = await page.inside((window) => [window.document.querySelector('.find .glow').getAttribute('aria-pressed'), window.document.getElementById('f-beyond').hidden])
+    await page.tap('the glowing loupe', glow, { inside: true })
+    const finds = await found(page)
+    await wait(600)
+    await page.picture('beyond')
+    return [same('the glow before the press', quiet, ['false', true]), same('the books', finds.map(({ title, at }) => [title, at]), [['Night Ferries and Other Short Crossings of the Inner Sea', 'nowhere'], [epub.title, 'here']]), same('the line of our book', finds[1].hit.startsWith(knownLine.slice(0, 20)), true), ...await look(page)]
+  })
+  await check('the next press stays in the book, and a known line asks nothing', async () => {
+    await page.tap('the glowing loupe', glow, { inside: true })
+    const off = await page.inside((window) => window.document.getElementById('f-beyond').hidden)
+    await page.tap('the glowing loupe', glow, { inside: true })
+    return [same('the finds', off, true), same('the books', (await found(page)).length, 2)]
+  })
+  await check('a book of the library opens at the line', async () => {
+    await page.tap('our book', (window) => window.document.querySelector('#f-beyond .source[data-at="here"]'), { inside: true })
+    await page.reading(epub.id)
+    const at = await page.until('the line in our book', (window, { reader, ui }) => reader.search?.hits?.length && { q: reader.search.q, panel: ui.panelMode, glows: !!window.document.querySelector('.find[data-glows]')?.checkVisibility() }, { ms: SLOW_MS, inside: true })
+    await wait(600)
+    await page.picture('beyond-opened')
+    return [same('the words', knownLine.startsWith(at.q), true), same('the panel', at.panel, null), same('the glow', at.glows, false)]
+  })
+  tell('no errors beyond the book', page.problems.filter((text) => !EXPECTED.test(text)))
+  await page.close()
+  const small = await Page.open({ width: 360, height: 740, phone: true, theme: 'dark' })
+  await check('a phone looks beyond the book too', async () => {
+    await open(small)
+    await small.tap('the glowing loupe', glow, { inside: true })
+    const finds = await found(small)
+    await wait(600)
+    await small.picture('beyond-phone')
+    return [same('the books', finds.length, 2), ...await look(small)]
+  })
+  tell('no errors beyond the book on a phone', small.problems.filter((text) => !EXPECTED.test(text)))
+  return small.close()
+}
+
 async function pieces() {
   const { scan } = items
   const page = await Page.open()
@@ -2190,7 +2259,7 @@ async function pieces() {
   return page.close()
 }
 
-const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation, xray, pieces }
+const STEPS = { desktop, covers, printedPages, links, samePage, twoForms, phone, shelfLights, lights, tablet, notebook, translation, xray, beyond, pieces }
 const began = Date.now()
 await run(parts.map((part) => STEPS[part]))
 await within(STEP_MS, 'Chrome (end)', send('Browser.close')).catch(() => {})

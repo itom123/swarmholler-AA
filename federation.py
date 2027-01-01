@@ -194,7 +194,24 @@ def remote(q, title, author, limit, family="all", content_type=None, spent=None)
     return list(closest(merge(groups), words_of(f"{q} {title} {author}")))[:limit]
 
 
-def deeper(book_search, q, title, author, limit=60):
+def with_line(book_search, line, count):
+    from scry_lines import quotes
+
+    rows, cost = quotes(line, count=count)
+    enrich(rows, book_search)
+    return rows, cost
+
+
+def deeper(book_search, q, title, author, limit=60, count=None):
+    from scry_lines import Unfit, is_sentence, quoted
+
+    line = "" if title or author else quoted(q)
+    if line:
+        try:
+            return with_line(book_search, line, count)
+        except Unfit:
+            pass
+
     def here():
         try:
             return local(book_search, "all", q, title, author, limit=KNOWN_HERE)
@@ -208,7 +225,14 @@ def deeper(book_search, q, title, author, limit=60):
             found = remote(q, title, author, limit, "held", spent=spent)
             known = known.result()
             if not found and not known:
-                return remote(q, title, author, limit, "metadata", spent=spent), sum(spent)
+                cards = remote(q, title, author, limit, "metadata", spent=spent)
+                if cards or title or author or not is_sentence(q):
+                    return cards, sum(spent)
+                try:
+                    rows, cost = with_line(book_search, q, count)
+                except ValueError as refused:
+                    rows, cost = [], getattr(refused, "spent", 0)
+                return rows, sum(spent) + cost
         except ValueError as refused:
             refused.spent = sum(spent)
             raise

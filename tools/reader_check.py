@@ -37,7 +37,7 @@ CHROMES = (
 WORDS = "harbour lantern orchard quarry meridian tide granite almanac causeway thicket ember belfry compass window letter winter paper garden river stone".split()
 FORMULA = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
 CHAPTERS = 5
-PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation", "xray", "pieces")
+PARTS = ("desktop", "covers", "printedPages", "links", "samePage", "twoForms", "phone", "shelfLights", "lights", "tablet", "notebook", "translation", "xray", "beyond", "pieces")
 GARDEN_SMALL = [[17, "#000000", 6, [-500, 400, 1000, 0]], [18, "#fbf719", 60, [-500, 700, 1000, 0]]]
 GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719", [-4000, 5600, 480, 8000, 0, 480]]]
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
@@ -274,6 +274,27 @@ def fill(server, parts: Sequence[str] = PARTS) -> tuple[str, dict[str, dict[str,
     return session, items
 
 
+def find_lines(server, known: dict[str, str]) -> str:
+    beyond = importlib.import_module("beyond")
+    line = " ".join(said_in(server, known)[2][1].split()[:9])
+    with server.db() as conn:
+        conn.execute("UPDATE items SET year=1984 WHERE id=?", (known["id"],))
+        conn.commit()
+
+    def row(name: str, title: str, author: str, before: str, hit: str, after: str) -> dict:
+        return {
+            "title": title, "author": author, "year": "1984", "lang": "en", "format": "epub", "content_type": "book", "md5": name * 32, "name": f"{name}.epub", "btih": name * 40,
+            "source_id": f"md5:{name}", "download_id": f"md5:{name}", "line": {"before": before, "hit": hit, "after": after, "share": 1.0}}
+
+    def answer(_context, _user, _part: str, asked: dict) -> tuple[int, list[dict], str]:
+        return 200, [
+            row("a", "Night Ferries and Other Short Crossings of the Inner Sea", "Leila Haddad", "She wrote it over the door: ", asked["text"], ". Nobody answered her, and the door stayed as it was."),
+            row("b", known["title"], known["author"], "", line, " and so on.")], "3000000"
+
+    beyond.ask_index, beyond.plan = answer, lambda *_: []
+    return line
+
+
 def said_in(server, book: dict[str, str]) -> list[list[str]]:
     with server.db() as conn:
         key = conn.execute("SELECT storage_key FROM item_files WHERE item_id=?", (book["id"],)).fetchone()[0]
@@ -439,12 +460,13 @@ def main() -> int:
         lane = look_at_the_epubs(server, folder)
         sign = home / "print"
         threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()
+        line = find_lines(server, items["epub"]) if "beyond" in args.parts else None
         design = home / "design"
         if "covers" in args.parts:
             threading.Thread(target=design_when, args=(design, server, items["txt"]), daemon=True).start()
         site = serve(server)
         setup = {
-            "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "notebook": notebook, "chapters": CHAPTERS, "chrome": chrome,
+            "base": f"http://127.0.0.1:{site.server_address[1]}", "session": session, "items": items, "notebook": notebook, "line": line, "chapters": CHAPTERS, "chrome": chrome,
             "profile": str(home / "profile"), "print": str(sign), "design": str(design), "graphics": args.graphics, "pictures": str(args.pictures.resolve()) if args.pictures else None, "parts": args.parts,
         }
         code = subprocess.run(["node", "--no-warnings", str(ROOT / "tools" / "reader_check.mjs"), json.dumps(setup)]).returncode

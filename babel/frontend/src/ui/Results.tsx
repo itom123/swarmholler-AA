@@ -2,7 +2,7 @@ import { forwardRef, useMemo, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupText } from '@/components/liquid-glass'
 import { copyWithToast } from '@/library/clipboard'
 import { T, fill, pad } from '@/library/copy'
-import { deedsFor, detailsOfRecord, formatOf, isTaken, kindOf, namesOfRecord, type Deed, type Vault } from '@/library/found'
+import { deedsFor, detailsOfRecord, formatOf, isTaken, kindOf, namesOfRecord, type Deed, type Place, type Vault } from '@/library/found'
 import { foundAs } from '@/library/found-name'
 import { shortAuthors } from '@/library/names'
 import { formatSize } from '@/library/size'
@@ -191,6 +191,8 @@ export function Pager({ label, ariaLabel, canPrev, canNext, busy, onPrev, onNext
   )
 }
 
+const NO_WORDS: string[] = []
+
 type Found = { vault: Vault; room: boolean; onForget: (rec: LibraryRecord) => void }
 
 export function RecordCard({
@@ -203,6 +205,7 @@ export function RecordCard({
     if (external) window.open(href, '_blank', 'noopener')
     else window.location.assign(href)
   }
+  const marked = rec.line ? NO_WORDS : words
   const authors = rec.authors.join(' · ')
   const [first, ...others] = rec.actions
   const run = (a: Action) => {
@@ -222,8 +225,9 @@ export function RecordCard({
     <li className={rec.deep ? 'rec rec--deep' : 'rec'} data-source={rec.source}>
       <span className="rec__n">{pad(n, width)}</span>
       <div className="rec__body">
-        <h4 className="rec__title"><Hit text={rec.title} words={words} /></h4>
-        {authors && <p className="rec__by" title={authors}><Hit text={shortAuthors(authors, words)} words={words} /></p>}
+        <h4 className="rec__title"><Hit text={rec.title} words={marked} /></h4>
+        {authors && <p className="rec__by" title={authors}><Hit text={shortAuthors(authors, marked)} words={marked} /></p>}
+        {rec.line && <blockquote className="rec__quote">{rec.line.before}<b>{rec.line.hit}</b>{rec.line.after}</blockquote>}
         <ul className="chips">
           {rec.format && <li className="chip chip--format">{rec.format}</li>}
           {rec.type && <li className="chip">{rec.type}</li>}
@@ -264,12 +268,17 @@ export function RecordCard({
 }
 
 const deedsOf = (rec: LibraryRecord, action: Action, vault: Vault) => deedsFor(formatOf(rec, action), kindOf(rec, action), vault)
+function placeOf(rec: LibraryRecord, vault: Vault): Place {
+  const place = vault.place(namesOfRecord(rec))
+  return rec.line && place.at === 'here' ? { ...place, open: () => place.open(rec.line?.hit) } : place
+}
+
 const offered = (rec: LibraryRecord, action: Action, vault: Vault) => deedsOf(rec, action, vault).includes('add') && !isTaken(vault.place(namesOfRecord(rec)))
 
 function FoundRecord({ rec, first, st, entries, vault, room, onQueue, onForget }: Found & {
   rec: LibraryRecord; first: Action; st: (a: Action) => ActState | undefined; entries: MenuEntry[]; onQueue: Queue
 }) {
-  const place = vault.place(namesOfRecord(rec))
+  const place = placeOf(rec, vault)
   const slip = rec.actions.find((a) => st(a)?.state === 'error')
   const press = (deed: Deed, action = first) => {
     if (deed === 'download') return onQueue(rec, action, offered(rec, action, vault))

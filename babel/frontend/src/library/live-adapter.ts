@@ -5,6 +5,7 @@ import { languageName, plainTitle, typeName } from './names.ts'
 import { createPageCache } from './page-cache.ts'
 import { SECTION_PAGE_SIZE } from './page-size.ts'
 import type {
+  FoundLine,
   Action,
   Adapter,
   ClearResult,
@@ -147,6 +148,23 @@ function addLink(links: RecordLink[], label: string, hrefRaw: unknown, external:
   links.push({ label, href, external })
 }
 
+const BEFORE_LINE = 70
+const AFTER_LINE = 110
+
+const fromWord = (words: string) => words.slice(words.indexOf(' ') + 1)
+const toWord = (words: string) => words.slice(0, words.lastIndexOf(' ') < 0 ? undefined : words.lastIndexOf(' '))
+
+function lineOf(found: unknown): FoundLine | undefined {
+  if (!found || typeof found !== 'object') return undefined
+  const [before, hit, after] = ['before', 'hit', 'after'].map((name) => { const part = (found as Record<string, unknown>)[name]; return typeof part === 'string' ? part : '' })
+  if (!hit.trim()) return undefined
+  return {
+    before: before.length > BEFORE_LINE ? `…${fromWord(before.slice(-BEFORE_LINE))}` : before,
+    hit,
+    after: after.length > AFTER_LINE ? `${toWord(after.slice(0, AFTER_LINE)).replace(/[\s,;:，；：]+$/, '')}…` : after,
+  }
+}
+
 function mapRecord(row: RawRow, selectedCode: string, position: number): LibraryRecord {
   const origin = selectedCode === 'D0' ? originCode(row) : selectedCode
   const rawId = text(row.record_id) || text(row.md5) || text(row.source_id) || String(position)
@@ -228,7 +246,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number): Library
   return {
     key,
     source: origin,
-    ...(deep && { deep: true as const }),
+    ...(deep && { deep: true as const, line: lineOf(row.line) }),
     sources: selectedCode === 'D0' ? [origin] : undefined,
     title: plainTitle(text(row.title)) || 'Untitled',
     authors: author ? [author] : [],
@@ -248,6 +266,8 @@ function mapRecord(row: RawRow, selectedCode: string, position: number): Library
     links,
   }
 }
+
+export const recordOfDeep = (row: RawRow) => mapRecord(row, DEEP_CODE, 0)
 
 const PRIVATE_WORDING: Array<[RegExp, string]> = [
   [/\bSG[-\s]?0?1\b/gi, 'Remote'],

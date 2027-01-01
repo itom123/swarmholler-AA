@@ -72,7 +72,7 @@ def read_answer(raw):
     return text
 
 
-def scry_sql(sql, max_seconds):
+def scry_sql(sql, max_seconds, **bounds):
     return ask_scry(
         "sql",
         {
@@ -80,6 +80,7 @@ def scry_sql(sql, max_seconds):
             "max_seconds": max_seconds,
             "budget_nanodollars": BUDGET_NANODOLLARS,
             "max_staleness_seconds": SAME_ANSWER_SECONDS,
+            **bounds,
         },
     )
 
@@ -244,6 +245,11 @@ def record(row, requested_doi):
     return hit
 
 
+FIELDS = """title, author, year, arrayStringConcat(language_codes,',') AS languages, extension, record_id,
+    content_type, family, doi, snapshot, has_file, has_paper_fulltext, filesize,
+    identifiers['md5'] AS md5s, identifiers['sha1'] AS sha1s, identifiers['sha256'] AS sha256s"""
+
+
 def lookup(q, title, author, limit, family="files", content_type=None, spent=None):
     if family not in FAMILIES:
         raise ValueError("Unknown Scry family")
@@ -298,10 +304,9 @@ def lookup(q, title, author, limit, family="files", content_type=None, spent=Non
     snapshot, has_file, has_paper_fulltext, filesize, md5s, sha1s, sha256s, """
         + closeness(asked["title"] or asked[""], words)
         + """ AS closeness
-    FROM (SELECT title, author, year, arrayStringConcat(language_codes,',') AS languages, extension, record_id,
-    content_type, family, doi, snapshot, has_file, has_paper_fulltext, filesize,
-    identifiers['md5'] AS md5s, identifiers['sha1'] AS sha1s, identifiers['sha256'] AS sha256s
-    FROM books.catalog WHERE """
+    FROM (SELECT """
+        + FIELDS
+        + """ FROM books.catalog WHERE """
         + " AND ".join(conditions)
         + f""" LIMIT {CONSIDERED})
     ORDER BY closeness DESC, title='' ASC, lengthUTF8(title) ASC, record_id ASC LIMIT {max(1, min(int(limit), 100))}"""

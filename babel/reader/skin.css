@@ -865,6 +865,389 @@ body[data-mode='shelf'] #bar-name {
   animation-delay: 0.7s;
 }
 
+@property --hint {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --sweep {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --breath {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+
+.find .glow {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  margin: 0 -2px 0 -7px;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+}
+
+.find .glow > svg {
+  grid-area: 1 / 1;
+  width: 20px;
+  height: 20px;
+  transition: color 0.3s, scale 0.3s;
+}
+
+.find .glow > .orb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  opacity: max(var(--on, 0), var(--hint));
+  scale: calc(0.6 + 0.4 * max(var(--on, 0), var(--hint)));
+  transition: opacity 0.4s, scale 0.45s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+.find .glow::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -3px;
+  border-radius: 50%;
+  background: conic-gradient(from -45deg, #7c5cff, #ffb52e, #ff3fa4, #12c8ff, #7c5cff);
+  filter: blur(7px);
+  opacity: calc(max(var(--on, 0) * 0.72, var(--hint) * 0.6) * var(--breath));
+  transition: opacity 0.5s;
+}
+
+.find .glow:hover:not([aria-pressed='true']) {
+  background: var(--fill2);
+}
+
+.find .glow[aria-pressed='true'] {
+  --on: 1;
+}
+
+.find .glow > .orb + svg {
+  color: color-mix(in srgb, #33235f calc(100% * max(var(--on, 0), var(--hint))), var(--text2));
+  scale: calc(1 - 0.16 * max(var(--on, 0), var(--hint)));
+}
+
+.find .glow[aria-pressed='true'] > .orb + svg {
+  stroke-width: 2.1;
+}
+
+.find .glow[aria-pressed='true'] .shine {
+  animation: glow-shine 0.9s 0.18s ease-out both;
+}
+
+.find .glow[data-busy]::before {
+  animation: glow-breath 1.8s ease-in-out infinite;
+}
+
+.find .glow[data-hint] > svg,
+.find .glow[data-hint]::before {
+  animation: glow-hint 2.4s 0.5s ease-in-out;
+  transition: none;
+}
+
+.find {
+  position: relative;
+}
+
+.find::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1.2px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #12c8ff, #7c5cff 22%, #ff3fa4 46%, #ffb52e 68%, transparent 92%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s;
+}
+
+.find[data-glows]::after {
+  opacity: 0.8;
+}
+
+#f-beyond {
+  margin: 0 -2px;
+  padding: 2px 0 4px;
+}
+
+#f-finds:not(:empty):not([hidden]) + #f-beyond:not([hidden])::before {
+  content: '';
+  display: block;
+  height: 1px;
+  margin: 10px 2px 6px;
+  background: linear-gradient(90deg, rgba(18, 200, 255, 0.75), rgba(124, 92, 255, 0.75) 28%, rgba(255, 63, 164, 0.65) 56%, rgba(255, 181, 46, 0.55) 78%, transparent);
+}
+
+#f-beyond figure {
+  margin: 0;
+  padding: 14px 2px 6px;
+  animation: find-in 0.36s cubic-bezier(0.22, 0.9, 0.24, 1) both;
+}
+
+#f-beyond figure:nth-child(2) {
+  animation-delay: 0.05s;
+}
+
+#f-beyond figure:nth-child(3) {
+  animation-delay: 0.1s;
+}
+
+#f-beyond figure:nth-child(n + 4) {
+  animation-delay: 0.15s;
+}
+
+#f-beyond figure + figure {
+  box-shadow: 0 -0.5px 0 var(--fill2);
+}
+
+#f-beyond blockquote {
+  margin: 0;
+  color: var(--text2);
+  font: 400 15px/1.5 var(--ui);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#f-beyond blockquote b {
+  color: var(--fg);
+  font-weight: 560;
+}
+
+#f-beyond .version blockquote {
+  font: 400 18px/1.55 var(--print, Georgia, 'Songti SC', serif);
+  letter-spacing: -0.005em;
+  text-wrap: pretty;
+}
+
+#f-beyond .version blockquote b {
+  font-weight: 400;
+}
+
+#f-beyond blockquote:is(:lang(zh), :lang(ja)) {
+  line-break: strict;
+  letter-spacing: 0;
+}
+
+#f-beyond blockquote:lang(ko) {
+  word-break: keep-all;
+}
+
+#f-beyond .source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: calc(100% + 20px);
+  min-height: 48px;
+  margin: 2px -10px 0;
+  padding: 6px 6px 6px 10px;
+  border-radius: 16px;
+  background: none;
+  color: var(--fg);
+  text-align: start;
+}
+
+#f-beyond .source:hover:not(:disabled) {
+  background: var(--fill);
+}
+
+#f-beyond .source:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+#f-beyond .source .w {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+#f-beyond cite {
+  font: 600 14px/1.35 var(--ui);
+  letter-spacing: -0.008em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+#f-beyond small {
+  color: var(--text2);
+  font: 400 13px/1.4 var(--ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#f-beyond .deed {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--fg);
+}
+
+#f-beyond .deed:empty {
+  display: none;
+}
+
+#f-beyond .deed svg {
+  width: 20px;
+  height: 20px;
+}
+
+#f-beyond .deed[data-at='here'] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+
+#f-beyond .deed[data-at='coming'] {
+  background: none;
+}
+
+#f-beyond .deed[data-at='coming'] svg {
+  width: 26px;
+  height: 26px;
+  rotate: -90deg;
+}
+
+#f-beyond .deed circle {
+  stroke: var(--fill2);
+  stroke-width: 2.4px;
+}
+
+#f-beyond .deed .gone {
+  stroke: var(--accent);
+  stroke-dasharray: 1;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s;
+}
+
+#f-beyond .deed[data-lost] svg {
+  animation: ring-turns 1.1s linear infinite;
+}
+
+#f-beyond .waits {
+  display: grid;
+  gap: 9px;
+  padding: 18px 2px 20px;
+}
+
+#f-beyond .waits i {
+  height: 11px;
+  border-radius: 6px;
+  background: linear-gradient(100deg, var(--fill) 30%, var(--fill2) 50%, var(--fill) 70%) var(--sweep) 0 / 300% 100%;
+  animation: line-waits 1.7s ease-in-out infinite;
+}
+
+#f-beyond .waits.version i {
+  height: 14px;
+  border-radius: 7px;
+}
+
+#f-beyond .waits i:nth-child(2) {
+  width: 92%;
+}
+
+#f-beyond .waits i:last-child {
+  width: 46%;
+}
+
+#f-beyond .quiet {
+  margin: 14px 2px;
+  color: var(--text2);
+  font: 400 15px/1.45 var(--ui);
+  text-wrap: balance;
+}
+
+#f-beyond .credit {
+  display: block;
+  width: fit-content;
+  margin: 12px auto 0;
+  padding: 8px 12px;
+  border-radius: 14px;
+  color: var(--text2);
+  font: 400 12.5px/1.3 var(--ui);
+  text-decoration: none;
+}
+
+#f-beyond .credit:hover {
+  background: var(--fill);
+}
+
+@keyframes glow-shine {
+  from {
+    transform: skewX(-18deg) translateX(0);
+  }
+  to {
+    transform: skewX(-18deg) translateX(48px);
+  }
+}
+
+@keyframes glow-breath {
+  50% {
+    --breath: 0.35;
+  }
+}
+
+@keyframes glow-hint {
+  35%,
+  65% {
+    --hint: 0.9;
+  }
+}
+
+@keyframes find-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+
+@keyframes ring-turns {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes line-waits {
+  from {
+    --sweep: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.find .glow, #f-beyond) :is(*, *::before),
+  .find .glow::before,
+  #f-beyond figure {
+    animation: none;
+    transition: none;
+  }
+
+  .find .glow[data-busy] > .orb {
+    opacity: 0.6;
+  }
+}
+
 #name-card {
   z-index: 24;
   box-sizing: border-box;

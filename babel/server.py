@@ -40,6 +40,7 @@ import admin_settings  # noqa: E402
 import arrivals  # noqa: E402
 import backlog  # noqa: E402
 import beta  # noqa: E402
+import beyond  # noqa: E402
 import covers  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
@@ -2335,6 +2336,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/paper/"):
             paper_api.handle(self, conn, self.require_user(conn), method, path.removeprefix("/paper"), HERE)
+            return
+
+        if path == "/beyond":
+            beyond.handle(self, conn, self.require_user(conn), method, HERE)
             return
 
         if path.startswith("/translation/"):

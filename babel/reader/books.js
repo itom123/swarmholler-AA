@@ -10,6 +10,7 @@ import { drawable, rehearse } from './graphics.js'
 import { ticketOf } from './pdf.js'
 import { freshen, freshenAll } from './jacket.js'
 import { inEdition } from './numbers.js'
+import { seek } from './seek.js'
 import * as place from './place.js'
 import { plain, sameFile, setLike } from './merge.js'
 import { asPages, follow, isLooked, isOver, want } from './print.js'
@@ -284,6 +285,7 @@ export async function read(item, trip) {
   const { signal } = trip
   if (reader.isOpen && itemOf(reader.meta.id) === item.id && reader.phase !== 'closing') {
     if (item.at) reader.goToPage(item.at)
+    if (item.line) seek(app, item.line)
     return raise()
   }
   putAway()
@@ -295,6 +297,7 @@ export async function read(item, trip) {
       const entry = await stand(id)
       signal?.throwIfAborted()
       await unfold(entry, { alone: true, at: item.at })
+      if (item.line) seek(app, item.line)
     })
   } finally {
     if (coming === here) coming = null
