@@ -37,6 +37,9 @@ _PUBLISHER_LINK = re.compile(r"[A-Z]\.[A-Z]{2,}/$")
 _GAP = re.compile(r"[\s‐-―-]")
 _PERIOD = re.compile(r"(?i)((?:©|\(c\)|copyright)\s*)?(?<!\d)\d{4}\s*[-‐-―]\s*(?:\d{4}|\d{2})(?!\d)")
 SURE_OF_THE_YEAR = 0.7
+TONGUES = {
+    "eng": "en", "chi": "zh", "zho": "zh", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr", "spa": "es", "ita": "it", "rus": "ru", "jpn": "ja", "kor": "ko", "por": "pt", "dut": "nl", "nld": "nl", "pol": "pl",
+    "lat": "la", "grc": "el", "gre": "el", "ell": "el", "swe": "sv", "dan": "da", "nor": "no", "cze": "cs", "ces": "cs", "hun": "hu", "tur": "tr", "ara": "ar", "heb": "he"}
 _ROMAN = {"m": 1000, "d": 500, "c": 100, "l": 50, "x": 10, "v": 5, "i": 1}
 
 
@@ -190,10 +193,14 @@ def best_isbn(values) -> str | None:
     return next((value for value in good if len(value) == 13), good[0] if good else None)
 
 
-def record(source: str, title, subtitle, authors, year, publisher, isbn) -> dict:
+def record(source: str, title, subtitle, authors, year, publisher, isbn, pages=None, language=None) -> dict:
     return {"source": source, "title": str(title or "").strip(), "subtitle": str(subtitle or "").strip() or None,
             "authors": [re.sub(r"\s+", " ", str(name)).strip() for name in authors if str(name or "").strip()], "year": year,
-            "publisher": str(publisher or "").strip() or None, "isbn": isbn}
+            "publisher": str(publisher or "").strip() or None, "isbn": isbn, "pages": pages, "language": language}
+
+
+def code_of(value) -> str | None:
+    return TONGUES.get(str(value or "").rsplit("/", 1)[-1].lower())
 
 
 def crossref_record(entry: dict) -> dict:
@@ -241,7 +248,8 @@ def by_title(title: str, authors: list[str]) -> list[dict]:
         editions = ask(f"{open_library()}{quote(work['key'])}/editions.json", limit=50) or {}
         for edition in editions.get("entries", []):
             found.append(record("open library", edition.get("title") or work.get("title"), edition.get("subtitle"), names, first_year(edition.get("publish_date")),
-                                next(iter(edition.get("publishers") or []), None), best_isbn([*(edition.get("isbn_13") or []), *(edition.get("isbn_10") or [])])))
+                                next(iter(edition.get("publishers") or []), None), best_isbn([*(edition.get("isbn_13") or []), *(edition.get("isbn_10") or [])]), edition.get("number_of_pages"),
+                                next((code for tongue in edition.get("languages") or [] if (code := code_of(tongue.get("key")))), None)))
     kinds = ",".join(f"type:{kind}" for kind in sorted(BOOK_TYPES))
     found += crossref_books(**{"query.bibliographic": " ".join([title, *authors[:1]]), "filter": kinds, "rows": 5})
     return found
@@ -267,7 +275,8 @@ def congress(title: str, authors: list[str]) -> list[dict]:
         names = [" ".join("".join(node.itertext()).split()) for node in book.iterfind("m:name/m:namePart[1]", MODS)]
         found.append(record(
             "library of congress", " ".join(said("m:titleInfo[1]/m:nonSort") + said("m:titleInfo[1]/m:title")), " ".join(said("m:titleInfo[1]/m:subTitle")), names,
-            last_year(" ".join(said("m:originInfo/m:dateIssued"))), " ".join(said("m:originInfo/m:publisher") or said("m:originInfo/m:agent/m:namePart")), isbn))
+            last_year(" ".join(said("m:originInfo/m:dateIssued"))), " ".join(said("m:originInfo/m:publisher") or said("m:originInfo/m:agent/m:namePart")), isbn,
+            language=next((code for tongue in said("m:language/m:languageTerm[@type='code']") if (code := code_of(tongue))), None)))
     return found
 
 

@@ -173,6 +173,10 @@
   gap: 12px;
 }
 
+.mb-editor__cover > .cover {
+  width: 126px;
+}
+
 .mb-editor__file {
   max-width: 100%;
   color: var(--ink-3);

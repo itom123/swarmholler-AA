@@ -706,13 +706,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _quotes(self, args):
         text, title, author = (" ".join(str(args.get(name) or "").split()) for name in ("text", "title", "author"))
+        has_papers = args.get("papers") is not False
 
         def ask():
-            rows, cost = scry_lines.quotes(text, title[:300], author[:300], _how_common())
+            rows, cost = scry_lines.quotes(text, title[:300], author[:300], _how_common(), has_papers)
             fed.enrich(rows, self.app.search)
             return rows, cost
 
-        self._from_deep_index("quotes", (text, title, author), ask)
+        self._from_deep_index("quotes", (text, title, author, has_papers), ask)
 
     def _editions(self, args):
         wanted = scry_lines.wanted_editions(args.get("wanted"))

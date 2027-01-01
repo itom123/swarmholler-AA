@@ -9,6 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import deep_index
@@ -107,20 +108,43 @@ def ask_index(context, user, part: str, asked: dict) -> tuple[int, Any, str | No
         return answer.status, json.loads(answer.read().decode("utf-8")), answer.headers.get(deep_index.COST_HEADER)
 
 
-def find(context, conn: sqlite3.Connection, user, part: str, asked: dict) -> list[dict]:
-    search = deep_index.begin(conn, user["id"])
+def timed(context, user, part: str, asked: dict) -> tuple[int, Any, str | None, int]:
     started = time.monotonic()
     try:
         status, answer, cost = ask_index(context, user, part, asked)
     except (OSError, ValueError):
-        deep_index.settle(conn, search, "failed")
-        raise context.ApiError(502, "no_answer", "The Deep Index did not answer.") from None
-    finds = answer if status == 200 and isinstance(answer, list) else None
-    deep_index.settle(conn, search, "refused" if finds is None else "ok", cost, None if finds is None else len(finds), round((time.monotonic() - started) * 1000))
-    if finds is None:
+        status, answer, cost = 0, None, None
+    return status, answer, cost, round((time.monotonic() - started) * 1000)
+
+
+def find_each(context, conn: sqlite3.Connection, user, part: str, each: list[dict]) -> list[list[dict] | Exception]:
+    searches: list[int] = []
+    for _ in each:
+        try:
+            searches.append(deep_index.begin(conn, user["id"]))
+        except Exception:
+            for search in searches:
+                deep_index.settle(conn, search, "refused")
+            raise
+    with ThreadPoolExecutor(max_workers=len(each)) as pool:
+        answers = list(pool.map(lambda asked: timed(context, user, part, asked), each))
+    found: list[list[dict] | Exception] = []
+    for search, (status, answer, cost, took) in zip(searches, answers):
+        finds = answer if status == 200 and isinstance(answer, list) else None
+        if status:
+            deep_index.settle(conn, search, "refused" if finds is None else "ok", cost, None if finds is None else len(finds), took)
+        else:
+            deep_index.settle(conn, search, "failed")
         message = answer.get("error") if isinstance(answer, dict) else None
-        raise context.ApiError(status if status >= 400 else 502, "refused", message if isinstance(message, str) else "The Deep Index did not answer.")
-    return finds
+        found.append(finds if finds is not None else context.ApiError(status if status >= 400 else 502, "refused" if status else "no_answer", message if isinstance(message, str) else "The Deep Index did not answer."))
+    return found
+
+
+def find(context, conn: sqlite3.Connection, user, part: str, asked: dict) -> list[dict]:
+    [found] = find_each(context, conn, user, part, [asked])
+    if isinstance(found, Exception):
+        raise found
+    return found
 
 
 def shown(row: dict) -> dict:

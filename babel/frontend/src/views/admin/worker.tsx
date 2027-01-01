@@ -20,7 +20,7 @@ import { NumberOf, SwitchOf } from './settings'
 
 const MOST_SHOWN = 3
 const count = (n: number) => n.toLocaleString('en-GB')
-const edit = (item: Item) => navigate(`/item/${item.id}/edit`)
+const edit = (item: Item) => navigate(`/me/items/${item.id}`)
 
 async function change(action: 'retry' | 'complete' | 'reopen', items: readonly Item[]) {
   try {

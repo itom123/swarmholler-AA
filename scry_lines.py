@@ -309,10 +309,10 @@ def quoted(text):
     return found[1].strip() if found else ""
 
 
-def quotes(text, title="", author="", count=None):
+def quotes(text, title="", author="", count=None, has_papers=True):
     line, purse = Line(text, count), Purse()
     try:
-        books, papers = at_once(lambda: books_with(purse, line, title, author), lambda: papers_with(purse, line, title, author))
+        books, papers = at_once(lambda: books_with(purse, line, title, author), lambda: papers_with(purse, line, title, author) if has_papers else [])
         if not books and not papers and len(line.words) >= RARE_WORDS:
             books = books_with(purse, line, title, author, SPARE)
     except ScryError as refused:

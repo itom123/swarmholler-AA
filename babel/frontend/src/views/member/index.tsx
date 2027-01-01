@@ -36,6 +36,7 @@ import { INK } from '@/ui/tones'
 import { useRetry } from '@/ui/useRetry'
 import { moneyLeft } from '@/library/money'
 import { NotFound } from '@/views/access'
+import { Loupe, Recognition, useRecogniser } from './recogniser'
 import './member.css'
 
 type Picked = { name: string; size: number; raw: File }
@@ -62,9 +63,11 @@ function uploadError(error: UploadError, maxMiB: number): string {
   return MB.validation[error]
 }
 
-type EditorProps = { kind: Kind; draft: Draft; suggestion?: Item['suggestion']; offer?: boolean }
+type EditorProps = { item: Item; kind: Kind; draft: Draft; suggestion?: Item['suggestion']; offer?: boolean }
 
-function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer = false }: EditorProps) {
+function FieldEditor({ item, kind, draft, suggestion, offer = false }: EditorProps) {
+  const { meta, typed, change } = draft
+  const recogniser = useRecogniser(item, kind, draft)
   const fields = suggestion?.fields ?? {}
   const authors = meta.authors.length ? meta.authors : ['']
   const set = (field: MetaField, next: string | number | null | string[]) => change({ [field]: next })
@@ -77,7 +80,7 @@ function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer =
       <span aria-hidden>✦</span>{memberFill(MB.edit.use, { value: shownValue(fields[field]) })}
     </button>
   )
-  const text = (field: MetaField, label: string, extra: { number?: boolean; list?: boolean; marked?: boolean } = {}) => (
+  const text = (field: MetaField, label: string, extra: { number?: boolean; list?: boolean; marked?: boolean; end?: ReactNode } = {}) => (
     <div className="mb-field" key={field}>
       <TextField
         label={label}
@@ -89,10 +92,12 @@ function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer =
         required={extra.marked}
         marked={extra.marked}
         suggested={filled(field)}
+        end={extra.end}
       />
       {suggest(field)}
     </div>
   )
+  const named = (label: string) => [text('title', label, { marked: true, end: <Loupe recogniser={recogniser} /> }), <Recognition key="known" recogniser={recogniser} />]
   const area = (field: MetaField, label: string) => (
     <div className="mb-field" key={field}>
       <TextArea label={label} name={field} value={shownValue(meta[field])} onChange={(value) => set(field, value)} rows={5} suggested={filled(field)} />
@@ -115,7 +120,7 @@ function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer =
     </div>
   )
   const book = [
-    text('title', MB.fields.title, { marked: true }),
+    ...named(MB.fields.title),
     text('subtitle', MB.fields.subtitle),
     authorRows,
     <div className="mb-fields__row" key="row">{text('language', MB.fields.language)}{text('year', MB.fields.year, { number: true })}</div>,
@@ -124,7 +129,7 @@ function FieldEditor({ kind, draft: { meta, typed, change }, suggestion, offer =
     area('description', MB.fields.description),
   ]
   const journal = [
-    text('title', MB.fields.articleTitle, { marked: true }),
+    ...named(MB.fields.articleTitle),
     authorRows,
     text('journalName', MB.fields.journalName),
     <div className="mb-fields__row" key="row">{text('language', MB.fields.language)}{text('year', MB.fields.year, { number: true })}</div>,
@@ -475,7 +480,7 @@ function Editor({ item, kind, draft, file, offer }: { item: Item; kind: Kind; dr
         <span className="mb-editor__file">{file?.name ?? item.file.name}</span>
         <WorkerStatus item={item} />
       </div>
-      <FieldEditor kind={kind} draft={draft} suggestion={item.suggestion} offer={offer} />
+      <FieldEditor item={item} kind={kind} draft={draft} suggestion={item.suggestion} offer={offer} />
     </div>
   )
 }

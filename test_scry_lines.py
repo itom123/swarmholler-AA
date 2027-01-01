@@ -113,6 +113,13 @@ class WhoHasTheLine(unittest.TestCase):
         self.assertIn("hasAllTokens(lower(text),['waits','lantern','harbour'", answers.sql("passages"))
         self.assertTrue(all(bounds["budget_nanodollars"] <= 15_000_000 for _, _, bounds in answers.asked))
 
+    def test_a_question_for_books_leaves_the_papers_alone(self):
+        answers, asked = index(passages=[passage("a", "Glass Towns", "Ines Varga")], papers=[["10.1234/a%2fb", "", "", "", 9, AROUND]])
+        with asked:
+            found, _ = quotes(TEXT, count=lambda word: KNOWN.get(word, 50_000), has_papers=False)
+        self.assertEqual([row["title"] for row in found], ["Glass Towns"])
+        self.assertFalse([sql for sql, *_ in answers.asked if "academic" in sql])
+
     def test_the_open_book_does_not_quote_itself(self):
         _, asked = index(
             passages=[passage("a", "The Harbour Book (transl. R. Ellery)", "Tanabe, Aiko"), passage("b", "Collected Works", "Aiko Tanabe"), passage("c", "9780000000000.pdf"), passage("d", "", ""), passage("e", "Reading The Harbour Book", "Tobias Achterberg")],
