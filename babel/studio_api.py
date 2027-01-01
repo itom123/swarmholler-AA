@@ -28,6 +28,7 @@ _SENSITIVE_EXACT = {
     "waitlist_tokens.token_hash",
     "password_reset_tokens.token_hash",
     "email_change_requests.token_hash",
+    "agent_keys.key_hash",
     "email_outbox.vars_json",
 }
 _FILTER_OPS = {"eq", "ne", "contains", "starts", "gt", "lt", "is_null", "not_null"}
@@ -235,6 +236,8 @@ def _authorizer(state):
                 return deny("Writes to SQLite internal tables are not allowed.")
             if lower_arg1 == "tablet_keys" and not trigger_action and action != delete:
                 return deny("Tablet keys are made on the computer of the library.")
+            if lower_arg1 == "agent_keys" and not trigger_action and action != delete:
+                return deny("A member makes the key of an agent in the profile.")
             if lower_arg1.startswith("items_fts"):
                 if state.get("mode") == "write":
                     return allow()

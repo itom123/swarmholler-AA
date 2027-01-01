@@ -36,6 +36,7 @@ import { INK } from '@/ui/tones'
 import { useRetry } from '@/ui/useRetry'
 import { moneyLeft } from '@/library/money'
 import { NotFound } from '@/views/access'
+import { AgentsPanel } from './agents'
 import { Loupe, Recognition, useRecogniser } from './recogniser'
 import './member.css'
 
@@ -305,6 +306,7 @@ export function ProfileHome() {
           <SwitchRow label={MB.profile.publicName} checked={viewer.showOnPublic} onChange={(checked) => void actions.updateProfile({ showOnPublic: checked })} />
         </Rows>
       </Panel>
+      <AgentsPanel viewerId={viewer.id} />
       {passwordOpen && <PasswordDialog onClose={() => setPasswordOpen(false)} />}
     </>
   )

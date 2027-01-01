@@ -1,5 +1,6 @@
 import { current, lookNow, send, type Item } from '@/proto/store'
 import type { Edition, Recognised } from './edition-choice'
+import { isThesis, mayLeave } from './user-library'
 
 const ask = async <T,>(body: object): Promise<T> => {
   try {
@@ -9,7 +10,7 @@ const ask = async <T,>(body: object): Promise<T> => {
   }
 }
 
-export const mayAskFar = (item: Item) => current().deepIndex?.enabled === true && (item.kind === 'book' || item.visibility === 'public' || [item.meta.isbn, item.meta.doi, item.meta.publisher, item.meta.issn].some((value) => value.trim() !== ''))
+export const mayAskFar = (item: Item) => current().deepIndex?.enabled === true && (mayLeave(item) || item.kind === 'book' && !isThesis(item))
 
 export const askEditions = (item: Item, title: string, authors: readonly string[]) => ask<{ editions: Edition[] }>({ part: 'editions', item: item.id, title, authors }).then(({ editions }) => editions)
 

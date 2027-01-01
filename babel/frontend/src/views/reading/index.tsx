@@ -21,6 +21,7 @@ import { ListPager } from '@/ui/ListPager'
 import { MoreMenu, type MenuEntry } from '@/ui/MoreMenu'
 import { ReadLink } from '@/ui/ReadLink'
 import { INK } from '@/ui/tones'
+import { Answers } from './Answers'
 import { MoveDialog, ShelvesDialog } from './dialogs'
 import { LightMenu } from './LightMenu'
 import './reading.css'
@@ -242,6 +243,7 @@ export function ReadingPage() {
         )}
       />
       {last && <Now book={last} tools={tools} />}
+      <Answers viewerId={viewerId} />
       {books.length > 1 && (
         <section className="rows-of-books" aria-label={SHELF.books} data-paged="">
           {pick ? <Picked page={paged.items} selection={selection} move={() => setMoving({ names: selection.selected.map((item) => item.readsAs ?? item.id), from: null })} /> : <Finder filter={filter} counts={counts} shelves={shelves} change={(patch) => setFilter((now) => ({ ...now, ...patch }))} />}

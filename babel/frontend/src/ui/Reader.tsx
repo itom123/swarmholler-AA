@@ -5,9 +5,10 @@ import { navigate } from '@/app/router'
 import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
 import { lendVault } from '@/library/beyond'
+import { placeIn } from '@/library/agent-desk'
 import { leaveFullScreen } from '@/library/full-screen'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
-import { byline, go, leaveBook, READABLE, readAsText, readPath, startReader, stay, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
+import { aimAt, byline, go, leaveBook, READABLE, readAsText, readPath, startReader, stay, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
 import { useVault } from '@/library/useVault'
 import { useStore } from '@/proto/store'
@@ -40,8 +41,10 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
     const { current: book } = latest
     const item = shown && book && !isArrival(book) ? book : null
     if (item && came.current === id && !READABLE.has(item.file.ext)) return navigate(`/item/${item.id}`, { replace: true })
+    const place = item && placeIn(new URLSearchParams(location.search))
+    if (place) aimAt(item, place)
     go({ shown, id, book })
-    if (item && item.id !== id) navigate(readPath(item), { replace: true, keep: true })
+    if (item && (place || item.id !== id)) navigate(readPath(item), { replace: true, keep: true })
   }, [shown, id, book?.id, stage])
   useEffect(() => { if (shown && view.ready) tellReader() }, [shown, view.ready, items])
   useLayoutEffect(() => {

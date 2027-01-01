@@ -25,7 +25,7 @@ from watchdog import Watched
 
 ARRIVAL, GAPS = "arrival", "gaps"
 WAITING, CHECKED = "waiting", "checked"
-MARKED, THESIS = "marked_file", "thesis_file"
+MARKED, THESIS = "marked_file", published.MARK_OF_THESIS
 ASKED, LOOKED = "asked", "looked"
 DRIVE_FOLDER = "reading-room/Incoming/"
 READABLE = ("pdf", "epub", "txt", "fb2", "mobi", "azw3", "djvu")

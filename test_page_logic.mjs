@@ -10,7 +10,7 @@ const { createPageCache } = await from('page-cache')
 const { languageName, plainTitle, shortAuthors, typeName } = await from('names')
 const { createJobPoll } = await from('jobs')
 const { frameToLine } = await import(new URL('./babel/frontend/src/ui/glass-line.ts', import.meta.url))
-const { bookAt, canAdd, indexed, isArrival, isEntry, isKept, isMine, itemNamed, labelOf, onTheWay, readingName, searchUploads } = await from('user-library')
+const { bookAt, canAdd, indexed, isArrival, isEntry, isKept, isMine, itemNamed, labelOf, mayLeave, onTheWay, readingName, searchUploads } = await from('user-library')
 const { filterArrivals, NO_FILTER } = await from('item-filter')
 const { journey } = await from('journey')
 const shelf = await from('shelf-list')
@@ -24,6 +24,7 @@ const inside = await from('book-pages')
 const { paginate } = await from('page-size')
 const { bestDoor, shortTitle } = await from('door-choice')
 const choice = await from('edition-choice')
+const desk = await from('agent-desk')
 
 test('a note opens the matching PDF page only, never a tablet EPUB position', () => {
   const original = { format: 'pdf', page: 15, sourcePage: 12 }
@@ -801,4 +802,50 @@ test('an excerpt gets the name of its book, and an article its journal', () => {
   const article = { ...book, kind: 'journal', article: { journal_name: 'Tide Studies', year: 1999, volume: '4', issue: null, doi: '10.1/x', authors: [] } }
   assert.deepEqual(choice.workPatch(article, false), { title: 'The Winter Garden', authors: ['Aiko Tanabe'], journalName: 'Tide Studies', year: 1999, volume: '4', doi: '10.1/x' })
   assert.equal(choice.keyOf('The  Winter Garden!', ['Tanabe, A.']), choice.keyOf('the winter garden', ['tanabe a']))
+})
+
+test('the command for an agent carries the address and the key, and the settings are valid JSON', () => {
+  const [origin, key] = ['https://library.example', 'ba_made-up']
+  const command = desk.setupFor('code', origin, key)
+  assert.match(command, /^claude mcp add .*--transport http library https:\/\/library\.example\/api\/v2\/mcp --header "Authorization: Bearer ba_made-up"$/)
+  const { library } = JSON.parse(desk.setupFor('desktop', origin, key)).mcpServers
+  assert.equal(library.env.LIBRARY_KEY, 'Bearer ba_made-up')
+  assert.ok(library.args.includes(`${origin}/api/v2/mcp`) && library.args.includes('Authorization:${LIBRARY_KEY}'))
+  assert.equal(desk.setupFor('other', origin, key), key)
+  assert.ok(!desk.HIDDEN_KEY.match(/ba_[A-Za-z0-9]/))
+})
+
+test('an address leads to a page and a line of a book, and nonsense leads to its start', () => {
+  const find = { item: 'one', page: 12, line: { before: '', hit: 'a lamp & a boat', after: '', seek: 'a lamp & a boat = 1' }, reason: 'why' }
+  const address = new URL(desk.addressOf(find), 'https://library.example')
+  assert.equal(address.pathname, '/read/one')
+  assert.deepEqual(desk.placeIn(address.searchParams), { line: 'a lamp & a boat = 1', page: 12 })
+  assert.equal(desk.addressOf({ ...find, page: undefined, line: { ...find.line, seek: undefined } }), '/read/one')
+  assert.deepEqual(desk.placeIn(new URLSearchParams('page=7')), { line: '', page: 7 })
+  for (const query of ['', 'page=-3', 'page=two', 'page=1.5', 'line=%20', 'answer=x']) assert.equal(desk.placeIn(new URLSearchParams(query)), null)
+  assert.equal(desk.placeIn(new URLSearchParams({ line: 'x'.repeat(900) })).line.length, 400)
+})
+
+test('the answer that was asked for opens, else the newest one that nobody saw', () => {
+  const answers = [{ id: 'c', isNew: false }, { id: 'b', isNew: true }, { id: 'a', isNew: true }]
+  assert.equal(desk.firstOpen(answers, 'a'), 'a')
+  assert.equal(desk.firstOpen(answers, 'gone'), 'b')
+  assert.equal(desk.firstOpen(answers.map((one) => ({ ...one, isNew: false })), null), null)
+})
+
+test('an agent has the name of its app', () => {
+  assert.equal(desk.agentName({ name: 'Other', client: 'claude-code' }), 'Claude Code')
+  assert.equal(desk.agentName({ name: 'Claude Desktop', client: 'claude-ai (via mcp-remote 0.1.29)' }), 'Claude')
+  assert.equal(desk.agentName({ name: 'Other', client: 'Night Desk' }), 'Night Desk')
+  assert.equal(desk.agentName({ name: 'Claude Code', client: null }), 'Claude Code')
+})
+
+test('words of a book may leave if it is published, and words of a thesis never', () => {
+  const paper = sparseBook({ visibility: 'private', extra: {} })
+  const withMeta = (meta, more = {}) => ({ ...paper, ...more, meta: { ...paper.meta, isbn: '', doi: '', publisher: '', issn: '', subtitle: '', description: '', ...meta } })
+  assert.equal(mayLeave(withMeta({})), false)
+  assert.equal(mayLeave(withMeta({ publisher: 'Harbour Press' })), true)
+  assert.equal(mayLeave(withMeta({ publisher: 'A University' }, { extra: { thesis_file: 'x' } })), false)
+  assert.equal(mayLeave(withMeta({ publisher: 'A University', subtitle: 'PhD thesis' })), false)
+  assert.equal(mayLeave(withMeta({}, { visibility: 'public' })), true)
 })

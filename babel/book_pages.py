@@ -64,7 +64,7 @@ FAR_EAST = WIDE + "\uac00-\ud7af"
 RUN = re.compile(rf"[{FAR_EAST}]+")
 LETTER = re.compile(rf"[{FAR_EAST}]")
 UNIT = re.compile(rf"[{FAR_EAST}]|[^\W_{FAR_EAST}]+")
-TERM = re.compile(rf"[{FAR_EAST}]+|[^\W_{FAR_EAST}]+")
+TERM = re.compile(rf"[{FAR_EAST}]+|[^\W_{FAR_EAST}]{{3,}}\*|[^\W_{FAR_EAST}]+")
 BROKEN = re.compile(r"(?<=[^\W\d_])(?:[-\u00ad\u2010]\s*\n\s*|[\u0002\ufffe]\s*)(?=[^\W\d_])")
 SPLIT = re.compile(rf"(?<=[{WIDE}])\s+(?=[{WIDE}])")
 SENTENCE = re.compile(r"[.!?\u2026][\"\u201d\u2019)\]]*\s+(?=[\"\u201c\u2018(\[]*[^\W\d_a-z])|[\u3002\uff01\uff1f][\u201d\u300d\u300f]?")
@@ -198,7 +198,7 @@ def standing(text: str, signs: list[str]) -> tuple[int, int] | None:
 
 
 def is_open(term: str, terms: list[str]) -> bool:
-    return len(term) == 1 if LETTER.search(term) else term == terms[-1] and len(term) > 2
+    return len(term) == 1 if LETTER.search(term) else term[-1] == "*" or term == terms[-1] and len(term) > 2
 
 
 def telling(terms: list[str]) -> list[str]:
@@ -215,10 +215,10 @@ def places(units: list[tuple[str, int, int]], terms: list[str]) -> list[tuple[in
     words = [unit for unit, _, _ in units]
     found = []
     for number, term in enumerate(terms):
-        signs = list(term) if LETTER.search(term) else [term]
+        signs = list(term) if LETTER.search(term) else [term.rstrip("*")]
         is_prefix = len(signs) == 1 and is_open(term, terms)
         for at in range(len(words) - len(signs) + 1):
-            if words[at] == signs[0] and words[at:at + len(signs)] == signs or is_prefix and words[at].startswith(term):
+            if words[at] == signs[0] and words[at:at + len(signs)] == signs or is_prefix and words[at].startswith(signs[0]):
                 found.append((units[at][1], units[at + len(signs) - 1][2], number))
     return sorted(found)
 
@@ -344,10 +344,10 @@ class Search:
             first = first or found
         return first and (place * LISTED, first)
 
-    def with_words(self, terms: list[str], said: list[str]) -> list[Found]:
+    def with_words(self, terms: list[str], said: list[str], tries: Iterable[str] = ()) -> list[Found]:
         found: dict[str, Found] = {}
         signs = UNIT.findall(" ".join(said))
-        for match in matches(terms, said):
+        for match in tries or matches(terms, said):
             works: dict[str, list[sqlite3.Row]] = {}
             for row in self.rows(match, LOOKED_AT):
                 if row["sha256"] not in found:
@@ -387,6 +387,13 @@ class Search:
         found = self.with_words(terms, said)
         apart = [piece for term in terms for piece in pieces(term)]
         return found if found or apart == terms else self.with_words(apart, apart)
+
+    def nearly(self, query: str) -> list[Found]:
+        said = terms_of(query)
+        terms = telling(said)
+        words = [quote(spoken(term).strip()) + ("*" if is_open(term, terms) else "") for term in terms]
+        most = " OR ".join("(" + " AND ".join(words[:at] + words[at + 1:]) + ")" for at in range(len(words)))
+        return self.with_words(terms, said, [most]) if len(words) > 1 else []
 
     def exactly(self, text: str) -> list[Found]:
         said = " ".join(TERM.findall(spoken(text)))

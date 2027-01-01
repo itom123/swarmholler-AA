@@ -22,6 +22,16 @@ export async function copyText(text: string): Promise<boolean> {
   return copied
 }
 
+export async function copyLater(text: Promise<string>): Promise<boolean> {
+  try {
+    if (navigator.clipboard && 'ClipboardItem' in window && window.isSecureContext) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((words) => new Blob([words], { type: 'text/plain' })) })])
+      return true
+    }
+  } catch { }
+  return copyText(await text)
+}
+
 export async function copyWithToast(text: string, done: string) {
   if (await copyText(text)) toast.success(done)
   else toast.error(T.copyFailed)
