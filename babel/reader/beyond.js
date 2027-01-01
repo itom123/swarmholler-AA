@@ -2,6 +2,7 @@ import { ICON, nameIt } from '../js/icons.js'
 import { call } from './account.js'
 import { isLine, partsOf, plainLine } from './excerpt.js'
 import { itemOf } from './forms.js'
+import { creditLine, orb, RING } from './pearl.js'
 import { host } from './realm.js'
 import { twoPresses } from './signs.js'
 import { translation } from './translate.js'
@@ -15,23 +16,6 @@ const TELL_TIMES = 3
 const LOW = 0.66
 const RAISED = 0.3
 const STILL = matchMedia('(prefers-reduced-motion: reduce)')
-const SCRY = 'https://scry.io'
-const LIGHTS = [[4.5, 5, 12, '#7c5cff'], [20.5, 6, 10.5, '#ffb52e'], [19.5, 19, 11.5, '#ff3fa4'], [4.5, 18.5, 11.5, '#12c8ff']]
-
-const ORB = `<svg class="orb" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-  ${LIGHTS.map(([x, y, reach, hue], k) => `<radialGradient id="orb-${k}" gradientUnits="userSpaceOnUse" cx="${x}" cy="${y}" r="${reach}"><stop stop-color="${hue}"/><stop offset="0.45" stop-color="${hue}" stop-opacity="0.62"/><stop offset="1" stop-color="${hue}" stop-opacity="0"/></radialGradient>`).join('')}
-  <radialGradient id="orb-core" gradientUnits="userSpaceOnUse" cx="12" cy="11.5" r="9.5"><stop stop-color="#fff"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-  <linearGradient id="orb-shine"><stop stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-  <clipPath id="orb-ball"><circle cx="12" cy="12" r="12"/></clipPath>
-  <circle cx="12" cy="12" r="12" fill="#f3eeff"/>
-  ${LIGHTS.map((_, k) => `<circle cx="12" cy="12" r="12" fill="url(#orb-${k})"/>`).join('')}
-  <circle cx="12" cy="12" r="12" fill="url(#orb-core)"/>
-  <g clip-path="url(#orb-ball)"><rect class="shine" x="-16" y="-6" width="10" height="36" fill="url(#orb-shine)"/></g>
-  <circle cx="12" cy="12" r="11.4" stroke="#fff" stroke-opacity="0.85" stroke-width="1.2"/>
-</svg>`
-
-const RING = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="way" cx="12" cy="12" r="9"/><circle class="gone" cx="12" cy="12" r="9" pathLength="1"/></svg>'
-
 function swallowRelease() {
   const end = () => { for (const name of RELEASE) removeEventListener(name, swallow, true) }
   const swallow = (event) => {
@@ -77,7 +61,7 @@ export function connect(app) {
     glow = element('button', 'glow')
     glow.type = 'button'
     glow.dataset.ours = ''
-    glow.innerHTML = `${ORB}${ICON.loupe}`
+    glow.innerHTML = `${orb('glow')}${ICON.loupe}`
     glow.addEventListener('click', press)
     field.querySelector(':scope > :is(svg, .glow)')?.replaceWith(glow)
     box = element('div')
@@ -202,14 +186,6 @@ export function connect(app) {
 
   const quiet = (words) => ({ at: element('p', 'quiet', words) })
 
-  function creditLine() {
-    const at = element('a', 'credit', 'Data via Scry')
-    Object.assign(at, { href: SCRY, rel: 'noopener' })
-    at.dataset.ours = ''
-    at.addEventListener('click', (event) => { event.preventDefault(); host.outside(SCRY, app.canvas) })
-    return { at }
-  }
-
   function contents() {
     if (!isOn || !query) return []
     if (!isLine(query)) return [quiet('A whole line can lead beyond this book.')]
@@ -217,7 +193,7 @@ export function connect(app) {
     if (!answer) return partOf(null, false)
     const found = [...partOf(answer.editions, true), ...partOf(answer.quotes, false)]
     if (!found.length) return [quiet(answer.why || 'Nobody else has this line.')]
-    return isBusy(answer) ? found : [...found, ...(answer.why ? [quiet(answer.why)] : []), creditLine()]
+    return isBusy(answer) ? found : [...found, ...(answer.why ? [quiet(answer.why)] : []), { at: creditLine(app) }]
   }
 
   const signNow = () => { const answer = answerNow(); return [isOn, query, !!answer, answer?.quotes?.length, answer?.editions?.length, answer?.why].join('|') }

@@ -52,6 +52,12 @@ function design(book: Book) {
   return { title, author: authors.join(', '), language: meta?.language || '', cloth, paper }
 }
 
+export function jacketNamed(title: string, author: string, language: string): Jacket {
+  const seed = colourNumber(title) % 360
+  const [dark, pale] = DYES[family([], [], seed)]
+  return { title, author, language, cloth: shade(seed % 5 < 2 ? pale : dark, seed % 13 - 6), paper: false }
+}
+
 function shade(hex: string, change: number) {
   return '#' + [1, 3, 5].map((at) => {
     const channel = parseInt(hex.slice(at, at + 2), 16) + change

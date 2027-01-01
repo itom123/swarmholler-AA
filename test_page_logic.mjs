@@ -22,6 +22,7 @@ const { inkOf, paint, printJacket } = await from('jacket')
 const notes = await from('notes')
 const inside = await from('book-pages')
 const { paginate } = await from('page-size')
+const { bestDoor, shortTitle } = await from('door-choice')
 
 test('a note opens the matching PDF page only, never a tablet EPUB position', () => {
   const original = { format: 'pdf', page: 15, sourcePage: 12 }
@@ -705,6 +706,20 @@ test('a cover offers each size that it has, with its true width', () => {
   const jacket = { width: 1067, height: 1600, tint: '405060', version: 'def' }
   assert.equal(picturesOf({ id: 'a1', file: { cover: null }, jacket }).src, '/api/v2/items/a1/jacket/320?v=def')
   assert.equal(picturesOf({ ...book(1000), jacket }).src, at(320))
+})
+
+test('a work leads to what is here, then to what comes, then to what can be added', () => {
+  const card = (at, can = true) => ({ at, can })
+  const [here, coming, nowhere, failed, closed] = [card('here', false), card('coming'), card('nowhere'), card('failed'), card('nowhere', false)]
+  assert.equal(bestDoor([closed, failed, nowhere, coming, here]), here)
+  assert.equal(bestDoor([closed, failed, nowhere, coming]), coming)
+  assert.equal(bestDoor([closed, failed, nowhere]), nowhere)
+  assert.equal(bestDoor([closed, failed]), failed)
+  assert.equal(bestDoor([closed]), null)
+})
+
+test('a jacket has the title without the name of its series', () => {
+  assert.deepEqual(['The Ferryman (Harbour Classics)', '灯塔（修订版）【精装】', 'The (Un)making of a Quay', '(Untitled)'].map(shortTitle), ['The Ferryman', '灯塔', 'The (Un)making of a Quay', '(Untitled)'])
 })
 
 const bookNamed = (id, more = {}) => ({ id, deletedAt: null, ownerId: 1, visibility: 'public', file: { sha256: id, name: `${id}.pdf` }, meta: { title: id, authors: [] }, ...more })

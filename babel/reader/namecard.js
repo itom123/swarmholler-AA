@@ -1,7 +1,9 @@
 import { ICON } from '../js/icons.js'
+import { doors } from './doors.js'
 import { isEast } from './fit.js'
 import { tied } from './lines.js'
 import { countsOf } from './names.js'
+import { creditLine } from './pearl.js'
 import { endHint } from './signs.js'
 
 const EDGE = 10
@@ -138,11 +140,14 @@ function fill() {
     first.lang = xray.tongue() ?? ''
     names.append(first)
   }
-  head.append(names)
+  const door = doors.headOf(item)
+  head.append(names, ...(door ? [door] : []))
   parts.push(head)
   const is = element('p', 'is', tied(isSaid ? item.said.is || item.is : item.is, language))
   is.lang = language
-  if (is.textContent) parts.push(is)
+  if (is.textContent) door ? names.append(is) : parts.push(is)
+  const books = doors.rowOf(item)
+  if (books) parts.push(books)
   const more = isSaid ? item.more : null
   const isWaiting = isSaid && !more && !item.isAlone
   const facts = item.facts.map((fact, k) => ({ page: pageOfFact(fact), text: isSaid ? more?.facts[k] : fact.text })).filter(({ page }) => page <= last)
@@ -174,6 +179,7 @@ function fill() {
     }
     parts.push(list)
   }
+  if (doors.isFar(item.id)) parts.push(creditLine(app))
   card.setAttribute('aria-label', name.textContent)
   card.dataset.script = isEast(language) ? 'east' : 'west'
   askAgain()
@@ -201,6 +207,7 @@ function lay() {
 
 function turnTo(item, isBack = false) {
   shown.item = item
+  void doors.look(item.id)
   if (xray.isSaid()) void xray.warm(item.id)
   fill()
   lay()
@@ -214,6 +221,7 @@ export function open(item, spot) {
   shown = { item, spot }
   Object.assign(card.style, { left: '0', top: '0', maxHeight: '' })
   card.hidden = false
+  void doors.look(item.id)
   fill()
   lay()
   if (app.tabbing) card.focus({ preventScroll: true })

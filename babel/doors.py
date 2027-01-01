@@ -23,6 +23,7 @@ SCHEMA = "CREATE TABLE IF NOT EXISTS searches (name TEXT PRIMARY KEY, rows TEXT 
 SECONDS = 60
 AGAIN_SECONDS = 30 * 24 * 3600
 MOST_BODY = 2000
+TITLES = ""
 MOST_ROWS, MOST_BOOKS = 3, 12
 LEAST_COMMON = 3
 HEAVY = 120_000_000
@@ -263,6 +264,14 @@ def doors(items: list[dict[str, Any]], names: dict[str, dict[str, Any]], own: st
     return {key: one for key, one in {**people, **works}.items() if one and one.get("items") != []}
 
 
+def far_rows(context, conn: sqlite3.Connection, user, works: list[Work]) -> list[dict[str, Any]]:
+    for work in filter(is_askable, works):
+        rows = best_of(beyond.find(context, conn, user, TITLES, {"title": work.titles[0], "author": family_of(work.authors[0])}), work)
+        if rows:
+            return rows
+    return []
+
+
 def same_work(conn: sqlite3.Connection, item: str) -> set[str]:
     return {row[0] for row in conn.execute("SELECT o.id FROM items i JOIN items o ON o.id=i.id OR o.title=i.title AND o.authors=i.authors WHERE i.id=?", (item,))}
 
@@ -273,15 +282,21 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, context) -> Non
     if handler.headers.get("X-Library-Account") != str(user["id"]):
         raise context.ApiError(403, "other_account", "This book belongs to another account.")
     said = handler.read_json(MOST_BODY)
-    book, to, only = said.get("book"), said.get("to"), said.get("id")
-    if not isinstance(book, str) or not (to is None or isinstance(to, str) and to in LANGUAGES) or not (only is None or isinstance(only, str) and ITEM.fullmatch(only)):
+    book, to, only, is_far = said.get("book"), said.get("to"), said.get("id"), said.get("far", False)
+    if not isinstance(book, str) or not (to is None or isinstance(to, str) and to in LANGUAGES) or not (only is None or isinstance(only, str) and ITEM.fullmatch(only)) or is_far not in (False, True) or is_far and not only:
         raise context.ApiError(400, "invalid_request", "This request is not valid.")
     file = reading_shelf.file_named(conn, user, book)
     if not file:
         raise context.ApiError(404, "not_found", "This book is not here.")
-    item = conn.execute("SELECT id, title, authors, language FROM items WHERE id=?", (file["item_id"],)).fetchone()
+    item = conn.execute("SELECT * FROM items WHERE id=?", (file["item_id"],)).fetchone()
     core = context.XRAYS.core(file["sha256"])
     names = core.direction(to)["names"] if to else {}
+    if is_far:
+        if not beyond.is_published(item):
+            raise context.ApiError(403, "private_paper", "The words of a private paper stay here.")
+        works = works_of(core.items, names, item["language"] or "", to).get(only, [])
+        handler.send_json(200, {"doors": {only: {"rows": far_rows(context, conn, user, works)}}})
+        return
     shelf, without = shelf_of(conn, user), same_work(conn, item["id"])
     conn.rollback()
     try:

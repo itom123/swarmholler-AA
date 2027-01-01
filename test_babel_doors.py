@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "babel"))
+import deep_index
 import doors
 from doors import Book, Known, Shelf, Work
 
@@ -181,6 +182,29 @@ class Members(unittest.TestCase):
     def test_one_name_is_looked_up_when_its_card_opens(self):
         self.assertEqual(self.post(2, id="10000003")[1]["10000003"]["rows"][0]["author"], "Oskar Lindahl")
         self.assertEqual(self.asked, ["The Ferryman"])
+
+    def test_a_press_asks_the_remote_index_within_the_budget(self):
+        asked = []
+
+        def answer(_context, _user, part, wanted):
+            asked.append((part, wanted))
+            return 200, [row("The Ferryman", "Ines Varga"), row("The Ferryman", "Oskar Lindahl")], "3000000"
+
+        self.conn.execute("UPDATE deep_rules SET search_enabled=1, daily_nanodollars=? WHERE id=1", (deep_index.NANO,))
+        self.conn.commit()
+        with patch.object(doors.beyond, "ask_index", answer):
+            status, found = self.post(1, id="10000003", far=True)
+            self.assertEqual((status, [one["author"] for one in found["10000003"]["rows"]]), (200, ["Oskar Lindahl"]))
+            self.assertEqual(asked, [("", {"title": "The Ferryman", "author": "lindahl"})])
+            self.assertEqual(self.conn.execute("SELECT user_id, nanodollars FROM deep_searches").fetchall()[-1][:], (1, 3_000_000))
+            self.assertEqual(self.post(1, id="10000005", far=True), (200, {"10000005": {"rows": []}}))
+            self.assertEqual(self.post(1, far=True)[0], 400)
+            self.conn.execute("UPDATE items SET visibility='private' WHERE title=?", (OPEN.title,))
+            self.conn.commit()
+            self.addCleanup(self.conn.commit)
+            self.addCleanup(self.conn.execute, "UPDATE items SET visibility='public' WHERE title=?", (OPEN.title,))
+            self.assertEqual(self.post(1, id="10000003", far=True)[0], 403)
+        self.assertEqual((len(asked), self.asked), (1, []))
 
     def test_requests_that_do_not_fit_are_refused(self):
         self.assertEqual([self.post(1, account=2)[0], self.post(1, to="xx")[0], self.post(1, id="../..")[0], self.post(1, book="nobody-has-it")[0]], [403, 400, 400, 404])

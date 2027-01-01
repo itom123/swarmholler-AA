@@ -2047,13 +2047,38 @@ async function xray() {
     await page.until('no card', (window) => window.document.getElementById('name-card').hidden, { inside: true })
     return [...wrong, same('both names', [first.name, other].sort(), ['Orchard', 'lantern']), same('the first name', back.name, first.name), same('the pages', await spread(), before)]
   })
+  const door = (at, on = page) => on.until(`a door that is ${at}`, (window, _folio, at) => {
+    const el = window.document.querySelector('#name-card header .door')
+    const inside = el?.querySelector('.sleeve > *')
+    return el?.dataset.at === at && inside && (inside.tagName === 'CANVAS' || inside.complete) && { name: el.getAttribute('aria-label'), badge: !!el.querySelector('.badge svg'), wide: Math.round(el.getBoundingClientRect().width) }
+  }, { inside: true, ms: SLOW_MS, values: [at] })
+  const cardOf = async (on, name) => {
+    await on.inside((window, { xray }, name) => xray.show(xray.items().find((item) => item.name === name).id, [window.innerWidth / 2, 120, 16]), name)
+    return card(on)
+  }
+  await check('a work that is in the library stands in its card, and a tap opens it', async () => {
+    await cardOf(page, 'Orchard')
+    const found = await door('here')
+    await wait(400)
+    await page.picture('xray-door')
+    const wrong = [same('the door', found, { name: `Read: ${epub.title}, ${epub.author}`, badge: false, wide: 62 }), await strangers(page)]
+    await page.tap('the book', (window) => window.document.querySelector('#name-card .door'), { inside: true })
+    await page.reading(epub.id)
+    await page.visit(`/read/${pdf.id}`)
+    await page.reading(pdf.id)
+    await inTheOriginal(page)
+    await page.inside((_window, { reader }) => reader.goToPage(12))
+    await atRest(page)
+    marks = await marked('the marks', false)
+    return wrong
+  })
   await check('the settings of the X-ray are ours, and hold a list of the names', async () => {
     await openSettings(page, 'rb-xray')
     await page.picture('xray-settings')
     const wrong = [await tooBig(page, '#panel'), await letters(page, '#panel'), await strangers(page), await inGlass(page, '#panel')]
-    await setIn(page, '[data-switch="place"]')
+    await setIn(page, '[data-switch="work"]')
     await page.until('one kind of names', (_window, { reader, xray }, most) => { const seen = Object.values(reader.spreadPages()).filter(Boolean).flatMap((n) => xray.linksOn(n)); return seen.length > 0 && seen.length < most }, { ms: SLOW_MS, inside: true, values: [marks.length] })
-    await setIn(page, '[data-switch="place"]')
+    await setIn(page, '[data-switch="work"]')
     const count = await page.inside((window) => window.document.querySelector('#panel .way .n').textContent)
     await setIn(page, '.way')
     const names = await page.until('the list', (window) => { const rows = [...window.document.querySelectorAll('#panel [data-list] b')]; return rows.length && rows.map(({ textContent }) => textContent).sort() }, { inside: true })
@@ -2109,6 +2134,9 @@ async function xray() {
     await tapAt(small, own[0])
     const wrong = rightly(await card(small), false)
     await small.picture('xray-phone-card')
+    await cardOf(small, 'Orchard')
+    wrong.push(same('the door to a book that is not here', await door('nowhere', small), { name: 'Add to vault: Orchard (Harbour Classics), Leila Haddad, 1987', badge: true, wide: 62 }))
+    await small.picture('xray-phone-door')
     await small.inside((window) => window.dispatchEvent(new window.Event('resize')))
     await openSettings(small, 'rb-xray')
     await small.picture('xray-phone-settings')

@@ -11,7 +11,7 @@ const SMALLEST = 160
 export type OwnCard = { id: string; title: string; by: string; line: PageLine; find: PageFind }
 type OpenAt = (item: Item, line: string, spot: Spot) => void
 
-function itemAt(id: string): Item | null {
+export function itemAt(id: string): Item | null {
   const book = bookAt(id, { ...current(), arrivals: [] })
   return book && !isArrival(book) ? book : null
 }
@@ -25,19 +25,20 @@ export function ownCards(finds: readonly PageFind[], open: string): OwnCard[] {
   })
 }
 
-function jacketFor(item: Item): HTMLCanvasElement {
+function jacketFor(item: Item, width: number, isWhole: boolean): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
-  paint(canvas, jacketOf(item), USUAL_SHAPE, SMALLEST, true)
+  paint(canvas, jacketOf(item), USUAL_SHAPE, width, !isWhole)
   return canvas
 }
 
-export function ownPicture(id: string): HTMLElement {
-  const item = itemAt(id)
+export const ownPicture = (id: string) => pictureOf(itemAt(id))
+
+export function pictureOf(item: Item | null, width = SMALLEST, isWhole = false): HTMLElement {
   const art = item && artOf(item)
   if (!item) return document.createElement('canvas')
-  if (!art) return jacketFor(item)
-  const picture = Object.assign(new Image(art.width, art.height), { alt: '', decoding: 'async', draggable: false, src: coverPath(item, SMALLEST) })
-  picture.addEventListener('error', () => picture.replaceWith(jacketFor(item)), { once: true })
+  if (!art) return jacketFor(item, width, isWhole)
+  const picture = Object.assign(new Image(art.width, art.height), { alt: '', decoding: 'async', draggable: false, src: coverPath(item, width) })
+  picture.addEventListener('error', () => picture.replaceWith(jacketFor(item, width, isWhole)), { once: true })
   return picture
 }
 
