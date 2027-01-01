@@ -109,6 +109,10 @@ In a list with a name at the left and a text at the right, a long name comes nea
 - At least three rows that the engine gives in two pieces have them at the same two edges (`COLUMNS.rows`), and there are more of these rows than lines that go over the second edge.
 - Each cell has a real word and is not only a number. Thus a contents page keeps its entries.
 
+### Small texts at the right edge
+
+A label in a drawing can stand near the right edge of the page. `alignOf` in `flow.js` calls a text right-aligned only if its right edge is at least as even as its left edge, or almost straight (`STRAIGHT`). If not, a label with one indented line gets the width of the whole page, and its translation goes over the texts at its left.
+
 ### Lists of books
 
 A line that the reader does not translate stays on the page, and the text around it can move onto it. Two rules in `flow.js` keep the lines of a list of books together:
