@@ -75,6 +75,8 @@ PASSING_TROUBLE = backlog.PASSING_TROUBLE
 UNREAD = {"scan_not_read", "no_extractable_text"}
 ILLEGIBLE = re.compile(r"illegible|unreadable|garbled|encoding")
 INTERRUPTED = "extract_interrupted"
+REFUSED = "content exists risk"
+FIRST_WORDS_CHARS = 3000
 UNOPENED = {"title": None, "authors": [], "page_count": PDF_SCAN_PAGES, "unopened": True, "text": "", "text_chars": 0, "language": None, "year": None}
 OCR = False
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
@@ -497,7 +499,7 @@ def call_model(conn, kind: str, filename: str, extracted: dict) -> dict:
     if resp.status_code == 429: raise RuntimeError("llm_rate_limited")
     if resp.status_code in (401, 403): raise RuntimeError("llm_auth")
     if resp.status_code >= 500: raise RuntimeError("llm_unavailable")
-    if resp.status_code >= 400: raise RuntimeError("llm_unavailable")
+    if resp.status_code >= 400: raise RuntimeError("content_filtered" if REFUSED in resp.text.lower() else "llm_unavailable")
     data = resp.json()
     if data["choices"][0].get("finish_reason") == "content_filter":
         raise RuntimeError("content_filtered")
@@ -568,6 +570,16 @@ def retry_later(conn, job, item_id: str) -> bool:
     conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (now, item_id))
     conn.commit()
     return True
+
+
+def asked_model(conn, kind: str, filename: str, extracted: dict) -> dict:
+    try:
+        return call_model(conn, kind, filename, extracted)
+    except RuntimeError as refusal:
+        first = (extracted.get("text") or "")[:FIRST_WORDS_CHARS]
+        if str(refusal) != "content_filtered" or first == extracted.get("text"):
+            raise
+        return call_model(conn, kind, filename, {**extracted, "text": first})
 
 
 def wants_pictures(conn, item_id: str, extension: str, extracted: dict, payload: dict) -> bool:
@@ -669,7 +681,7 @@ def _run_job(conn, job, item, f, path: Path):
     if llm_enabled(conn) and len(text) >= 20:
         _progress(conn, job_id, 60, "enrich")
         try:
-            payload = call_model(conn, item["kind"], f["original_filename"], extracted); source = "model"; model = MODEL_LABEL
+            payload = asked_model(conn, item["kind"], f["original_filename"], extracted); source = "model"; model = MODEL_LABEL
         except httpx.TimeoutException:
             payload = None; status = "needs_review"; warnings.append("llm_timeout")
         except RuntimeError as e:

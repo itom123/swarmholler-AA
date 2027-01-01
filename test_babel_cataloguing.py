@@ -504,6 +504,26 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT metadata_state FROM items WHERE id=?", (lost,)).fetchone()[0], "failed")
         self.assertIsNone(self.conn.execute("SELECT 1 FROM ocr_jobs WHERE item_id=?", (lost,)).fetchone())
 
+    def test_a_refused_book_is_asked_about_with_its_first_pages(self):
+        lengths = []
+
+        def call(conn, kind, filename, extracted):
+            lengths.append(len(extracted["text"]))
+            if lengths[-1] > worker.FIRST_WORDS_CHARS:
+                raise RuntimeError("content_filtered")
+            return answer()
+
+        row = self.row(self.upload(extracted={"text": "The Made-Up Garden by Ada Writer. " * 400}, call=call))
+        self.assertEqual((row["metadata_state"], row["title"], lengths[1:]), ("ready", "The Made-Up Garden", [worker.FIRST_WORDS_CHARS]))
+
+    def test_the_words_of_the_service_for_a_refusal_are_known(self):
+        for said, code in (("Content Exists Risk (request_id: 1)", "content_filtered"), ("Invalid request", "llm_unavailable")):
+            reply = mock.MagicMock(status_code=400, text=json.dumps({"error": {"message": said}}))
+            client = mock.MagicMock()
+            client.return_value.__enter__.return_value.post.return_value = reply
+            with self.subTest(said), mock.patch.dict(os.environ, {"BABEL_LLM_BASE_URL": "https://made.example", "BABEL_LLM_API_KEY": "x"}), mock.patch.object(worker.httpx, "Client", client), self.assertRaisesRegex(RuntimeError, code):
+                worker.call_model(self.conn, "book", "x.pdf", {"text": "The Made-Up Garden. " * 20})
+
     def test_a_reading_that_breaks_off_is_tried_again(self):
         item = self.upload("x7k2q.epub", extracted=ValueError(worker.INTERRUPTED))
         states = [self.conn.execute("SELECT metadata_state FROM items WHERE id=?", (item,)).fetchone()[0]]
