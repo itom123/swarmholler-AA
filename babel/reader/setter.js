@@ -584,11 +584,11 @@ self.postMessage = (message, ...how) => {
   return send(message, ...how)
 }
 
-const TYPE = new URL('../assets/type/', import.meta.url)
+const INDEX = new URL('../assets/type/han.txt', import.meta.url)
 let packs = null
 
 async function got(name) {
-  const answer = await fetch(new URL(name, TYPE))
+  const answer = await fetch(new URL(name, INDEX))
   if (!answer.ok) throw new Error(`${name} is missing`)
   return answer
 }
