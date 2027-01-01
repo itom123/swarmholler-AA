@@ -11,6 +11,17 @@ THESIS = re.compile(
     r"(?i)\bin partial fulfil+ment\b|\b(?:thesis|dissertation|essay|report) (?:is )?(?:submitted|presented) (?:in|for|to|as)\b|\bsubmitted (?:in|for|to|as)\b[^.]{0,80}\b(?:degree|requirements)\b|"
     r"\bdeclare that (?:this|the) (?:thesis|dissertation|work)\b|\b(?:doctor of philosophy|master of (?:arts|philosophy|science|fine arts|research))\b|博士学位论文|硕士学位论文|學位論文|学位論文|硕士论文|碩士論文|博士論文"
 )
+DEGREE = r"(?:degree|requirements?|award|doctorate|ph ?d|master of|doctor of)"
+HANDED_IN = re.compile(
+    rf"\b(?:submitted|presented|submission)\b(?: \S+){{0,30}}? (?:for|of|in) (?:the |a )?(?:\S+ )?{DEGREE}\b|\b(?:thesis|dissertation)\b(?: \S+){{0,6}}? (?:submitted|presented) (?:to|at|by)\b|\bpartial fulfil+ment\b|\bin candidacy for\b|"
+    r"\b(?:umi number|umi dissertation|proquest llc|dissertation publishing)\b|\binaugural ?dissertation\b|\bzur erlangung\b|\bpour (?:obtenir|l obtention)(?: \S+){0,6} (?:grade|doctorat|docteur|diplôme)\b|\bter verkrijging van\b|\bpara (?:optar|obtener)(?: \S+){0,6} (?:grado|título|doctor)\b"
+)
+NAMES_ITSELF = re.compile(
+    r"\b(?:doctoral|ph ?d|d ?phil|m ?phil|master s?|masters) (?:thesis|dissertation)\b|\bth[èe]se de doctorat\b|\btesis doctoral\b|\btesi di (?:laurea|dottorato)\b|\b(?:proefschrift|diplomarbeit|magisterarbeit|masterarbeit|doktorarbeit|doktorsavhandling|doktoravhandling)\b"
+)
+SAID_TO_BE = re.compile(r"(?i)(?:an? )?(?:\w+ (?:university|college) )?(?:doctoral|ph\.?\s?d\.?|d\.?phil\.?|m\.?phil\.?|master['’]?s) (?:thesis|dissertation)\b")
+CHINESE_THESIS = re.compile(r"(?=.*(?:[博硕碩]士(?:学位|學位)?|学位|學位)\s?[论論]\s?文)(?=.*(?:指导教师|指導教授|指导老师|导师|研究生|学号|學號|申请|申請|学科|答辩|授予))")
+LONGEST_TITLE_PAGE, LONGEST_COVER, AT_THE_TOP, TITLE_PAGES = 1500, 300, 12, 8
 STUDY = re.compile(
     r"(?i)\b(?:(?:doctoral|ph\.?\s?d\.?|master'?s|m\.?phil|undergraduate) (?:thesis|dissertation)|module (?:handbook|outline|programme|leader|code)|course(?:work)? (?:handbook|guidelines|outline)|learning outcomes|marking criteria|submission deadline|"
     r"candidate (?:handbook|number)|student (?:number|id)|assessment brief|seminar programme|research proposal|curriculum vitae)\b"
@@ -30,6 +41,20 @@ DOI = re.compile(r"(?i)\b10\.\d{4,9}/[^\s\"<>]{3,}")
 HOUSE = re.compile(r"(?i)\b(?:university press|(?:[A-Z][\w&'-]+ ){1,3}(?:press|books|publishers?|publishing|verlag|éditions|editions|editorial)|penguin|routledge|verso|bloomsbury|springer|palgrave|macmillan|blackwell|gallimard|suhrkamp|semiotext|zone books|minuit|einaudi)\b|出版社|出版社|書局|书局|書店")
 NAMED = re.compile(r"(?i)z-?lib|libgen|anna.?s archive|97[89]\d{10}|\bisbn\b|university press|\bpublish(?:er|ing)|_\d{4}(?:\.pdf)?$|\(\d{4}")
 PAPER = re.compile(r"(?i)\b(?:thesis|dissertation|redacted|proposal|bibliography|handbook|diary|notes?|letter to|artist statement|seminar|coursework|assignment|draft|minutes|agenda|application|receipt|invoice|ticket|menu)\b")
+
+
+def is_title_page_of_thesis(page: str) -> bool:
+    words = " ".join(re.findall(r"[^\W_]+", page.casefold()))
+    named = NAMES_ITSELF.search(words)
+    return len(words) <= LONGEST_TITLE_PAGE and bool(HANDED_IN.search(words)) or bool(named) and (named.start() <= AT_THE_TOP or len(words) <= LONGEST_COVER) or len(words) <= LONGEST_COVER and bool(CHINESE_THESIS.search(words))
+
+
+def is_thesis(pages: list[str]) -> bool:
+    return any(map(is_title_page_of_thesis, pages[:TITLE_PAGES]))
+
+
+def calls_itself_a_thesis(*details: str | None) -> bool:
+    return any(SAID_TO_BE.match(said or "") for said in details)
 
 
 def spoken(value: str) -> str:

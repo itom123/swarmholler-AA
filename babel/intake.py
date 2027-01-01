@@ -17,6 +17,7 @@ import beta
 import excerpts
 import notices
 import original_pages
+import published
 import remarkable
 import vault
 from remarkable import Reader, Unread
@@ -24,7 +25,7 @@ from watchdog import Watched
 
 ARRIVAL, GAPS = "arrival", "gaps"
 WAITING, CHECKED = "waiting", "checked"
-MARKED = "marked_file"
+MARKED, THESIS = "marked_file", "thesis_file"
 ASKED, LOOKED = "asked", "looked"
 DRIVE_FOLDER = "reading-room/Incoming/"
 READABLE = ("pdf", "epub", "txt", "fb2", "mobi", "azw3", "djvu")
@@ -66,8 +67,8 @@ def arrived(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def to_open(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     has_marks = "AND (f.extension NOT IN ('pdf','epub') OR EXISTS (SELECT 1 FROM text_marks t WHERE t.sha256=f.sha256 AND t.status IN ('done','failed')))" if excerpts.is_on() else ""
     return conn.execute(
-        f"SELECT {OF_THE_FILE} FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.kind='book' AND i.visibility='private' AND i.published_at IS NULL AND i.deleted_at IS NULL "
-        f"AND i.metadata_state='ready' AND json_extract(i.extra,'$.{ARRIVAL}') IS NOT '{WAITING}' AND json_extract(i.extra,'$.{MARKED}') IS NOT f.sha256 {has_marks} "
+        f"SELECT {OF_THE_FILE} FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.owner_id=? AND i.kind IN ('book','journal') AND i.visibility='private' AND i.published_at IS NULL AND i.deleted_at IS NULL "
+        f"AND i.metadata_state='ready' AND json_extract(i.extra,'$.{ARRIVAL}') IS NOT '{WAITING}' AND json_extract(i.extra,'$.{MARKED}') IS NOT f.sha256 AND json_extract(i.extra,'$.{THESIS}') IS NOT f.sha256 {has_marks} "
         "AND NOT EXISTS (SELECT 1 FROM remarkable_documents r WHERE r.item_id=i.id AND r.status='added') ORDER BY i.created_at, i.id", (beta.owner_id(conn),)).fetchall()
 
 
@@ -102,6 +103,13 @@ def the_same_book(conn: sqlite3.Connection, reader: Reader, item: sqlite3.Row, b
             if remarkable.is_twin(item, row, seen, reader.ask("share", place_of(row), seen["passages"])):
                 return row
     return (remarkable.already_there(conn, reader, item, seen, beat) or (None, False))[0]
+
+
+def why_private(reader: Reader, item: sqlite3.Row) -> str | None:
+    path = place_of(item)
+    if published.calls_itself_a_thesis(item["subtitle"], item["description"]) or item["extension"] in ("pdf", "epub") and published.is_thesis(reader.ask("read", path)["front"]):
+        return THESIS
+    return MARKED if reader.ask("drawn", path)["drawn"] else None
 
 
 def leave_out(conn: sqlite3.Connection, item: sqlite3.Row, twin: sqlite3.Row) -> None:
@@ -152,7 +160,7 @@ class Lane(Watched):
         self.halt = threading.Event()
         self.waits: dict[str, float] = {}
         self.left_out: list[str] = []
-        self.marked: list[str] = []
+        self.private: dict[str, list[str]] = {MARKED: [], THESIS: []}
         self.tells_at = 0.0
         self.asked = 0
         self.rests_until = 0.0
@@ -179,9 +187,8 @@ class Lane(Watched):
             print("a file from Google Drive was left out: the library has the book", flush=True)
             return True
         with vault.writing(conn):
-            mark(conn, item, ARRIVAL, CHECKED, visibility="public", published_at=server.now_iso())
-            server.audit(conn, None, "item.publish", "item", item["id"], {"by": "intake"})
-        print("a book from Google Drive is in the library", flush=True)
+            mark(conn, item, ARRIVAL, CHECKED)
+        print("a file from Google Drive is in the library", flush=True)
         return True
 
     def open_one(self, conn: sqlite3.Connection) -> bool:
@@ -189,7 +196,7 @@ class Lane(Watched):
         if not item:
             return False
         try:
-            marks = self.reader.ask("drawn", place_of(item))["drawn"]
+            reason = why_private(self.reader, item)
         except (ValueError, OSError, subprocess.SubprocessError, RuntimeError):
             conn.rollback()
             sys.stderr.write(traceback.format_exc())
@@ -197,15 +204,15 @@ class Lane(Watched):
             return True
         with vault.writing(conn):
             if conn.execute("SELECT 1 FROM items i JOIN item_files f ON f.item_id=i.id WHERE i.id=? AND f.sha256=? AND i.visibility='private' AND i.deleted_at IS NULL", (item["id"], item["sha256"])).fetchone():
-                if marks:
-                    mark(conn, item, MARKED, item["sha256"])
-                    self.tells_at = self.tells_at if self.left_out or self.marked else time.monotonic() + NOTICE_SECONDS
-                    self.marked.append(item["title"])
+                if reason:
+                    mark(conn, item, reason, item["sha256"])
+                    self.tells_at = self.tells_at if self.left_out or any(self.private.values()) else time.monotonic() + NOTICE_SECONDS
+                    self.private[reason].append(item["title"])
                 else:
                     now = server.now_iso()
                     conn.execute("UPDATE items SET visibility='public', published_at=?, updated_at=? WHERE id=?", (now, now, item["id"]))
                     server.audit(conn, None, "item.publish", "item", item["id"], {"by": "intake"})
-        print("a book of the librarian " + ("stays private: its file has marks" if marks else "is public"), flush=True)
+        print("an item of the librarian " + (f"stays private: {reason}" if reason else "is public"), flush=True)
         return True
 
     def look_for_gaps(self, conn: sqlite3.Connection) -> bool:
@@ -223,9 +230,11 @@ class Lane(Watched):
             return
         if self.left_out:
             notices.tell("Not added from Google Drive: you have this book", self.left_out, "The file stays on Google Drive.")
-        if self.marked:
-            notices.tell("Private: the file has highlights or notes in it", self.marked, "Other members would see them. You can make the book public yourself.")
-        self.left_out, self.marked = [], []
+        if self.private[MARKED]:
+            notices.tell("Private: the file has highlights or notes in it", self.private[MARKED], "Other members would see them. You can make it public yourself.")
+        if self.private[THESIS]:
+            notices.tell("Private: this is a thesis", self.private[THESIS], "Theses do not become public.")
+        self.left_out, self.private = [], {MARKED: [], THESIS: []}
 
     def interrupt(self) -> None:
         self.reader.interrupt()

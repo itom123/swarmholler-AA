@@ -2,7 +2,7 @@
 
 The vault of a member is the list of their books. It has two kinds:
 
-- **Own items.** The member is the owner. An item is private at first: only its owner and the administrators see it. The owner can make it public and private again at any time. Books of the librarian [become public by themselves](../babel/README.md#the-intake), if no notes are inside the file.
+- **Own items.** The member is the owner. An item is private at first: only its owner and the administrators see it. The owner can make it public and private again at any time. Books and articles of the librarian [become public by themselves](../babel/README.md#the-intake), if no notes are inside the file. A thesis does not.
 - **[Kept books](#kept-books).** Public books of the library that the member keeps. The vault has only a reference to them, and no second entry or file.
 
 A book comes into the vault in four ways:
