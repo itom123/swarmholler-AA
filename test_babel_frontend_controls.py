@@ -170,6 +170,16 @@ class LiquidGlassControlsTests(unittest.TestCase):
         css = (FRONTEND / "app" / "shell.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.route-page:focus \{\s*outline: none;\s*\}")
 
+    def test_an_author_field_leaves_room_for_its_remove_button(self):
+        source = (FRONTEND / "views" / "member" / "index.tsx").read_text(encoding="utf-8")
+        row = source[source.index('className="mb-author"'):]
+        row = row[:row.index("</div>")]
+        field = re.search(r'className="([^"]*)"', own_attributes(next(opening_tags(row, "GlassField")))).group(1).split()
+        self.assertLessEqual({"min-w-0", "!shrink"}, set(field))
+        button = re.search(r'className="([^"]*)"', own_attributes(next(opening_tags(row, "GlassButton")))).group(1).split()
+        self.assertIn("w-12", button)
+        self.assertFalse({"shrink", "!shrink"} & set(button))
+
     def test_the_sources_are_chosen_in_one_glass_bar(self):
         area = (FRONTEND / "ui" / "SearchArea.tsx").read_text(encoding="utf-8")
         self.assertNotIn("GlassStrip", area)
