@@ -32,6 +32,7 @@ The card, the list and the marks use the names that stand in the translation, an
 
 - **The answers are checked.** A name must stand in the part, letter by letter. A name in a translation must have the letters of its language, or it is asked once more. A fact must bring words that stand there, and its place comes from them. Pronouns, plain words and made-up entries are dropped.
 - **The first pages come first.** The marks start with the opening of the book and the pages around the member. The rest follows, and the settings show how far it is.
+- **After a break it goes on.** If the model fails or the service restarts, the next request starts at the step that is missing. Parts that are already kept are not read again. While the book is open, the reader asks again by itself.
 - **The translation uses the same index.** The names go into its glossary, and each question brings what happened just before and who is on the page. Thus a long book keeps its people, its pronouns and its tone. See [Where the words come from](TRANSLATION.md#where-the-words-come-from).
 
 The index is in `babel/data/translations/<file>/xray.json`, and its names in a language in `<language>.xray.json`. They go when no book has the file any more.

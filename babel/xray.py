@@ -480,6 +480,10 @@ class Core:
     def count(self) -> int:
         return max(0, len(self.cuts) - 1)
 
+    @property
+    def is_unsettled(self) -> bool:
+        return bool(self.read) and self.made_of != len(self.read)
+
     def part_at(self, share: float) -> int:
         return min(self.count - 1, max(0, bisect_right(self.cuts, share * self.cuts[-1]) - 1)) if self.count else 0
 
@@ -526,7 +530,7 @@ class Xrays:
 
     def warm(self, job: Job) -> str | None:
         core = self.core(job.stored.sha256)
-        is_missing = not core.count or bool(core.wanted(job.stage, job.share)) or core.sifted != core.made_of or bool(job.to and (core.unnamed(job.to) or not core.is_heard(job.to)))
+        is_missing = not core.count or bool(core.wanted(job.stage, job.share)) or core.is_unsettled or core.sifted != core.made_of or bool(job.to and (core.unnamed(job.to) or not core.is_heard(job.to)))
         return self._begin(job) if is_missing else None
 
     def see(self, job: Job, have: str = "") -> dict[str, Any]:
@@ -538,7 +542,7 @@ class Xrays:
             name = hashlib.sha256(json.dumps(items, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
             done = len(core.read) / core.count if core.count else 0.0
         return {
-            "state": "reading" if is_busy else "ready", "whole": done >= 1, "share": round(max(done, 0.0), 3), "version": name,
+            "state": "reading" if is_busy else "ready", "whole": done >= 1 and not core.is_unsettled, "share": round(max(done, 0.0), 3), "version": name,
             "about": core.about, "trouble": trouble, **({} if have == name else {"items": items})}
 
     @staticmethod
@@ -591,12 +595,12 @@ class Xrays:
     def make(self, job: Job) -> None:
         core = self.core(job.stored.sha256)
         is_over, text = False, None
-        if not core.count or core.wanted(job.stage, job.share):
-            if self.translator.left(job.member) < LONGEST_PART * PART_LETTERS + for_the_pages():
+        if core.is_unsettled or not core.count or core.wanted(job.stage, job.share):
+            if not core.is_unsettled and self.translator.left(job.member) < LONGEST_PART * PART_LETTERS + for_the_pages():
                 raise Trouble("limit")
             text = self._text(job, core)
             is_over = not self._read(job, core, text)
-            if core.read and core.made_of != len(core.read):
+            if core.is_unsettled:
                 self._settle(job, core, text)
         if core.sifted != core.made_of:
             self._sift(job, core)
