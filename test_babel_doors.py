@@ -94,6 +94,11 @@ class Matching(unittest.TestCase):
             self.assertRaises(OSError, doors.ask_catalogues, wanted, "http://x/")
         self.assertEqual([address.rpartition("=")[2] for address in asked], ["lindahl", "tanabe", "lindahl"])
 
+    def test_an_untidy_author_gets_the_name_from_the_book(self):
+        wanted = Work(("The Ferryman",), ("Oskar Lindahl",), "", "en")
+        written = ["Lindahl Oskar & Print] Lindahl Oskar 1804-1872 & Print [1804-1872", "Lindahl, Oskar", "Oskar Lindahl && books.com"]
+        self.assertEqual([doors.best_of([row("The Ferryman", name)], wanted)[0]["author"] for name in written], ["Oskar Lindahl", "Lindahl, Oskar", "Oskar Lindahl"])
+
     def test_the_best_edition_comes_first(self):
         wanted = Work(("The Winter Garden",), ("Aiko Tanabe",), "", "en")
         rows = [row("The Winter Garden", "Priya Raman"), row("The Winter Garden", "Tanabe, Aiko", lang="german"), row("The Winter Garden", "Aiko Tanabe", format="pdf"), row("The Winter Garden", "Aiko Tanabe", format="lit"),

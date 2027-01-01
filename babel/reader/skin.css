@@ -45,6 +45,7 @@ body {
   --raised: var(--white);
   --fill: rgb(29 29 31 / 0.06);
   --fill2: rgb(29 29 31 / 0.14);
+  --faint: 0.42;
   --rail: rgb(calc(198 * var(--light-r)) calc(197 * var(--light-g)) calc(201 * var(--light-b)));
   --groove: rgb(29 29 31 / 0.08);
   --pill: var(--white);
@@ -86,6 +87,7 @@ body[data-tone='dark'] {
   --raised: rgb(calc(64 * var(--light-r)) calc(64 * var(--light-g)) calc(64 * var(--light-b)));
   --fill: rgb(var(--veil) / 0.08);
   --fill2: rgb(var(--veil) / 0.18);
+  --faint: 0.62;
   --rail: rgb(calc((52 + 40 * var(--lit)) * var(--light-r)) calc((53 + 40 * var(--lit)) * var(--light-g)) calc((59 + 40 * var(--lit)) * var(--light-b)));
   --groove: rgb(var(--veil) / 0.1);
   --pill: rgb(calc((64 + 40 * var(--lit)) * var(--light-r)) calc((64 + 40 * var(--lit)) * var(--light-g)) calc((64 + 40 * var(--lit)) * var(--light-b)));
@@ -1022,7 +1024,8 @@ body[data-mode='shelf'] #bar-name {
   width: 44px;
   border-radius: 2px 4px 4px 2px;
   overflow: hidden;
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.16), 0 5px 12px rgba(0, 0, 0, 0.14);
+  background: var(--fill);
+  box-shadow: 0 0 0 0.5px var(--fill2), 0 1px 2px rgba(0, 0, 0, 0.16), 0 5px 12px rgba(0, 0, 0, 0.14);
 }
 
 .sleeve :is(img, canvas) {
@@ -1508,7 +1511,7 @@ body[data-mode='shelf'] #bar-name {
 
 .door:is([data-at='here'], [data-at='nowhere'], [data-at='failed']):hover .sleeve {
   translate: 0 -2px;
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.16), 0 10px 20px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 0 0 0.5px var(--fill2), 0 2px 4px rgba(0, 0, 0, 0.16), 0 10px 20px rgba(0, 0, 0, 0.2);
 }
 
 .door:active .sleeve {
@@ -1553,7 +1556,7 @@ body[data-mode='shelf'] #bar-name {
 }
 
 .door:is([data-at='nowhere'], [data-at='failed'], [data-at='coming']) .sleeve > * {
-  mask: linear-gradient(to top, #000 calc(var(--done) * 100%), rgba(0, 0, 0, 0.42) calc(var(--done) * 100% + 1px));
+  mask: linear-gradient(to top, #000 calc(var(--done) * 100%), rgba(0, 0, 0, var(--faint)) calc(var(--done) * 100% + 1px));
 }
 
 .door[data-came] .sleeve > * {
@@ -1658,7 +1661,7 @@ body[data-mode='shelf'] #bar-name {
 
 @keyframes book-comes {
   from {
-    opacity: 0.42;
+    opacity: var(--faint);
     filter: brightness(1.5);
   }
 }

@@ -40,6 +40,7 @@ VOLUME = re.compile(r"[\s,.]*\b(?:vol(?:ume|\.)?|band|bd\.?|tome|tomo|part|book)
 ARTICLE = re.compile(r"^(?:the|a|an|le|la|les|l|un|une|der|die|das|ein|eine|el|los|las|il|lo|gli|o|os)\s+")
 PLAIN = re.compile(r"[^\w]+|_")
 CUTS = re.compile(r"[\s\u00b7\u30fb\u2022.\uff0e]+")
+UNTIDY = re.compile(r"[\[\]|@]|\d{4}|\.(?:com|org|net)\b|&&")
 ROLE = re.compile(r"[\u8457\u7f16\u8bd1\u8b6f\u7de8]+$")
 WROTE = re.compile(r"auth?or|writ|wrote|auteur|[e\u00e9]crit|autor|verfass|geschrieb|scritt|escrit|\u0430\u0432\u0442\u043e\u0440|\u043d\u0430\u043f\u0438\u0441|\u8457|\u4f5c\u8005|\u4f5c\u5bb6|\u64b0|\uc800\uc790|\uc791\uac00|\uc9c0\uc740", re.I)
 PIECE = re.compile(r"^(?:chapter|part|appendix|section|act|scene|figure|table|lecture|note)\b|^\u7b2c?[\d\u4e00-\u5341\u767e]+[\u7ae0\u8282\u90e8\u56de]", re.I)
@@ -221,10 +222,15 @@ def worth(row: dict[str, Any], work: Work) -> tuple:
         bool(row.get("seeders")), (row.get("filesize") or 0) < HEAVY, str(row.get("year") or ""))
 
 
+def clean_author(row: dict[str, Any], work: Work) -> str:
+    written = str(row.get("author") or "")
+    return next((name for name in work.authors if is_in(family_of(name), fold(written))), written) if UNTIDY.search(written) else written
+
+
 def best_of(rows: Iterable[dict[str, Any]], work: Work) -> list[dict[str, Any]]:
     wanted = set().union(*(names_of_title(title) for title in work.titles))
     fitting = [row for row in rows if isinstance(row, dict) and is_titled(names_of_title(str(row.get("title") or "")), wanted) and is_by(work, [str(row.get("author") or "")]) and FORMATS.get(str(row.get("format") or "").lower())]
-    return sorted(fitting, key=lambda row: worth(row, work), reverse=True)[:MOST_ROWS]
+    return [{**row, "author": clean_author(row, work)} for row in sorted(fitting, key=lambda row: worth(row, work), reverse=True)[:MOST_ROWS]]
 
 
 def ask_catalogues(work: Work, origin: str) -> list[dict[str, Any]]:

@@ -38,6 +38,7 @@ export function pictureOf(item: Item | null, width = SMALLEST, isWhole = false):
   if (!item) return document.createElement('canvas')
   if (!art) return jacketFor(item, width, isWhole)
   const picture = Object.assign(new Image(art.width, art.height), { alt: '', decoding: 'async', draggable: false, src: coverPath(item, width) })
+  picture.style.backgroundColor = `#${art.tint}`
   picture.addEventListener('error', () => picture.replaceWith(jacketFor(item, width, isWhole)), { once: true })
   return picture
 }
