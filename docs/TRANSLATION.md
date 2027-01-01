@@ -145,6 +145,8 @@ The layout with the original between the lines has no such check, because there 
 
 The text layer of a scan is often crooked, or beside its ink. `straight.js` measures both on the picture. The page is made straight for the work, and turned back after it. A text that is spaced out (`S I X T E E N`), printed twice to look bold, in pieces, or with its right half first, becomes one line again. The number of a note becomes a raised number.
 
+Some files have the whole text layer of a page twice. `onlyOnce` in `flow.js` thus looks for the same words at exactly the same place (`SAME_PLACE`) in all lines before, not only in the last ones. The copies go away only if almost the whole page is there twice (`TWICE`). A poor text layer can repeat some words of a page, and if only those go away, its rows fall into pieces. The layout with the original between the lines needs this most, because it has no last check.
+
 Some text layers give each word of a crooked row at its own height. `onOneRow` in `flow.js` thus compares a word with the word before it, and not only with the start of the row. If not, the end of a long row becomes a paragraph of its own, and old print stays between the new lines.
 
 A page of a scan shows its translation about 0.4 seconds after the words are there. Work is cut into parts of 7 ms, so the book still moves.

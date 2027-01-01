@@ -63,6 +63,19 @@ test('words that are printed twice to look bold are read once', () => {
   assert.deepEqual(texts([start, end]), ['This is where harbours come in and stay.'])
 })
 
+test('a page whose whole text is in the file twice is read once, and a line that comes again lower stays', () => {
+  const rows = [...LONG, ...NEXT, LONG[0]].map((text, k) => ({ text, base: 0.12 + 0.022 * k + (k > 2 ? 0.03 : 0) + (k > 5 ? 0.03 : 0) }))
+  const once = [LONG.join(' '), NEXT.join(' '), LONG[0]]
+  assert.deepEqual(texts(rows), once)
+  assert.deepEqual(texts([...rows, ...rows]), once)
+  assert.deepEqual(texts([...rows, ...rows, { text: 'A short word at the foot of the page.', x1: 0.5, base: 0.8 }]).length, once.length + 1)
+})
+
+test('a page that has only some of its lines twice keeps them', () => {
+  const rows = [...LONG, ...NEXT].map((text, k) => ({ text, base: 0.12 + 0.022 * k + (k > 2 ? 0.03 : 0) }))
+  assert.deepEqual(texts([...rows, ...rows.slice(0, 3)]), [LONG.join(' '), NEXT.join(' '), LONG.join(' ')])
+})
+
 test('the small number of a note becomes a raised number', () => {
   assert.match(texts(['The harbour was quiet that evening.12 The boats lay', 'side by side along the wall.'])[0], /evening\.¹² The boats/)
   const base = 0.4
