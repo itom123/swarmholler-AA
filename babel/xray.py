@@ -19,7 +19,8 @@ from typing import Any, NamedTuple
 import echoes
 import epub_source
 import ocr_engine
-from translator import CJK, LANGUAGES, TROUBLE_SECONDS, About, Context, Translator, Trouble, WRITTEN, daily_letters, is_clean, stands_in, tidy
+import precedent
+from translator import CJK, LANGUAGES, TROUBLE_SECONDS, About, Book, Context, Translator, Trouble, WRITTEN, daily_letters, is_clean, stands_in, tidy
 
 ROOT = Path(__file__).resolve().parent
 TEXT_READER = ROOT / "book_text.py"
@@ -419,6 +420,7 @@ class Core:
     def __init__(self, folder: Path):
         self.folder = folder
         self.lock = threading.RLock()
+        self.following = threading.Lock()
         self.cuts: list[int] = []
         self.read: dict[int, dict[str, Any]] = {}
         self.items: list[dict[str, Any]] = []
@@ -458,7 +460,7 @@ class Core:
     def direction(self, to: str) -> dict[str, Any]:
         with self.lock:
             if to not in self.directions:
-                self.directions[to] = {"manner": "", "names": {}, "more": {}, "echoes": {}} | self._load(self.folder / f"{to}.xray.json")
+                self.directions[to] = {"manner": "", "names": {}, "more": {}, "echoes": {}, "precedent": {}} | self._load(self.folder / f"{to}.xray.json")
             return self.directions[to]
 
     def keep_direction(self, to: str) -> None:
@@ -472,6 +474,15 @@ class Core:
     def unsaid(self, to: str) -> list[dict[str, Any]]:
         said = self.direction(to)["echoes"]
         return [one for one in self.echoes or [] if one["id"] not in said]
+
+    def is_attested(self, to: str) -> bool:
+        direction = self.direction(to)
+        return direction["precedent"].get("seen") == len(direction["names"])
+
+    def spoken(self, to: str) -> list[precedent.Name]:
+        names = self.direction(to)["names"]
+        found = [precedent.Name(form, target, one["kind"], one.get("count") or 1, one.get("is") or "") for one in self.items if (named := names.get(one["id"])) for form, target in ((one["name"], named["name"]), *named["also"].items())]
+        return list({name.source: name for name in reversed(found)}.values())[::-1]
 
     def is_heard(self, to: str) -> bool:
         return self.echoes is not None and not self.unsaid(to)
@@ -496,6 +507,9 @@ class Core:
         return [number for number in dict.fromkeys([*near, *rest]) if number not in self.read]
 
 
+Library = Callable[[list[str], list[str], str], list[tuple[dict[str, Any], Callable[[list[str]], dict[str, int]]]]]
+
+
 class Job(NamedTuple):
     member: int
     stored: Stored
@@ -509,6 +523,7 @@ class Xrays:
     def __init__(self, translator: Translator, hands: int = HANDS, read: Callable[[Stored, Path], list[str]] = pages_of):
         self.translator, self.hands, self.pages = translator, hands, read
         self.data = Path()
+        self.library: Library = lambda titles, authors, own: []
         self._cores: dict[str, Core] = {}
         self._busy: dict[str, Job] = {}
         self._more: set[tuple[str, str, str]] = set()
@@ -530,7 +545,7 @@ class Xrays:
 
     def warm(self, job: Job) -> str | None:
         core = self.core(job.stored.sha256)
-        is_missing = not core.count or bool(core.wanted(job.stage, job.share)) or core.is_unsettled or core.sifted != core.made_of or bool(job.to and (core.unnamed(job.to) or not core.is_heard(job.to)))
+        is_missing = not core.count or bool(core.wanted(job.stage, job.share)) or core.is_unsettled or core.sifted != core.made_of or bool(job.to and (core.unnamed(job.to) or not core.is_attested(job.to) or not core.is_heard(job.to)))
         return self._begin(job) if is_missing else None
 
     def see(self, job: Job, have: str = "") -> dict[str, Any]:
@@ -606,6 +621,8 @@ class Xrays:
             self._sift(job, core)
         if job.to and core.unnamed(job.to):
             self._carry(job, core, job.to)
+        if job.to and not core.is_attested(job.to):
+            self._attest(job, core, job.to)
         if job.to and core.echoes is None:
             self._listen(job, core, text or self._text(job, core))
         if job.to and core.unsaid(job.to):
@@ -736,6 +753,95 @@ class Xrays:
         one_group(groups[0])
         with ThreadPoolExecutor(self.hands, thread_name_prefix="x-ray") as pool:
             list(pool.map(one_group, groups[1:]))
+
+    def _attest(self, job: Job, core: Core, to: str) -> None:
+        said = core.direction(to)["precedent"]
+        seen = len(core.direction(to)["names"])
+        if "titles" not in said:
+            titles, author = self._titles(job, to)
+            said |= {"titles": titles, "author": author}
+        found = self._near(job, said) if not said.get("isFar") else []
+        if found and not self._follow(job, core, to, lambda forms: [precedent.Witness(card, count(forms)) for card, count in found]):
+            said["passed"] = sorted(card["item"] for card, _ in found)
+        with core.lock:
+            said["seen"] = seen
+            core.keep_direction(to)
+
+    def _titles(self, job: Job, to: str) -> tuple[list[str], str]:
+        for warmth in TRIES if job.about.title else ():
+            answer = self.ask(precedent.TITLES.format(language=LANGUAGES[to][0]), {"book": job.about._asdict()}, warmth)
+            if isinstance(answer, dict) and isinstance(answer.get("titles"), list):
+                return precedent.read_titles(answer)
+        return [], ""
+
+    def _near(self, job: Job, said: dict[str, Any]) -> list[tuple[dict[str, Any], Callable[[list[str]], dict[str, int]]]]:
+        found = self.library(said["titles"], [name for name in (said["author"], job.about.author) if name], job.stored.sha256) if said["titles"] else []
+        return found if sorted(card["item"] for card, _ in found) != said.get("passed") else []
+
+    def _follow(self, job: Job, core: Core, to: str, count: Callable[[list[str]], list[precedent.Witness]], is_far: bool = False) -> bool:
+        said = core.direction(to)["precedent"]
+        checked = set(said.get("checked", []))
+        names = sorted((name for name in core.spoken(to) if name.source not in checked), key=lambda name: -name.count)[:precedent.MOST_NAMES]
+        open_names = [name for name in names if name.target != name.source]
+        groups = [open_names[start:start + precedent.IN_ONE_QUESTION] for start in range(0, len(open_names), precedent.IN_ONE_QUESTION)]
+        system = precedent.FORMS.format(language=LANGUAGES[to][0])
+        ask = lambda group, warmth: precedent.read_forms(self.ask(system, {"book": job.about._asdict(), "rows: id, name, kind, what it is, form": [[number, name.source, name.kind, name.about, name.target] for number, name in enumerate(group, 1)]}, warmth, is_urgent=is_far), group)
+        with ThreadPoolExecutor(2 * self.hands if is_far else self.hands, thread_name_prefix="x-ray") as pool:
+            forms = precedent.joined_forms(pool.map(ask, *zip(*((group, warmth) for warmth in TRIES for group in groups)))) if groups else {}
+        best = precedent.best_witness(count(precedent.counted_forms(names, forms)) if names else [])
+        if not best:
+            return False
+        changes = precedent.judged(names, forms, best.counts)
+        with core.lock:
+            self._correct(core, to, names, changes, self.translator.book(job.stored.sha256, to))
+            said |= {
+                "card": best.card, "isFar": is_far, "checked": sorted(checked | {name.source for name in names}),
+                "agree": said.get("agree", 0) + precedent.agreed(names, best.counts, changes),
+                "changes": said.get("changes", []) + [[name.source, name.target, changes[name.source], name.count] for name in names if name.source in changes]}
+            core.keep_direction(to)
+        return True
+
+    @staticmethod
+    def _correct(core: Core, to: str, names: list[precedent.Name], changes: dict[str, str], book: Book) -> None:
+        if not changes:
+            return
+        direction = core.direction(to)
+        stays = {name.target for name in core.spoken(to) if name.source not in changes}
+        swaps = {name.target: changes[name.source] for name in names if name.source in changes and len(name.target) >= precedent.SHORTEST_SWAP.get(name.kind, 2) and name.target not in stays}
+        others = [named["name"] for named in direction["names"].values()]
+        anew = (lambda text: precedent.swapped(text, swaps, others)) if to in precedent.SWAPPED else (lambda text: text)
+        for one in core.items:
+            named = direction["names"].get(one["id"])
+            if named:
+                named |= {"name": changes.get(one["name"], named["name"]), "also": {form: changes.get(form, target) for form, target in named["also"].items()}, "is": anew(named["is"])}
+        direction["echoes"] = {name: precedent.swapped(words, swaps, others) for name, words in direction["echoes"].items()}
+        for more in direction["more"].values():
+            more |= {"facts": list(map(anew, more["facts"])), "with": list(map(anew, more["with"]))}
+        book.correct(changes, swaps)
+
+    def standing(self, job: Job) -> dict[str, Any]:
+        core = self.core(job.stored.sha256)
+        said = core.direction(job.to)["precedent"]
+        if said.get("card"):
+            return {"state": "known", **{key: said[key] for key in ("card", "isFar", "agree", "changes")}}
+        is_whole = core.count and not core.wanted("whole", 0.0) and not core.unnamed(job.to)
+        if not is_whole or "titles" not in said:
+            return {"state": "reading"}
+        if self._near(job, said):
+            said.pop("seen", None)
+            self.warm(job)
+            return {"state": "reading"}
+        return {"state": "open" if said["titles"] and not said.get("isNowhere") else "none"}
+
+    def follow(self, job: Job, count: Callable[[list[str], list[str], list[str]], list[precedent.Witness]]) -> dict[str, Any]:
+        core = self.core(job.stored.sha256)
+        said = core.direction(job.to)["precedent"]
+        with core.following:
+            if self.standing(job)["state"] == "open" and not self._follow(job, core, job.to, lambda forms: count(said["titles"], [name for name in (said["author"], job.about.author) if name], forms), is_far=True):
+                with core.lock:
+                    said["isNowhere"] = True
+                    core.keep_direction(job.to)
+        return self.standing(job)
 
     def _listen(self, job: Job, core: Core, text: Text) -> None:
         names = [name for one in core.items if one["kind"] in ("person", "place", "group") for name in (one["name"], *one["also"])]

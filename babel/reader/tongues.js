@@ -1,5 +1,6 @@
 import { ICON } from '../js/icons.js'
 import { isEast } from './fit.js'
+import { show } from './published.js'
 import { drawChoices, inks, line, listen, range, segment, tick } from './knobs.js'
 import { sameTongue, translation } from './translate.js'
 
@@ -51,6 +52,7 @@ function draw() {
   }
   const isSet = !!to && !isAsking
   for (const part of body.querySelectorAll('[data-part="look"]')) part.hidden = !isSet
+  show(body.querySelector('[data-part="published"]'), isSet)
   drawChoices(body, choice)
   for (const [name] of PARTS) tick(body.querySelector(`[data-switch="${name}"]`), choice[name] !== false)
   tick(body.querySelector('[data-switch="both"]'), choice.layout === 'both')
@@ -75,6 +77,7 @@ function open() {
     <section class="line"><span>Show translation</span><button type="button" class="switch" role="switch" data-ours data-switch="on" aria-label="Show translation"></button></section>
     <section class="direction"><span class="from"></span>${ICON.right}<div class="card"><select data-ours aria-label="Language"><option value="" disabled hidden>Language</option>${said.languages.map(({ id, own }) => `<option value="${id}" lang="${id}">${own}</option>`).join('')}</select></div><span class="left" role="img"></span></section>
     <section data-part="sure" hidden><p></p><div class="confirm"><button type="button" class="btn" data-ours data-stay>Cancel</button><button type="button" class="btn main" data-ours data-go></button></div></section>
+    <section data-part="published" hidden></section>
     <section data-part="look">${segment('face', 'Typeface', FACES)}</section>
     <section data-part="look">${range({ k: 'size', min: 0.8, max: 1.3, step: 0.05, value: choice.size, name: 'Size', from: 'small', to: 'large' })}</section>
     <section data-part="look">${inks()}</section>

@@ -2108,6 +2108,28 @@ async function xray() {
     await page.key('Escape', 'Escape', 27)
     return wrong
   })
+  await check('a published translation is found after a press, and the names follow it', async () => {
+    const row = (at) => page.until(`the published translation (${at})`, (window, _folio, at) => {
+      const door = window.document.querySelector('#panel .edition .door')
+      return door?.checkVisibility() && door.dataset.at === at && { title: window.document.querySelector('.edition .t').textContent, old: [...window.document.querySelectorAll('.swaps span')].map(({ textContent }) => textContent), now: [...window.document.querySelectorAll('.swaps b')].map(({ textContent }) => textContent), credit: !!window.document.querySelector('#panel .credit') }
+    }, { ms: SLOW_MS, inside: true, values: [at] })
+    await page.inside((_window, { translation }) => translation.direct('de'))
+    await marked('the marks in de', true)
+    await openSettings(page, 'rb-translate')
+    const before = await row('far')
+    const wrong = [await tooBig(page, '#panel'), await letters(page, '#panel')]
+    await page.see('published-before')
+    await page.tap('the glowing loupe', (window) => window.document.querySelector('#panel .edition .door'), { inside: true })
+    const after = await row('nowhere')
+    await wait(700)
+    await page.picture('published')
+    wrong.push(await tooBig(page, '#panel'), await strangers(page), await inGlass(page, '#panel'))
+    await page.until('the names in the X-ray', (_window, { xray }, now) => now.every((name) => xray.items().some(({ said }) => said?.name === name)), { ms: SLOW_MS, inside: true, values: [after.now] })
+    await page.inside((_window, { ui }) => ui.closePanel())
+    await pressSign(page, 'rb-translate')
+    await marked('the marks in the original', false)
+    return [...wrong, same('the row before the press', [before.old.length, before.credit], [0, false]), same('the corrected names', [after.old, after.now], [['drahcrO'], ['drahcry']]), same('the credit', after.credit, true)]
+  })
   await check('the next press takes the marks away, and an EPUB has its own', async () => {
     await unmarked()
     await page.visit(`/read/${epub.id}`)

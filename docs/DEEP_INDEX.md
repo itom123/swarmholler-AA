@@ -44,6 +44,10 @@ The loupe in "Find in this book" has the same glow. The first press of the loupe
 - A line that was asked before comes back at once and costs nothing, until the book closes.
 - The loupe stays plain if the Deep Index is off, and for a private paper: a private item without an ISBN, a DOI and a publisher.
 
+### The published translation
+
+If a book is translated in the reader and the library does not have a published translation of it, the settings of the translation show an empty cover with the glowing loupe. A press looks for the published translation and [corrects the names](TRANSLATION.md#names-as-published) as it prints them, for about one cent. The plus on its cover adds it to the vault. A book that was asked once is not asked again. The row is not there if no published translation is known, if the Deep Index is off, or for a private paper.
+
 ### A book that recognises itself
 
 "Edit details" has a loupe in the field of the title. It finds the details of a book in two steps.

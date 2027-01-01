@@ -543,9 +543,10 @@ export function connect(folio) {
     wear()
   }
 
-  function renew() {
+  function renew({ isNow = false } = {}) {
     if (!book) return
     for (const leaf of book.pages.values()) leaf.isOld = leaf.isReady && leaf.to === target()
+    if (isNow) for (const n of visible()) if (book.pages.get(n)?.isOld) void bring(book, n, { late: true })
     lookAround()
   }
 

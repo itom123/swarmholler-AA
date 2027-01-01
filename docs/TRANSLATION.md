@@ -202,11 +202,37 @@ An author repeats words on purpose: a refrain, the saying of one person, a sente
 
 Measured on six novels in English, German and French, into four languages, with 3 to 16 echoes each: without this step, two places of an echo had the same words in 22 to 56 of 100 cases, and with it in 50 to 100. The model also compared 111 passages without knowing which was which: 30 were better with the echoes, 28 without them, and the rest equal. Two translations without echoes differ as much from each other. One novel costs about 0.02 US dollars for the search, and about 0.001 for each language.
 
+### Names as published
+
+Readers know a name by its form in the published translation: 尚武館 and not 商務館, 笛卡儿 or 笛卡尔. The model does not always find this form. So a published translation of the same book is a **witness** for the names. The library counts how often each form stands in it. It copies no sentence from it, and no sentence of the published book goes into our translation.
+
+| Step | Where | Result |
+| --- | --- | --- |
+| **Titles** | The language model, once for each language | The titles under which the book was published in this language, and the printed name of the author. No title means no search |
+| **Witness** | The [page index](BOOK_PAGES.md) of this library | Up to three public editions with this title and author and at least 20,000 letters. This is automatic and costs nothing. If there is none, the settings show the glowing loupe, and a press asks the [Deep Index](DEEP_INDEX.md) |
+| **Forms** | The language model, two answers | For each of the 160 most frequent names, the other forms that a published book could print. The model sees what the name is, because a Korean name can have several spellings in Chinese characters |
+| **Count** | The witness | How often each form stands there. The edition with the most forms decides, and it needs at least five |
+| **Judge** | `babel/precedent.py` | A form takes the place of ours only if it is clearly the usual one: ours is not there at all, or the other form is four times as frequent |
+
+**What is refused.** These rules leave out other words that only look like the name:
+
+- A form without a common letter, or with a different length, is a different name. A term keeps its last character.
+- A form that is much more frequent than the name in our book is a different word.
+- If only the word beside a known name is different ("女士" and "小姐", "Mrs." and "Madame"), it is not a name.
+- If two persons have the same form in our translation, and only one of them changes, the pages stay as they are.
+
+**What changes.** The X-ray, the glossary and the wording of the echoes get the new form. In Chinese and Japanese the translated pages change at once, because nothing else in the sentence depends on the name. In other languages the sentences with the name are translated again, because an article or an ending can depend on it. `Book.correct` in `translator.py` does this. The glossary keeps the old form under `was`, so that a page that is translated later gets the new form too.
+
+The settings of the translation show the edition with its cover, how many names agree, and the corrected ones.
+
+Measured on 1 January 2027 on two real books. "The Myth of Sisyphus" into Chinese: 85 names agreed with the published 西西弗神话 and 7 changed, such as 阿廖沙 to 阿辽沙. "소년이 온다" into Traditional Chinese: 77 names agreed with 少年來了 and 19 changed. Three of them were real mistakes: the hall 尚武館, which stands in 41 places, 金聖熙 and 五一八研究所. A search costs 0.2 to 1.1 cents and takes about 5 seconds. A witness in the library answers in 0.2 seconds. For two other books no published translation is known, and for one the Deep Index has none.
+
 | API | Task |
 | --- | --- |
 | `GET /api/v2/translation/choice` | Languages, typefaces, and the settings of the member |
 | `PUT /api/v2/translation/choice` | Changes a part of the settings. They are in `babel/data/translations/members/`. It cannot change a direction |
 | `POST /api/v2/translation/direction` | Selects the language of a book. `409` if no change is left |
+| `POST /api/v2/translation/precedent` | The published translation of a book and the names that follow it. With `far`, it asks the Deep Index, for the budget of the member |
 | `POST /api/v2/translation/text` | Up to 160 paragraphs of a book that the member can read. The answer has what is there, and what still waits |
 
 **Settings** in `babel/.env`:
@@ -257,7 +283,7 @@ A picture that comes late must not replace a newer one. Each page thus has a tur
 
 ## Tests
 
-- `test_babel_translation.py`: the server, with a made-up model. `test_babel_echoes.py` and `test_babel_xray.py`: the echoes. `test_translate_upstream.py` and `test_issues.py`: the fork.
+- `test_babel_translation.py`: the server, with a made-up model. `test_babel_echoes.py` and `test_babel_xray.py`: the echoes. `test_babel_precedent.py`: the names of a published translation. `test_translate_upstream.py` and `test_issues.py`: the fork.
 - `test_reader_flow.mjs`, `test_reader_caps.mjs`, `test_reader_fit.mjs`, `test_reader_straight.mjs`, `test_reader_wording.mjs`: the page.
 - `tools/reader_check.py --parts translation`: the sign, the direction and its three changes, a large first letter, the settings, the long press, the marker, an EPUB, the X-ray that comes with the first translation, and a phone, in Chrome. The made-up model writes each word backwards, so the check can compare each paragraph.
 
