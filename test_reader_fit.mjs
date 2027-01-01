@@ -389,6 +389,30 @@ test('a small title that stands in the way does not take a long paragraph with i
   assert.ok(made.lines.some((line) => line.block.text === block.text))
 })
 
+const inChinese = (blocks, texts) => {
+  const own = blocks.map((block) => ({ ...block, style: 'a', font: { id: 'times' } }))
+  own.forEach((block, k) => { block.said = { block, shares: sharesOf(block, [texts[k]]) } })
+  return { ...setPage(own, { W: 660, H: 1000, to: 'zh-Hans', size: 1, layout: 'place', words: null, others: [], hyphens: null, ruler: rulerOf(own) }), blocks: own }
+}
+
+test('a few words that stand in the room of a long paragraph are not left under its translation', () => {
+  const [few] = chained([{ text: 'of the old harbour lamps', x0: 0.1, x1: 0.45, base: 0.2 }])
+  const [long] = chained(['which the keeper lit at dusk', ...ENGLISH.slice(0, 3), ...ENGLISH.slice(0, 2)].map((text, k) => ({ text, x0: k ? 0.1 : 0.5, base: 0.2 + 0.022 * k })))
+  const made = inChinese([few, long], ['港口旧灯的看守人。', CHINESE.repeat(3)])
+  assert.deepEqual([made.blocks[1].lines.length, collisions(made).length, made.left.length], [6, 0, 0])
+  assert.ok(made.blocks.every((block) => made.lines.some((line) => line.block === block)))
+})
+
+test('labels beside a list whose first rows are wide are all set with the list', () => {
+  const at = (row) => 0.2 + 0.022 * row
+  const [list] = chained(['Keeper of the lamps Anna Holm', 'Keeper of the boats Peter Lund', 'Maria Strand', 'Jonas Vik', 'Clara Berg', 'Henrik Dahl', 'Sofia Lind', 'Oskar Nord'].map((text, k) => ({ text, x0: k < 2 ? 0.12 : 0.34, x1: 0.56, base: at(k) })))
+  const [one] = chained([{ text: 'Harbour master', x0: 0.16, x1: 0.32, base: at(3) }])
+  const [two] = chained([{ text: 'Night sailors', x0: 0.1, x1: 0.32, base: at(4) }, { text: 'Ship cook', x0: 0.16, x1: 0.32, base: at(6) }])
+  const made = inChinese([{ ...list, kind: 'verse' }, one, two], [CHINESE.repeat(2), '港口主管。', '夜班水手和厨师。'])
+  assert.deepEqual([made.blocks[0].lines.length, collisions(made).length, made.left.length], [8, 0, 0])
+  assert.ok(made.blocks.every((block) => made.lines.some((line) => line.block === block)))
+})
+
 test('a page with room for each paragraph is set as before', () => {
   const made = laid(chained([...ENGLISH.slice(0, 3), ...ENGLISH.slice(0, 3).map((text, k) => ({ text, base: 0.3 + 0.022 * k }))]), { say: (block) => block.sentences.map(([from, to]) => block.whole.slice(from, to)) })
   assert.deepEqual([made.left.length, collisions(made).length, new Set(made.lines.map(({ size }) => size)).size], [0, 0, 1])

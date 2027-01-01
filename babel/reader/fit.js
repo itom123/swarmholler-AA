@@ -623,6 +623,8 @@ function evenScales(blocks, em) {
 const inkOf = ({ x0, x1, y, size }) => ({ x0, x1, y0: y - INK.up * size, y1: y + INK.down * size, size })
 const printOf = ({ lines, h }, { W, H }) => lines.map((line) => ({ x0: W * line.x0, x1: W * line.x1, y0: H * (line.base - INK.up * h), y1: H * (line.base + INK.down * h), size: H * h }))
 
+const roomOf = (marks) => ({ x0: Math.min(...marks.map(({ x0 }) => x0)), x1: Math.max(...marks.map(({ x1 }) => x1)), y0: Math.min(...marks.map(({ y0 }) => y0)), y1: Math.max(...marks.map(({ y1 }) => y1)), size: marks[0].size })
+
 function isOn(one, other) {
   const least = Math.min(one.size, other.size)
   return Math.min(one.x1, other.x1) - Math.max(one.x0, other.x0) > CLASH.across * least && Math.min(one.y1, other.y1) - Math.max(one.y0, other.y0) > CLASH.down * least
@@ -693,7 +695,34 @@ function apart(blocks, lines, how) {
       for (const one of group) groups.set(one, group)
     }
   }
-  for (const group of new Set(groups.values())) put([...group].sort((one, other) => one.lines[0].base - other.lines[0].base))
+  const together = (group) => put([...group].sort((one, other) => one.lines[0].base - other.lines[0].base))
+  for (const group of new Set(groups.values())) together(group)
+  const isInside = (block, other) => meet([roomOf(print.get(other))], print.get(block)) > 0 && meet(ink.get(other), print.get(block)) > 0 && !isTwice(block, other, print) && !isTwice(other, block, print)
+  const shared = new Map()
+  for (const [block, others] of clashes(ink)) {
+    for (const other of others) {
+      if (other === block || !isInside(block, other)) continue
+      const group = new Set([block, other].flatMap((one) => [...(shared.get(one) ?? groups.get(one) ?? [one])]))
+      for (const one of group) shared.set(one, group)
+    }
+  }
+  const isWithin = (block, group) => { const room = roomOf([...group].flatMap((one) => print.get(one))); return print.get(block).every((line) => isOn(room, line)) }
+  for (const group of new Set(shared.values())) {
+    const before = [...rows].map(([block, own]) => [block, own, ink.get(block)])
+    for (let isOpen = true; isOpen;) {
+      together(group)
+      const still = clashes(ink)
+      const touched = [...group].flatMap((block) => [...(still.get(block) ?? [])])
+      const more = touched.filter((block) => !group.has(block) && isWithin(block, group))
+      isOpen = more.length > 0
+      for (const block of more) group.add(block)
+      if (isOpen || !touched.length) continue
+      for (const [block, own, marks] of before) {
+        rows.set(block, own)
+        ink.set(block, marks)
+      }
+    }
+  }
   const left = []
   const leave = (block) => { rows.delete(block); ink.delete(block); left.push(block) }
   const worth = ([block, others]) => block.text.length / others.size
