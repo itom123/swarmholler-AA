@@ -153,6 +153,12 @@ class Talking(Members):
         self.assertEqual(self.rpc("tools/call", {"name": "delete_books"})[1]["error"]["code"], desk.BAD_PARAMS)
         self.assertIn("whole number", self.refused("read_pages", book=HARBOUR, page="first"))
 
+    def test_broken_signs_and_endless_numbers_are_refused_at_the_door(self):
+        for said in ({"book": "\ud800", "page": 1}, {"book": HARBOUR, "page": float("inf")}, {"book": HARBOUR, "page": float("nan")}):
+            self.assertEqual(self.rpc("tools/call", {"name": "read_pages", "arguments": said})[0], 400, said)
+        self.assertEqual(self.rpc("initialize", {"clientInfo": {"name": "\ud800"}})[0], 400)
+        self.assertEqual(self.rpc("ping", name="\ud800")[0], 400)
+
     def test_the_tools_say_what_they_do(self):
         tools = {tool["name"]: tool for tool in self.rpc("tools/list")[1]["result"]["tools"]}
         self.assertNotIn("look_beyond", tools)
@@ -200,6 +206,7 @@ class Books(Members):
         found = self.call("find_books")
         self.assertEqual({book["title"] for book in found["books"]}, {"The Winter Harbour", "Evenings on the Quay", "Pictures"})
         self.assertEqual([book["book"] for book in self.call("find_books", words="harbour", author="tanabe")["books"]], [HARBOUR])
+        self.assertEqual([book["book"] for book in self.call("find_books", words="harb*", author="tana*")["books"]], [HARBOUR])
         for name in (PAPER, OTHERS, "nothing"):
             self.assertIn("no book with this id", self.refused("read_pages", book=name, page=1))
 
@@ -297,7 +304,7 @@ class Books(Members):
         self.read("0" * 64, pages=100, aspect=0.7, marks=[[7, [stroke("the lanterns along the break-", 0.3), stroke("water before the snow", 0.325), stroke("another line", 0.8), stroke("a secret note", 0.5, "pencil"), stroke(None, 0.9)]]])
         found = self.call("marks")["marks"]
         self.assertEqual([(one["book"], one["page"], one["line"]) for one in found], [(HARBOUR, 7, "the lanterns along the breakwater before the snow"), (HARBOUR, 7, "another line")])
-        self.assertEqual(len(self.call("marks", words="lantern")["marks"]), 1)
+        self.assertEqual([len(self.call("marks", words=words)["marks"]) for words in ("lantern", "lant*")], [1, 1])
         self.assertEqual(self.call("marks", book=CHAPTERS)["marks"], [])
 
 

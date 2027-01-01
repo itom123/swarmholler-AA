@@ -60,8 +60,12 @@ def card(kept: Kept) -> dict[str, Any]:
     return {"book": row["id"], "title": row["title"], "author": ", ".join(beyond.authors_of(row)), **({"year": row["year"]} if row["year"] else {})}
 
 
+def beginnings(words: str) -> list[str]:
+    return [term.rstrip("*") for term in book_pages.terms_of(words)]
+
+
 def by_name(found: Iterable[Kept], words: str, author: str) -> list[Kept]:
-    wanted, writers = book_pages.terms_of(words), book_pages.terms_of(author)
+    wanted, writers = beginnings(words), beginnings(author)
     ranked = []
     for kept in found:
         title = book_pages.fold(" ".join(filter(None, (kept.row["title"], kept.row["subtitle"]))))
@@ -171,7 +175,7 @@ def passages(strokes: list[dict[str, Any]], aspect: float) -> list[str]:
 
 
 def marks(found: Iterable[Kept], read: dict[str, sqlite3.Row], words: str, most: int) -> list[dict[str, Any]]:
-    asked = book_pages.terms_of(words)
+    asked = beginnings(words)
     marked = []
     for kept in found:
         row = read.get(kept.sha256)

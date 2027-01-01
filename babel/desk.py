@@ -65,6 +65,14 @@ _lock = threading.Lock()
 GATE = desk_keys.Gate()
 
 
+def is_sound(said: dict[str, Any]) -> bool:
+    try:
+        json.dumps(said, ensure_ascii=False, allow_nan=False).encode()
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
 def text_in(said: dict[str, Any], name: str, most: int) -> str:
     value = said.get(name, "")
     if not isinstance(value, str) or len(value) > 4 * most:
@@ -356,7 +364,7 @@ def speak(handler, conn: sqlite3.Connection, method: str, context) -> None:
         return
     said = handler.read_json(MOST_BODY)
     name, asked, params = said.get("id"), said.get("method"), said.get("params") or {}
-    if said.get("jsonrpc") != "2.0" or not isinstance(asked, str) or not isinstance(params, dict) or not (name is None or isinstance(name, (str, int))):
+    if not is_sound(said) or said.get("jsonrpc") != "2.0" or not isinstance(asked, str) or not isinstance(params, dict) or not (name is None or isinstance(name, (str, int))):
         handler.send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": INVALID, "message": "This is not a request."}})
         return
     if name is None:

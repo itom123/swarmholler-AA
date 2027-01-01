@@ -36,6 +36,7 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
   const agents = useAgents(viewerId, made !== null && !isIn)
   const deep = useStore((s) => s.deepIndex)
   const stays = useRef(false)
+  const making = useRef<ReturnType<typeof connectAgent> | null>(null)
   const agent = agents?.find(({ id }) => id === made?.id)
   const { origin } = location
   const key = (isPlain && made?.key) || HIDDEN_KEY
@@ -49,13 +50,14 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
   }, [isCopied])
 
   const copy = async () => {
-    const making = made ? Promise.resolve(made) : connectAgent(words.name, isFar)
-    try {
-      const done = copyLater(making.then((fresh) => setupFor(app, origin, fresh.key)))
-      setMade(await making)
-      if (await done) setCopied(true)
-      else setPlain(true)
-    } catch (failure) { sayWhy(failure) }
+    const agentMade = making.current ??= connectAgent(words.name, isFar)
+    const done = copyLater(agentMade.then((fresh) => setupFor(app, origin, fresh.key))).catch(() => false)
+    try { setMade(await agentMade) } catch (failure) {
+      making.current = null
+      return sayWhy(failure)
+    }
+    if (await done) setCopied(true)
+    else setPlain(true)
   }
   const onOpenChange = (open: boolean) => {
     const isKept = stays.current
@@ -64,7 +66,7 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
   }
   const allow = (next: boolean) => {
     setFar(next)
-    if (made) void allowBeyond(made.id, next).catch((failure) => { setFar(!next); sayWhy(failure) })
+    void making.current?.then(({ id }) => allowBeyond(id, next)).catch((failure) => { setFar(!next); sayWhy(failure) })
   }
 
   return (
