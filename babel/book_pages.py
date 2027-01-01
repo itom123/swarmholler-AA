@@ -21,7 +21,11 @@ KINDS = ("pdf", "epub", "txt")
 LONGEST_PART, PART = 3600, 1800
 TAIL = 160
 LEAST_LETTERS = 200
-ROOM = 220
+SHOWN, BEFORE, LEAST_ROOM = 250, 100, 36
+SEEN = 90
+TRIED_PAGES = 4
+MOST_SIGNS, LISTED = 0.16, 0.4
+EDGES = " ,.;:!?)\u3001\u3002\uff0c\uff1b\uff1a\uff01\uff1f\uff09\u201d\u300d"
 WINDOW = 140
 WORDS_AT_MOST = 12
 LOOKED_AT = 600
@@ -69,7 +73,7 @@ class Found(NamedTuple):
     sha256: str
     number: int
     count: int
-    line: dict[str, str]
+    line: dict[str, Any]
 
 
 def connect(data: Path, is_read_only: bool = False) -> sqlite3.Connection:
@@ -167,7 +171,28 @@ def quote(text: str) -> str:
 
 
 def terms_of(query: str) -> list[str]:
-    return list(dict.fromkeys(fold(term) for term in TERM.findall(unicodedata.normalize("NFKC", query))))
+    return [fold(term) for term in TERM.findall(unicodedata.normalize("NFKC", query))]
+
+
+def pieces(term: str) -> list[str]:
+    if len(term) < 4 or not LETTER.search(term):
+        return [term]
+    cuts = [*range(0, len(term) - 1, 2), len(term)]
+    return [term[first:last] for first, last in zip(cuts, cuts[1:])]
+
+
+def units_of(text: str) -> list[tuple[str, int, int]]:
+    return [(fold(unit[0]), *unit.span()) for unit in UNIT.finditer(text)]
+
+
+def standing(text: str, signs: list[str]) -> tuple[int, int] | None:
+    units = units_of(text)
+    words = [unit for unit, _, _ in units]
+    last = len(signs) - 1
+    for at in range(len(words) - last):
+        if words[at] == signs[0] and words[at:at + last] == signs[:last] and words[at + last].startswith(signs[last]):
+            return units[at][1], units[at + last][2]
+    return None
 
 
 def is_open(term: str, terms: list[str]) -> bool:
@@ -175,12 +200,13 @@ def is_open(term: str, terms: list[str]) -> bool:
 
 
 def telling(terms: list[str]) -> list[str]:
-    return [term for term in terms if term not in SMALL and (len(term) > 1 or LETTER.search(term))][:WORDS_AT_MOST]
+    return list(dict.fromkeys(term for term in terms if term not in SMALL and (len(term) > 1 or LETTER.search(term))))[:WORDS_AT_MOST]
 
 
-def matches(terms: list[str]) -> list[str]:
+def matches(terms: list[str], said: list[str]) -> list[str]:
     words = [quote(spoken(term).strip()) + ("*" if is_open(term, terms) else "") for term in terms]
-    return [*([f"NEAR({' '.join(words)}, {NEAR})"] if len(words) > 1 else []), " AND ".join(words)]
+    together = quote(" ".join(spoken(term).strip() for term in said)) + ("*" if is_open(said[-1], said) else "")
+    return [*([together] if len(said) > 1 else []), *([f"NEAR({' '.join(words)}, {NEAR})"] if len(words) > 1 else []), " AND ".join(words)]
 
 
 def places(units: list[tuple[str, int, int]], terms: list[str]) -> list[tuple[int, int, int]]:
@@ -195,9 +221,8 @@ def places(units: list[tuple[str, int, int]], terms: list[str]) -> list[tuple[in
     return sorted(found)
 
 
-def closest(text: str, terms: list[str]) -> tuple[int, int] | None:
-    units = [(fold(unit[0]), *unit.span()) for unit in UNIT.finditer(text)]
-    found = places(units, terms)
+def closest(text: str, terms: list[str]) -> tuple[int, int, list[tuple[int, int]]] | None:
+    found = places(units_of(text), terms)
     best = None
     for first, (start, _, _) in enumerate(found):
         seen, end = set(), start
@@ -210,11 +235,49 @@ def closest(text: str, terms: list[str]) -> tuple[int, int] | None:
         rank = (len(seen), start - end)
         if best is None or rank > best[0]:
             best = (rank, start, end)
-    return best and best[1:]
+    return best and (*best[1:], joined(text, ((start, stop) for start, stop, _ in found if start >= best[1] and stop <= best[2])))
 
 
-def around(text: str, start: int, end: int) -> dict[str, str]:
-    return {"before": text[max(0, start - ROOM):start], "hit": text[start:end], "after": text[end:end + ROOM]}
+def joined(text: str, spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    whole: list[tuple[int, int]] = []
+    for start, stop in spans:
+        if whole and not text[whole[-1][1]:start].strip():
+            whole[-1] = (whole[-1][0], max(stop, whole[-1][1]))
+        else:
+            whole.append((start, stop))
+    return whole
+
+
+def whole_words(text: str, most: int, is_tail: bool = False) -> str:
+    if len(text) <= most:
+        return text
+    if is_tail:
+        kept = text[-most:]
+        space = kept.find(" ")
+        return kept[space + 1:] if 0 <= space < most // 2 else kept
+    kept = text[:most]
+    space = kept.rfind(" ")
+    return kept[:space] if space > most // 2 else kept
+
+
+def shown(before: str, hit: str, after: str, marks: list[tuple[int, int]] | None = None) -> dict[str, Any]:
+    size = 2 if len(LETTER.findall(hit)) * 2 > len(hit) else 1
+    most, least = SHOWN // size - len(hit), LEAST_ROOM // size
+    ahead = whole_words(before, max(least, min(BEFORE // size, most - BEFORE // size)), True)
+    behind = whole_words(after, max(least, most - len(ahead)))
+    return {
+        "before": ahead if len(ahead) == len(before) else "\u2026" + ahead.lstrip(EDGES), "hit": hit,
+        "after": behind if len(behind) == len(after) else behind.rstrip(EDGES) + "\u2026",
+        "marks": marks or [(0, len(hit))], "seek": whole_words(hit + after, SEEN // size)}
+
+
+def is_prose(line: dict[str, Any]) -> bool:
+    text = line["before"] + line["hit"] + line["after"]
+    return sum(not (sign.isalpha() or sign.isspace()) for sign in text) < MOST_SIGNS * len(text)
+
+
+def around(text: str, start: int, end: int, marks: Iterable[tuple[int, int]] = ()) -> dict[str, Any]:
+    return shown(text[:start], text[start:end], text[end:], [(first - start, last - start) for first, last in marks])
 
 
 def text_of(row: sqlite3.Row) -> str:
@@ -246,20 +309,33 @@ class Search:
         row = self.conn.execute("SELECT doc FROM said WHERE term=?", (fold(word),)).fetchone()
         return row["doc"] if row else 0
 
-    def with_words(self, terms: list[str]) -> list[Found]:
+    def best_of(self, pages: list[sqlite3.Row], terms: list[str], signs: list[str]) -> tuple[float, Found] | None:
+        place = pages[0]["place"] * (1 + MUCH * math.log2(len(pages)))
+        first = None
+        for row in pages[:TRIED_PAGES]:
+            text = self.text(row["key"])
+            spot = len(signs) > 1 and standing(text, signs) or closest(text, terms)
+            if not spot:
+                continue
+            found = Found(row["sha256"], row["number"], len(pages), around(text, *spot))
+            if is_prose(found.line):
+                return place, found
+            first = first or found
+        return first and (place * LISTED, first)
+
+    def with_words(self, terms: list[str], said: list[str]) -> list[Found]:
         found: dict[str, Found] = {}
-        for match in matches(terms):
+        signs = UNIT.findall(" ".join(said))
+        for match in matches(terms, said):
             works: dict[str, list[sqlite3.Row]] = {}
             for row in self.rows(match, LOOKED_AT):
-                works.setdefault(row["sha256"], []).append(row)
-            for pages in sorted(works.values(), key=lambda pages: pages[0]["place"] * (1 + MUCH * math.log2(len(pages)))):
-                if len(found) == BOOKS:
-                    break
-                if pages[0]["sha256"] not in found:
-                    text = self.text(pages[0]["key"])
-                    if spot := closest(text, terms):
-                        found[pages[0]["sha256"]] = Found(pages[0]["sha256"], pages[0]["number"], len(pages), around(text, *spot))
-        return list(found.values())
+                if row["sha256"] not in found:
+                    works.setdefault(row["sha256"], []).append(row)
+            best = filter(None, (self.best_of(pages, terms, signs) for pages in list(works.values())[:BOOKS * 2]))
+            found.update((one.sha256, one) for _, one in sorted(best, key=lambda placed: placed[0]))
+            if len(found) >= BOOKS:
+                break
+        return list(found.values())[:BOOKS]
 
     def with_line(self, query: str) -> list[Found]:
         try:
@@ -274,7 +350,7 @@ class Search:
             for row in self.rows(match, LOOKED_AT_LINES):
                 proof = line.proof(self.text(row["key"]))
                 if proof and proof["share"] >= SURE and proof["share"] > best.get(row["sha256"], (0,))[0]:
-                    best[row["sha256"]] = (proof["share"], Found(row["sha256"], row["number"], 1, {key: proof[key] for key in ("before", "hit", "after")}))
+                    best[row["sha256"]] = (proof["share"], Found(row["sha256"], row["number"], 1, shown(proof["before"], proof["hit"], proof["after"])))
             if best:
                 return [found for _, found in sorted(best.values(), key=lambda one: -one[0])[:BOOKS]]
         return []
@@ -283,31 +359,33 @@ class Search:
         phrase = quoted(query)
         if phrase or is_sentence(query):
             return self.exactly(phrase or query) or self.with_line(phrase or query)
-        terms = telling(terms_of(query))
-        return self.with_words(terms) if terms else []
+        said = terms_of(query)
+        terms = telling(said)
+        if not terms:
+            return []
+        found = self.with_words(terms, said)
+        apart = [piece for term in terms for piece in pieces(term)]
+        return found if found or apart == terms else self.with_words(apart, apart)
 
     def exactly(self, text: str) -> list[Found]:
         said = " ".join(TERM.findall(spoken(text)))
-        wanted = [fold(unit) for unit in UNIT.findall(unicodedata.normalize("NFKC", text))]
+        signs = UNIT.findall(" ".join(terms_of(text)))
         works: dict[str, Found] = {}
         for row in self.rows(quote(said), LOOKED_AT_LINES):
             if row["sha256"] in works:
                 continue
             page = self.text(row["key"])
-            units = [(fold(unit[0]), *unit.span()) for unit in UNIT.finditer(page)]
-            words = [unit for unit, _, _ in units]
-            at = next((at for at in range(len(words) - len(wanted) + 1) if words[at:at + len(wanted)] == wanted), None)
-            if at is not None:
-                works[row["sha256"]] = Found(row["sha256"], row["number"], 1, around(page, units[at][1], units[at + len(wanted) - 1][2]))
+            if spot := standing(page, signs):
+                works[row["sha256"]] = Found(row["sha256"], row["number"], 1, around(page, *spot))
         return list(works.values())[:BOOKS]
 
 
-def books_of(conn: sqlite3.Connection, user) -> dict[str, str]:
+def books_of(conn: sqlite3.Connection, user) -> dict[str, tuple[str, str]]:
     rows = conn.execute(
-        f"SELECT f.sha256, i.id FROM {reading_shelf.STORED} WHERE {reading_shelf.VISIBLE} ORDER BY {reading_shelf.OWN_FIRST}", {"user": user["id"], "admin": False}).fetchall()
-    found: dict[str, str] = {}
+        f"SELECT f.sha256, i.id, lower(f.extension) AS extension FROM {reading_shelf.STORED} WHERE {reading_shelf.VISIBLE} ORDER BY {reading_shelf.OWN_FIRST}", {"user": user["id"], "admin": False}).fetchall()
+    found: dict[str, tuple[str, str]] = {}
     for row in rows:
-        found.setdefault(row["sha256"], row["id"])
+        found.setdefault(row["sha256"], (row["id"], row["extension"]))
     return found
 
 
@@ -319,6 +397,10 @@ def same_work(conn: sqlite3.Connection, item: str) -> list[str]:
 def in_time(index: sqlite3.Connection, seconds: float) -> None:
     until = time.monotonic() + seconds
     index.set_progress_handler(lambda: time.monotonic() > until, STEPS)
+
+
+def told(found: Found, item: str, extension: str) -> dict[str, Any]:
+    return {"item": item, "page" if extension == "pdf" else "chapter": found.number, "count": found.count, "line": found.line}
 
 
 def answer(data: Path, conn: sqlite3.Connection, user, query: str, but: str = "") -> dict[str, Any]:
@@ -333,4 +415,4 @@ def answer(data: Path, conn: sqlite3.Connection, user, query: str, but: str = ""
             if "interrupted" not in str(trouble):
                 raise
             finds = []
-    return {"finds": [{"item": books[found.sha256], "page": found.number, "count": found.count, "line": found.line} for found in finds if found.sha256 in books]}
+    return {"finds": [told(found, *books[found.sha256]) for found in finds if found.sha256 in books]}

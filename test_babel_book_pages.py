@@ -86,10 +86,40 @@ class TheSearch(Made):
         self.assertEqual(self.found("quar"), [("b", 1, "quarry")])
         self.assertEqual(self.found("\u706f\u7b3c"), [("c", 1, "\u706f\u7b3c")])
         self.assertEqual(self.found("\u7b3c\u706f"), [])
+        self.assertEqual(self.found("\u706f\u7b3c\u6e2f\u53e3")[0][0], "c")
 
     def test_words_that_stand_together_come_first(self):
         self.assertEqual(self.found("the trim of a lantern")[0], ("a", 2, "lantern we trim"))
         self.assertEqual(self.found("harbour closed"), [("b", 2, "harbour closed")])
+
+    def test_the_line_shows_its_words_and_where_to_open(self):
+        line = Search(self.conn, None).find("trim lantern")[0].line
+        self.assertEqual([line["hit"][first:last] for first, last in line["marks"]], ["lantern", "trim"])
+        self.assertTrue(line["before"].startswith("\u2026") and line["after"].endswith("\u2026"))
+        self.assertTrue(line["seek"].startswith("lantern we trim together every evening"))
+        self.assertLessEqual(sum(len(line[part]) for part in ("before", "hit", "after")), book_pages.SHOWN + 2)
+        self.assertNotIn("\u2026", line["seek"])
+        chinese = Search(self.conn, None).find("\u706f\u7b3c")[0].line
+        self.assertEqual(chinese["marks"], [(0, 2)])
+
+    def test_words_side_by_side_are_one_mark(self):
+        line = Search(self.conn, None).find("harbour closed")[0].line
+        self.assertEqual(line["marks"], [(0, len("harbour closed"))])
+
+    def test_the_words_as_they_were_typed_come_first(self):
+        self.add(d=[f"A message on the medium, and the message of each medium. {FILLER}"], e=[f"{FILLER} The medium is the message. {FILLER} {FILLER}"])
+        self.assertEqual([name for name, _, _ in self.found("the medium is the message")], ["e", "d"])
+
+    def test_a_list_of_page_numbers_comes_last(self):
+        listed = "; ".join(f"pelican, {at}, {at + 3}" for at in range(40, 90))
+        self.add(d=[listed], e=[f"{FILLER} A pelican slept. {FILLER}", listed], f=[listed, listed])
+        self.assertEqual(self.found("pelican")[0], ("e", 1, "pelican"))
+
+    def test_a_long_line_keeps_a_little_room_around_it(self):
+        line = book_pages.shown("before " * 40, "word " * 80, "after " * 40)
+        self.assertLessEqual(len(line["before"]), book_pages.LEAST_ROOM + 1)
+        self.assertLessEqual(len(line["after"]), book_pages.LEAST_ROOM + 1)
+        self.assertEqual(book_pages.shown("", "all", "")["before"], "")
 
     def test_only_small_words_ask_nothing(self):
         for query in ("the", "of the", "  ", "?!", ""):
