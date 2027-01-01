@@ -7,6 +7,8 @@ const INITIAL = 1.7
 const WIDE_WORDS = { gap: [0.6, 3], rows: 3, few: 1.2, many: 3.5, even: 0.4, column: 0.6 }
 const SOLID = [1.12, 0.84]
 const STRAIGHT = 0.006
+const SAME_PLACE = 0.0005
+const TWICE = 0.8
 const RAISED = { letters: 4, up: 0.75, gap: 0.6, least: 0.12 }
 const MARGIN = { number: /^\s*\S{0,2}\d+\S{0,2}\s+/, letter: /\s+[\p{Ll}\p{Lu}]\s*$/u, gap: 1 }
 const COLUMNS = { rows: 3, gap: 1 }
@@ -286,7 +288,10 @@ const bothOf = (one, other) => (one && other ? new Set([...one, ...other]) : one
 
 function onlyOnce(lines, words) {
   const isTwin = (one, other) => Math.abs(one.base - other.base) < 0.35 * one.h && Math.abs(one.x0 - other.x0) < 0.02 && words.str.slice(one.a, one.b).trim() === words.str.slice(other.a, other.b).trim()
-  return lines.filter((line, k) => !lines.slice(Math.max(0, k - 3), k).some((other) => isTwin(line, other))).map((line, k, all) => {
+  const isSamePlace = (one, other) => ['x0', 'x1', 'base'].every((name) => Math.abs(one[name] - other[name]) < SAME_PLACE)
+  const copies = new Set(lines.filter((line, k) => lines.some((other, at) => at < k && isSamePlace(line, other) && isTwin(line, other))))
+  const isWholeTwice = 2 * copies.size > TWICE * lines.length
+  return lines.filter((line, k) => !(isWholeTwice && copies.has(line)) && !lines.slice(Math.max(0, k - 3), k).some((other) => isTwin(line, other))).map((line, k, all) => {
     const before = all[k - 1]
     if (!before || Math.abs(before.base - line.base) > 0.35 * line.h || line.x0 < before.x0 || line.x0 > before.x1 - 0.3 * line.h) return line
     const [end, text] = [words.str.slice(before.a, before.b).trimEnd(), words.str.slice(line.a, line.b)]
