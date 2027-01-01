@@ -124,6 +124,10 @@
   background: none;
 }
 
+:root[data-reading] body::before {
+  display: none;
+}
+
 :root[data-reading='book'] .page-band {
   padding-right: var(--gutter-width, 0px);
 }

@@ -93,6 +93,24 @@ class BalanceTests(unittest.TestCase):
         phone = self.sheets()["rail.css"].split("@media (max-width: 1023px) {", 1)[1].split("\n}\n", 1)[0]
         self.assertRegex(phone, r"\.rail \{[^}]*position: fixed;[^}]*visibility: hidden;")
 
+    def test_the_held_header_and_the_page_share_one_ground_without_fixed_attachment(self):
+        sheets = self.sheets()
+        rules = re.findall(r"([^{}]+)\{([^{}]*)\}", sheets["app.css"])
+        fixed = [selector.strip() for selector, body in rules if "background-attachment: fixed" in body]
+        self.assertEqual(fixed, ["body"])
+        ground = dict((selector.strip(), body) for selector, body in rules)
+        self.assertIn("background-size: 100% 100lvh;", ground["body::before,\n.bar,\n.rail"])
+        self.assertRegex(ground["body::before"], r"position: fixed;[^}]*height: 100lvh;")
+        self.assertIn("isolation: isolate;", ground["body"])
+        phone = sheets["rail.css"].split("@media (max-width: 1023px) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertRegex(phone, r"\.rail \{[^}]*background-position: 0 calc\(-1 \* var\(--bar-h, 0px\)\);")
+        self.assertRegex(sheets["ui/reader.css"], r":root\[data-reading\] body::before \{\s*display: none;")
+
+    def test_the_plus_is_centred_in_the_ring_and_not_in_the_larger_orb(self):
+        ring = re.search(r"\n\.section-chip__orb \{([^}]*)\}", self.sheets()["rail.css"])[1]
+        self.assertIn("grid-template: 100% / 100%;", ring)
+        self.assertIn("place-items: center;", ring)
+
     def test_every_source_draws_its_orb_itself(self):
         orb = (FRONTEND / "ui" / "SourceOrb.tsx").read_text(encoding="utf-8")
         self.assertNotIn("var(", orb)

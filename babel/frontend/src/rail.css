@@ -76,6 +76,7 @@ svg.orb.orb svg {
     right: 0;
     left: 0;
     padding: 0 var(--gutter) 12px;
+    background-position: 0 calc(-1 * var(--bar-h, 0px));
     box-shadow: 0 1px 0 var(--line), 0 18px 36px -28px rgba(15, 18, 30, 0.45);
     visibility: hidden;
     opacity: 0;
@@ -234,6 +235,7 @@ svg.orb.orb svg {
   position: relative;
   display: grid;
   flex: none;
+  grid-template: 100% / 100%;
   place-items: center;
   width: var(--orb);
   height: var(--orb);
