@@ -9,6 +9,8 @@ from urllib.parse import quote
 import httpx
 
 import catalogue
+import weread
+from cover_choice import STORE
 from imprint import imprint
 
 PICTURES = os.environ.get("BABEL_COVER_PICTURES_URL", "https://covers.openlibrary.org").rstrip("/")
@@ -34,6 +36,7 @@ class Edition(NamedTuple):
     covers: tuple[int, ...]
     copy: str
     is_named: bool = True
+    picture: str = ""
 
 
 class Picture(NamedTuple):
@@ -148,6 +151,8 @@ def fetch(url: str) -> bytes | None:
 
 
 def pictures_of(edition: Edition, get: Callable[[str], bytes | None] = fetch) -> list[Picture]:
+    if edition.picture and (data := get(edition.picture)):
+        return [Picture(STORE, edition.isbn, data)]
     asked = [("open library", f"{PICTURES}/b/id/{number}-L.jpg") for number in edition.covers]
     short = isbn10(edition.isbn) if edition.isbn else None
     if short:
@@ -158,9 +163,18 @@ def pictures_of(edition: Edition, get: Callable[[str], bytes | None] = fetch) ->
     return found
 
 
+def by_store(isbns: list[str], item: dict) -> Edition | None:
+    title = str(item.get("title") or "")
+    if len(isbns) != 1 or not weread.is_chinese(title) or not (book := weread.by_isbn(isbns[0], title)):
+        return None
+    return Edition(isbns[0], book["title"], book["year"], book["publisher"], (), "", picture=book["cover"])
+
+
 def editions(item: dict, pages: list[str]) -> list[Edition]:
     title = f"{item.get('title') or ''} {item.get('subtitle') or ''}".strip()
     if isbns := isbns_of(item, pages):
+        if in_store := by_store(isbns, item):
+            return [in_store]
         listed = by_isbns(isbns)
         known = [edition for edition in listed if edition.title and is_same_title(title, edition.title)]
         if known:

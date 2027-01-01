@@ -19,7 +19,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `instance_lock.py` — per-queue OS lock.
 - `zlib_live.py` — Z-Library live lookup: bounded runner around the `heartleo/zlib` CLI, normaliser, cache-first search, quota/sign-in status, reconciliation, verified `zlive` downloads. Contract: [ZLIB_LIVE.md](ZLIB_LIVE.md).
 - `babel/ocr_queue.py`, `babel/ocr_engine.py`, `babel/ocr_render.py` — reading of scanned uploads on the local graphics card, with a durable queue. Contract: [babel/README.md](../babel/README.md#scans).
-- `babel/cover_search.py`, `babel/cover_find.py`, `babel/cover_choice.py` — the cover of the same edition for a book whose file has none. Contract: [babel/README.md](../babel/README.md#covers-from-outside).
+- `babel/cover_search.py`, `babel/cover_find.py`, `babel/weread.py`, `babel/cover_choice.py` — the cover of the same edition for a book whose file has none. Contract: [babel/README.md](../babel/README.md#covers-from-outside).
 - `babel/excerpts.py` — moves an excerpt to the trash if the library has the whole book. Contract: [babel/README.md](../babel/README.md#excerpts-of-a-book-that-is-here).
 - `babel/doubles.py` — decides which of two copies of one edition stays. Contract: [babel/README.md](../babel/README.md#second-copies-of-a-book-that-is-here).
 - `babel/full_text.py`, `babel/text_layer.py` — read every page of a scan and put the words into the file. Contract: [babel/README.md](../babel/README.md#full-text-of-a-scan).

@@ -14,6 +14,7 @@ const MOST_TITLE = 700
 const MOST_RIGHTS = 7000
 const LONGEST_RIGHTS = 1200
 const MOST_AT_THE_BACK = 3500
+const SHORT_LEAF = 1300
 const ONE_PAGE = 3200
 const PAGE_LINES = 26
 const CREDITS = /^(?:(?:illustration|picture|photo(?:graph)?(?:ic|y)?|image|text|art)\s+)?(?:credits|permissions|acknowledge?ments)\s*:?$/i
@@ -175,7 +176,7 @@ export async function manuscript(archive, first = 0, edition = EDITION, more = (
   const isNew = edition === EDITION
   const margins = isNew ? await marginsIn(archive) : new Map()
   const names = [...files.keys()]
-  const result = { way: found?.way ?? null, labels: found ? found.marks.map(({ label }) => label) : null, changed: new Map(), taken: 0, subtitle: '', others: [], rights: '', credits: [] }
+  const result = { way: found?.way ?? null, labels: found ? found.marks.map(({ label }) => label) : null, changed: new Map(), taken: 0, subtitle: '', others: [], rights: '', credits: [], aside: '' }
   const gone = new Map()
   const swaps = new Map(names.map((name) => [name, []]))
   const skipped = new Map()
@@ -193,6 +194,8 @@ export async function manuscript(archive, first = 0, edition = EDITION, more = (
     const isGone = ({ at, end }) => gone.get(name).some(([from, to]) => at >= from && end <= to)
     const kind = kindOf(name, file, place, names.length)
     if (!kind) {
+      const words = linesOf(file).join('\n')
+      if (words.length < SHORT_LEAF && /©|\(c\)|\bISBN\b/i.test(words)) result.aside += `${words}\n`
       const stamped = stampsIn(file)
       notices.push(...stamped.map(({ words }) => tidy(words)))
       swaps.get(name).push(...splitsIn(file, isGone), ...stanzasIn(file, margins), ...stamped.map(({ at }) => [at, at, DROP]))
