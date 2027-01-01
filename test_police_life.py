@@ -121,6 +121,22 @@ class PoliceLifeTests(unittest.TestCase):
         self.assertEqual(ledger.cases()[0]["state"], ledger.OPEN)
         self.assertEqual(ledger.cases()[0]["tries"], 1)
 
+    def test_a_waiting_case_costs_no_judge_when_the_reader_changes(self):
+        case = self.case()
+        (ledger.folder_of(case) / "page.jpg").write_bytes(b"picture")
+        def develop(tree, pages, folder):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "0.jpg").write_bytes(b"new picture")
+            return [{"numbers": {"page": 1}, "page": 1, "seconds": 0}]
+        with mock.patch.object(police.patrol, "is_watched", return_value={"item-one"}), mock.patch.object(police.darkroom, "develop_many", side_effect=develop), mock.patch.object(police.judge, "confirm") as confirm:
+            with mock.patch.object(police.eye, "look", return_value={"broken": True}):
+                police.recheck(case, "reader-two")
+            self.assertEqual((ledger.cases()[0]["state"], len(ledger.cases()[0]["pages"])), (ledger.OPEN, 1))
+            with mock.patch.object(police.eye, "look", return_value={"broken": False}):
+                police.recheck(case, "reader-three")
+        confirm.assert_not_called()
+        self.assertEqual(ledger.cases()[0]["state"], ledger.CLOSED)
+
     def test_closed_pull_request_returns_case_to_open(self):
         case = self.case(ledger.PROPOSED)
         case.update(pull=19)

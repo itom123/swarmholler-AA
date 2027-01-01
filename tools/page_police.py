@@ -186,7 +186,7 @@ def recheck(case: dict[str, Any], reader: str) -> None:
                 left.append(page)
                 continue
             picture, shot = Path(name) / f"{at}.jpg", ledger.folder_of(case) / page["shot"]
-            if eye.look(picture, layout=page["layout"])["broken"] and judge.confirm(picture, page["layout"], case["id"])["broken"]:
+            if eye.look(picture, layout=page["layout"])["broken"] and (case["state"] != ledger.MERGED or judge.confirm(picture, page["layout"], case["id"])["broken"]):
                 shutil.copyfile(picture, shot)
                 left.append(page)
             else:
