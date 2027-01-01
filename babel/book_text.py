@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -25,6 +26,7 @@ _WORD = re.compile(rf"[{_WIDE}]|[^\W\d_{_WIDE}]+")
 _BROKEN = re.compile(r"-\s*\n\s*")
 _PAGE = re.compile(r"(?i)\.x?html?$")
 _UNSEEN = re.compile(r"(?is)<(script|style|head)\b.*?</\1\s*>")
+CALIBRE, CALIBRE_CODE = "META-INF/calibre_bookmarks.txt", "encoding=json+base64:"
 DRAWN = (1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 
 
@@ -140,9 +142,20 @@ def share(path: Path, wanted: list[str]) -> dict:
     return {"pages": len(pages), "letters": len(whole), "share": sum(passage in whole for passage in wanted) / max(1, len(wanted))}
 
 
+def noted_by_calibre(path: Path) -> int:
+    if not zipfile.is_zipfile(path):
+        return 0
+    with zipfile.ZipFile(path) as book:
+        said = book.read(CALIBRE).decode("utf-8", "replace") if CALIBRE in book.namelist() else ""
+    if not said.startswith(CALIBRE_CODE):
+        return 0
+    notes = json.loads(base64.b64decode(said.partition("\n")[2]))
+    return sum(note.get("type") in ("highlight", "bookmark") and not note.get("removed") for note in notes)
+
+
 def drawn(path: Path) -> dict:
     if path.suffix.lower() != ".pdf":
-        return {"drawn": 0}
+        return {"drawn": noted_by_calibre(path)}
     import pypdfium2
     from pypdfium2 import raw
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+import zipfile
 from array import array
 from pathlib import Path
 from unittest import mock
@@ -17,6 +19,7 @@ os.environ.update({"BABEL_DATA_DIR": str(Path(_TMP) / "data"), "BABEL_READING_RO
 if str(ROOT / "babel") not in sys.path:
     sys.path.insert(0, str(ROOT / "babel"))
 
+import book_text  # noqa: E402
 import details  # noqa: E402
 import excerpts  # noqa: E402
 import intake  # noqa: E402
@@ -30,11 +33,13 @@ def tearDownModule():
 
 class Reader:
     child, data = None, None
-    share, trouble = 1.0, None
+    share, trouble, drawn = 1.0, None, 0
 
     def ask(self, task, path, wanted=None):
         if self.trouble:
             raise self.trouble
+        if task == "drawn":
+            return {"drawn": self.drawn}
         if task == "share":
             return {"pages": 500, "letters": 700_000, "share": self.share}
         return {"pages": 80, "letters": 120_000, "passages": ["made up words"] * 60, "is_pdf": True, "front": []}
@@ -103,6 +108,67 @@ class Intake(unittest.TestCase):
         self.lane.step(self.conn)
         item = self.item(item_id)
         self.assertEqual((item["visibility"], item["extra"]["arrival"], bool(item["published_at"])), ("public", "checked", True))
+
+    def own(self, title="A Book of the Librarian", **columns):
+        if not self.conn.execute("SELECT 1 FROM audit_log WHERE action='user.bootstrap_admin'").fetchone():
+            server.audit(self.conn, 1, "user.bootstrap_admin", "user", 1)
+        return self.add(title, **{"visibility": "private", "authors": '["Ada Maker"]', "year": 2020, "publisher": "Made", **columns})
+
+    def seen(self, item_id):
+        self.lane.step(self.conn)
+        return self.item(item_id)["visibility"]
+
+    def test_a_book_of_the_librarian_becomes_public_by_itself(self):
+        item_id = self.own()
+        self.assertEqual(self.seen(item_id), "public")
+        self.assertTrue(self.item(item_id)["published_at"])
+        said = self.conn.execute("SELECT detail_json FROM audit_log WHERE action='item.publish' AND target_id=?", (item_id,)).fetchone()
+        self.assertEqual(json.loads(said["detail_json"]), {"by": "intake"})
+
+    def test_a_file_with_marks_stays_private_and_is_named_once(self):
+        self.reader.drawn = 3
+        item_id = self.own()
+        self.assertEqual((self.seen(item_id), self.lane.marked), ("private", ["A Book of the Librarian"]))
+        self.reader.drawn = 0
+        self.assertEqual(self.seen(item_id), "private")
+        self.conn.execute("UPDATE item_files SET sha256=? WHERE item_id=?", ("ab" * 32, item_id))
+        self.conn.execute("INSERT INTO text_marks(sha256,status,available_at,created_at) VALUES(?,'done','2000','2000')", ("ab" * 32,))
+        self.conn.commit()
+        self.assertEqual(self.seen(item_id), "public")
+        told = []
+        self.lane.tells_at = 0.0
+        with mock.patch.object(intake.notices, "tell", lambda *words: told.append(words)):
+            self.lane.tell(), self.lane.tell()
+        self.assertEqual([words[1] for words in told], [["A Book of the Librarian"]])
+
+    def test_what_a_person_or_the_rules_keep_private_stays(self):
+        kept = [
+            self.own("Private again", published_at=server.now_iso()), self.own("An article", kind="journal"), self.own("In the trash", deleted_at=server.now_iso()),
+            self.own("Without details", state="queued"), self.own("To be reviewed", state="review"),
+        ]
+        waits = self.own("Not compared yet")
+        self.conn.execute("UPDATE text_marks SET status='queued' WHERE sha256=(SELECT sha256 FROM item_files WHERE item_id=?)", (waits,))
+        self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash) VALUES(2,'b@example.org','b','B','x')")
+        other = self.own("Of a member")
+        self.conn.execute("UPDATE items SET owner_id=2 WHERE id=?", (other,))
+        self.conn.commit()
+        self.assertEqual({self.seen(item_id) for item_id in [*kept, waits, other]}, {"private"})
+
+    def test_a_file_that_cannot_be_read_stays_private_and_others_go_on(self):
+        first, second = self.own("Damaged"), self.own("Whole")
+        self.reader.trouble = ValueError("no")
+        with mock.patch("sys.stderr"):
+            self.assertEqual(self.seen(first), "private")
+        self.reader.trouble = None
+        self.assertEqual((self.seen(second), self.seen(first)), ("public", "private"))
+
+    def test_notes_that_calibre_keeps_in_a_book_are_found(self):
+        place = Path(_TMP) / "noted.epub"
+        for notes, count in (([{"type": "last-read"}], 0), ([{"type": "highlight"}, {"type": "highlight", "removed": True}], 1), (None, 0)):
+            with zipfile.ZipFile(place, "w") as book:
+                if notes is not None:
+                    book.writestr(book_text.CALIBRE, book_text.CALIBRE_CODE + "\n" + base64.b64encode(json.dumps(notes).encode()).decode())
+            self.assertEqual(book_text.drawn(place), {"drawn": count})
 
     def test_nothing_is_judged_before_its_details_are_ready(self):
         for state in ("queued", "enriching", "review", "failed"):
