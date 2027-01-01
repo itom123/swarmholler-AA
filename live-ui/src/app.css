@@ -127,6 +127,7 @@ html {
 }
 
 body,
+body::before,
 .bar,
 .rail {
   background-color: var(--page);
@@ -135,10 +136,27 @@ body,
     radial-gradient(48rem 34rem at 98% -4%, var(--aurora-b), transparent 64%),
     radial-gradient(54rem 42rem at 84% 62%, var(--aurora-c), transparent 64%),
     radial-gradient(46rem 40rem at 2% 86%, var(--aurora-d), transparent 62%);
-  background-attachment: fixed;
+}
+
+body::before,
+.bar,
+.rail {
+  background-repeat: no-repeat;
+  background-size: 100% 100lvh;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 100lvh;
+  pointer-events: none;
 }
 
 body {
+  isolation: isolate;
+  background-attachment: fixed;
   margin: 0;
   min-height: 100dvh;
   font-family: var(--font-sans);
