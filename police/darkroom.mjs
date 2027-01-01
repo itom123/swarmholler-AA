@@ -18,7 +18,7 @@ const address = await within(SLOW_MS, 'Chrome (start)', new Promise((found, fail
   browser.once('exit', () => failed(new Error(`Chrome did not start: ${said.slice(-400)}`)))
 }))
 const line = new WebSocket(address)
-await within(SLOW_MS, 'Chrome (connection)', new Promise((open, failed) => { line.onopen = open; line.onerror = failed }))
+await within(SLOW_MS, 'Chrome (connection)', new Promise((open, failed) => { line.onopen = open; line.onerror = () => failed(new Error('Chrome does not answer')) }))
 const asked = new Map()
 const heard = new Map()
 let count = 0

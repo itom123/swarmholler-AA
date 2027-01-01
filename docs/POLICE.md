@@ -8,7 +8,7 @@ The reader prints a translation into the lines of a page. No rule knows every bo
 
 | Step | What it does | Who decides |
 |---|---|---|
-| `follow` | Looks if a pull request is merged and live. Then it looks at the pages of the case again. It does the same with old cases after each change of the reader. | eye and judge |
+| `follow` | Looks if a pull request is merged and live. Then it looks at the pages of the case again. It does the same with old cases after each change of the reader, there without the judge: these pages are known to be damaged. | eye and judge |
 | `look` | Opens pages in the real reader, out of sight (`police/darkroom.py`), and shows the pictures to the eye. First the pages that somebody read, then books that nobody looked at for the longest time. | eye |
 | `confirm` | Shows the pictures that the eye calls damaged to the judge. The judge does not know what the eye said. | judge |
 | `mend` | Repairs one case (below). | gate |
