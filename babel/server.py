@@ -274,7 +274,7 @@ def live_limit_of(conn: sqlite3.Connection, user) -> int | None:
     return -1 if user["role"] == "admin" else user_live_limit(conn, user["id"])
 
 
-LIVE_MODES = ("zlive", "manycopies")
+LIVE_MODES = ("zlive", "manycopies", "proquest")
 
 
 def rows_in(data: bytes) -> int | None:
@@ -1697,7 +1697,7 @@ class Handler(BaseHTTPRequestHandler):
                 parsed = None
             if isinstance(parsed, dict):
                 details = parsed.pop("details", None)
-                if "client" in parsed or parsed.get("mode") in ("file", "open", "scimag", "zlive", "manycopies"):
+                if "client" in parsed or parsed.get("mode") in ("file", "open", "scimag", "zlive", "manycopies", "proquest"):
                     asked = job_request(member_client, member_live_limit, parsed)
                     body = json.dumps(asked, separators=(",", ":")).encode("utf-8")
         target = LEGACY_ORIGIN.rstrip("/") + target_path + (("?" + target_query) if target_query else "")
@@ -2421,6 +2421,26 @@ class Handler(BaseHTTPRequestHandler):
             audit(conn, u["id"], "live.cache.clear", "cache", "many-copies-live", {})
             conn.commit()
             self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
+        if path == "/admin/proquest" and method == "GET":
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/proquest")); return
+        if path == "/admin/proquest" and method == "POST":
+            body = self.read_json()
+            patch = {key: body[key] for key in ("search_enabled", "downloads_enabled", "max_rows", "zoom_steps", "dpi") if key in body}
+            if not patch:
+                raise ApiError(400, "invalid_request", "No ProQuest settings were supplied.")
+            legacy_admin_call("POST", "/api/admin/proquest", patch)
+            audit(conn, u["id"], "live.settings.update", "settings", "proquest-live", {"keys": sorted(patch)})
+            conn.commit()
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/proquest")); return
+        if path == "/admin/proquest/check" and method == "POST":
+            self.read_json()
+            self.send_json(200, legacy_admin_call("POST", "/api/admin/proquest/check", timeout=180.0)); return
+        if path == "/admin/proquest/clear-cache" and method == "POST":
+            self.read_json()
+            legacy_admin_call("POST", "/api/admin/proquest/clear-cache")
+            audit(conn, u["id"], "live.cache.clear", "cache", "proquest-live", {})
+            conn.commit()
+            self.send_json(200, legacy_admin_call("GET", "/api/admin/proquest")); return
         if path == "/admin/live/check" and method == "POST":
             self.read_json()
             self.send_json(200, legacy_admin_call("POST", "/api/admin/live/check")); return

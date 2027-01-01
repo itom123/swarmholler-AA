@@ -94,6 +94,12 @@ export const CopiesIcon = (p: P) => (
     <path d="m3.5 16.25 8.5 4.25 8.5-4.25" />
   </svg>
 )
+export const SignpostIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3.5v1.75M12 11.25v9.25M8.5 20.5h7" />
+    <path d="M5.5 5.25h10.75l3.25 3-3.25 3H5.5z" />
+  </svg>
+)
 export const LocalIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M4 4v16M8.75 7v13M13.5 4v16" />

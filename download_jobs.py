@@ -256,6 +256,7 @@ class JobManager:
         cleanup_interval=DEFAULT_SWEEP_INTERVAL,
         live=None,
         manycopies=None,
+        proquest=None,
         library=None,
     ):
         self.search = search
@@ -269,6 +270,7 @@ class JobManager:
         self.cleanup_interval = max(0.01, float(cleanup_interval))
         self.live = live
         self.manycopies = manycopies
+        self.proquest = proquest
         self._live_slot_jobs = set()
         self._lock = threading.RLock()
         self._stopping = threading.Event()
@@ -904,6 +906,12 @@ class JobManager:
             title = str(args.get("title") or "").strip()[:300]
             params = {"mode": "manycopies", "kind": kind, "key": key, "confirm": bool(args.get("confirm"))}
             return mode, params, title or key, f"manycopies:{kind}:{key}"
+        if mode == "proquest":
+            import proquest_live
+            doc_id = proquest_live.validate_doc_id(args.get("id") or args.get("doc_id"))
+            title = str(args.get("title") or "").strip()[:300]
+            params = {"mode": "proquest", "id": doc_id, "confirm": bool(args.get("confirm"))}
+            return mode, params, title or doc_id, f"proquest:{doc_id}"
         if mode == "file":
             digest = str(args.get("md5") or "").strip().lower()
             if not re.fullmatch(r"[0-9a-f]{32}", digest):
@@ -934,8 +942,16 @@ class JobManager:
             if cached and cached.get("title"):
                 author = cached.get("author") or ""
                 title = (cached["title"] + (f" — {author}" if author else ""))[:300]
+        if mode == "proquest" and self.proquest is not None:
+            try:
+                cached = self.proquest.cache.get_book(params["id"])
+            except Exception:
+                cached = None
+            if cached and cached.get("title"):
+                author = cached.get("author") or ""
+                title = (cached["title"] + (f" — {author}" if author else ""))[:300]
         client = self._client_id(client_id)
-        if mode in ("zlive", "manycopies"):
+        if mode in ("zlive", "manycopies", "proquest"):
             params["client"] = client
         now = time.time()
         with self._lock:
@@ -992,7 +1008,7 @@ class JobManager:
                         mode,
                         json.dumps(params, ensure_ascii=False),
                         title,
-                        "Waiting for the live source" if mode == "zlive" else "Waiting for a download slot",
+                        "Waiting for the live source" if mode in ("zlive", "proquest") else "Waiting for a download slot",
                         now,
                         now,
                     ),
@@ -1012,6 +1028,8 @@ class JobManager:
             return self.live.held(params["id"]) if self.live is not None else None
         if params["mode"] == "manycopies":
             return self.manycopies.held(params["kind"], params["key"]) if self.manycopies is not None else None
+        if params["mode"] == "proquest":
+            return None
         if self.library is None:
             return None
         if params["mode"] == "open":
@@ -1035,7 +1053,7 @@ class JobManager:
         return published
 
     def _queue_for(self, mode):
-        if mode == "zlive" and self._live_queue is not None:
+        if mode in ("zlive", "proquest") and self._live_queue is not None:
             return self._live_queue
         return self._queue
 
@@ -1183,7 +1201,7 @@ class JobManager:
                 if delivered is None:
                     raise ValueError("Converted EPUB was not written to downloads")
             is_published = False
-            if params.get("mode") in ("zlive", "manycopies") and not target.get("held"):
+            if params.get("mode") in ("zlive", "manycopies", "proquest") and not target.get("held"):
                 staged = delivered
                 published = self._publish(staged)
                 try:
@@ -1356,6 +1374,25 @@ class JobManager:
                 stage_root,
                 client=params.get("client", ""),
                 progress_cb=lambda done, total: job_progress.emit("downloading", done, total, "Downloading from Many Copies"),
+                should_stop=lambda: self._stopping.is_set() or job_id in self._cancelled,
+                owner=job_id,
+            )
+            params["extension"] = result.get("extension")
+            return Path(result["path"]), False
+        if mode == "proquest":
+            if self.proquest is None:
+                raise ValueError("ProQuest is not configured")
+            job_id = target.get("job_id")
+            stage_root = self.downloads / ".proquest-staging" / str(job_id or uuid.uuid4().hex)
+            stage_root.mkdir(parents=True, exist_ok=True)
+            target["path"] = target["stage"] = stage_root
+            self.proquest.check_download_admission(params["id"], confirm=params.get("confirm", False))
+            job_progress.emit("resolving", 0, 0, "Preparing ProQuest download")
+            result = self.proquest.download(
+                params["id"],
+                stage_root,
+                client=params.get("client", ""),
+                progress_cb=lambda done, total: job_progress.emit("downloading", done, total, "Downloading from ProQuest"),
                 should_stop=lambda: self._stopping.is_set() or job_id in self._cancelled,
                 owner=job_id,
             )

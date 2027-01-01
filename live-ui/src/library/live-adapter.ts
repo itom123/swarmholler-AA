@@ -295,6 +295,7 @@ function jobMode(value: unknown): JobMode {
   if (mode === 'open') return 'Open file'
   if (mode === 'zlive') return 'Source Z live'
   if (mode === 'manycopies') return 'Many Copies'
+  if (mode === 'proquest') return 'ProQuest'
   return 'File'
 }
 

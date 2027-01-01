@@ -58,6 +58,7 @@ export const T = {
   recent: 'Recently added',
   sections: { local: 'Local', github: 'GitHub', index: 'Index' },
   deepIndex: 'Index with the Deep Index',
+  copiesStage: { off: 'Copies off', on: 'Copies on', deep: 'Copies with library results' },
   filterSections: 'Sections to search',
   tryLabel: 'Suggested searches',
   didYouMean: 'Did you mean',

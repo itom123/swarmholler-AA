@@ -100,6 +100,37 @@ class BalanceTests(unittest.TestCase):
         for use in ("SectionRail", "SectionFilter", "SectionHead"):
             self.assertIn("<SourceOrb ", (FRONTEND / "ui" / f"{use}.tsx").read_text(encoding="utf-8"))
 
+    def test_copies_shows_its_deep_stage_in_white_only(self):
+        orb = (FRONTEND / "ui" / "SourceOrb.tsx").read_text(encoding="utf-8")
+        rail = self.sheets()["rail.css"]
+        light = "".join(re.findall(r"--white-[a-z]+:[^;]+;", rail))
+        self.assertEqual(len(re.findall(r"--white-[a-z]+:", light)), 6)
+        for part in (orb.split("function WhiteOrb", 1)[1], light, *re.findall(r"\.rec--proquest \{([^}]*)\}", self.sheets()["results.css"])):
+            greys = re.findall(r"#([0-9a-f]{3,6})\b", part) + re.findall(r"rgba\((\d+, \d+, \d+),", part)
+            self.assertTrue(greys)
+            for grey in greys:
+                parts = grey.split(", ") if "," in grey else re.findall("." * (len(grey) // 3), grey)
+                self.assertEqual(len(set(parts)), 1, grey)
+
+    def test_copies_tells_its_stage_and_deepens_also_when_it_is_the_only_source(self):
+        bar = (FRONTEND / "ui" / "SectionFilter.tsx").read_text(encoding="utf-8")
+        self.assertIn("data-copies-deep={gleams || undefined}", bar)
+        self.assertIn("(copiesDeepen && id === 'sec-copies')", bar)
+        self.assertIn('role="status">{isCopiesPressed && T.copiesStage[copiesStage]}', bar)
+        copy = (FRONTEND / "library" / "copy.ts").read_text(encoding="utf-8")
+        self.assertRegex(copy, r"copiesStage: \{ off: '[^']+', on: '[^']+', deep: '[^']+' \}")
+        screen = (FRONTEND / "ui" / "SearchScreen.tsx").read_text(encoding="utf-8")
+        self.assertIn("data-copies-stage={copiesDeep ? 'deep' : 'on'}", screen)
+        self.assertIn("copiesDeepen={proquestReady}", screen)
+
+    def test_each_proquest_result_has_the_signpost_and_no_other_result_has_it(self):
+        lane = (FRONTEND / "ui" / "ProQuest.tsx").read_text(encoding="utf-8")
+        card = lane.split("function ProQuestCard", 1)[1]
+        self.assertIn('className="signpost" role="img" aria-label={PQ.sign}', card)
+        self.assertIn("'sec-copies': { label: 'Copies', name: 'Many Copies', icon: CopiesIcon, tone: 'copies', deep: PROQUEST_ORB }", (FRONTEND / "ui" / "section-look.tsx").read_text(encoding="utf-8"))
+        for other in ("ManyCopies", "Results", "LiveZ"):
+            self.assertNotIn("signpost", (FRONTEND / "ui" / f"{other}.tsx").read_text(encoding="utf-8").lower())
+
 
 class SpellingSuggestionTests(unittest.TestCase):
     def test_suggestion_sits_beside_the_status_in_the_search_bar(self):
