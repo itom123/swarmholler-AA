@@ -31,6 +31,7 @@ import cover_search
 import covers
 import cut_lane
 import details
+import doors_lane
 import excerpts
 import format_lane
 import full_text
@@ -835,6 +836,8 @@ def main():
         lanes["intake"] = intake.make_lane
     if book_pages_lane.is_on():
         lanes["book pages"] = book_pages_lane.make_lane
+    if doors_lane.is_on():
+        lanes["doors"] = doors_lane.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
     if lanes:
@@ -849,6 +852,7 @@ def main():
     print("the design of jackets is " + (f"on, with {jackets.model()}" if "jackets" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     print("the search in the pages of books is " + ("on" if "book pages" in lanes else "off"), flush=True)
+    print("the search for the works that books mention is " + ("on" if "doors" in lanes else "off"), flush=True)
     print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()

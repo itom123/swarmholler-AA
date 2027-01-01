@@ -17,6 +17,30 @@ The idea and the rules for names come from the plugin [Dynamic X-ray](https://gi
 
 The card, the list and the marks use the names that stand in the translation, and the card has the name of the original below. When the member selects another language, changes the direction or shows the original, the X-ray changes with it. Nothing must be set.
 
+### Names that lead to books
+
+The card of a work has its book beside the name. The card of an author has the books of this author in a row. A tap on a cover opens the book. There are no words for this: the cover is the door.
+
+| The cover | What it says | A tap |
+| --- | --- | --- |
+| Full | The book is in the library | Opens it |
+| Pale, with a plus | The local indexes have an edition | Adds it to the vault. The jacket fills from below while the file comes, and the real cover takes its place |
+| An empty shape with the glowing loupe | The local indexes have no edition | Asks the [Deep Index](DEEP_INDEX.md), from the budget of the member |
+| None | No edition is known, or the book names no author | |
+
+- **The book in the language of the page comes first**, then the one in the language of the original.
+- **A book that is open is no door to itself.** Other editions of it neither.
+- **The list of all names** has the same covers, small, at the end of a line.
+- If an edition cannot come, the plus returns with the next edition.
+
+`babel/doors.py` finds the books. A title must agree without its subtitle, its volume and its article, and the author must agree too: a title alone is never enough. A person is the author of a book only with the full name. Parts of a book, such as "Chapter 3", and titles that everybody uses, such as "Letters", are not looked for.
+
+`babel/doors_lane.py` looks in the local indexes ahead of time, for each book that has an X-ray, so that a card has its cover at once. It keeps the answers in `babel/data/doors.sqlite3`, and asks for an edition that it did not find again after 30 days. `BABEL_DOORS=0` stops the lane. An answer of the Deep Index is not kept.
+
+| API | Task |
+| --- | --- |
+| `POST /api/v2/doors` | The books of all names of a book. With `id` it looks for one name now, and with `far` it asks the Deep Index for it |
+
 ## One reading for both
 
 `babel/xray.py` makes the index with the language model of the library. The index belongs to the file, not to the member, so a book is read once.
@@ -53,6 +77,7 @@ The letters that it reads count for the [daily limit](TRANSLATION.md#where-the-w
 | `nameline.js` | Draws the lines, waves and dots into the picture of the page |
 | `xray.js` | The sign, the state of each book, and the order of work |
 | `namecard.js`, `namelist.js` | The card, and the settings with the list |
+| `doors.js`, `pearl.js` | The covers in the card and in the list, and the glowing loupe |
 | `signs.js`, `knobs.js`, `deeper.js` | What it shares with the translation and with the window "i" |
 
 - **All forms of a name count:** "Ada Verrell", "Mrs. Verrell", "Verrell, Ada", and "Verrell" if nobody else has this name. If two people share a form, the one who was named last on the page wins.
@@ -83,7 +108,8 @@ The [fixing agent](AUTO_SYNC.md#pull-requests-that-repair-themselves) does this 
 
 - `test_babel_xray.py`: the reading, the checks, the names in a language, the echoes, and the context for the translator, with a made-up model. `test_babel_translation.py`: who can ask for it, and when it goes on by itself. `test_xray_upstream.py` and `test_issues.py`: the fork.
 - `test_reader_names.mjs`: names in Latin letters, Korean, Chinese, Japanese, Arabic and Russian, and the lines below them. `test_reader_fit.mjs` and `test_reader_flow.mjs`: the lines of a translation.
-- `tools/reader_check.py --parts xray`: the marks, the card, the settings, the list, two languages, an EPUB and a phone, in Chrome.
+- `test_babel_doors.py`: which books belong to a name, who can see them, the lane, and the budget.
+- `tools/reader_check.py --parts xray`: the marks, the card, its book, the settings, the list, two languages, an EPUB and a phone, in Chrome.
 
 ## Limits
 

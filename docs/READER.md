@@ -69,7 +69,7 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `translate.js`, `caps.js`, `flow.js`, `wording.js`, `fit.js`, `lines.js`, `typeface.js`, `visible.js`, `straight.js`, `overprint.js`, `placed.js`, `tongues.js` | [The translation](TRANSLATION.md) in the lines of a page |
 | `beyond.js`, `excerpt.js`, `seek.js` | [Beyond the open book](DEEP_INDEX.md#beyond-the-open-book): the glow of the loupe, the finds under it, and the opening of a book at a line |
 | `own.js` | [The pages of your other books](BOOK_PAGES.md), under the finds of the open book |
-| `xray.js`, `names.js`, `marking.js`, `nameline.js`, `namecard.js`, `namelist.js` | [The X-ray](XRAY.md): the names on a page, their marks and their cards |
+| `xray.js`, `names.js`, `marking.js`, `nameline.js`, `namecard.js`, `namelist.js`, `doors.js`, `pearl.js` | [The X-ray](XRAY.md): the names on a page, their marks and their cards |
 | `signs.js`, `knobs.js` | A sign with two presses, and the parts of its settings |
 | `about.js`, `deeper.js` | [The window "i"](#the-window-i) in levels |
 | `level.js` | [The stacks below a page that turns](#the-stacks-below-a-page-that-turns) |

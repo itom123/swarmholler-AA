@@ -44,7 +44,7 @@ GARDEN_WHOLE = [[17, "#000000", [-4000, 3200, 48, 8000, 0, 48]], [18, "#fbf719",
 GARDEN_PICTURE = "0a1b2c3d-0000-4000-8000-00000000000a.png"
 DESIGN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1500"><rect width="1000" height="1500" fill="{ground}"/><text x="80" y="700" font-size="150" font-family="serif" fill="#1f1d1a">{title}</text></svg>'
 GROUNDS = ("#d9772e", "#4c9a6b")
-NAMES = (("lantern", "term", "The light of the watch.", "Orchard"), ("Orchard", "place", "The trees behind the wall.", "lantern"))
+NAMES = (("lantern", "term", "The light of the watch.", "Orchard"), ("Orchard", "work", "The trees behind the wall.", "lantern"))
 DOWNLOADS = 3
 PORTS = range(20000, 32000)
 
@@ -275,6 +275,16 @@ def fill(server, parts: Sequence[str] = PARTS) -> tuple[str, dict[str, dict[str,
     return session, items
 
 
+def open_doors(server, items: dict[str, dict[str, str]]) -> None:
+    edition = {"title": "Orchard (Harbour Classics)", "author": "Leila Haddad", "year": "1987", "lang": "en", "format": "epub", "content_type": "book", "md5": "c" * 32, "name": "c.epub", "btih": "c" * 40, "source_id": 7, "download_id": 7}
+
+    def found(names: list[dict], _carried, _own, _to, _shelf, _known, book, *_rest) -> dict[str, dict]:
+        door = {"items": [items["epub"]["id"]]} if book.item == items["pdf"]["id"] else {"rows": [edition]}
+        return {one["id"]: door for one in names if one["kind"] == "work"}
+
+    server.doors.doors = found
+
+
 def find_lines(server, known: dict[str, str]) -> str:
     beyond = importlib.import_module("beyond")
     line = " ".join(said_in(server, known)[2][1].split()[:9])
@@ -469,6 +479,7 @@ def main() -> int:
         notebook = write_on_the_tablet(server, home, items["pdf"], items["printed"]) if {"tablet", "notebook"} & set(args.parts) else None
         server.READER.load(folder)
         translate_for(server)
+        open_doors(server, items)
         lane = look_at_the_epubs(server, folder)
         sign = home / "print"
         threading.Thread(target=print_when, args=(sign, server, lane), daemon=True).start()

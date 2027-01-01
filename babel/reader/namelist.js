@@ -1,5 +1,6 @@
 import { ICON } from '../js/icons.js'
 import { levels } from './deeper.js'
+import { doors } from './doors.js'
 import { drawChoices, inks, line, listen, segment, tick } from './knobs.js'
 import { lineOf } from './nameline.js'
 import { KINDS, xray } from './xray.js'
@@ -43,7 +44,7 @@ function fillList(list) {
   const items = met()
   const wanted = list.parentElement.querySelector('input').value.trim().toLowerCase()
   const { version, to } = xray.book() ?? {}
-  const now = [version, to, isSaid, wanted, items.map(({ id }) => id).join()].join('|')
+  const now = [version, doors.version, to, isSaid, wanted, items.map(({ id }) => id).join()].join('|')
   if (now === drawn && list.childElementCount) return
   drawn = now
   const rows = items.map((item) => ({ item, name: isSaid && item.said ? item.said.name : item.name, first: item.name, is: isSaid && item.said?.is || item.is })).filter(({ name, first }) => !wanted || name.toLowerCase().includes(wanted) || first.toLowerCase().includes(wanted))
@@ -60,7 +61,8 @@ function fillList(list) {
       head.dataset.line = lineOf(kind)
       words.append(head, Object.assign(document.createElement('span'), { textContent: is }))
       words.lang = isSaid ? xray.direction() : xray.tongue() ?? ''
-      button.append(words)
+      const spines = doors.spinesOf(item)
+      button.append(words, ...(spines ? [spines] : []))
       button.addEventListener('click', () => { const box = button.getBoundingClientRect(); xray.show(item.id, [box.left, box.top + box.height / 2]) })
       row.append(button)
       return row

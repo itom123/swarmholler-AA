@@ -268,6 +268,7 @@ function mapRecord(row: RawRow, selectedCode: string, position: number): Library
 }
 
 export const recordOfDeep = (row: RawRow) => mapRecord(row, DEEP_CODE, 0)
+export const recordOfLocal = (row: RawRow) => mapRecord(row, 'D0', 0)
 
 const PRIVATE_WORDING: Array<[RegExp, string]> = [
   [/\bSG[-\s]?0?1\b/gi, 'Remote'],

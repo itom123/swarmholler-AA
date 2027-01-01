@@ -4,8 +4,9 @@ import { canGoBack, navigate } from '@/app/router'
 import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
-import { cardsOf, mayLookBeyond, take, watchFinds, type Find, type FindCard } from './beyond'
+import { cardsOf, mayLookBeyond, take, watchFinds, type Find, type FindCard, type Row } from './beyond'
 import { jacketOf } from './cloth'
+import { doorJacket, doorOf, doorPicture, doorSpine, enter, fetchDoor, volumesOf, type DoorCard, type Volume } from './doors'
 import { printJacket } from './jacket'
 import { noteOf, type Citation } from './citation'
 import { openOwn, ownCards, ownPicture, type OwnCard } from './own-books'
@@ -96,8 +97,19 @@ type Own = {
   open(find: PageFind, isLine: boolean): void
 }
 
+type Doors = {
+  books(ids: readonly string[]): Volume[]
+  picture(id: string): HTMLElement
+  spine(id: string): HTMLElement
+  enter(id: string): void
+  of(rows: readonly Row[], isFar: boolean): DoorCard | null
+  jacket(card: DoorCard): HTMLElement
+  take(row: Row, isFar: boolean): void
+}
+
 type Host = {
   beyond: Beyond
+  doors: Doors
   own: Own
   account: number
   police: boolean
@@ -295,9 +307,18 @@ function hostFor(account: number): Host {
         const item = itemNamed(name, current())
         return !!item && mayLookBeyond(item)
       },
-      cards: cardsOf,
+      cards: (finds) => cardsOf(finds),
       take: (find) => take(find, openAtLine),
       watch: watchFinds,
+    },
+    doors: {
+      books: volumesOf,
+      picture: doorPicture,
+      spine: doorSpine,
+      enter: (id) => enter(id, openBook),
+      of: doorOf,
+      jacket: doorJacket,
+      take: (row, isFar) => fetchDoor(row, isFar, openBook),
     },
     own: {
       cards: ownCards,

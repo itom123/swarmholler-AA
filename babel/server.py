@@ -42,6 +42,7 @@ import backlog  # noqa: E402
 import beta  # noqa: E402
 import beyond  # noqa: E402
 import book_pages  # noqa: E402
+import doors  # noqa: E402
 import covers  # noqa: E402
 import instance_lock  # noqa: E402
 from data_home import data_root  # noqa: E402
@@ -86,6 +87,7 @@ TRANSLATOR = Translator()
 XRAYS = Xrays(TRANSLATOR)
 SERVICE_LOCK_WAIT_SECONDS = 20
 LEGACY_ORIGIN = os.environ.get("BABEL_LEGACY_ORIGIN", "http://127.0.0.1:8743")
+DOORS = doors.Known(functools.partial(doors.ask_catalogues, origin=LEGACY_ORIGIN))
 PUBLIC_ORIGIN = os.environ.get("BABEL_PUBLIC_ORIGIN", "").rstrip("/")
 MAIL_FROM = os.environ.get("BABEL_MAIL_FROM", "The Library of Babel <noreply@a-v-a-n-t-g-a-r-d-e.com>")
 MAIL_REPLY_TO = os.environ.get("BABEL_MAIL_REPLY_TO", "hello@a-v-a-n-t-g-a-r-d-e.com")
@@ -2344,6 +2346,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, book_pages.answer(DATA_DIR, conn, u, query.get("q", ""), query.get("but", "")))
             return
 
+        if path == "/doors":
+            doors.handle(self, conn, self.require_user(conn), method, HERE)
+            return
+
         if path == "/beyond":
             beyond.handle(self, conn, self.require_user(conn), method, HERE)
             return
@@ -2922,6 +2928,7 @@ def run_server():
     FACES.start(DATA_DIR / "typefaces")
     TRANSLATOR.start(DATA_DIR / "translations", has_file)
     XRAYS.start(DATA_DIR)
+    DOORS.start(DATA_DIR)
     paper_index.start()
     host = os.environ.get("BABEL_BIND_HOST", "127.0.0.1")
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))

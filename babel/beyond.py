@@ -98,7 +98,7 @@ def ask_index(context, user, part: str, asked: dict) -> tuple[int, Any, str | No
         "Host": urllib.parse.urlsplit(origin).netloc, "Origin": origin, "Accept": "application/json", "Content-Type": "application/json",
         "X-Swarmholler-Client": context.legacy_client_id(user),
     }
-    request = urllib.request.Request(f"{origin}/archive/{part}", data=json.dumps(asked).encode("utf-8"), headers=headers, method="POST")
+    request = urllib.request.Request("/".join(filter(None, (origin, "archive", part))), data=json.dumps(asked).encode("utf-8"), headers=headers, method="POST")
     try:
         answer = urllib.request.urlopen(request, timeout=SECONDS)
     except urllib.error.HTTPError as refused:
