@@ -18,7 +18,7 @@ This first example checks 18 Parquet files against their SHA-256 hashes and comb
 
 ## Search the hosted snapshot
 
-For online search alone, set SCRY_API_KEY or use ~/.scry-key. No local database is needed.
+For online search alone, set SCRY_API_KEY or use ~/.scry-key. On Windows, a user environment variable is enough: a new key works at once, without a restart. No local database is needed.
 
 ```sh
 ./swarmholler --scry '9780262033848'
@@ -27,7 +27,7 @@ For online search alone, set SCRY_API_KEY or use ~/.scry-key. No local database 
 ./swarmholler --scry --family metadata --title 'Invisible Cities'
 ```
 
-The February 8, 2026 Scry catalog includes file-backed records, journal articles, and library metadata from sources including Open Library and WorldCat. It preserves merged identifiers that can disagree. Check the edition, especially for ISBN matches. A file flag reflects the snapshot. Download actions require an independent local mapping, a local copy or an open PDF source. Scry searches return up to 100 rows per family.
+The February 8, 2026 Scry catalog includes file-backed records, journal articles, and library metadata from sources including Open Library and WorldCat. It preserves merged identifiers that can disagree. Check the edition, especially for ISBN matches. A file flag reflects the snapshot. Download actions require an independent local mapping, a local copy or an open PDF source. Scry searches return up to 100 rows per family. The best matches come first: records with a file, then the closest title. A search asks two or three questions and costs about half a cent of the Scry credit. Scry stops a question that costs more than $0.02.
 
 ## Import Anna’s Archive metadata
 

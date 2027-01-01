@@ -21,7 +21,7 @@ There is no TLS and no authentication. Do not expose the port to an untrusted ne
 
 ## Secrets
 
-- `SCRY_API_KEY` or `~/.scry-key` is read by the workstation process for explicit remote lookup. It is sent as a Bearer token only to the fixed HTTPS upstream gateway. It is not placed in logs or job rows.
+- `SCRY_API_KEY` (the environment, or the Windows user settings) or `~/.scry-key` is read by the workstation process for explicit remote lookup. The launcher removes the variable from each service, so that no program that a service starts gets it. It is sent as a Bearer token only to the fixed HTTPS upstream gateway. It is not placed in logs or job rows.
 - The worker node holds no application API token. The workstation holds the SSH credentials through the existing alias/agent.
 - The converter receives a copy of the service environment. Do not run untrusted conversions in an environment containing unrelated secrets; a future hardening step should pass a minimal environment and a Windows Job Object memory cap.
 

@@ -22,6 +22,7 @@ from data_home import data_root
 import federation as fed
 import served_page
 import site_icons
+import scry_lookup
 import sg_tunnel
 from download_jobs import (
     DEFAULT_RETENTION_SECONDS,
@@ -672,8 +673,14 @@ class Handler(BaseHTTPRequestHandler):
                 args.get("type") or None,
             )
             data = fed.enrich(rows, self.app.search)
+        except scry_lookup.ScryError as exc:
+            LOG.warning("remote lookup refused code=%s", exc.code or "none")
+            return self._json_error(exc.status, str(exc))
+        except ValueError as exc:
+            return self._json_error(400, str(exc))
         except Exception:
-            return self._json_error(502, "Scry lookup unavailable")
+            LOG.exception("remote lookup failed")
+            return self._json_error(502, scry_lookup.DOWN[1])
         return self._json(data)
 
     @ACTIVITY.counted
@@ -898,7 +905,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self.app.status_report())
 
         if path == "/catalogs":
-            return self._json(["all", *fed.installed(), "archive"])
+            return self._json(["all", *fed.installed(), *(["archive"] if scry_lookup.scry_key() else [])])
 
         if path.startswith("/iacr/"):
             return self._send_iacr(path.removeprefix("/iacr/"))

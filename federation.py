@@ -101,20 +101,45 @@ def local(book_search, catalog, q="", title="", author="", offset=0, limit=40):
     return run(catalog)
 
 
+def closest(rows):
+    from scry_lookup import ALL_WORDS, words_of
+
+    def order(hit):
+        return hit["closeness"] < ALL_WORDS, not hit["has_file"], -hit["closeness"], not hit["title"], len(hit["title"])
+
+    seen = set()
+    for hit in sorted(rows, key=order):
+        if hit["family"] == "metadata":
+            card = ("".join(words_of(hit["title"])), hit["year"], "".join(sorted(words_of(hit["author"]))))
+            if card in seen:
+                continue
+            seen.add(card)
+        yield hit
+
+
 def remote(q, title, author, limit, family="all", content_type=None):
-    from scry_lookup import lookup, parse_doi
+    from scry_lookup import ScryError, lookup, parse_doi, parse_isbn
 
     if family != "all":
         return lookup(q, title, author, limit, family, content_type)
     families = ["journals"] if parse_doi(q) else ["files", "journals", "metadata"]
     if re.fullmatch(r"(?:md5:)?[a-f0-9]{32}", q, re.I):
         families = ["files", "journals"]
+    elif parse_isbn(q):
+        families = ["files", "metadata"]
 
     def run(f):
-        return lookup(q, title, author, limit, f, content_type)
+        try:
+            return lookup(q, title, author, limit, f, content_type)
+        except ScryError as refused:
+            return refused
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        return list(merge(pool.map(run, families)))[:limit]
+        answers = list(pool.map(run, families))
+    groups = [answer for answer in answers if not isinstance(answer, ScryError)]
+    if not groups:
+        raise answers[0]
+    return list(closest(merge(groups)))[:limit]
 
 
 def sources(book_search, digest, native_cache=None):

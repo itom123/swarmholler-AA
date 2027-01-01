@@ -342,7 +342,7 @@ def run_agent(prompt: str) -> tuple[str, float]:
     claude = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
     outside = ["//%s/**" % letter for letter in "cdf"] + ["/%s/**" % base.ROOT.as_posix().replace(":", "").replace(base.ROOT.drive[:1], "/" + base.ROOT.drive[:1].lower(), 1)]
     settings = {"permissions": {"deny": ["Read(%s)" % path for path in outside] + ["Read(.git/**)", "Edit(.git/**)"]}}
-    env = {k: v for k, v in base.BASE_ENV.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "NOTION", "SUB2API", "TELEGRAM"))}
+    env = {k: v for k, v in base.BASE_ENV.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "NOTION", "SCRY", "SUB2API", "TELEGRAM"))}
     proc = subprocess.run(
         [
             claude, "-p", "--model", MODEL, "--max-budget-usd", BUDGET_USD, "--output-format", "json",
