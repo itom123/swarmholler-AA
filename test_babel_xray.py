@@ -195,6 +195,56 @@ class Reading(Case):
             file.unlink()
 
 
+class Interrupted(Case):
+    def left_open(self):
+        xrays = self.made(Reader(settle=Trouble("unavailable")))
+        with self.assertRaises(Trouble):
+            xrays.make(self.job())
+        self.reader.changed.clear()
+        self.reader.asked.clear()
+        self.assertNotIn("Miss Pike", self.index(xrays))
+        return xrays
+
+    def test_an_index_that_was_not_put_together_is_put_together_later(self):
+        xrays = self.left_open()
+        xrays.make(self.job())
+        self.assertIn("Miss Pike", self.index(xrays))
+        self.assertEqual(self.reader.tasks("read"), [])
+        self.reader.asked.clear()
+        xrays.make(self.job())
+        self.assertEqual(self.reader.asked, [])
+
+    def test_a_restart_before_the_names_are_put_together_loses_none(self):
+        self.left_open()
+        again = self.made()
+        again.make(self.job())
+        self.assertIn("Miss Pike", self.index(again))
+        self.assertEqual(self.reader.tasks("read"), [])
+
+    def test_the_names_that_were_read_come_also_at_the_limit_of_the_day(self):
+        xrays = self.left_open()
+        core = xrays.core(FILE)
+        del core.read[1]
+        with patch.dict("os.environ", {"BABEL_TRANSLATION_DAILY_LETTERS": "1"}), self.assertRaises(Trouble) as raised:
+            xrays.make(self.job())
+        self.assertEqual(raised.exception.code, "limit")
+        self.assertIn("Miss Pike", self.index(xrays))
+        self.assertEqual(self.reader.tasks("read"), [])
+
+    def test_an_open_book_asks_again_until_all_names_are_there(self):
+        xrays = self.left_open()
+        xrays._trouble[FILE] = (time.monotonic(), "unavailable", 1)
+        said = xrays.see(self.job())
+        self.assertEqual((said["trouble"], said["state"], said["whole"]), ("unavailable", "ready", False))
+        xrays._trouble.clear()
+        for _ in range(200):
+            if (said := xrays.see(self.job()))["whole"] and said["state"] == "ready":
+                break
+            time.sleep(0.02)
+        self.assertTrue(said["whole"])
+        self.assertIn("Miss Pike", {one["name"] for one in said["items"]})
+
+
 class Costs(Case):
     def spent(self):
         return sum(self.crew._spent.values())
