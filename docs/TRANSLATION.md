@@ -130,7 +130,8 @@ No rule knows every book. Thus `fit.js` looks at each page after it is set, befo
 1. Does a line lie on another line? A small touch is permitted (`CLASH`).
 2. If yes, each paragraph that is concerned is set again in its own place, in the room that its original had.
 3. If two paragraphs share a printed row, they are set together in their common room, with the size of the longer one.
-4. If a paragraph still does not fit, it stays in the original. The rest of the page is translated. The paragraph with the least text gives way first.
+4. If the words of one paragraph stand in the room of another, beside its lines, and the new lines of the other lie on them, the two are also set together. An example is the start of a row before a formula, or a label beside a list of names. A third paragraph that they then touch joins them if it stands completely in their room. If not, this step is taken back.
+5. If a paragraph still does not fit, it stays in the original. The rest of the page is translated. The paragraph with the least text gives way first.
 
 **The check never loses words.** To remove the ink of one paragraph also removes the row that it shares with another. Thus two such paragraphs are both translated, or both stay in the original. Only a text that the file has twice stands once (`isTwice`).
 
