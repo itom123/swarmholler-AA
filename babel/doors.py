@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -24,8 +25,12 @@ SECONDS = 60
 AGAIN_SECONDS = 30 * 24 * 3600
 MOST_BODY = 2000
 TITLES = ""
+TOO_WIDE = 400
 MOST_ROWS, MOST_BOOKS = 3, 12
 LEAST_COMMON = 3
+TELLING_WORDS, TELLING_SIGNS = 3, 5
+MORE_WORDS, MORE_SIGNS = 3, 5
+MOST_ASKED = 2
 HEAVY = 120_000_000
 ITEM = re.compile(r"[0-9a-f]{8}")
 EAST = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
@@ -81,6 +86,20 @@ def names_of_title(title: str) -> set[str]:
     return {name for name in map(squeeze, (bare, short, VOLUME.sub("", short), VOLUME.sub("", bare))) if name}
 
 
+def is_telling(name: str) -> bool:
+    return len(name) >= TELLING_SIGNS if EAST.search(name) else len(name.split()) >= TELLING_WORDS
+
+
+def is_longer(title: str, name: str) -> bool:
+    if EAST.search(name):
+        return name in title and len(title) - len(name) <= MORE_SIGNS
+    return f" {name} " in f" {title} " and len(title.split()) - len(name.split()) <= MORE_WORDS
+
+
+def is_titled(titles: set[str], names: set[str]) -> bool:
+    return bool(titles & names) or any(is_longer(title, name) for name in names if is_telling(name) for title in titles)
+
+
 def tokens_of(name: str) -> list[str]:
     bare = ROLE.sub("", fold(BRACKETS.sub(" ", name)).strip()).strip()
     if "," in bare:
@@ -128,7 +147,10 @@ class Shelf:
 
     def work(self, work: Work, without: set[str] = frozenset()) -> list[str]:
         names = set().union(*(names_of_title(title) for title in work.titles))
-        return list(dict.fromkeys(book.item for name in sorted(names, key=len, reverse=True) for book in self.by_title.get(name, ()) if book.item not in without and is_by(work, book.authors)))[:MOST_BOOKS]
+        exact = [book for name in sorted(names, key=len, reverse=True) for book in self.by_title.get(name, ())]
+        telling = [name for name in names if is_telling(name)]
+        longer = [book for title, books in self.by_title.items() if any(is_longer(title, name) for name in telling) for book in books] if telling else []
+        return list(dict.fromkeys(book.item for book in (*exact, *longer) if book.item not in without and is_by(work, book.authors)))[:MOST_BOOKS]
 
     def by(self, names: Iterable[str], without: set[str] = frozenset()) -> list[str]:
         found = [book for name in names for author, book in self.by_family.get(family_of(name), ()) if is_same(name, author)]
@@ -157,7 +179,8 @@ def forms_of(item: dict[str, Any], carried: dict[str, Any] | None = None) -> lis
 
 def writers_of(item: dict[str, Any], people: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     tied = [people[one[0]] for one in item.get("with", ()) if one[0] in people and WROTE.search(one[1] or "")]
-    return tied or [one for one in people.values() if is_in(family_of(one["name"]), fold(item.get("is") or ""))]
+    said = fold(item.get("is") or "")
+    return tied or sorted((one for one in people.values() if is_in(family_of(one["name"]), said)), key=lambda one: said.index(family_of(one["name"])))
 
 
 def works_of(items: list[dict[str, Any]], names: dict[str, dict[str, Any]], own: str, to: str | None) -> dict[str, list[Work]]:
@@ -200,15 +223,23 @@ def worth(row: dict[str, Any], work: Work) -> tuple:
 
 def best_of(rows: Iterable[dict[str, Any]], work: Work) -> list[dict[str, Any]]:
     wanted = set().union(*(names_of_title(title) for title in work.titles))
-    fitting = [row for row in rows if isinstance(row, dict) and names_of_title(str(row.get("title") or "")) & wanted and is_by(work, [str(row.get("author") or "")]) and FORMATS.get(str(row.get("format") or "").lower())]
+    fitting = [row for row in rows if isinstance(row, dict) and is_titled(names_of_title(str(row.get("title") or "")), wanted) and is_by(work, [str(row.get("author") or "")]) and FORMATS.get(str(row.get("format") or "").lower())]
     return sorted(fitting, key=lambda row: worth(row, work), reverse=True)[:MOST_ROWS]
 
 
 def ask_catalogues(work: Work, origin: str) -> list[dict[str, Any]]:
-    asked = urllib.parse.urlencode({"catalog": "all", "title": work.titles[0], "author": family_of(work.authors[0])})
-    with urllib.request.urlopen(f"{origin.rstrip('/')}/search?{asked}", timeout=SECONDS) as answer:
-        rows = json.loads(answer.read())
-    return best_of(rows if isinstance(rows, list) else [], work)
+    for family in list(dict.fromkeys(filter(None, map(family_of, work.authors))))[:MOST_ASKED]:
+        asked = urllib.parse.urlencode({"catalog": "all", "title": work.titles[0], "author": family})
+        try:
+            with urllib.request.urlopen(f"{origin.rstrip('/')}/search?{asked}", timeout=SECONDS) as answer:
+                rows = json.loads(answer.read())
+        except urllib.error.HTTPError as refused:
+            if refused.code != TOO_WIDE:
+                raise
+            rows = []
+        if found := best_of(rows if isinstance(rows, list) else [], work):
+            return found
+    return []
 
 
 class Known:

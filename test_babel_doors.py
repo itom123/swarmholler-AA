@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -70,6 +71,28 @@ class Matching(unittest.TestCase):
         self.assertEqual(SHELF.work(found["10000001"][0]), ["garden"])
         self.assertEqual(SHELF.work(found["10000002"][0]), ["atlas"])
         self.assertEqual(SHELF.work(found["10000005"][0]), [])
+
+    def test_a_long_title_may_have_a_few_more_words(self):
+        shelf = Shelf([Book("notes", "Notes on the Northern Mole of 1911", ("Aiko Tanabe",)), Book("guide", "A Student's Short Reading Guide to Notes on the Northern Mole", ("Aiko Tanabe",)), Book("mole", "The Mole of 1911", ("Aiko Tanabe",)), Book("zh", "1911\u5e74\u5317\u65b9\u9632\u6ce2\u5824\u7b14\u8bb0", ("\u7530\u8fb9\u7231\u5b50",))])
+        by = lambda title, author="Aiko Tanabe": shelf.work(Work((title,), (author,), "", "en"))
+        self.assertEqual([by("Notes on the Northern Mole"), by("The Mole"), by("\u5317\u65b9\u9632\u6ce2\u5824\u7b14\u8bb0", "\u7530\u8fb9\u7231\u5b50")], [["notes"], [], ["zh"]])
+
+    def test_the_author_who_is_named_first_is_asked_first(self):
+        items = [person("00000001", "Aiko Tanabe"), person("00000002", "Oskar Lindahl"), work("10000001", "The Ferryman", **{"is": "Lindahl's portrait of Tanabe."})]
+        self.assertEqual(doors.works_of(items, {}, "en", None)["10000001"][0].authors, ("Oskar Lindahl", "Aiko Tanabe"))
+
+    def test_a_search_that_is_too_wide_finds_nothing(self):
+        asked = []
+
+        def refuse(address, timeout):
+            asked.append(address)
+            raise urllib.error.HTTPError(address, 400 if len(asked) < 3 else 500, "", {}, None)
+
+        wanted = Work(("The Ferryman",), ("Oskar Lindahl", "Aiko Tanabe"), "", "en")
+        with patch.object(doors.urllib.request, "urlopen", refuse):
+            self.assertEqual(doors.ask_catalogues(wanted, "http://x/"), [])
+            self.assertRaises(OSError, doors.ask_catalogues, wanted, "http://x/")
+        self.assertEqual([address.rpartition("=")[2] for address in asked], ["lindahl", "tanabe", "lindahl"])
 
     def test_the_best_edition_comes_first(self):
         wanted = Work(("The Winter Garden",), ("Aiko Tanabe",), "", "en")
