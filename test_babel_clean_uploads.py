@@ -25,6 +25,7 @@ os.environ["BABEL_OCR"] = "0"
 from pypdf import PdfReader, PdfWriter  # noqa: E402
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject  # noqa: E402
 
+import backlog  # noqa: E402
 import cut_lane  # noqa: E402
 import details  # noqa: E402
 import library_files  # noqa: E402
@@ -268,6 +269,25 @@ class Cutting(unittest.TestCase):
             self.assertEqual(self.conn.execute("SELECT status FROM page_cuts WHERE sha256=?", (old,)).fetchone()[0], "whole")
             self.conn.execute("DELETE FROM items")
             self.conn.execute("DELETE FROM page_cuts")
+
+    def test_a_database_export_waits_for_a_better_file(self):
+        item_id = self.add()
+        self.assertTrue(self.step({"whole": "single pages", "marks": True}))
+        item = self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        self.assertEqual(backlog.attention(item, "succeeded", None, None), {"why": "pages", "missing": []})
+        held = self.conn.execute(cut_lane.HOLDERS, (self.stored(item_id)["sha256"],)).fetchone()
+        better = Path(tempfile.mkdtemp(dir=_TMP)) / "better.pdf"
+        page_cut.write(server.UPLOADS / item_id / "original.pdf", better, {0: 0.5})
+        cut_lane.exchange(self.conn, server.DATA_DIR, held, better, cut_lane.digest(better), 5)
+        self.conn.execute("UPDATE items SET authors='[\"A\"]', year=2000, publisher='P' WHERE id=?", (item_id,))
+        item = self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        self.assertIsNone(backlog.attention(item, "succeeded", None, None))
+
+    def test_export_marks_are_many_on_most_pages(self):
+        marks = "a line\r\nPage Break 12\r\nPage 12\r\nPage xiv\r\nwords"
+        for texts, wanted in (([marks] * 8, True), ([marks] * 4 + ["plain"] * 4, False), (["words\r\nPage 12"] * 8, False), (["see page 12 and page 13"] * 8, False), ([], False)):
+            with self.subTest(texts[:1]):
+                self.assertEqual(page_cut.is_full_of_marks(texts), wanted)
 
     def test_a_failed_cut_changes_nothing_and_ends(self):
         item_id = self.add()

@@ -144,7 +144,7 @@ An entry waits as **Needs review** only if it has no title of its own and the mo
 
 #### The backlog
 
-`backlog.py` says for each entry what is open: the title is not clear, the file does not open, its format or text cannot be read, a service was away, or author, year, publisher or journal are missing. A whole issue of a journal needs no author. The page **Worker** shows only these entries. `POST /api/v2/admin/worker/entries` with `ids` and `action` does one of three things for up to 2,000 entries: `retry` reads them again, `complete` says that nothing is missing (`extra.complete`), and `reopen` takes this back.
+`backlog.py` says for each entry what is open: the title is not clear, the file does not open, its format or text cannot be read, its pages are full of export marks, a service was away, or author, year, publisher or journal are missing. A whole issue of a journal needs no author. The page **Worker** shows only these entries. `POST /api/v2/admin/worker/entries` with `ids` and `action` does one of three things for up to 2,000 entries: `retry` reads them again, `complete` says that nothing is missing (`extra.complete`), and `reopen` takes this back.
 
 **Online details must belong to the same edition.** A record found by ISBN must have the same title and must not contradict the year or publisher that the book gives. Without an ISBN, the title and author must be the same and two catalogues must agree. In all other cases the field stays empty: a gap is better than a wrong detail. `items.extra.details_from` names the source of each such field. The catalogues receive only an ISBN, a DOI, or a title and author.
 
@@ -242,6 +242,8 @@ On 46 real sets, the lane found all 385 books and lost no word. On the library o
 4. **Exchange.** The original goes to `data/uncut-originals/<sha256>.pdf`. `items.extra.replaced_file` and the audit log name it. Notes of readers follow the [rules for a new edition](../docs/READER.md#a-new-edition-of-a-file).
 
 The table `page_cuts` has one row for each file: `cut`, `whole` with the reason, or `failed` after 3 attempts. It also knows the cut copy of an original, so the same upload does not make a second entry. Files that were in the library when the table was made are marked `whole` and are not touched.
+
+**Export marks.** Some PDFs are a printout of a text database: lines such as "Page Break 12" and "Page 12" stand between the words. For a file that stays whole, `page_cut.py` reads 8 pages. If they have 3 or more such lines for each page, and more than half of the pages have one, the entry gets `items.extra.export_marks`, and the page **Worker** shows it as "Pages hard to read". A new file for the entry or **Mark as complete** ends this. On 2,148 PDFs of the library, this found the 13 damaged files and no other.
 
 On 377 files that were sorted by eye, the decision had no wrong cut and found 9 of 10 two-page books. `BABEL_PAGE_CUT=0` sets it to off. It needs the OCR engine, so `BABEL_OCR=0` also stops it.
 

@@ -200,6 +200,7 @@ export const AD = {
       file: 'File does not open',
       format: 'Unknown format',
       no_text: 'No readable text',
+      pages: 'Pages hard to read',
       service: 'Service was away',
       authors: 'No author',
       year: 'No year',
