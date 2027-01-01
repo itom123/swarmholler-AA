@@ -902,6 +902,32 @@ CREATE TABLE IF NOT EXISTS tablet_keys (
   can_send     INTEGER NOT NULL DEFAULT 0 CHECK (can_send IN (0, 1))
 );
 
+CREATE TABLE IF NOT EXISTS agent_keys (
+  id              TEXT PRIMARY KEY,
+  user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name            TEXT NOT NULL,
+  key_hash        TEXT NOT NULL UNIQUE,
+  client          TEXT,
+  may_look_beyond INTEGER NOT NULL DEFAULT 0 CHECK (may_look_beyond IN (0, 1)),
+  created_at      TEXT NOT NULL,
+  last_used_at    TEXT,
+  revoked_at      TEXT
+);
+
+CREATE INDEX IF NOT EXISTS agent_keys_user ON agent_keys(user_id);
+
+CREATE TABLE IF NOT EXISTS answers (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agent_id   TEXT REFERENCES agent_keys(id) ON DELETE SET NULL,
+  question   TEXT NOT NULL,
+  finds      TEXT NOT NULL CHECK (json_valid(finds) AND json_type(finds) = 'array'),
+  created_at TEXT NOT NULL,
+  seen_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS answers_user ON answers(user_id, created_at);
+
 CREATE TRIGGER IF NOT EXISTS file_sums_go_with_the_last_file AFTER DELETE ON item_files
 WHEN NOT EXISTS (SELECT 1 FROM item_files WHERE sha256 = OLD.sha256)
 BEGIN

@@ -42,6 +42,8 @@ import backlog  # noqa: E402
 import beta  # noqa: E402
 import beyond  # noqa: E402
 import book_pages  # noqa: E402
+import desk  # noqa: E402
+import desk_keys  # noqa: E402
 import doors  # noqa: E402
 import covers  # noqa: E402
 import instance_lock  # noqa: E402
@@ -1564,6 +1566,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v2/health" and method == "GET" and self.is_direct_local():
                 self.send_health()
                 return
+            if path == "/api/v2/mcp":
+                self.with_db(lambda conn: desk.speak(self, conn, method, HERE))
+                return
             if path.startswith("/api/v2/"):
                 self.require_csrf()
                 self.handle_api(method, path[len("/api/v2"):], query)
@@ -2024,6 +2029,7 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE users SET password_hash=?, updated_at=? WHERE id=?", (ARGON.hash(pw), now_iso(), row["user_id"]))
             conn.execute("UPDATE password_reset_tokens SET used_at=? WHERE id=?", (now_iso(), row["id"]))
             conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), row["user_id"]))
+            desk_keys.revoke_all(conn, row["user_id"], now_iso())
             audit(conn, row["user_id"], "password.reset.complete", "user", row["user_id"])
             conn.commit()
             self.send_json(200, {"ok": True})
@@ -2348,6 +2354,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, book_pages.answer(DATA_DIR, conn, u, query.get("q", ""), query.get("but", "")))
             return
 
+        if path.startswith("/desk/"):
+            desk.handle(self, conn, self.require_user(conn), method, path.removeprefix("/desk"), HERE)
+            return
+
         if path == "/doors":
             doors.handle(self, conn, self.require_user(conn), method, HERE)
             return
@@ -2630,6 +2640,7 @@ class Handler(BaseHTTPRequestHandler):
                 if st == "suspended":
                     conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), uid))
                     tablet.revoke_all(conn, uid, now_iso())
+                    desk_keys.revoke_all(conn, uid, now_iso())
                 audit(conn, u["id"], "user.suspend" if st == "suspended" else "user.reactivate", "user", uid); conn.commit(); self.send_json(200, {"ok": True}); return
             if action == "role":
                 role = str(body.get("role", ""))

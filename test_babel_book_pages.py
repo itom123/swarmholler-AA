@@ -88,6 +88,17 @@ class TheSearch(Made):
         self.assertEqual(self.found("\u7b3c\u706f"), [])
         self.assertEqual(self.found("\u706f\u7b3c\u6e2f\u53e3")[0][0], "c")
 
+    def test_a_star_stands_for_each_ending(self):
+        self.assertEqual([name for name, _, _ in self.found("lant* harb*")], [name for name, _, _ in self.found("lantern harbour")])
+        self.assertEqual(self.found("lant harb"), [])
+        self.assertEqual(sorted(self.found("lant*")), sorted(self.found("lantern")))
+
+    def test_the_closest_pages_if_none_has_all_words(self):
+        search = Search(self.conn, None)
+        self.assertEqual(search.find("lantern trim zeppelin"), [])
+        self.assertEqual([one.sha256 for one in search.nearly("lantern trim zeppelin")][0], "a")
+        self.assertEqual(search.nearly("zeppelin"), [])
+
     def test_words_that_stand_together_come_first(self):
         self.assertEqual(self.found("the trim of a lantern")[0], ("a", 2, "lantern we trim"))
         self.assertEqual(self.found("harbour closed"), [("b", 2, "harbour closed")])

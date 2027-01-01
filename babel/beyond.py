@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import deep_index
+import published
 import reading_shelf
 import translator
 from plain_title import plain
@@ -43,7 +44,7 @@ def tidy(text: Any, most: int) -> str:
 
 
 def is_published(item: sqlite3.Row) -> bool:
-    return item["visibility"] == "public" or any(str(item[name] or "").strip() for name in ("isbn", "doi", "publisher", "issn"))
+    return item["visibility"] == "public" or not published.is_known_thesis(item) and any(str(item[name] or "").strip() for name in ("isbn", "doi", "publisher", "issn"))
 
 
 def authors_of(item: sqlite3.Row) -> list[str]:

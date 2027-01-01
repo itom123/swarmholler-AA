@@ -10,13 +10,15 @@ This is the inner ring of a search. A question goes outward: this book, your oth
 - **In the reader**, under the finds of the open book. Each row has the cover of the other book. A tap opens it at the line.
 - If the open book has more than four finds, its list can be very long. Then a glass button with the covers of the other books stands at the lower edge. A press puts the list of this book away and shows the other books. The button then has the cover of the open book, and the next press goes back.
 
+[Agents](AGENT_DESK.md) of a member use the same search.
+
 There is no switch and no text that explains it. Each find shows the line that matched. A book without such a line is not shown.
 
 ## Which words find what
 
 | Question | What the search does |
 | --- | --- |
-| One or more words | The words as typed come first. Then pages on which they stand near each other. Then pages that have all of them. Small words such as "the" do not count, except in the words as typed. The last word can be the start of a word. |
+| One or more words | The words as typed come first. Then pages on which they stand near each other. Then pages that have all of them. Small words such as "the" do not count, except in the words as typed. The last word can be the start of a word. A star stands for each ending, in each word: `fail* lamp`. |
 | Words in quotation marks, or six words or more | The line must stand on the page. If no page has it, one wrong or missing word is permitted. |
 | Chinese and Japanese | Each two signs that stand together are one word of the index, so that a word needs no spaces around it. If a longer run is not found, its parts are looked for. |
 

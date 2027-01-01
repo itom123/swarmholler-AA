@@ -9,6 +9,7 @@ import { jacketOf } from './cloth'
 import { doorJacket, doorOf, doorPicture, doorSpine, enter, fetchDoor, volumesOf, type DoorCard, type Volume } from './doors'
 import { printJacket } from './jacket'
 import { noteOf, type Citation } from './citation'
+import type { Place } from './agent-desk'
 import { openOwn, ownCards, ownPicture, type OwnCard } from './own-books'
 import type { PageFind, Spot } from './book-pages'
 import { artOf, coverPath, LARGEST } from './covers'
@@ -164,9 +165,9 @@ const REST_MS = 10 * 60_000
 const OUTSIDE: ReadonlySet<string> = new Set(['http:', 'https:', 'mailto:'])
 const NO_WAY = { walk: 0, of: null, share: 0 }
 const SHUT: ReaderView = { address: null, ready: false, failed: false, open: null, arriving: null, way: NO_WAY, making: false, trouble: null, room: null, settled: null, lights: null, leaving: null }
-const NOWHERE: Place = { shown: false, id: null, book: null }
+const NOWHERE: Stand = { shown: false, id: null, book: null }
 
-type Place = { shown: boolean; id: string | null; book: Book | null }
+type Stand = { shown: boolean; id: string | null; book: Book | null }
 
 let view = SHUT
 let engine: Engine | null = null
@@ -417,7 +418,7 @@ function setOut(far: boolean) {
   walks += 1
 }
 
-function follow({ shown, id, book }: Place) {
+function follow({ shown, id, book }: Stand) {
   if (!shown || !book) {
     if (view.way !== NO_WAY) set({ way: NO_WAY })
     return
@@ -430,7 +431,7 @@ function follow({ shown, id, book }: Place) {
   set({ way: { walk: walks, of: book.id, share: far && part === null && !share ? null : share } })
 }
 
-export function go(next: Place) {
+export function go(next: Stand) {
   place = next
   clearTimeout(resting)
   const { shown, book } = next
@@ -548,6 +549,10 @@ export function openAt(item: Item, page: number) {
 export function openAtLine(item: Item, line: string, spot: Spot = {}) {
   wanted = { name: readingName(item), ...spot, line }
   openBook(item)
+}
+
+export function aimAt(item: Item, { page, line }: Place) {
+  wanted = { name: readingName(item), page, line: line || undefined }
 }
 
 export function openArrival(arrival: Arrival) {

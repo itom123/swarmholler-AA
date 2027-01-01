@@ -54,6 +54,15 @@ function asList(value: unknown): string[] {
   return []
 }
 
+const THESIS = /^(?:an? )?(?:\w+ (?:university|college) )?(?:doctoral|ph\.?\s?d\.?|d\.?phil\.?|m\.?phil\.?|master['’]?s) (?:thesis|dissertation)\b/i
+
+export const isThesis = ({ extra, meta }: Item): boolean => !!extra?.thesis_file || [meta.subtitle, meta.description].some((said) => THESIS.test(said ?? ''))
+
+export function mayLeave(item: Item): boolean {
+  const { isbn, doi, publisher, issn } = uploadMeta(item)
+  return item.visibility === 'public' || !isThesis(item) && [isbn, doi, publisher, issn].some((value) => !!value?.trim())
+}
+
 export function uploadMeta(item: Item): ItemMeta {
   const meta = { ...item.meta } as Record<MetaField, unknown>
   const suggested = item.suggestion?.fields as Record<string, unknown> | undefined

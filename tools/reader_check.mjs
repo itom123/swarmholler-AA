@@ -2283,6 +2283,33 @@ async function own() {
     const at = await settled(page, pdf)
     return [same('the book', all.map(([title]) => title), [pdf.title]), same('the page', at.page, knownPlace.page)]
   })
+  await check('an address with a line opens the book there', async () => {
+    await page.visit(`/read/${pdf.id}?page=${knownPlace.page}&line=${encodeURIComponent(knownPlace.line)}`)
+    const at = await settled(page, pdf)
+    return [same('the page', at.page, knownPlace.page), same('the address', await page.run(() => location.pathname + location.search), `/read/${pdf.id}`)]
+  })
+  await check('an agent lays an answer on the shelf, and its line opens the book', async () => {
+    const question = 'Which book has this line?'
+    const answer = await page.run(async (book, line, question) => {
+      const { viewerId } = (await (await fetch('/api/v2/client-state')).json()).state
+      const csrf = /(?:^|; )babel_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? ''
+      const ask = async (path, body, headers) => (await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })).json()
+      const { key } = await ask('/api/v2/desk/agents', { name: 'Claude Code', mayLookBeyond: false }, { 'X-CSRF-Token': decodeURIComponent(csrf), 'X-Library-Account': String(viewerId) })
+      const tool = async (name, said) => (await ask('/api/v2/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: said } }, { Authorization: `Bearer ${key}` })).result
+      const found = await tool('find_lines', { words: [`"${line}"`] })
+      const refused = await tool('lay_on_the_shelf', { question, finds: [{ book, line: 'This line stands in no book of the library at all.', reason: 'It is made up.' }] })
+      const laid = await tool('lay_on_the_shelf', { question, finds: [{ book, line, reason: 'It has the line.' }] })
+      return { found: found.structuredContent.lines.map((one) => one.book), refused: refused.isError === true, address: laid.structuredContent?.address }
+    }, pdf.id, knownPlace.line, question)
+    const address = new URL(answer.address)
+    await page.visit(address.pathname + address.search)
+    const shown = await page.until('the answer', () => { const at = document.querySelector('.answer[data-open="true"]'); return at?.querySelector('.find__title') && [at.querySelector('.answer__words').textContent, at.querySelector('.find__title').textContent, at.querySelector('.find__reason').textContent] }, { ms: SLOW_MS })
+    await wait(900)
+    await page.picture('answer')
+    await page.tap('the find', () => { const at = document.querySelector('.find__open'); at?.scrollIntoView({ block: 'center', behavior: 'instant' }); return at })
+    const at = await settled(page, pdf)
+    return [same('the search of the agent', answer.found, [pdf.id]), same('a line that is in no book', answer.refused, true), same('the answer', shown, [question, pdf.title, 'It has the line.']), same('the page', at.page, knownPlace.page)]
+  })
   tell('no errors in our other books', page.problems.filter((text) => !EXPECTED.test(text)))
   await page.close()
   const small = await Page.open({ width: 360, height: 740, phone: true, theme: 'dark' })

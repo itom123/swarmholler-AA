@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Mapping
+from typing import Any
 
 import catalogue
 import imprint
@@ -21,6 +24,7 @@ NAMES_ITSELF = re.compile(
 )
 SAID_TO_BE = re.compile(r"(?i)(?:an? )?(?:\w+ (?:university|college) )?(?:doctoral|ph\.?\s?d\.?|d\.?phil\.?|m\.?phil\.?|master['’]?s) (?:thesis|dissertation)\b")
 CHINESE_THESIS = re.compile(r"(?=.*(?:[博硕碩]士(?:学位|學位)?|学位|學位)\s?[论論]\s?文)(?=.*(?:指导教师|指導教授|指导老师|导师|研究生|学号|學號|申请|申請|学科|答辩|授予))")
+MARK_OF_THESIS = "thesis_file"
 LONGEST_TITLE_PAGE, LONGEST_COVER, AT_THE_TOP, TITLE_PAGES = 1500, 300, 12, 8
 STUDY = re.compile(
     r"(?i)\b(?:(?:doctoral|ph\.?\s?d\.?|master'?s|m\.?phil|undergraduate) (?:thesis|dissertation)|module (?:handbook|outline|programme|leader|code)|course(?:work)? (?:handbook|guidelines|outline)|learning outcomes|marking criteria|submission deadline|"
@@ -55,6 +59,10 @@ def is_thesis(pages: list[str]) -> bool:
 
 def calls_itself_a_thesis(*details: str | None) -> bool:
     return any(SAID_TO_BE.match(said or "") for said in details)
+
+
+def is_known_thesis(item: Mapping[str, Any]) -> bool:
+    return MARK_OF_THESIS in json.loads(item["extra"] or "{}") or calls_itself_a_thesis(item["subtitle"], item["description"])
 
 
 def spoken(value: str) -> str:

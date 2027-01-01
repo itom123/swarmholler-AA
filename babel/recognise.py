@@ -17,6 +17,7 @@ import beyond
 import book_pages
 import catalogue
 import doors
+import published
 import scholarly_lookup
 from book_pages import SENTENCE, UNIT, Search
 from plain_title import plain
@@ -300,7 +301,7 @@ def article_of(doi: str) -> dict[str, Any] | None:
 
 
 def may_leave(item: sqlite3.Row) -> bool:
-    return item["kind"] == "book" or beyond.is_published(item)
+    return beyond.is_published(item) or item["kind"] == "book" and not published.is_known_thesis(item)
 
 
 def pages_of(index: sqlite3.Connection, sha256: str) -> list[tuple[int, str]]:
