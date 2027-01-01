@@ -186,7 +186,7 @@ It passed on the authoring machine with headless Chrome against a local fixture:
 
 - The CLI has not been exercised against a live authenticated Ebook Central account from the repository. The operator login is the missing live step.
 - The full repository suite on the authoring machine passed five of six shards. One unrelated `test_babel_excerpts` assertion failed only inside the parallel shard and passed when run alone; no excerpt code was changed.
-- Search pagination parameter is `page`; the public surface does not document it. The fixture supports it. If the institution's reader uses a different token, the search page link extractor still detects `has_more`, but page two may need an adapter.
+- Live Ebook Central paginates the search SPA with the `Next Page` control and updates its hash `pageNo`. The CLI advances by clicking the visible enabled control; it does not rely on a server query parameter named `page`. The fixture covers the same click path.
 - Zoom-in clicks require the reader's zoom button. If a proxy omits it, set `zoom_steps` to zero and rely on the tier loaded at the current zoom; the CLI does not upscale.
 - The CLI calls page images sequentially. Large books take time and the browser context is one Chrome instance; the adapter serialises CLI calls with a process lock.
 - The browser still renders page images during the walk and the PDF stage holds the ordered image list in memory. The final production path should stream page bytes into the PDF writer.

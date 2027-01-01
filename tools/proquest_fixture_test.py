@@ -78,10 +78,14 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if not self.authenticated():
                 self.login_page()
                 return
-            page = int((query.get("page") or ["1"])[0])
-            ids = ["2002"] if page == 2 else ["2001", "2002"]
+            ids = ["2001", "2002"]
             links = "".join(f'<li class="pub-list-item"><div class="pub-list-item-description"><a href="detail.action?docID={doc_id}">{BOOKS[doc_id]["title"]}</a></div></li>' for doc_id in ids)
-            next_link = '<a class="next" href="search.action?query=synthetic&page=2">Next</a>' if page == 1 else ""
+            second = '<li class="pub-list-item"><div class="pub-list-item-description"><a href="detail.action?docID=2002">Synthetic Book Two</a></div></li>'
+            next_link = (
+                '<a id="next-page" aria-label="Next Page" href="#">Next Page</a>'
+                "<script>document.getElementById('next-page').addEventListener('click', function (event) {"
+                "event.preventDefault(); document.querySelector('ul').innerHTML = " + json.dumps(second) + "; this.remove(); });</script>"
+            )
             html = f"<!doctype html><title>Search</title><ul>{links}</ul>{next_link}"
             self.send_body(200, html.encode(), "text/html")
             return

@@ -321,6 +321,41 @@ def extract_search_anchors(page) -> tuple[list[dict], bool]:
     return list(result.get("rows") or []), bool(result.get("has_more"))
 
 
+def advance_search_page(page, target: int) -> int:
+    current = 1
+    while current < target:
+        next_links = page.locator("a[aria-label='Next Page']")
+        clicked = False
+        before_rows, _ = extract_search_anchors(page)
+        before_ids = [row.get("doc_id") for row in before_rows]
+        for index in range(next_links.count()):
+            link = next_links.nth(index)
+            try:
+                classes = str(link.get_attribute("class") or "")
+                if not link.is_visible() or link.is_disabled() or link.get_attribute("aria-disabled") == "true" or "disabled" in classes.split():
+                    continue
+                link.click(timeout=4000)
+                clicked = True
+                break
+            except Exception:
+                continue
+        if not clicked:
+            break
+        changed = False
+        started = time.monotonic()
+        while time.monotonic() - started < 8.0:
+            page.wait_for_timeout(250)
+            after_rows, _ = extract_search_anchors(page)
+            after_ids = [row.get("doc_id") for row in after_rows]
+            if after_ids and after_ids != before_ids:
+                changed = True
+                break
+        if not changed:
+            break
+        current += 1
+    return current
+
+
 def command_login(args: argparse.Namespace) -> dict:
     from playwright.sync_api import sync_playwright
     root = data_dir(args.data_dir)
@@ -413,12 +448,13 @@ def command_status(args: argparse.Namespace) -> dict:
             context = launch_context(playwright, root, headless=True)
             try:
                 valid = verify_authenticated(context, str(state["base_url"]))
+                if valid:
+                    save_storage(context, root)
             finally:
                 context.close()
         if valid:
             state["verified_at"] = now()
             atomic_json(state_path(root), state)
-            save_storage(context, root)
         return {"ok": True, "signed_in": valid, "library": state.get("library"), "base_url": state.get("base_url"), "verified": True}
     return {"ok": True, "signed_in": True, "library": state.get("library"), "base_url": state.get("base_url"), "verified": False}
 
@@ -439,16 +475,14 @@ def command_search(args: argparse.Namespace) -> dict:
         context = launch_context(playwright, root, headless=True)
         try:
             page = open_page(context)
-            query_params = {"query": query}
-            if page_number > 1:
-                query_params["page"] = str(page_number)
-            page.goto(action_url(base, "search.action", query_params), wait_until="domcontentloaded", timeout=45000)
+            page.goto(action_url(base, "search.action", {"query": query}), wait_until="domcontentloaded", timeout=45000)
             try:
                 page.wait_for_selector(RESULT_SELECTOR, timeout=6000)
             except Exception:
                 page.wait_for_timeout(1200)
             if page_login_required(page):
                 raise CliError("signed_out", "The ProQuest profile is signed out. Run the login command again.")
+            reached_page = advance_search_page(page, page_number)
             anchors, has_more = extract_search_anchors(page)
             anchors = anchors[:limit]
             rows = []
@@ -461,7 +495,7 @@ def command_search(args: argparse.Namespace) -> dict:
                 "ok": True,
                 "source": "proquest",
                 "query": query,
-                "page": page_number,
+                "page": reached_page,
                 "rows": rows,
                 "has_more": has_more,
                 "generated_at": now(),
