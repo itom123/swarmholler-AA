@@ -1,6 +1,6 @@
 # ProQuest Ebook Central live source
 
-Status: open-PR candidate on `feat/proquest-auto-search`. No push, merge or deployment.
+Status: live since 1 January 2027, for all members. The owner decided this on that day.
 
 ## What this adds
 
@@ -31,7 +31,7 @@ Useful public evidence:
 
 ## Login is the only manual step
 
-Install the optional CLI dependencies once:
+Install the optional CLI dependencies once, into the `.venv` of the live folder. The library service runs the CLI with its own Python, so another environment does not help:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r tools\requirements-proquest.txt
@@ -70,6 +70,8 @@ The login command writes:
 - `<data-dir>/chrome-profile/` — persistent browser profile. Keep private.
 
 The default data directory is `~/.swarmholler/proquest`. Override it with `SWARMHOLLER_PROQUEST_DATA` or `--data-dir`.
+
+**The service does not open the profile.** Searches and downloads start a fresh headless browser with `storage.json`. The service runs without a signed-in Windows user, and Chrome can then not read a profile that it encrypted for that user. Only `login` uses the profile. Each successful call saves the session again, so it stays fresh.
 
 The profile is only for the operator. Do not copy it into the repository, a release folder or a member device.
 
@@ -146,7 +148,7 @@ Without `confirm: true`, the API returns `412 confirm_required`. A valid job ent
 
 Babel exposes the same settings through `/api/v2/admin/proquest*`.
 
-Flags default to enabled for a pilot. Set both switches to false before exposing the service beyond the operator if the source must be off. The flags file is `proquest_live.json` in the data root. Environment overrides:
+Both switches are on by default. Set them to false to take the source away from all members. The flags file is `proquest_live.json` in the data root. Environment overrides:
 
 - `SWARMHOLLER_PROQUEST_FLAGS`
 - `SWARMHOLLER_PROQUEST_CACHE`
@@ -183,13 +185,22 @@ It passed on the authoring machine with headless Chrome against a local fixture:
 - Detail refresh.
 - Full reader walk from a roman-numeral start page through cover to six synthetic pages; zoom clicks; page-order retention; final PDF has 6 pages and 900×1350 image XObjects for every page.
 
+## How the service calls the CLI
+
+- `proquest_live.py` starts `proquest_cli.py` from its own release, with `--data-dir` **before** the command. It reads the login from the same folder that `login` writes.
+- Searches take turns. A search that waits for 30 seconds answers `busy`, or shows its saved results.
+- The status and a download do not wait for a search, and a search does not wait for a download.
+- ProQuest shows 10 results on a page. `page_size` says this, also if `max_rows` is larger.
+- `test_proquest_live.py` runs the real command line and gives each call of the adapter to the parser of the CLI. Keep these tests: a made-up runner accepted calls that the CLI refuses.
+
+One real search on 1 January 2027 took 7 seconds. No real download was tried.
+
 ## Limits and next review points
 
-- The CLI has not been exercised against a live authenticated Ebook Central account from the repository. The operator login is the missing live step.
 - The full repository suite on the authoring machine passed five of six shards. One unrelated `test_babel_excerpts` assertion failed only inside the parallel shard and passed when run alone; no excerpt code was changed.
 - Live Ebook Central paginates the search SPA with the `Next Page` control and updates its hash `pageNo`. The CLI advances by clicking the visible enabled control; it does not rely on a server query parameter named `page`. The fixture covers the same click path.
 - Zoom-in clicks require the reader's zoom button. If a proxy omits it, set `zoom_steps` to zero and rely on the tier loaded at the current zoom; the CLI does not upscale.
-- The CLI calls page images sequentially. Large books take time and the browser context is one Chrome instance; the adapter serialises CLI calls with a process lock.
+- The CLI calls page images sequentially. Large books take time and the browser context is one Chrome instance; the adapter lets searches take turns.
 - The browser still renders page images during the walk and the PDF stage holds the ordered image list in memory. The final production path should stream page bytes into the PDF writer.
 - ProQuest results are functional inside the Copies lane. `on` shows Many Copies only; `deep` adds ProQuest and starts its search; `off` hides Copies. The stage persists under `swarmholler.copiesMode`. A change to `deep` after a search waits 0.8 seconds before it asks ProQuest, so that a press through to `off` does not start a browser. ProQuest cards offer Download plus Open on ProQuest. It does not add vault-specific Deed flows yet; `onQueued` hands the job to the existing Downloads flow.
 - The ProQuest profile, storage state and downloaded PDFs must stay outside this public repository. Tests generate only synthetic pages in temporary directories.

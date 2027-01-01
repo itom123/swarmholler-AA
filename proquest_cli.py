@@ -26,6 +26,8 @@ PAGE_CHANGE_TIMEOUT = 3.0
 PAGE_STABLE_SECONDS = 0.35
 NOOP_RETRIES = 2
 MAX_PAGES = 5000
+VIEWPORT = {"width": 1440, "height": 1000}
+BROWSER_ARGS = ["--disable-blink-features=AutomationControlled"]
 DEFAULT_DPI = 262.0
 EXIT_CODES = {"ok": 0, "usage": 2, "signed_out": 3, "network": 4, "upstream": 5, "bad_output": 6, "timeout": 7, "cancelled": 130}
 
@@ -202,8 +204,8 @@ def launch_context(playwright, root: Path, headless: bool):
         "user_data_dir": str(profile),
         "headless": headless,
         "accept_downloads": True,
-        "viewport": {"width": 1440, "height": 1000},
-        "args": ["--disable-blink-features=AutomationControlled"],
+        "viewport": VIEWPORT,
+        "args": BROWSER_ARGS,
     }
     try:
         context = playwright.chromium.launch_persistent_context(channel="chrome", **options)
@@ -212,6 +214,19 @@ def launch_context(playwright, root: Path, headless: bool):
             context = playwright.chromium.launch_persistent_context(**options)
         except Exception as second:
             raise CliError("browser", f"Could not launch Chrome or bundled Chromium: {first}; {second}") from second
+    apply_storage(context, root)
+    return context
+
+
+def open_session(playwright, root: Path):
+    try:
+        browser = playwright.chromium.launch(channel="chrome", headless=True, args=BROWSER_ARGS)
+    except Exception as first:
+        try:
+            browser = playwright.chromium.launch(headless=True, args=BROWSER_ARGS)
+        except Exception as second:
+            raise CliError("browser", f"Could not launch Chrome or bundled Chromium: {first}; {second}") from second
+    context = browser.new_context(accept_downloads=True, viewport=VIEWPORT)
     apply_storage(context, root)
     return context
 
@@ -448,7 +463,7 @@ def command_status(args: argparse.Namespace) -> dict:
     if args.verify:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as playwright:
-            context = launch_context(playwright, root, headless=True)
+            context = open_session(playwright, root)
             try:
                 valid = verify_authenticated(context, str(state["base_url"]))
                 if valid:
@@ -475,7 +490,7 @@ def command_search(args: argparse.Namespace) -> dict:
     page_number = max(1, int(args.page or 1))
     limit = max(1, min(int(args.limit or 20), 50))
     with sync_playwright() as playwright:
-        context = launch_context(playwright, root, headless=True)
+        context = open_session(playwright, root)
         try:
             page = open_page(context)
             page.goto(action_url(base, "search.action", {"query": query}), wait_until="domcontentloaded", timeout=45000)
@@ -516,7 +531,7 @@ def command_detail(args: argparse.Namespace) -> dict:
     base = str(state["base_url"])
     doc_id = validate_doc_id(args.id)
     with sync_playwright() as playwright:
-        context = launch_context(playwright, root, headless=True)
+        context = open_session(playwright, root)
         try:
             page = open_page(context)
             page.goto(action_url(base, "detail.action", {"docID": doc_id}), wait_until="domcontentloaded", timeout=45000)
@@ -894,7 +909,7 @@ def command_download(args: argparse.Namespace) -> dict:
         output.unlink()
     zoom_steps = max(0, min(int(args.zoom_steps), 12))
     with sync_playwright() as playwright:
-        context = launch_context(playwright, root, headless=True)
+        context = open_session(playwright, root)
         try:
             page = open_page(context)
             page.goto(action_url(base, "reader.action", {"docID": doc_id}), wait_until="domcontentloaded", timeout=45000)

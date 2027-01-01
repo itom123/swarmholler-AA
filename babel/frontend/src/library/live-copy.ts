@@ -134,6 +134,7 @@ export const PQ = {
     disabled: 'ProQuest is turned off.',
     signed_out: 'ProQuest needs a new sign-in. Ask an admin.',
     rate_limited: 'Wait a moment before searching again.',
+    busy: 'ProQuest is busy. Try again in a moment.',
     timeout: 'ProQuest took too long.',
     silent: 'ProQuest did not answer.',
   } as Record<string, string>,
