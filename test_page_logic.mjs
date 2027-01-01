@@ -541,7 +541,7 @@ test('repositories come before files, and each match has its own key', () => {
   assert.deepEqual([splitPath('src/deep/a.py'), splitPath('a.py')], [{ folder: 'src/deep', name: 'a.py' }, { folder: '', name: 'a.py' }])
 })
 
-const { nextIndex, readChoice, readDeep, saveChoice, saveDeep, shownSections, turn } = await from('section-filter')
+const { nextCopies, nextIndex, readChoice, readCopiesMode, readDeep, saveChoice, saveCopiesMode, saveDeep, shownSections, turn } = await from('section-filter')
 const { moneyLeft, moneySpent } = await from('money')
 const SECTIONS = ['sec-library', 'sec-notes', 'sec-github', 'sec-zlib', 'sec-copies', 'sec-index']
 
@@ -580,6 +580,26 @@ test('the glow is remembered, and is off at first', () => {
   assert.equal(readDeep(shelf), false)
   assert.equal(readDeep(undefined), false)
   assert.equal(readDeep({ getItem: () => { throw new Error('closed') } }), false)
+})
+
+test('Copies is on, glows for library results, is off, and is on again', () => {
+  const walk = (canDeepen, isLast) => [1, 2, 3].reduce((seen) => [...seen, nextCopies(seen.at(-1), canDeepen, isLast)], ['on'])
+  assert.deepEqual(walk(true, false), ['on', 'deep', 'off', 'on'])
+  assert.deepEqual(walk(false, false), ['on', 'off', 'on', 'off'])
+  assert.deepEqual(walk(true, true), ['on', 'deep', 'on', 'deep'], 'the only source is never off')
+})
+
+test('the Copies stage is remembered and defaults to on', () => {
+  const store = new Map()
+  const shelf = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }
+  assert.equal(readCopiesMode(shelf), 'on')
+  saveCopiesMode(shelf, 'deep')
+  assert.equal(readCopiesMode(shelf), 'deep')
+  saveCopiesMode(shelf, 'off')
+  assert.equal(readCopiesMode(shelf), 'off')
+  assert.equal(readCopiesMode({ getItem: () => 'nonsense' }), 'on')
+  assert.equal(readCopiesMode(undefined), 'on')
+  assert.equal(readCopiesMode({ getItem: () => { throw new Error('closed') } }), 'on')
 })
 
 test('money never shows more than is left, and never hides a small cost', () => {

@@ -12,8 +12,9 @@ A local, user-authenticated ProQuest Ebook Central source with a headless CLI an
 - `download_jobs.py` — serial live queue path for `proquest`; reads the cached row, calls the adapter, validates the PDF and publishes it through the normal file-delivery path.
 - `babel/server.py` — adds `proquest` to live job auditing/forwarding and proxies `/api/v2/admin/proquest*` to the local admin endpoints.
 - `babel/frontend/src/library/proquest.ts` and `useProQuest.ts` — functional client for the search and queue routes.
-- `babel/frontend/src/ui/ProQuest.tsx` — functional ProQuest lane using the existing result-card, pager and download patterns.
-- `section-spy.ts`, `section-look.tsx`, `Results.tsx`, `SearchScreen.tsx`, `types.ts` and `live-adapter.ts` — register the `sec-proquest` lane and the `ProQuest` job label.
+- `babel/frontend/src/ui/ProQuest.tsx` — functional ProQuest result block rendered inside the Copies section during the `deep` stage.
+- `section-filter.ts`, `useSections.ts`, `SectionFilter.tsx`, `Results.tsx`, `SearchScreen.tsx`, `types.ts` and `live-adapter.ts` — add the persisted Copies three-stage mode (`off`, `on`, `deep`) and the `ProQuest` job label.
+- `docs/COPIES_UXUI_HANDOVER.md` — visual brief for the next UXUI agent: white monochrome glow, scry/signpost result icon and three-stage Copies chip.
 - `test_proquest_live.py` — adapter/cache/error tests with a fake CLI.
 - `test_proquest_api.py` — HTTP, confirmation gate and job-to-ready-file tests.
 - `tools/proquest_fixture_test.py` — end-to-end Playwright test against a local synthetic Ebook Central fixture, with its own synthetic page images.
@@ -33,7 +34,7 @@ Useful public evidence:
 Install the optional CLI dependencies once:
 
 ```powershell
-.venv\Scripts\python.exe -m pip install -r requirements-proquest.txt
+.venv\Scripts\python.exe -m pip install -r tools\requirements-proquest.txt
 ```
 
 The CLI prefers the installed Chrome executable. If Chrome is not available, install Playwright Chromium with `.venv\Scripts\python.exe -m playwright install chromium`.
@@ -44,23 +45,23 @@ Find the library slug in any reader URL:
 https://ebookcentral.proquest.com/lib/<library-slug>/reader.action?docID=...
 ```
 
-For a proxy host, use the proxy URL and keep its `/lib/<library-slug>/` path. For example, with the pilot institution `rcauk`:
+For a proxy host, use the proxy URL and keep its `/lib/<library-slug>/` path. Example with a placeholder slug:
 
 ```powershell
-.venv\Scripts\python.exe proquest_cli.py login --library rcauk
+.venv\Scripts\python.exe proquest_cli.py login --library <library-slug>
 ```
 
-The command opens the installed Google Chrome in a normal browser window with a dedicated profile. Sign in through RCA's normal SSO/MFA. When the Ebook Central page is open, close that Chrome window. The CLI then verifies the saved session headlessly and records it. This is a normal Chrome window, not a Playwright-controlled page, so Summon links, popups and SSO redirects behave as they do in everyday browsing.
+The command opens the installed Google Chrome in a normal browser window with a dedicated profile. Sign in through the institution's normal SSO/MFA. When the Ebook Central page is open, close that Chrome window. The CLI then verifies the saved session headlessly and records it. This is a normal Chrome window, not a Playwright-controlled page, so Summon links, popups and SSO redirects behave as they do in everyday browsing.
 
 When the institution enters Ebook Central through Summon or another discovery layer, open the login window on that discovery search page and keep `--library` as the ProQuest slug:
 
 ```powershell
-.venv\Scripts\python.exe proquest_cli.py login --library rcauk --entry-url "https://rca.summon.serialssolutions.com/#!/search?pn=1&ho=t&include.ft.matches=f&l=en&q=guattari"
+.venv\Scripts\python.exe proquest_cli.py login --library <library-slug> --entry-url "https://<institution>.summon.serialssolutions.com/#!/search?pn=1&ho=t&include.ft.matches=f&l=en&q=<query>"
 ```
 
-Sign in through RCA Moodle/SSO in that window, open a Summon result and follow its full-text link to Ebook Central, then close the Chrome window. Verification still runs against `https://ebookcentral.proquest.com/lib/rcauk/`; the Summon URL is the entry page only. A deep Summon link with a long token can expire, so use the stable search URL instead.
+Sign in through the institution's SSO in that window, open a Summon result and follow its full-text link to Ebook Central, then close the Chrome window. Verification still runs against `https://ebookcentral.proquest.com/lib/<library-slug>/`; the Summon URL is the entry page only. A deep Summon link with a long token can expire, so use the stable search URL instead.
 
-The direct `--library` command is the preferred first attempt because Ebook Central itself redirects to the RCA login page. The Summon entry is the fallback for institutions whose Ebook Central access only works after a Summon handoff. If an older ProQuest Chrome window is still open, close it before running login again.
+The direct `--library` command is the preferred first attempt because Ebook Central itself redirects to the institutional login page. The Summon entry is the fallback for institutions whose Ebook Central access only works after a Summon handoff. If an older ProQuest Chrome window is still open, close it before running login again.
 
 The login command writes:
 
@@ -190,7 +191,7 @@ It passed on the authoring machine with headless Chrome against a local fixture:
 - Zoom-in clicks require the reader's zoom button. If a proxy omits it, set `zoom_steps` to zero and rely on the tier loaded at the current zoom; the CLI does not upscale.
 - The CLI calls page images sequentially. Large books take time and the browser context is one Chrome instance; the adapter serialises CLI calls with a process lock.
 - The browser still renders page images during the walk and the PDF stage holds the ordered image list in memory. The final production path should stream page bytes into the PDF writer.
-- The functional ProQuest lane is present and typechecks. It reuses the Many Copies card surface and tone, shows only when the source is enabled, and offers Download plus Open on ProQuest. It does not add vault-specific Deed flows yet; `onQueued` hands the job to the existing Downloads flow. A UI/UX pass can replace the copied visual treatment later.
+- ProQuest results are functional inside the Copies lane. `on` shows Many Copies only; `deep` adds ProQuest and starts its search; `off` hides Copies. The stage persists under `swarmholler.copiesMode`. ProQuest cards offer Download plus Open on ProQuest. It does not add vault-specific Deed flows yet; `onQueued` hands the job to the existing Downloads flow. The white-glow and signpost visual treatment is handed off in `docs/COPIES_UXUI_HANDOVER.md`.
 - The ProQuest profile, storage state and downloaded PDFs must stay outside this public repository. Tests generate only synthetic pages in temporary directories.
 
 ## Suggested PR review order
@@ -200,4 +201,4 @@ It passed on the authoring machine with headless Chrome against a local fixture:
 3. `download_jobs.py` / `webapp.py` / `babel/server.py` — mode and route seams.
 4. `babel/frontend/src/library/proquest.ts`, `useProQuest.ts`, `ui/ProQuest.tsx`, and the section registries.
 5. `test_proquest_live.py` / `test_proquest_api.py` / `tools/proquest_fixture_test.py`.
-6. This document and `requirements-proquest.txt`.
+6. This document and `tools/requirements-proquest.txt`.

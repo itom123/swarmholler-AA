@@ -370,7 +370,7 @@ def command_login(args: argparse.Namespace) -> dict:
         profile = root / "chrome-profile"
         profile.mkdir(parents=True, exist_ok=True)
         print(
-            "Normal Chrome is opening with a dedicated ProQuest profile. Complete the RCA sign-in or library handoff. "
+            "Normal Chrome is opening with a dedicated ProQuest profile. Complete the institutional sign-in or library handoff. "
             "When the Ebook Central page is open, close the Chrome window. The CLI will verify the session automatically.",
             file=sys.stderr,
         )
