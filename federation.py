@@ -1,5 +1,6 @@
 import importlib
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 
@@ -8,6 +9,11 @@ from data_home import data_root
 
 ROOT = data_root()
 KNOWN_HERE = 500
+COMPANION = re.compile(
+    r"\b(?:solutions?|answers?|summary|workbook|instructors?|manual|guide|errata|lösungen|corrigés|solucionario)\b"
+    "|решебник|习题|習題|题解|題解|答案|解答|辅导|輔導|해설|풀이|解説"
+)
+MAIN_TITLE = re.compile(r"[:;,.=(\[/：；，。（［【〔·]| [-–—] ")
 LOCAL = {
     "native": "native_aa",
     "books": "swarmholler",
@@ -102,11 +108,54 @@ def local(book_search, catalog, q="", title="", author="", offset=0, limit=40):
     return run(catalog)
 
 
-def closest(rows):
+def holds(title, book):
+    return f" {book} " in f" {title} " or not book.isascii() and book in title
+
+
+def companions(rows, asked=()):
+    from scry_lookup import words_of
+
+    def names(text):
+        return {word for word in words_of(text) if len(word) > 2 or not word.isascii()}
+
+    asked = " ".join(asked)
+    titles = {hit["record_id"]: " ".join(words_of(hit["title"])) for hit in rows}
+    named = {hit["record_id"]: " ".join(words_of(hit["author"])) + " " + titles[hit["record_id"]] for hit in rows}
+    signs = {number: set(COMPANION.findall(title)) for number, title in titles.items()}
+    often = Counter(sign for found in signs.values() for sign in found)
+    usual = {sign for sign, times in often.items() if sign in asked or times > len(titles) / 2}
+    doubtful = {number for number, found in signs.items() if found and not found & usual}
+    books = {
+        (" ".join(words_of(MAIN_TITLE.split(hit["title"])[0])), frozenset(names(hit["author"])))
+        for hit in rows
+        if hit["record_id"] not in doubtful
+    }
+    return {
+        hit["record_id"]
+        for hit in rows
+        if hit["record_id"] in doubtful
+        and any(
+            book and holds(titles[hit["record_id"]], book) and any(holds(named[hit["record_id"]], name) for name in authors)
+            for book, authors in books
+        )
+    }
+
+
+def closest(rows, asked=()):
     from scry_lookup import ALL_WORDS, words_of
 
+    rows = list(rows)
+    beside = companions(rows, asked)
+
     def order(hit):
-        return hit["closeness"] < ALL_WORDS, not hit["has_file"], -hit["closeness"], not hit["title"], len(hit["title"])
+        return (
+            hit["closeness"] < ALL_WORDS,
+            not hit["has_file"],
+            hit["record_id"] in beside,
+            -hit["closeness"],
+            not hit["title"],
+            len(hit["title"]),
+        )
 
     seen = set()
     for hit in sorted(rows, key=order):
@@ -119,7 +168,7 @@ def closest(rows):
 
 
 def remote(q, title, author, limit, family="all", content_type=None, spent=None):
-    from scry_lookup import ScryError, lookup, parse_doi, parse_isbn
+    from scry_lookup import ScryError, lookup, parse_doi, parse_isbn, words_of
 
     if family not in ("all", "held"):
         return lookup(q, title, author, limit, family, content_type, spent)
@@ -142,7 +191,7 @@ def remote(q, title, author, limit, family="all", content_type=None, spent=None)
     groups = [answer for answer in answers if not isinstance(answer, ScryError)]
     if not groups:
         raise answers[0]
-    return list(closest(merge(groups)))[:limit]
+    return list(closest(merge(groups), words_of(f"{q} {title} {author}")))[:limit]
 
 
 def deeper(book_search, q, title, author, limit=60):

@@ -179,6 +179,18 @@ class ScrySearch(unittest.TestCase):
         titles = [hit["title"] for hit in lookup("9780262033848", "", "", 5)]
         self.assertEqual(titles, ["Made-up Algorithms", "Made-up Algorithms, Third Edition", "Puzzle Daily", ""])
 
+    def test_a_usual_title_under_an_isbn_goes_before_a_bundle(self, sql):
+        rows = [row("Tides and Other Seas"), *[row("Tides: A Short History of Water")] * 3]
+        sql.return_value = json.dumps({"rows": rows})
+        self.assertEqual(lookup("9780262033848", "", "", 5)[-1]["title"], "Tides and Other Seas")
+
+    def test_an_empty_title_is_no_match_for_an_author(self, sql):
+        sql.return_value = json.dumps({"rows": []})
+        lookup("", "", "Maker", 5)
+        self.assertNotIn("4*(", sql.call_args.args[0])
+        lookup("", "Tides", "Maker", 5)
+        self.assertIn("4*(", sql.call_args.args[0])
+
     def test_the_order_is_made_from_a_limited_number_of_matches(self, sql):
         sql.return_value = json.dumps({"rows": [row("Invisible Towns", "Ada Maker", close=7)]})
         (hit,) = lookup("", "Invisible Towns", "Maker", 5)
