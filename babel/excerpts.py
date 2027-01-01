@@ -16,6 +16,7 @@ from pathlib import Path
 import server  # isort: skip
 import beta
 import book_text
+import box_lane
 import catalogue
 import cut_lane
 import doubles
@@ -66,9 +67,10 @@ def is_on() -> bool:
 def fill(conn: sqlite3.Connection) -> None:
     now = server.now_iso()
     has_text = "AND EXISTS (SELECT 1 FROM full_texts t WHERE t.made=f.sha256 OR t.sha256=f.sha256 AND t.status IN ('has_text','failed'))" if full_text.is_on() else ""
+    is_no_set = "AND EXISTS (SELECT 1 FROM box_sets b WHERE b.sha256=f.sha256 AND b.status IN ('whole','cut','failed'))" if box_lane.is_on() else ""
     conn.execute(
         "INSERT OR IGNORE INTO text_marks(sha256,available_at,created_at) SELECT f.sha256, ?, ? FROM item_files f JOIN items i ON i.id=f.item_id "
-        f"WHERE f.extension IN ('pdf','epub') AND {IS_READY} AND (f.extension='epub' OR 1=1 {has_text}) GROUP BY f.sha256", (now, now))
+        f"WHERE f.extension IN ('pdf','epub') AND {IS_READY} AND (f.extension='epub' OR 1=1 {has_text}) {is_no_set} GROUP BY f.sha256", (now, now))
     conn.commit()
 
 

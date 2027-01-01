@@ -22,6 +22,7 @@ import httpx
 import jsonschema
 
 import backlog
+import box_lane
 import catalogue
 import chicago_style
 import cover_lane
@@ -758,6 +759,7 @@ def _run_job(conn, job, item, f, path: Path):
 def claim_job(conn):
     now = server.now_iso()
     can_begin = f"AND NOT {format_lane.WAITS_FOR_A_FORM} " if format_lane.is_on() else ""
+    can_begin += f"AND NOT {box_lane.WAITS_FOR_ITS_BOOKS} " if box_lane.is_on() else ""
     row = conn.execute(
         f"{server.LAST_SERVED} SELECT j.* FROM enrichment_jobs j JOIN items i ON i.id=j.item_id LEFT JOIN served ON served.owner_id=i.owner_id "
         f"WHERE j.status='queued' AND j.available_at<=? {can_begin}ORDER BY served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
@@ -812,6 +814,8 @@ def main():
         lanes["original pages"] = pages_lane.make_lane
     if format_lane.is_on():
         lanes["formats"] = format_lane.make_lane
+    if box_lane.is_on():
+        lanes["sets"] = box_lane.make_lane
     if cut_lane.is_on():
         lanes["page cutting"] = cut_lane.make_lane
     if full_text.is_on():

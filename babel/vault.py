@@ -20,6 +20,7 @@ import reading_shelf
 LOG = logging.getLogger("vault")
 
 SECOND_COPY = "the library has this edition in another file"
+CUT_APART = "a set that became its single books"
 MADE_ELSEWHERE = "made into a file for reading"
 INCOMING = ".incoming-"
 STORED = "original"
@@ -159,9 +160,13 @@ def restore(api, conn: sqlite3.Connection, user_id: int, item_id: str) -> None:
     api.audit(conn, user_id, "item.restore", "item", item_id)
 
 
-def kept_instead(conn: sqlite3.Connection, item_id: str) -> sqlite3.Row | None:
+def _said_at_the_end(conn: sqlite3.Connection, item_id: str) -> dict:
     gone = conn.execute("SELECT detail_json FROM audit_log WHERE action='item.delete' AND target_id=? ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()
-    said = json.loads(gone["detail_json"] or "{}") if gone else {}
+    return json.loads(gone["detail_json"] or "{}") if gone else {}
+
+
+def kept_instead(conn: sqlite3.Connection, item_id: str) -> sqlite3.Row | None:
+    said = _said_at_the_end(conn, item_id)
     if said.get("reason") != SECOND_COPY:
         return None
     return conn.execute("SELECT k.* FROM items k JOIN items i ON i.id=? WHERE k.id=? AND k.deleted_at IS NULL AND k.owner_id=i.owner_id", (item_id, said.get("kept"))).fetchone()
@@ -174,6 +179,8 @@ def _own_item(api, conn: sqlite3.Connection, user, sha256: str, from_trash: bool
     ).fetchall():
         if item["deleted_at"] is None:
             return item["id"]
+        if from_trash and _said_at_the_end(conn, item["id"]).get("reason") == CUT_APART:
+            continue
         if from_trash and (kept := kept_instead(conn, item["id"])):
             return kept["id"]
         if from_trash and restorable(api, user, item):
