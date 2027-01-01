@@ -23,6 +23,7 @@ import jsonschema
 
 import backlog
 import box_lane
+import book_pages_lane
 import catalogue
 import chicago_style
 import cover_lane
@@ -832,6 +833,8 @@ def main():
         lanes["excerpts"] = excerpts.make_lane
     if intake.is_on():
         lanes["intake"] = intake.make_lane
+    if book_pages_lane.is_on():
+        lanes["book pages"] = book_pages_lane.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
     if lanes:
@@ -845,6 +848,7 @@ def main():
     print("covers are " + ("on" if "covers" in lanes else "off"), flush=True)
     print("the design of jackets is " + (f"on, with {jackets.model()}" if "jackets" in lanes else "off"), flush=True)
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
+    print("the search in the pages of books is " + ("on" if "book pages" in lanes else "off"), flush=True)
     print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()
