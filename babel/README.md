@@ -213,6 +213,24 @@ The reader opens EPUB, PDF and text. `format_lane.py` makes such a file from eac
 
 `BABEL_CONVERT=0` stops the lane. `BABEL_DJVU=0` stops DjVu only.
 
+### Sets of books
+
+The owner decided on 1 January 2027: a file that holds several books becomes one entry for each book, without a question. `box_lane.py` looks at each EPUB and PDF in the library, from each source: an upload, a download, a reMarkable, Google Drive or a tool. It looks at a MOBI file after it became an EPUB, and at a PDF after its pages are single and have text. The details of an EPUB wait until this is done.
+
+1. **What a set is.** The parts at the top of the contents are books if each was published as a book. `box_set.py` looks for the imprint page of each part: a block of library data, or an ISBN with the signs of a rights page. At least two parts must have different ones, and at least half of the parts and half of the text must have one. A part without an imprint then belongs to the set too, if it is long enough.
+2. **What a file says about itself.** A file can also say how many books it has, with a word for a set (`套装`, `box set`, `omnibus`). If the contents have exactly this number of long parts with different titles, it is a set.
+3. **What stays one book:** chapters, essays, collected works with one imprint, parts with the same ISBN and no name of their own, and the two halves of a work (`上` and `下`). Volumes with their own name or their own ISBN are books.
+4. **The cut.** Each book gets its pages, pictures, styles, contents and ISBN. Links to other books of the set go away. The first picture becomes the cover, but not if it is a plain title page. Then the [search for covers](#covers) looks for the cover of this edition. A PDF is cut at its bookmarks.
+5. **No word is lost.** The program reads each new file and compares each page with the set. If one word is missing, or if the set has much text that belongs to no book, the file stays whole. `box_sets.reason` says why.
+6. **Into the library.** Each book goes through `vault.store` with the owner and the visibility of the set. It gets its details, its cover and the check for [second copies](#second-copies-of-a-book-that-is-here) as any new book. `items.extra.from_set` names the set.
+7. **The set** goes to the trash for the usual number of days, and a Windows notice names the books. Its file stays in `data/set-originals/<sha256>.<ext>`. If a person restores the set, it stays. If the same set comes again, it makes no second books.
+
+A set with notes, or in the vault of a member, stays whole. A set whose contents do not separate its books stays whole too.
+
+On 46 real sets, the lane found all 385 books and lost no word. On the library of the owner (686 EPUB files), it found one set of five books, and it called no other book a set.
+
+`BABEL_BOX_SETS=0` stops the lane.
+
 ### Two-page sheets
 
 `cut_lane.py` looks one time at each new PDF, from an upload or from the Reading Room folder, after its details are ready. `page_cut.py` does the work in its own process with the PDF renderer of the [OCR engine](#scans).
@@ -509,6 +527,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `worker.py` | Local enrichment worker + DeepSeek adapter |
 | `ocr_queue.py`, `ocr_engine.py`, `ocr_render.py` | Reading of [scans](#scans) |
 | `format_lane.py`, `djvu_pages.py` | [Books in other forms](#books-in-other-forms) become EPUB or PDF |
+| `box_lane.py`, `box_make.py`, `box_set.py`, `box_pdf.py` | [Sets of books](#sets-of-books) become single books |
 | `cut_lane.py`, `page_cut.py` | [Two-page sheets](#two-page-sheets) become single pages |
 | `remarkable.py`, `published.py`, `book_text.py` | [Books from a reMarkable](#books-from-a-remarkable) |
 | `plain_title.py` | Titles without the leftovers of file names |
@@ -532,7 +551,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `.env` | Non-secret runtime config (public origin, ports, transport) |
 | `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
 | `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
-| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `covers/` (covers of the books), `uncut-originals/` (originals of cut files), `converted-originals/` (originals of files in other forms), `djvu/` (the DjVu decoder), `ADMIN-CREDENTIALS.txt` |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `covers/` (covers of the books), `uncut-originals/` (originals of cut files), `converted-originals/` (originals of files in other forms), `set-originals/` (originals of sets), `djvu/` (the DjVu decoder), `ADMIN-CREDENTIALS.txt` |
 | `logs/` | Rotating service logs |
 
 ## Rebuild frontend

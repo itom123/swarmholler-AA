@@ -473,6 +473,19 @@ CREATE TABLE IF NOT EXISTS page_cuts (
 CREATE INDEX IF NOT EXISTS page_cuts_claim ON page_cuts(status, available_at);
 CREATE INDEX IF NOT EXISTS page_cuts_made ON page_cuts(made);
 
+CREATE TABLE IF NOT EXISTS box_sets (
+  sha256       TEXT PRIMARY KEY CHECK (length(sha256) = 64),
+  status       TEXT NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued', 'running', 'cut', 'whole', 'failed')),
+  reason       TEXT,
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS box_sets_claim ON box_sets(status, available_at);
+
 CREATE TABLE IF NOT EXISTS remarkable_documents (
   id           TEXT PRIMARY KEY,
   status       TEXT NOT NULL

@@ -283,6 +283,10 @@ class Epub:
         return self._said("language")
 
     @cached_property
+    def title(self) -> str:
+        return self._said("title")
+
+    @cached_property
     def fixed(self) -> bool:
         metas = self.find("meta")
         if any(meta.get("property") == "rendition:layout" and (meta.text or "").strip() == "pre-paginated" for meta in metas):
