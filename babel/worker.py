@@ -74,6 +74,7 @@ MOST_PAGES_OF_AN_ARTICLE = 80
 PASSING_TROUBLE = backlog.PASSING_TROUBLE
 UNREAD = {"scan_not_read", "no_extractable_text"}
 ILLEGIBLE = re.compile(r"illegible|unreadable|garbled|encoding")
+INTERRUPTED = "extract_interrupted"
 UNOPENED = {"title": None, "authors": [], "page_count": PDF_SCAN_PAGES, "unopened": True, "text": "", "text_chars": 0, "language": None, "year": None}
 OCR = False
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
@@ -269,7 +270,7 @@ def extract_isolated(path: Path, ext: str, timeout: float | None = None) -> dict
         answer = json.loads(done.stdout.decode("utf-8"))
     except Exception:
         tail = done.stderr.decode("utf-8", "replace")[-400:]
-        raise ValueError("extract_empty") from RuntimeError(f"extractor exit {done.returncode}: {tail}")
+        raise ValueError(INTERRUPTED) from RuntimeError(f"extractor exit {done.returncode}: {tail}")
     if answer.get("error"):
         raise ValueError(str(answer["error"]))
     return answer["result"]
@@ -280,6 +281,8 @@ def _extract_child(path: str, ext: str) -> int:
         answer = {"result": local_extract(Path(path), ext)}
     except ValueError as exc:
         answer = {"error": str(exc)}
+    except (MemoryError, OSError):
+        answer = {"error": INTERRUPTED}
     except Exception:
         answer = {"error": "extract_empty"}
     sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False, default=str).encode("utf-8"))
@@ -629,6 +632,8 @@ def _run_job(conn, job, item, f, path: Path):
         warnings.append("extract_timeout")
     except ValueError as e:
         code = str(e)
+        if code == INTERRUPTED and retry_later(conn, job, item_id):
+            return
         if code not in ("unsupported_format", "no_text_layer", "extract_empty"):
             code = "extract_empty"
         scan = ocr_queue.entry(conn, item_id)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -502,6 +503,28 @@ class UploadTests(unittest.TestCase):
             self.finish(ValueError("extract_empty"))
         self.assertEqual(self.conn.execute("SELECT metadata_state FROM items WHERE id=?", (lost,)).fetchone()[0], "failed")
         self.assertIsNone(self.conn.execute("SELECT 1 FROM ocr_jobs WHERE item_id=?", (lost,)).fetchone())
+
+    def test_a_reading_that_breaks_off_is_tried_again(self):
+        item = self.upload("x7k2q.epub", extracted=ValueError(worker.INTERRUPTED))
+        states = [self.conn.execute("SELECT metadata_state FROM items WHERE id=?", (item,)).fetchone()[0]]
+        self.conn.execute("UPDATE enrichment_jobs SET available_at='2000-01-01T00:00:00.000Z' WHERE item_id=?", (item,))
+        self.conn.commit()
+        self.finish()
+        self.assertEqual([*states, self.row(item)["metadata_state"]], ["queued", "ready"])
+
+    def test_a_reading_that_always_breaks_off_ends(self):
+        item = self.upload("x7k2q.epub", extracted=ValueError(worker.INTERRUPTED))
+        while self.conn.execute("SELECT status FROM enrichment_jobs WHERE item_id=?", (item,)).fetchone()[0] == "queued":
+            self.conn.execute("UPDATE enrichment_jobs SET available_at='2000-01-01T00:00:00.000Z' WHERE item_id=?", (item,))
+            self.conn.commit()
+            self.finish(ValueError(worker.INTERRUPTED))
+        self.assertEqual(tuple(self.conn.execute("SELECT status, last_error_code FROM enrichment_jobs WHERE item_id=?", (item,)).fetchone()), ("failed", "extract_empty"))
+
+    def test_a_reader_without_memory_says_that_it_broke_off(self):
+        said = io.BytesIO()
+        with mock.patch.object(worker, "local_extract", side_effect=MemoryError), mock.patch.object(worker.sys, "stdout", mock.Mock(buffer=said)):
+            worker._extract_child("made-up.epub", "epub")
+        self.assertEqual(json.loads(said.getvalue()), {"error": worker.INTERRUPTED})
 
     def test_unreadable_letters_count_as_a_scan(self):
         broken = {"page_count": 3, "text": "(cid:12)(cid:7)~#0193 " * 200}
