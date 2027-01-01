@@ -4,6 +4,7 @@ import { canGoBack, navigate } from '@/app/router'
 import { toast } from '@/app/toast'
 import { READER } from '@/copy/reader'
 import { current, useStore, type Arrival, type Item } from '@/proto/store'
+import { cardsOf, mayLookBeyond, take, watchFinds, type Find, type FindCard } from './beyond'
 import { jacketOf } from './cloth'
 import { printJacket } from './jacket'
 import { noteOf, type Citation } from './citation'
@@ -30,6 +31,7 @@ type Guest = {
   pages: boolean
   asText?: boolean
   at?: number
+  line?: string
   ahead?: Promise<Response>
 }
 type Trip = { step: (share: number) => void; waits: (on: boolean) => void; signal: AbortSignal }
@@ -78,7 +80,15 @@ export type Engine = {
   lights?: LightActs
 }
 
+type Beyond = {
+  isFor(name: string): boolean
+  cards(finds: readonly Find[]): FindCard[]
+  take(find: Find): void
+  watch(listener: () => void): void
+}
+
 type Host = {
+  beyond: Beyond
   account: number
   police: boolean
   theme: Theme
@@ -148,7 +158,7 @@ let account: number | null = null
 let resting = 0
 let starting = 0
 let ahead: { name: string; answer: Promise<Response> } | null = null
-let wanted: { name: string; page: number } | null = null
+let wanted: { name: string; page?: number; line?: string } | null = null
 const listeners = new Set<() => void>()
 const origins = new Map<string, DOMRect>()
 
@@ -270,6 +280,15 @@ function hostFor(account: number): Host {
     say: (text) => { toast(text) },
     lights: (lights) => set({ lights }),
     glass: lend,
+    beyond: {
+      isFor: (name) => {
+        const item = itemNamed(name, current())
+        return !!item && mayLookBeyond(item)
+      },
+      cards: cardsOf,
+      take: (find) => take(find, openAtLine),
+      watch: watchFinds,
+    },
   }
 }
 
@@ -429,7 +448,7 @@ export const tellReader = () => void engine?.news?.()
 
 function fetchBook(item: Item, asText = false) {
   const name = readingName(item)
-  const at = wanted?.name === name ? wanted.page : undefined
+  const { page: at, line } = wanted?.name === name ? wanted : {}
   wanted = null
   keepOnShelf(name)
   const mine = { name, stop: new AbortController() }
@@ -440,7 +459,7 @@ function fetchBook(item: Item, asText = false) {
   isOpen(null)
   set({ arriving: name, making: false, trouble: null })
   step(0)
-  engine?.read({ ...guestOf(item), asText, at, ahead: takeAhead(name) }, { step, waits: (making) => tell({ making }), signal: mine.stop.signal }).then(
+  engine?.read({ ...guestOf(item), asText, at, line, ahead: takeAhead(name) }, { step, waits: (making) => tell({ making }), signal: mine.stop.signal }).then(
     () => {
       if (trip !== mine) return
       trip = null
@@ -487,6 +506,11 @@ export function openBook(book: Book) {
 
 export function openAt(item: Item, page: number) {
   wanted = { name: readingName(item), page }
+  openBook(item)
+}
+
+export function openAtLine(item: Item, line: string) {
+  wanted = { name: readingName(item), line }
   openBook(item)
 }
 

@@ -3,6 +3,7 @@ import { nameIt } from '../js/icons.js'
 import { WALLS } from '../js/palette.js'
 import { DAY, roomLight } from '../js/roomlight.js'
 import { connect as offerBookmarks } from './bookmark.js'
+import { connect as lookBeyond } from './beyond.js'
 import * as books from './books.js'
 import { connect as lightTheDesk } from './desk.js'
 import { connect as offerForms } from './change.js'
@@ -151,6 +152,7 @@ async function start() {
   offerTongues(app)
   seeThrough(app)
   listNames(app)
+  lookBeyond(app)
   ours.connect(app)
   markOnce(app.reader)
   lookAtEdges(app)

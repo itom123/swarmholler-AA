@@ -229,9 +229,12 @@ class EngineTests(unittest.TestCase):
         steps = re.findall(r"@keyframes [\w-]+ \{\n(?:  .*\n)*\}\n", skin)
         self.assertGreater(len(steps), 0)
         self.assertNotIn("!important", "".join(steps))
-        for one in steps:
+        numbers = re.findall(r"@property --[\w-]+ \{\n(?:  .*\n)*\}\n", skin)
+        self.assertGreater(len(numbers), 0)
+        self.assertNotIn("!important", "".join(numbers))
+        for one in steps + numbers:
             skin = skin.replace(one, "")
-        self.assertNotIn("@keyframes", skin)
+        self.assertNotRegex(skin, "@keyframes|@property")
         declarations = re.findall(r"[\w-]+\s*:[^{};]+;", re.sub(r"(?m)^[^;]*\{$", "", skin))
         self.assertGreater(len(declarations), 60)
         self.assertEqual([one for one in declarations if not one.endswith(" !important;")], [])

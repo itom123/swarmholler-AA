@@ -12,7 +12,7 @@ export type Place =
   | { at: 'nowhere'; jobId: string | null }
   | { at: 'coming'; share: number | null; stop?: () => void }
   | { at: 'failed'; why: string; found: string | null; kept: boolean; again: 'read' | 'add' }
-  | { at: 'here'; file: string; link: ReactElement | null; open: () => void }
+  | { at: 'here'; file: string; link: ReactElement | null; open: (line?: string) => void }
 
 export type Here = 'file' | 'title' | null
 
@@ -132,6 +132,15 @@ export function stockOf<I extends Own, A extends Arriving>(items: readonly I[], 
 export function isHere<I, A>({ own, also = [] }: Names, details: Pick<FoundDetails, 'title' | 'authors' | 'year'>, { sums, titles }: Stock<I, A>): Here {
   if ([...own, ...also].some((name) => sums.has(name))) return 'file'
   return titlesOf(details).some((name) => titles.has(name)) ? 'title' : null
+}
+
+export function itemLike<I extends Own>({ own, also = [] }: Names, details: Pick<FoundDetails, 'title' | 'authors' | 'year'>, items: readonly I[]): I | null {
+  const names = [...own, ...also]
+  const titles = titlesOf(details)
+  const here = items.filter((item) => item.deletedAt === null)
+  return here.find((item) => [...sumOf(item), ...(item.found ?? [])].some((name) => names.includes(name)))
+    ?? here.find(({ meta }) => !!meta && titlesOf(meta).some((title) => titles.includes(title)))
+    ?? null
 }
 
 function spotOf<I, A extends Arriving>(arrival: A | undefined, { items, named }: Stock<I, A>): Spot<I, A> {

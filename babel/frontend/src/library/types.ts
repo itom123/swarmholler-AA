@@ -24,6 +24,8 @@ export type Action = {
 
 export type RecordLink = { label: string; href: string; external: boolean }
 
+export type FoundLine = { before: string; hit: string; after: string }
+
 export type LibraryRecord = {
   key: string
   source: string
@@ -40,6 +42,7 @@ export type LibraryRecord = {
   batch?: string
   seeders?: number
   deep?: true
+  line?: FoundLine
   fileMapped: boolean
   checksum?: string
   note?: string

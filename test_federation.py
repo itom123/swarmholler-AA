@@ -9,6 +9,7 @@ import byteoffset_index
 import federation
 import releases
 import scimag
+import scry_lines
 import scry_lookup
 
 
@@ -102,7 +103,7 @@ class Routing(unittest.TestCase):
         books = ("The Salt Solution", "Ada Maker"), ("The Harbour at Night", "Ada Maker"), ("Salt, a Short History", "Otto Helper")
         self.assertEqual(self.ordered(*books), [title for title, _ in books])
 
-    def deeper(self, here, **found):
+    def deeper(self, here, q="glass", lines=(), **found):
         found = {"files": [], "journals": [], "metadata": [], **found}
 
         def lookup(q, title, author, limit, family, kind, spent):
@@ -118,8 +119,9 @@ class Routing(unittest.TestCase):
             patch.object(scry_lookup, "lookup", side_effect=lookup),
             patch.object(federation, "local", side_effect=here if isinstance(here, Exception) else None, return_value=here),
             patch.object(federation, "enrich", side_effect=enrich),
+            patch.object(scry_lines, "quotes", **({"side_effect": lines} if isinstance(lines, Exception) else {"return_value": (list(lines), 7)})),
         ):
-            rows, cost = federation.deeper(None, "glass", "", "")
+            rows, cost = federation.deeper(None, q, "", "")
         return [row["record_id"] for row in rows], cost
 
     def test_the_deep_index_gives_only_what_is_new_and_can_be_had(self):
@@ -137,6 +139,22 @@ class Routing(unittest.TestCase):
         cards = [self.remote_hit(9, "Glass", family="metadata")]
         self.assertEqual(self.deeper([], metadata=cards), (["9"], 15))
         self.assertEqual(self.deeper([{"md5": "other"}], metadata=cards), ([], 10))
+
+    def test_a_remembered_line_finds_its_book(self):
+        line, book = "the lantern of the harbour burns all winter", self.remote_hit(4, "Glass")
+        titles = [self.remote_hit(1, "Lantern")]
+        self.assertEqual(self.deeper([], q=line, lines=[book]), (["4"], 22))
+        self.assertEqual(self.deeper([], q=line, lines=[book], files=titles), (["1"], 10))
+        self.assertEqual(self.deeper([{"md5": "known"}], q=line, lines=[book]), ([], 10))
+        self.assertEqual(self.deeper([], lines=[book]), ([], 15))
+        self.assertEqual(self.deeper([], q=line, lines=scry_lookup.ScryError("query_exposure_exhausted", 9)), ([], 24))
+
+    def test_words_in_quotation_marks_are_a_line_at_once(self):
+        book = self.remote_hit(4, "Glass")
+        for q in ('"the lantern burns"', "“the lantern burns”", "« la lanterne brûle »", "「港の灯りは冬も消えない」"):
+            with self.subTest(q=q):
+                self.assertEqual(self.deeper([{"md5": "known"}], q=q, lines=[book], files=[self.remote_hit(1, "Lantern")]), (["4"], 7))
+        self.assertEqual(self.deeper([], q='"glass"', lines=scry_lines.Unfit("Select a whole line."), files=[self.remote_hit(1, "Glass")]), (["1"], 10))
 
     def test_one_silent_part_does_not_hide_the_others(self):
         def lookup(*asked):

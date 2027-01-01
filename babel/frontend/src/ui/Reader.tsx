@@ -4,10 +4,12 @@ import { GlassButton } from '@/components/liquid-glass'
 import { navigate } from '@/app/router'
 import { ARRIVAL } from '@/copy/arrival'
 import { READER } from '@/copy/reader'
+import { lendVault } from '@/library/beyond'
 import { leaveFullScreen } from '@/library/full-screen'
 import { canPreview, downloadPath, offerVault, previewPath } from '@/library/file-actions'
 import { byline, go, leaveBook, READABLE, readAsText, readPath, startReader, stay, takeCover, tellReader, tryAgain, useReader, type ReaderView } from '@/library/reader'
 import { bookAt, isArrival, labelOf, readingName, type Book } from '@/library/user-library'
+import { useVault } from '@/library/useVault'
 import { useStore } from '@/proto/store'
 import { Cover } from './Cover'
 import { ChevronRightIcon, DownloadIcon } from './icons'
@@ -58,10 +60,20 @@ export function Reader({ shown, id }: { shown: boolean; id: string | null }) {
   return (
     <section className="reader" data-shown={shown || undefined} data-room="" data-theme={view.room?.tone} inert={!shown}>
       {view.address && <iframe ref={frame} className="reader__frame" title={READER.title} src={view.address} allow="fullscreen; clipboard-write; web-share" inert={!open} />}
+      {shown && view.ready && <Lender />}
       {shown && book && <Opening book={book} view={view} open={open} />}
       {shown && view.leaving && createPortal(<Leaving {...view.leaving} onClose={() => { stay(); frame.current?.contentWindow?.focus() }} />, document.body)}
     </section>
   )
+}
+
+function Lender() {
+  const vault = useVault()
+  useEffect(() => {
+    lendVault(vault)
+    return () => lendVault(null)
+  }, [vault])
+  return null
 }
 
 function troubleWith(book: Book, view: ReaderView): string | null {
