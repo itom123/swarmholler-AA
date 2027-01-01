@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / "babel"))
 
 _TMP = tempfile.mkdtemp(prefix="babel-cataloguing-test-")
 os.environ["BABEL_DATA_DIR"] = _TMP
-os.environ["BABEL_BOX_SETS"] = "0"
 os.environ["BABEL_CONGRESS_URL"] = "http://127.0.0.1:9"
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
@@ -38,6 +37,10 @@ import worker  # noqa: E402
 os.environ["BABEL_LLM_API_KEY"] = ""
 
 IMPRINT = "First published 1968 by Invented Press Ltd\n© Ada Writer 1968\nAll rights reserved\nISBN 978-0-306-40615-7\nPrinted in Great Britain"
+
+
+def setUpModule():
+    unittest.enterModuleContext(mock.patch.dict(os.environ, {"BABEL_BOX_SETS": "0"}))
 
 
 def tearDownModule():
