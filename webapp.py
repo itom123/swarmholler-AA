@@ -36,6 +36,8 @@ import zlib_live
 import zlib_accounts
 import manycopies_live
 from manycopies_live import ManyCopiesError
+import proquest_live
+from proquest_live import ProQuestError
 
 ROOT = data_root()
 ACTIVITY = RequestActivity()
@@ -56,6 +58,20 @@ def _manycopies_http_status(code):
         "unsupported_format": 400,
         "rate_limited": 429,
         "busy": 409,
+    }.get(code, 503)
+
+
+def _proquest_http_status(code):
+    return {
+        "disabled": 403,
+        "invalid_id": 400,
+        "usage": 400,
+        "confirm_required": 412,
+        "not_found": 404,
+        "too_large": 413,
+        "rate_limited": 429,
+        "busy": 409,
+        "signed_out": 403,
     }.get(code, 503)
 
 
@@ -252,6 +268,7 @@ class Application:
         status_ttl=600.0,
         live=None,
         manycopies=None,
+        proquest=None,
         library=None,
     ):
         self.search = search
@@ -262,6 +279,7 @@ class Application:
         self.workers = int(workers)
         self.live = live or zlib_live.ZlibLive(local_search=search, library=library)
         self.manycopies = manycopies or manycopies_live.ManyCopiesLive(local_search=search, library=library)
+        self.proquest = proquest or proquest_live.ProQuestLive(local_search=search, library=library)
         start_auto_probe = getattr(self.live, "start_auto_probe", None)
         if callable(start_auto_probe):
             start_auto_probe()
@@ -277,6 +295,7 @@ class Application:
             cleanup_interval=cleanup_interval,
             live=self.live,
             manycopies=self.manycopies,
+            proquest=self.proquest,
             library=library,
         )
         self.local_url = ""
@@ -574,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
         if content_type.lower() != "application/json":
             return self._json_error(415, "Expected application/json")
         path = urlsplit(self.path).path
-        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies"):
+        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies") and not path.startswith("/api/admin/proquest"):
             return self._json_error(404, "Not found")
         try:
             args = self._read_json()
@@ -637,6 +656,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             return self._json_error(404, "Not found")
 
+        if path.startswith("/api/admin/proquest"):
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/proquest":
+                try:
+                    return self._json(self.app.proquest.config.save_flags(args))
+                except (TypeError, ValueError, OSError) as exc:
+                    return self._json_error(400, proquest_live.member_message("usage"))
+            if path == "/api/admin/proquest/check":
+                return self._json(self.app.proquest.admin_check())
+            if path == "/api/admin/proquest/clear-cache":
+                self.app.proquest.cache.clear()
+                return self._json({"ok": True})
+            return self._json_error(404, "Not found")
+
         if path == "/api/jobs":
             client = (
                 args.pop("client", None)
@@ -647,6 +681,9 @@ class Handler(BaseHTTPRequestHandler):
                 if args.get("mode") == "manycopies":
                     client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
                     self.app.manycopies.check_download_admission(args.get("kind"), args.get("key"), confirm=bool(args.get("confirm")))
+                if args.get("mode") == "proquest":
+                    client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
+                    self.app.proquest.check_download_admission(args.get("id") or args.get("doc_id"), confirm=bool(args.get("confirm")))
                 if args.get("mode") == "zlive":
                     client = args.pop("client", None) or self.headers.get("X-Swarmholler-Client") or ""
                     try:
@@ -677,6 +714,11 @@ class Handler(BaseHTTPRequestHandler):
                 if exc.retry_after is not None:
                     payload["retry_after"] = exc.retry_after
                 return self._json(payload, status=_manycopies_http_status(exc.code))
+            except ProQuestError as exc:
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=_proquest_http_status(exc.code))
             except zlib_live.LiveError as exc:
                 status = 412 if exc.code == "confirm_required" else 409 if exc.code == "busy" else 429 if exc.code in ("quota_exhausted", "client_cap") else 403 if exc.code == "disabled" else 400 if exc.code in ("invalid_id", "unknown_book") else 503
                 payload = {"error": {"code": exc.code, "message": exc.message}}
@@ -875,6 +917,40 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": {"code": exc.code, "message": exc.message}}, status=_manycopies_http_status(exc.code))
             return self._json(row) if row is not None else self._json_error(404, "Record not found in Many Copies cache")
 
+        if path == "/api/live/proquest/status":
+            return self._json(self.app.proquest.status())
+        if path == "/api/live/proquest/search":
+            try:
+                return self._json(
+                    self.app.proquest.search(
+                        param("q"),
+                        page=int(param("page", "1") or "1"),
+                        client=(self.headers.get("X-Swarmholler-Client") or param("client") or self.client_address[0])[:128],
+                        refresh=param("refresh", "0") in ("1", "true", "yes"),
+                    )
+                )
+            except ProQuestError as exc:
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=_proquest_http_status(exc.code))
+            except (TypeError, ValueError) as exc:
+                return self._json_error(400, str(exc))
+        if path == "/api/live/proquest/book":
+            try:
+                row = self.app.proquest.book(param("id"))
+            except ProQuestError as exc:
+                return self._json({"error": {"code": exc.code, "message": exc.message}}, status=_proquest_http_status(exc.code))
+            return self._json(row) if row is not None else self._json_error(404, "Record not found in ProQuest cache")
+        if path == "/api/live/proquest/detail":
+            try:
+                return self._json(self.app.proquest.detail(param("id")))
+            except ProQuestError as exc:
+                payload = {"error": {"code": exc.code, "message": exc.message}}
+                if exc.retry_after is not None:
+                    payload["retry_after"] = exc.retry_after
+                return self._json(payload, status=_proquest_http_status(exc.code))
+
         if path == "/api/live/status":
             live_client = (self.headers.get("X-Swarmholler-Client") or param("client") or "").strip()[:128]
             raw_limit = (self.headers.get("X-Swarmholler-Live-Limit") or "").strip()
@@ -928,6 +1004,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_error(403, "Admin routes are local-only")
             if path == "/api/admin/manycopies":
                 return self._json(self.app.manycopies.admin_status())
+            return self._json_error(404, "Not found")
+
+        if path.startswith("/api/admin/proquest"):
+            if not self._is_live_admin_client():
+                return self._json_error(403, "Admin routes are local-only")
+            if path == "/api/admin/proquest":
+                return self._json(self.app.proquest.admin_status())
             return self._json_error(404, "Not found")
 
         if path.startswith("/api/admin/live"):
@@ -1204,6 +1287,7 @@ def build_server(
     status_ttl=600.0,
     live=None,
     manycopies=None,
+    proquest=None,
     library=None,
 ):
     downloads = Path(downloads_dir or ROOT / "downloads").resolve()
@@ -1223,6 +1307,7 @@ def build_server(
             status_ttl=status_ttl,
             live=live,
             manycopies=manycopies,
+            proquest=proquest,
             library=library,
         )
     except BaseException:

@@ -34,6 +34,7 @@ type Props = {
   othersShown: boolean
   liveSlot: ReactNode
   copiesSlot?: ReactNode
+  proquestSlot?: ReactNode
   onRefresh: () => void
   onPage: (dir: number) => void
   refreshing: boolean
@@ -41,7 +42,7 @@ type Props = {
 
 const toneOf = (lib: Library): SourceTone => (lib.view.shown?.deep ? 'deep' : 'index')
 
-export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onClear, uploadedSlot, notesSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, copiesSlot, onRefresh, onPage, refreshing }, ref) {
+export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, stale, onTry, onQueue, vault, onClear, uploadedSlot, notesSlot, githubSlot, hasIndex, shelf, othersShown, liveSlot, copiesSlot, proquestSlot, onRefresh, onPage, refreshing }, ref) {
   const { view, src } = lib
   const room = useRoom()
   const { items } = view
@@ -69,6 +70,7 @@ export const Results = forwardRef<HTMLElement, Props>(function Results({ lib, st
       {githubSlot !== undefined && <div id="sec-github" data-paged="">{githubSlot}</div>}
       <div id="sec-zlib" data-paged="" data-stale={stale || undefined}>{liveSlot}</div>
       {copiesSlot !== undefined && <div id="sec-copies" data-paged="" data-stale={stale || undefined}>{copiesSlot}</div>}
+      {proquestSlot !== undefined && <div id="sec-proquest" data-paged="" data-stale={stale || undefined}>{proquestSlot}</div>}
       <div id="sec-index" data-paged="" data-stale={stale || undefined}>
         {idle && (shelf || <Initial src={src} onTry={onTry} />)}
         {view.phase === 'searching' && <Searching />}

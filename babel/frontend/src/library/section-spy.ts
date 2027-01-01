@@ -1,4 +1,4 @@
-export type SectionId = 'sec-library' | 'sec-notes' | 'sec-github' | 'sec-zlib' | 'sec-copies' | 'sec-index'
+export type SectionId = 'sec-library' | 'sec-notes' | 'sec-github' | 'sec-zlib' | 'sec-copies' | 'sec-proquest' | 'sec-index'
 
 export type RailState = { picked: SectionId | null; seen: SectionId }
 

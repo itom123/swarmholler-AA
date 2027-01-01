@@ -8,5 +8,6 @@ export const SECTION_LOOK: Record<SectionId, { label: string; name: string; icon
   'sec-github': { label: 'GitHub', name: 'GitHub repositories', icon: RepositoryIcon, tone: 'github' },
   'sec-zlib': { label: 'ZLIB', name: 'Source Z live catalogue', icon: GlobeIcon, tone: 'zlib' },
   'sec-copies': { label: 'Copies', name: 'Many Copies', icon: CopiesIcon, tone: 'copies' },
+  'sec-proquest': { label: 'ProQuest', name: 'ProQuest Ebook Central', icon: CopiesIcon, tone: 'copies' },
   'sec-index': { label: 'Index', name: 'Library index', icon: IndexIcon, tone: 'index' },
 }
