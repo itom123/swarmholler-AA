@@ -12,6 +12,9 @@ const RELEASE = ['pointerup', 'pointercancel', 'mouseup', 'click']
 const RELEASE_MS = 60
 const TOLD = 'folio.beyond.told'
 const TELL_TIMES = 3
+const LOW = 0.66
+const RAISED = 0.3
+const STILL = matchMedia('(prefers-reduced-motion: reduce)')
 const SCRY = 'https://scry.io'
 const LIGHTS = [[4.5, 5, 12, '#7c5cff'], [20.5, 6, 10.5, '#ffb52e'], [19.5, 19, 11.5, '#ff3fa4'], [4.5, 18.5, 11.5, '#12c8ff']]
 
@@ -61,12 +64,13 @@ export function connect(app) {
   let drawn = []
 
   const isHere = (mine) => book === mine && reader.isOpen && reader.visit === mine.visit
-  const isFor = () => !!book && lent.isFor(book.item)
+  const isFor = () => book?.visit === reader.visit && lent.isFor(book.item)
   const answerNow = () => book?.answers.get(query) ?? null
   const isBusy = (answer) => !!answer && !(answer.quotes && answer.editions)
 
   function dress() {
     const field = document.getElementById('f-q')?.parentElement
+    document.getElementById('f-beyond')?.remove()
     glow = box = null
     drawn = []
     if (!field || ui.panelMode !== 'book' || ui.searched !== reader || !isFor()) return
@@ -75,7 +79,7 @@ export function connect(app) {
     glow.dataset.ours = ''
     glow.innerHTML = `${ORB}${ICON.loupe}`
     glow.addEventListener('click', press)
-    field.querySelector(':scope > svg')?.replaceWith(glow)
+    field.querySelector(':scope > :is(svg, .glow)')?.replaceWith(glow)
     box = element('div')
     box.id = 'f-beyond'
     box.hidden = true
@@ -121,6 +125,13 @@ export function connect(app) {
     try { localStorage.setItem(TOLD, String(TELL_TIMES)) } catch { }
     if (isOn && isLine(query) && (answerNow()?.isLost ?? true)) ask(query)
     else draw()
+    if (isOn && !box.hidden) bringUp()
+  }
+
+  function bringUp() {
+    const { panelBody } = ui
+    const [top, around] = [box, panelBody].map((el) => el.getBoundingClientRect())
+    if (top.top > around.top + around.height * LOW) panelBody.scrollBy({ top: top.top - around.top - around.height * RAISED, behavior: STILL.matches ? 'auto' : 'smooth' })
   }
 
   function ask(text) {
@@ -186,7 +197,7 @@ export function connect(app) {
   function partOf(finds, isVersion) {
     if (!finds) return isVersion ? [waiting(true)] : [waiting(false), waiting(false), waiting(false)]
     const cards = lent.cards(finds)
-    return finds.map((find, k) => figureOf(find, cards[k], isVersion))
+    return finds.map((find, k) => figureOf(find, cards[k], isVersion)).filter((_, k) => isVersion || !app.own?.has(cards[k].item))
   }
 
   const quiet = (words) => ({ at: element('p', 'quiet', words) })
@@ -239,6 +250,8 @@ export function connect(app) {
     readText(doc)
     dim()
     book = { visit: reader.visit, item: itemOf(reader.meta.id), answers: new Map() }
+    dress()
+    follow()
   }
   ui.openBook = (...how) => {
     openBook(...how)

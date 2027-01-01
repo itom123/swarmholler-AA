@@ -20,6 +20,8 @@ const { jacketOf } = await from('cloth')
 const { columnsOf, initialsOf, languageOf, linesOf, titleParts, uprightTitle } = await from('lettering')
 const { inkOf, paint, printJacket } = await from('jacket')
 const notes = await from('notes')
+const inside = await from('book-pages')
+const { paginate } = await from('page-size')
 
 test('a note opens the matching PDF page only, never a tablet EPUB position', () => {
   const original = { format: 'pdf', page: 15, sourcePage: 12 }
@@ -703,4 +705,33 @@ test('a cover offers each size that it has, with its true width', () => {
   const jacket = { width: 1067, height: 1600, tint: '405060', version: 'def' }
   assert.equal(picturesOf({ id: 'a1', file: { cover: null }, jacket }).src, '/api/v2/items/a1/jacket/320?v=def')
   assert.equal(picturesOf({ ...book(1000), jacket }).src, at(320))
+})
+
+const bookNamed = (id, more = {}) => ({ id, deletedAt: null, ownerId: 1, visibility: 'public', file: { sha256: id, name: `${id}.pdf` }, meta: { title: id, authors: [] }, ...more })
+const findIn = (item, more = {}) => ({ item, page: 4, count: 1, line: { before: 'a ', hit: 'lantern', after: ' burns', marks: [[0, 7]], seek: 'lantern burns' }, ...more })
+
+test('the pages of our books are asked for words, not for a title or an author', () => {
+  const ask = (q, more) => inside.questionOf({ q, title: '', author: '', ...more })
+  assert.deepEqual([ask(' the  lantern '), ask('la'), ask('灯'), ask('lantern', { title: 'x' }), ask('lantern', { author: 'x' })], ['the lantern', '', '灯', '', ''])
+  assert.equal(inside.pagesAddress('a b', 'c'), '/api/v2/book-pages?q=a+b&but=c')
+})
+
+test('a book is found once, and only if the member may see it', () => {
+  const items = [bookNamed('a'), bookNamed('b', { visibility: 'private' }), bookNamed('c', { visibility: 'private', ownerId: 2 }), bookNamed('d', { deletedAt: '2027-01-01' }), bookNamed('e', { shownAs: 'a' })]
+  const finds = ['a', 'e', 'b', 'c', 'd', 'gone'].map((id) => findIn(id))
+  assert.deepEqual(inside.ownFinds(finds, items, 1).map(({ item }) => item.id), ['a', 'b'])
+  assert.deepEqual(inside.ownFinds(finds, items, 1, new Set(['a'])).map(({ item }) => item.id), ['b'])
+})
+
+test('a word goes on being looked for in the open book, a line does not', () => {
+  const two = findIn('a', { line: { before: '', hit: 'lantern we trim', after: '', marks: [[0, 7], [11, 15]], seek: '' } })
+  assert.deepEqual([inside.spotOf(findIn('a'), false), inside.spotOf(findIn('a'), true).words, inside.spotOf(two, false).words], [{ page: 4, words: 'lantern' }, undefined, undefined])
+})
+
+test('the first page shows the titles and a taste of the pages; the next ones follow without a gap', () => {
+  assert.deepEqual([inside.firstPage(0, 25, false), inside.firstPage(4, 25, false), inside.firstPage(24, 25, false), inside.firstPage(4, 25, true)], [3, 7, 25, 25])
+  const list = Array.from({ length: 31 }, (_, k) => k)
+  const pages = [1, 2, 3].map((page) => paginate(list, page, 25, 5))
+  assert.deepEqual(pages.map(({ items, page, pages: all, from }) => [items[0], items.length, page, all, from]), [[0, 5, 1, 3, 0], [5, 25, 2, 3, 5], [30, 1, 3, 3, 30]])
+  assert.deepEqual([paginate([], 1).pages, paginate(list, 9).page, paginate(list.slice(0, 25), 1).pages, paginate(list, 2).from], [1, 2, 1, 25])
 })

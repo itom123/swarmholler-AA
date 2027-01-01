@@ -77,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        parts: ["desktop,twoForms,phone", "samePage,printedPages,links,shelfLights,tablet,notebook", "lights,covers,pieces,beyond", "translation,xray"]
+        parts: ["desktop,twoForms,phone", "samePage,printedPages,links,shelfLights,tablet,notebook", "lights,covers,pieces,beyond,own", "translation,xray"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -11,7 +11,7 @@ import type { ActState, FailKind, Library } from '@/library/useLibrary'
 import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, BooksIcon, CheckIcon, CloseIcon, DownloadIcon, ExternalIcon, IndexIcon, OfflineIcon, RefreshIcon, SearchEmptyIcon, SearchIcon } from './icons'
 import { FoundActions, useRoom } from './FoundActions'
 import { HereChip } from './HereChip'
-import { Hit, wordsOf } from './Hit'
+import { Hit, Quote, wordsOf } from './Hit'
 import { MoreMenu, type MenuEntry } from './MoreMenu'
 import { SectionHead } from './SectionHead'
 import type { SourceTone } from './SourceOrb'
@@ -227,7 +227,7 @@ export function RecordCard({
       <div className="rec__body">
         <h4 className="rec__title"><Hit text={rec.title} words={marked} /></h4>
         {authors && <p className="rec__by" title={authors}><Hit text={shortAuthors(authors, marked)} words={marked} /></p>}
-        {rec.line && <blockquote className="rec__quote">{rec.line.before}<b>{rec.line.hit}</b>{rec.line.after}</blockquote>}
+        {rec.line && <Quote line={rec.line} />}
         <ul className="chips">
           {rec.format && <li className="chip chip--format">{rec.format}</li>}
           {rec.type && <li className="chip">{rec.type}</li>}

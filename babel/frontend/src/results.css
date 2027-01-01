@@ -213,6 +213,10 @@
   height: 81px;
 }
 
+.rec--inside > .rec__cover {
+  align-self: start;
+}
+
 .rec.rec--mylib {
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas: 'cover body' 'side side';

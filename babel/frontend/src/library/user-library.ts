@@ -108,7 +108,7 @@ export const isArrival = (book: Book): book is Arrival => 'itemId' in book
 export const labelOf = (book: Book): { title: string; authors: readonly string[] } =>
   isArrival(book) ? book : { title: indexed(book).name, authors: indexed(book).meta.authors }
 
-function entryOf(item: Item, items: readonly Item[]): Item | null {
+export function entryOf(item: Item, items: readonly Item[]): Item | null {
   if (isHere(item)) return items.find((other) => other.id === item.shownAs && isHere(other)) ?? item
   return items.find((other) => isHere(other) && isEntry(other) && sameFile(other, item) && (other.visibility === 'public' || other.ownerId === item.ownerId)) ?? null
 }

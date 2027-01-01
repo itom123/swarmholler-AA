@@ -8,6 +8,8 @@ import { cardsOf, mayLookBeyond, take, watchFinds, type Find, type FindCard } fr
 import { jacketOf } from './cloth'
 import { printJacket } from './jacket'
 import { noteOf, type Citation } from './citation'
+import { openOwn, ownCards, ownPicture, type OwnCard } from './own-books'
+import type { PageFind, Spot } from './book-pages'
 import { artOf, coverPath, LARGEST } from './covers'
 import { fillScreen } from './full-screen'
 import { journey } from './journey'
@@ -32,6 +34,7 @@ type Guest = {
   asText?: boolean
   at?: number
   line?: string
+  words?: string
   ahead?: Promise<Response>
 }
 type Trip = { step: (share: number) => void; waits: (on: boolean) => void; signal: AbortSignal }
@@ -87,8 +90,15 @@ type Beyond = {
   watch(listener: () => void): void
 }
 
+type Own = {
+  cards(finds: readonly PageFind[], open: string): OwnCard[]
+  picture(id: string): HTMLElement
+  open(find: PageFind, isLine: boolean): void
+}
+
 type Host = {
   beyond: Beyond
+  own: Own
   account: number
   police: boolean
   theme: Theme
@@ -158,7 +168,7 @@ let account: number | null = null
 let resting = 0
 let starting = 0
 let ahead: { name: string; answer: Promise<Response> } | null = null
-let wanted: { name: string; page?: number; line?: string } | null = null
+let wanted: { name: string } & Spot | null = null
 const listeners = new Set<() => void>()
 const origins = new Map<string, DOMRect>()
 
@@ -288,6 +298,11 @@ function hostFor(account: number): Host {
       cards: cardsOf,
       take: (find) => take(find, openAtLine),
       watch: watchFinds,
+    },
+    own: {
+      cards: ownCards,
+      picture: ownPicture,
+      open: (find, isLine) => openOwn(find, isLine, openAtLine),
     },
   }
 }
@@ -448,7 +463,7 @@ export const tellReader = () => void engine?.news?.()
 
 function fetchBook(item: Item, asText = false) {
   const name = readingName(item)
-  const { page: at, line } = wanted?.name === name ? wanted : {}
+  const { page: at, line, words }: Spot = wanted?.name === name ? wanted : {}
   wanted = null
   keepOnShelf(name)
   const mine = { name, stop: new AbortController() }
@@ -459,7 +474,7 @@ function fetchBook(item: Item, asText = false) {
   isOpen(null)
   set({ arriving: name, making: false, trouble: null })
   step(0)
-  engine?.read({ ...guestOf(item), asText, at, line, ahead: takeAhead(name) }, { step, waits: (making) => tell({ making }), signal: mine.stop.signal }).then(
+  engine?.read({ ...guestOf(item), asText, at, line, words, ahead: takeAhead(name) }, { step, waits: (making) => tell({ making }), signal: mine.stop.signal }).then(
     () => {
       if (trip !== mine) return
       trip = null
@@ -509,8 +524,8 @@ export function openAt(item: Item, page: number) {
   openBook(item)
 }
 
-export function openAtLine(item: Item, line: string) {
-  wanted = { name: readingName(item), line }
+export function openAtLine(item: Item, line: string, spot: Spot = {}) {
+  wanted = { name: readingName(item), ...spot, line }
   openBook(item)
 }
 

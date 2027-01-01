@@ -42,6 +42,7 @@ type Props = {
   adapter: Adapter
   liveApi: LiveApi
   find?: (terms: SearchTerms, among?: ReadonlySet<string>) => LocalMatches
+  onTyped?: (terms: SearchTerms | null) => void
   shelf?: ReactNode
   vault?: Vault
   repositories?: RepositoryLane
@@ -49,7 +50,7 @@ type Props = {
   lesson?: ReactNode
 }
 
-export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, repositories: lane, notes: notesLane, lesson }: Props) {
+export function SearchScreen({ adapter, liveApi, find: findLocal, onTyped, shelf, vault, repositories: lane, notes: notesLane, lesson }: Props) {
   const hasLocal = !!findLocal
   const hasLane = !!lane
   const hasNotes = !!notesLane
@@ -87,6 +88,8 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, shelf, vault, 
   const onTerms = lane?.onTerms
   const showsLane = !!repositories
   useEffect(() => onTerms?.(showsLane ? typed : null), [onTerms, showsLane, typed])
+  const showsLocal = !!find
+  useEffect(() => onTyped?.(showsLocal ? typed : null), [onTyped, showsLocal, typed])
   const askNotes = notesLane?.onTerms
   const showsNotes = !!notes
   useEffect(() => askNotes?.(showsNotes ? typed : null), [askNotes, showsNotes, typed])

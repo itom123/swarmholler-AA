@@ -1,8 +1,19 @@
 import type { ReactNode } from 'react'
+import type { FoundLine } from '@/library/types'
 
 export function wordsOf(terms: { q: string; title: string; author: string } | null): string[] {
   const words = terms ? [terms.q, terms.title, terms.author].join(' ').toLowerCase().split(/\s+/) : []
   return [...new Set(words.map((word) => word.replace(/\*$/, '')).filter(Boolean))]
+}
+
+export function Quote({ line: { before, hit, after, marks = [[0, hit.length]] } }: { line: FoundLine }) {
+  return (
+    <blockquote className="rec__quote">
+      {before}
+      {marks.map(([from, to], k) => <span key={from}>{hit.slice(marks[k - 1]?.[1] ?? 0, from)}<b>{hit.slice(from, to)}</b></span>)}
+      {hit.slice(marks.at(-1)?.[1] ?? 0)}{after}
+    </blockquote>
+  )
 }
 
 export function Hit({ text, words }: { text: string; words: string[] }) {

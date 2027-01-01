@@ -285,7 +285,7 @@ export async function read(item, trip) {
   const { signal } = trip
   if (reader.isOpen && itemOf(reader.meta.id) === item.id && reader.phase !== 'closing') {
     if (item.at) reader.goToPage(item.at)
-    if (item.line) seek(app, item.line)
+    if (item.line) seek(app, item)
     return raise()
   }
   putAway()
@@ -297,7 +297,7 @@ export async function read(item, trip) {
       const entry = await stand(id)
       signal?.throwIfAborted()
       await unfold(entry, { alone: true, at: item.at })
-      if (item.line) seek(app, item.line)
+      if (item.line) seek(app, item)
     })
   } finally {
     if (coming === here) coming = null

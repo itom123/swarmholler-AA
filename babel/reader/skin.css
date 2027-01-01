@@ -979,12 +979,173 @@ body[data-mode='shelf'] #bar-name {
   opacity: 0.8;
 }
 
+.panel-body[data-aside] #f-finds {
+  display: none;
+}
+
+#f-own {
+  margin: 0 -10px;
+}
+
+.panel-body:not([data-aside]) #f-finds:not(:empty):not([hidden]) + #f-own:not([hidden])::before {
+  content: '';
+  display: block;
+  height: 0.5px;
+  margin: 10px 10px 8px;
+  background: var(--fill2);
+}
+
+.volume {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px;
+  border-radius: 16px;
+  color: var(--fg);
+  text-align: start;
+  animation: find-in 0.36s cubic-bezier(0.22, 0.9, 0.24, 1) both;
+}
+
+.volume:hover {
+  background: var(--fill);
+}
+
+.volume:active {
+  background: var(--fill2);
+}
+
+.sleeve {
+  flex: none;
+  display: block;
+  width: 44px;
+  border-radius: 2px 4px 4px 2px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.16), 0 5px 12px rgba(0, 0, 0, 0.14);
+}
+
+.sleeve :is(img, canvas) {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.volume .sleeve {
+  margin-top: 3px;
+}
+
+.volume .w {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.volume cite {
+  font: 600 14px/1.35 var(--ui);
+  letter-spacing: -0.008em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.volume small {
+  color: var(--text2);
+  font: 400 13px/1.4 var(--ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.volume .says {
+  margin-top: 4px;
+  color: var(--text2);
+  font: 400 15px/1.45 var(--ui);
+  line-break: strict;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.volume .says b {
+  color: var(--fg);
+  font-weight: 560;
+}
+
+#f-own .onward {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  margin: 8px auto 6px;
+  padding: 0;
+  border-radius: 22px;
+}
+
+#f-own .onward svg {
+  width: 20px;
+  height: 20px;
+}
+
+.dock {
+  position: sticky;
+  bottom: -24px;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  margin: 12px -20px -24px;
+  padding: 34px 0 16px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--panel) 82%, transparent) 42%, var(--panel));
+  pointer-events: none;
+}
+
+.dock[hidden] {
+  display: none;
+}
+
+#f-pile {
+  display: flex;
+  height: 52px;
+  padding: 0 20px 0 16px;
+  gap: 12px;
+  border-radius: 26px;
+  font: 600 15px/1 var(--ui);
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+.sleeves {
+  display: flex;
+  align-items: center;
+}
+
+.sleeves .sleeve {
+  position: relative;
+  width: 24px;
+  border-radius: 1.5px 3px 3px 1.5px;
+  box-shadow: 0 0 0 1.5px var(--panel), 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+.sleeves .sleeve + .sleeve {
+  margin-inline-start: -8px;
+}
+
+.sleeves .sleeve:nth-child(1) {
+  z-index: 3;
+}
+
+.sleeves .sleeve:nth-child(2) {
+  z-index: 2;
+}
+
 #f-beyond {
   margin: 0 -2px;
   padding: 2px 0 4px;
 }
 
-#f-finds:not(:empty):not([hidden]) + #f-beyond:not([hidden])::before {
+:is(#f-finds:not(:empty):not([hidden]), #f-own:not([hidden])) ~ #f-beyond:not([hidden])::before {
   content: '';
   display: block;
   height: 1px;
@@ -1237,6 +1398,7 @@ body[data-mode='shelf'] #bar-name {
 
 @media (prefers-reduced-motion: reduce) {
   :is(.find .glow, #f-beyond) :is(*, *::before),
+  .volume,
   .find .glow::before,
   #f-beyond figure {
     animation: none;

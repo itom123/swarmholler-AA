@@ -24,7 +24,7 @@ export type Action = {
 
 export type RecordLink = { label: string; href: string; external: boolean }
 
-export type FoundLine = { before: string; hit: string; after: string }
+export type FoundLine = { before: string; hit: string; after: string; marks?: readonly (readonly [number, number])[] }
 
 export type LibraryRecord = {
   key: string
