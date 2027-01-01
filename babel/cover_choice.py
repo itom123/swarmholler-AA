@@ -12,6 +12,7 @@ SHAPES = (0.5, 1.2)
 GROUND, BARE = 32, 0.85
 WHITE = 248
 PADDED = 0.9
+OPEN_EDGE = 0.5
 PAPER, GREY, INK, MOST_INK = 225, 26, 150, 0.06
 COPY = "archive"
 SHOP = "shop"
@@ -50,6 +51,14 @@ def has_bars(picture: dict) -> bool:
     return column[0] >= WHITE and column[-1] >= WHITE and min(column) < WHITE - GROUND
 
 
+def is_of_goods(picture: dict) -> bool:
+    if picture["width"] < PADDED * picture["height"]:
+        return False
+    small, (wide, high) = picture["small"], SMALL
+    edge = [min(small[3 * at:3 * at + 3]) for at in range(wide * high) if at % wide in (0, wide - 1) or at // wide in (0, high - 1)]
+    return sum(light >= WHITE for light in edge) >= OPEN_EDGE * len(edge)
+
+
 def is_title_page(picture: dict) -> bool:
     dots = [picture["small"][at:at + 3] for at in range(0, len(picture["small"]), 3)]
     is_plain = min(ground(picture["small"])) >= PAPER and max(max(dot) - min(dot) for dot in dots) <= GREY
@@ -77,7 +86,7 @@ def choose(pictures: list[dict]) -> dict:
     if not usable:
         return {"none": "no picture is large enough"}
     if stored := [one for one in usable if one["source"] == STORE]:
-        whole = [one for one in stored if not has_bars(one)]
+        whole = [one for one in stored if not is_of_goods(one)]
         return {"sure": best(whole)["name"]} if whole else {"none": "the picture is a photo of the goods"}
     rich = [one for one in usable if not is_bare(one["small"]) and not is_title_page(one) and not has_bars(one)]
     alike = groups(rich or usable)

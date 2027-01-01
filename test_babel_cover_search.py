@@ -177,7 +177,7 @@ class Editions(unittest.TestCase):
         self.assertEqual(found((picture.source, picture.isbn, PAPER)), {"sure": "0"})
 
     def test_a_photo_of_the_goods_is_no_cover(self):
-        photo = cells(lambda across, down: (220, 150, 20) if 1 <= across < 10 and 3 <= down < 15 else (255, 255, 255))
+        photo = cells(lambda across, down: (220, 150, 20) if across > 1 and 6 <= down < 15 else (255, 255, 255))
         self.assertIn("goods", found(("weread", "1", photo), size=(500, 500))["none"])
         self.assertEqual(found(("weread", "1", RED), size=(500, 500)), {"sure": "0"})
 
