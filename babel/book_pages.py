@@ -378,14 +378,17 @@ class Search:
         return []
 
     def depth(self, query: str) -> int:
+        return len(self.treating(query))
+
+    def treating(self, query: str) -> set[int]:
         terms = telling(terms_of(query))
         if not terms:
-            return 0
+            return set()
         words = [quote(spoken(term).strip().rstrip("*")) + ("*" if term[-1] == "*" else "") for term in terms]
         match = f"NEAR({' '.join(words)}, {NEAR_TOPIC})" if len(words) == 2 else " AND ".join(words)
         kept, values = ("", []) if self.allowed is None else (" AND b.sha256 IN (SELECT value FROM json_each(?))", [json.dumps(sorted(self.allowed))])
-        return self.conn.execute(
-            f"SELECT count(*) FROM (SELECT p.book FROM words JOIN pages p ON p.key=words.rowid JOIN books b ON b.key=p.book WHERE words MATCH ?{kept} GROUP BY p.book HAVING count(*)>=?)", (match, *values, PAGES_OF_A_TOPIC)).fetchone()[0]
+        return {row[0] for row in self.conn.execute(
+            f"SELECT p.book FROM words JOIN pages p ON p.key=words.rowid JOIN books b ON b.key=p.book WHERE words MATCH ?{kept} GROUP BY p.book HAVING count(*)>=?", (match, *values, PAGES_OF_A_TOPIC))}
 
     def find(self, query: str) -> list[Found]:
         phrase = quoted(query)

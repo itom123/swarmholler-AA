@@ -509,3 +509,85 @@ button.item-cell__title {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.growth {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--ink);
+  font: 400 14px/1.35 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.growth thead th {
+  padding: 8px 0;
+  color: var(--ink-3);
+  font: 500 12.5px/1.3 var(--font-sans);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.growth tbody th {
+  width: 34%;
+  height: 44px;
+  padding: 4px 24px 4px 0;
+  font-weight: 500;
+  text-align: left;
+}
+
+.growth tbody :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+
+.growth :is(th, td):nth-child(n + 3) {
+  width: 92px;
+  padding: 4px 0;
+  text-align: right;
+}
+
+.growth__bar .librarian-meter {
+  display: block;
+}
+
+.growth__more {
+  margin-right: 8px;
+  color: var(--good-ink);
+  font-size: 12.5px;
+}
+
+.growth__rest {
+  min-width: 52px;
+  height: 44px;
+  margin-top: 12px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink-2);
+  font: 500 14px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+@media (max-width: 639px) {
+  .growth tbody th {
+    width: auto;
+    padding-right: 12px;
+  }
+
+  .growth__bar {
+    width: 64px;
+  }
+
+  .growth :is(th, td):nth-child(n + 3) {
+    width: 50px;
+  }
+
+  .growth :is(th, td):last-child {
+    width: 74px;
+  }
+}
+
+@media (max-width: 359px) {
+  .growth :is(th, td):nth-child(2) {
+    display: none;
+  }
+}

@@ -826,6 +826,14 @@ test('each work on the shelf takes the state of its order, and loses what the or
   assert.deepEqual([...answers[0].finds, ...answers[1].finds].map((find) => [desk.isWork(find), desk.isFar(find)]), [[false, false], [true, false], [true, false], [true, false], [false, true]])
 })
 
+test('a page that could not be kept is a link with the name of its site', () => {
+  const link = { link: 'https://www.museum.example/shows?id=2', title: 'Lamps', reason: 'why' }
+  const row = { title: 'Notes on the Harbour', author: 'Tobias Achterberg', year: '1981' }
+  assert.deepEqual([link, { work: 'w_1', reason: 'why', row, state: 'ready' }, { item: 'one', reason: 'why' }].map(desk.isLink), [true, false, false])
+  assert.deepEqual([desk.isWork(link), desk.isFar(link)], [false, false])
+  assert.deepEqual([link.link, 'nonsense', ''].map(desk.siteOf), ['museum.example', '', ''])
+})
+
 test('an address leads to a page and a line of a book, and nonsense leads to its start', () => {
   const find = { item: 'one', page: 12, line: { before: '', hit: 'a lamp & a boat', after: '', seek: 'a lamp & a boat = 1' }, reason: 'why' }
   const address = new URL(desk.addressOf(find), 'https://library.example')

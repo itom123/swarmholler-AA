@@ -4,19 +4,19 @@ import { A, navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
 import { ARRIVAL } from '@/copy/arrival'
 import { SHELF } from '@/copy/shelf'
-import { addressOf, firstOpen, isFar, isOnTheWay, isWork, type Answer, type DeskFind, type FarFound, type OwnFound, type WorkFound } from '@/library/agent-desk'
+import { addressOf, firstOpen, isFar, isLink, isOnTheWay, isWork, siteOf, type Answer, type DeskFind, type FarFound, type LinkFound, type OwnFound, type WorkFound } from '@/library/agent-desk'
 import { cardsOf, take } from '@/library/beyond'
 import { cancelOrder, markSeen, orderWork, removeAnswer, useAnswers } from '@/library/desk'
 import { shortTitle } from '@/library/door-choice'
 import { byline, noteCover, openAtLine, startReader } from '@/library/reader'
-import { bookAt, indexed, isArrival, type Book } from '@/library/user-library'
+import { bookAt, indexed, isArrival, webAddress, type Book } from '@/library/user-library'
 import { useVault } from '@/library/useVault'
 import { useStore, type Arrival, type Item } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { Cover } from '@/ui/Cover'
 import { useKeptFocus } from '@/ui/FoundActions'
 import { Quote } from '@/ui/Hit'
-import { ChevronRightIcon, PlusIcon, RefreshIcon } from '@/ui/icons'
+import { ChevronRightIcon, ExternalIcon, PlusIcon, RefreshIcon } from '@/ui/icons'
 import { Meter, Stamp } from '@/ui/parts'
 import { MoreMenu } from '@/ui/MoreMenu'
 import './answers.css'
@@ -30,9 +30,9 @@ const SCRY = 'https://scry.io'
 const at = (index: number) => ({ '--at': index }) as CSSProperties
 const hueOf = (text: string) => [...text].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 360, 7)
 
-function printed({ row }: Pick<FarFound, 'row'>, title: string): Arrival {
+function printed({ row }: Pick<FarFound, 'row'>, title: string, kind: Arrival['kind'] = 'book'): Arrival {
   const author = typeof row.author === 'string' ? row.author : ''
-  return { id: `far:${row.md5 ?? row.doi ?? title}`, found: '', state: 'offered', kind: 'book', title: shortTitle(title), authors: author ? [author] : [], coverHue: hueOf(title), share: null, error: null, jobId: null, itemId: null, createdAt: 0 }
+  return { id: `far:${row.md5 ?? row.doi ?? title}`, found: '', state: 'offered', kind, title: shortTitle(title), authors: author ? [author] : [], coverHue: hueOf(title), share: null, error: null, jobId: null, itemId: null, createdAt: 0 }
 }
 
 function useItem(id: string): Item | null {
@@ -57,11 +57,13 @@ function OwnFind({ find, index }: { find: OwnFound; index: number }) {
   if (!item) return null
   const { meta, name } = indexed(item)
   const page = find.printed_page ?? find.page
+  const source = webAddress(item)
+  const told = source ? [byline(meta.authors) || meta.journalName || siteOf(source), meta.year] : [byline(meta.authors), page && SHELF.page(page)]
   return (
     <li className="find" style={at(index)}>
       <A to={addressOf(find)} className="find__open" onPointerEnter={startReader} onFocus={startReader} onClick={() => noteCover(item.id)}>
         <Cover book={item} sizes={COVER} />
-        <Told title={name} by={[byline(meta.authors), page && SHELF.page(page)].filter(Boolean).join(' · ')} find={find} />
+        <Told title={name} by={told.filter(Boolean).join(' · ')} find={find} />
       </A>
     </li>
   )
@@ -85,6 +87,24 @@ function FarFind({ find, index }: { find: FarFound; index: number }) {
           {(card.at === 'nowhere' || card.at === 'failed') && card.can && <GlassButton size="sm" icon={<PlusIcon />} iconPosition="start" onClick={act}>{SHELF.add}</GlassButton>}
         </div>
       </Told>
+    </li>
+  )
+}
+
+function LinkFind({ find, index }: { find: LinkFound; index: number }) {
+  const { link, title, reason } = find
+  const site = siteOf(link)
+  const book = useMemo(() => printed({ row: { author: site } }, title, 'journal'), [site, title])
+  return (
+    <li className="find" style={at(index)}>
+      <a className="find__open" href={link} target="_blank" rel="noopener noreferrer">
+        <Cover book={book} sizes={COVER} />
+        <div className="find__text">
+          <h3 className="find__title" dir="auto">{title}</h3>
+          <p className="find__by find__site">{site}<ExternalIcon /></p>
+          <p className="find__reason" dir="auto">{reason}</p>
+        </div>
+      </a>
     </li>
   )
 }
@@ -149,15 +169,15 @@ function WorkFind({ find, index }: { find: WorkFound; index: number }) {
 }
 
 function InPile({ find }: { find: DeskFind }) {
-  const item = useItem(isFar(find) ? '' : find.item ?? '')
-  const book: Book | null = item ?? ('row' in find ? printed(find, String(find.row.title ?? '')) : null)
+  const item = useItem('item' in find ? find.item ?? '' : '')
+  const book: Book | null = item ?? (isLink(find) ? printed({ row: { author: siteOf(find.link) } }, find.title, 'journal') : 'row' in find ? printed(find, String(find.row.title ?? '')) : null)
   return book && <Cover book={book} sizes="40px" data-pale={(isWork(find) && find.state !== 'here') || undefined} />
 }
 
 function AnswerRow({ answer, isOpen, onOpen, onRemove }: { answer: Answer; isOpen: boolean; onOpen: (open: boolean) => void; onRemove: () => void }) {
   const { id, question, createdAt, finds } = answer
   const works = finds.filter(isWork)
-  const told = finds.filter((find): find is OwnFound | FarFound => !isWork(find))
+  const told = finds.filter((find): find is OwnFound | FarFound | LinkFound => !isWork(find))
   return (
     <article className="answer" data-open={isOpen} id={`answer-${id}`}>
       <div className="answer__head">
@@ -173,7 +193,7 @@ function AnswerRow({ answer, isOpen, onOpen, onRemove }: { answer: Answer; isOpe
       <div className="answer__fold" id={`finds-${id}`} inert={!isOpen}>
         <div className="answer__in">
           <p className="answer__when"><Stamp at={Date.parse(createdAt)} /></p>
-          {told.length > 0 && <ul className="finds">{told.map((find, index) => (isFar(find) ? <FarFind key={index} find={find} index={index} /> : <OwnFind key={index} find={find} index={index} />))}</ul>}
+          {told.length > 0 && <ul className="finds">{told.map((find, index) => (isFar(find) ? <FarFind key={index} find={find} index={index} /> : isLink(find) ? <LinkFind key={index} find={find} index={index} /> : <OwnFind key={index} find={find} index={index} />))}</ul>}
           {works.length > 0 && <ul className="adds" aria-label={SHELF.works}>{works.map((find, index) => <WorkFind key={find.work} find={find} index={told.length + index} />)}</ul>}
         </div>
       </div>

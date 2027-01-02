@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import gzip
 import hashlib
@@ -286,13 +287,13 @@ class Books(Members):
             found = self.call("find_lines", words=["glass towns", "flood", "lanterns"])
             self.assertEqual((found["depth"], found["thin"]), ({"glass towns": 3, "flood": 3, "lanterns": 0}, True))
             self.assertIn("search_catalogues", found["note"])
-            with patch.object(desk, "DEEP", 3):
+            with patch.object(desk_books, "DEEP", 3):
                 found = self.call("find_lines", words=["glass towns"])
                 self.assertEqual((found["depth"], "thin" in found, "note" in found), ({"glass towns": 3}, False, False))
                 self.assertTrue(self.call("find_lines", words=["glass ruined"])["thin"])
                 self.assertNotIn("thin", self.call("find_lines", words=["glass hands flood"]))
                 self.assertNotIn("depth", self.call("find_lines", words="glass towns", book=HARBOUR))
-            with patch.object(desk, "DEPTH_SECONDS", -1), patch.object(book_pages, "STEPS", 1):
+            with patch.object(desk_books, "DEPTH_SECONDS", -1), patch.object(book_pages, "STEPS", 1):
                 self.assertNotIn("thin", self.call("find_lines", words="glass towns"))
         finally:
             with contextlib.closing(book_pages.connect(Path(self.tmp))) as index:
@@ -499,12 +500,13 @@ class Ordering(Members):
         self.conn.execute(f"UPDATE orders SET state=?{''.join(f', {name}=?' for name in more)}", (state, *more.values()))
         self.conn.commit()
 
-    def test_only_an_agent_with_leave_sees_the_two_tools(self):
+    def test_only_an_agent_with_leave_sees_the_tools_that_add(self):
         names = {key: {tool["name"] for tool in self.rpc("tools/list", key=key)[1]["result"]["tools"]} for key in (self.key, self.may["key"])}
-        self.assertEqual(names[self.may["key"]] - names[self.key], {"send_to_vault", "on_the_way"})
+        self.assertEqual(names[self.may["key"]] - names[self.key], {"send_to_vault", "on_the_way", "keep_page"})
         hello = [self.rpc("initialize", {"protocolVersion": desk.VERSIONS[0]}, key)[1]["result"]["instructions"] for key in (self.key, self.may["key"])]
         self.assertEqual(["send_to_vault" in one for one in hello], [False, True])
         self.assertIn("Add to vault", self.refused("send_to_vault", works=[self.making]))
+        self.assertIn("Add to vault", self.refused("keep_page", address="https://museum.example/lamps"))
 
     def test_the_member_gives_and_takes_the_leave(self):
         name = self.page("GET", "/agents")[1]["agents"][0]["id"]
@@ -572,6 +574,44 @@ class Ordering(Members):
         self.conn.commit()
         self.addCleanup(lambda: (self.conn.execute("UPDATE items SET title='Evenings on the Quay' WHERE id=?", (CHAPTERS,)), self.conn.commit()))
         self.assertEqual((self.shelf()["Evenings on the Lake"]["state"], self.shelf()["Evenings on the Lake"]["item"]), ("here", CHAPTERS))
+
+
+class Pages(Members):
+    ADDRESS = "https://museum.example/shows/lamps"
+    LINE = "The painter builds her lamps from the plans of ferries that were never launched."
+
+    def setUp(self):
+        super().setUp()
+        self.answer = {"address": self.ADDRESS, "data": base64.b64encode(f'<html lang="en"><head><title>Lamps</title><meta property="og:site_name" content="The Lamp Museum"></head><body><main><h1>Lamps</h1><p>{self.LINE}</p><p>{"Each lamp hangs in the order of its number, and no lamp is lit twice. " * 9}</p></main></body></html>'.encode()).decode()}
+        self.enterContext(patch.object(self.mod.beyond, "ask_service", lambda *_: (200, self.answer, None)))
+        self.may = self.connect(mayOrder=True)["key"]
+
+    def test_an_agent_keeps_a_page_and_quotes_it_with_its_source(self):
+        kept = self.call("keep_page", self.may, address=self.ADDRESS)
+        self.assertEqual({name: kept[name] for name in ("kept", "title", "site", "source", "is_readable")}, {"kept": True, "title": "Lamps", "site": "The Lamp Museum", "source": self.ADDRESS, "is_readable": True})
+        self.assertIn("already", self.call("keep_page", self.may, address=self.ADDRESS)["note"])
+        [line] = self.call("find_lines", self.may, words="ferries never launched")["lines"]
+        self.assertEqual(line["book"], kept["book"])
+        self.call("lay_on_the_shelf", self.may, question="What are the lamps?", finds=[{"book": kept["book"], "line": self.LINE, "reason": "The museum says it."}])
+        self.assertEqual(self.page("GET", "/answers")[1]["answers"][0]["finds"][0]["item"], kept["book"])
+        other = self.connect(2, mayOrder=True)["key"]
+        self.assertIn("no book with this id", self.refused("read_pages", other, book=kept["book"], page=1))
+
+    def test_a_page_that_refuses_stands_on_the_shelf_as_a_link(self):
+        self.answer = {"refused": "robots"}
+        told = self.call("keep_page", self.may, address=self.ADDRESS, title="Lamps")
+        self.assertEqual((told["kept"], told["reason"]), (False, self.mod.web_pages.REASONS["robots"]))
+        self.call("lay_on_the_shelf", self.may, question="What are the lamps?", finds=[{"link": told["link"], "reason": "The museum shows them."}])
+        self.assertEqual(self.page("GET", "/answers")[1]["answers"][0]["finds"], [{"link": self.ADDRESS, "title": "Lamps", "reason": "The museum shows them."}])
+        for link in (self.ADDRESS, "0" * 12):
+            self.assertIn("not known", self.refused("lay_on_the_shelf", self.may, question="What?", finds=[{"link": link, "reason": "No."}]))
+        other = self.connect(2, mayOrder=True)["key"]
+        self.assertIn("not known", self.refused("lay_on_the_shelf", other, question="What?", finds=[{"link": told["link"], "reason": "No."}]))
+
+    def test_an_address_that_is_wrong_is_no_link(self):
+        for reason in ("no_address", "not_found", "off", "busy"):
+            self.answer = {"refused": reason}
+            self.assertEqual(self.refused("keep_page", self.may, address=self.ADDRESS), self.mod.web_pages.REASONS[reason])
 
 
 class Beyond(Members):

@@ -26,6 +26,9 @@ HYPHEN = re.compile(r"(\w)[-\u00ad\u00ac] (?=[^\W\d_A-Z])")
 FETCHED = "SELECT item_id FROM arrivals WHERE user_id=:user AND state='ready' UNION SELECT item_id FROM orders WHERE user_id=:user AND item_id IS NOT NULL"
 
 
+DEEP, DEPTH_SECONDS = 4, 0.3
+
+
 class Missing(Exception):
     pass
 
@@ -176,6 +179,18 @@ def passages(strokes: list[dict[str, Any]], aspect: float) -> list[str]:
         near = next((group for group in reversed(found) if group[-1].colour == spot.colour and spot.top - group[-1].bottom < 0.45 * (spot.bottom - spot.top)), None)
         near.append(spot) if near else found.append([spot])
     return [HYPHEN.sub(r"\1", " ".join(spot.words for spot in group)) for group in found]
+
+
+def depths(data: Path, named: dict[str, Kept], wordings: list[str]) -> dict[str, int]:
+    found: dict[str, int] = {}
+    with contextlib.closing(book_pages.connect(data, True)) as index:
+        book_pages.in_time(index, DEPTH_SECONDS)
+        search = book_pages.Search(index, named)
+        with contextlib.suppress(sqlite3.OperationalError):
+            for wording in wordings:
+                if not book_pages.is_line(wording):
+                    found[wording] = search.depth(wording)
+    return found
 
 
 def marks(found: Iterable[Kept], read: dict[str, sqlite3.Row], words: str, most: int) -> list[dict[str, Any]]:

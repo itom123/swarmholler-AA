@@ -51,6 +51,7 @@ from data_home import data_root  # noqa: E402
 import deep_index  # noqa: E402
 from library_feed import OF_FILES, LibraryFeed, as_kept  # noqa: E402
 import jackets
+import measure  # noqa: E402
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import paper_api  # noqa: E402
@@ -74,6 +75,7 @@ import repository_api  # noqa: E402
 from request_activity import RequestActivity  # noqa: E402
 from served_page import ServedPage, pack  # noqa: E402
 import vault  # noqa: E402
+import web_pages  # noqa: E402
 
 HOME = data_root() / "babel"
 DATA_DIR = Path(os.environ.get("BABEL_DATA_DIR", str(HOME / "data"))).resolve()
@@ -2241,6 +2243,8 @@ class Handler(BaseHTTPRequestHandler):
             vis = body.get("visibility")
             if vis in ("private", "public"):
                 if vis != row["visibility"]:
+                    if vis == "public" and web_pages.is_one(row):
+                        raise ApiError(409, "web_page", "A page from the web stays private.")
                     if vis == "private":
                         vault.let_go(HERE, conn, row["id"])
                     sets.append("visibility=?"); vals.append(vis)
@@ -2386,6 +2390,8 @@ class Handler(BaseHTTPRequestHandler):
                 account = {"has_key": True, "credit": None, "error": silent.message}
             credit = account.get("credit")
             self.send_json(200, {**deep_index.overview(conn), "has_key": account.get("has_key"), "credit": None if credit is None else deep_index.dollars(credit), "error": account.get("error")}); return
+        if path == "/admin/growth" and method == "GET":
+            self.send_json(200, measure.told(conn)); return
         if path == "/admin/manycopies" and method == "GET":
             self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
         if path == "/admin/manycopies" and method == "POST":
@@ -2636,6 +2642,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE items SET visibility='private', moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.unpublish", "item", item_id)
             elif action == "restore_public":
                 if row["deleted_at"] is not None: raise ApiError(409, "invalid_request", "Restore the item before making it public.")
+                if web_pages.is_one(row): raise ApiError(409, "web_page", "A page from the web stays private.")
                 conn.execute("UPDATE items SET visibility='public', published_at=COALESCE(published_at,?), moderated_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), now_iso(), item_id)); audit(conn, u["id"], "item.moderate.restore_public", "item", item_id)
             elif action == "remove":
                 conn.execute("UPDATE items SET visibility='private', deleted_at=?, deleted_by=?, purge_after=?, moderated_at=?, moderation_note=?, updated_at=? WHERE id=?", (now_iso(), u["id"], purge_moment(conn), now_iso(), str(body.get("note", ""))[:500], now_iso(), item_id)); audit(conn, u["id"], "item.moderate.remove", "item", item_id)

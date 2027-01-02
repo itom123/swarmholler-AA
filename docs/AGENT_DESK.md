@@ -15,7 +15,7 @@ Nothing of this is on before a member connects an agent.
 
 Then ask the agent about your books. If you ask for the books, it lays them on the page **Reading**. The newest answer is open when you see it for the first time. After that, each answer is one row with its covers. A tap opens it. The library keeps the last 30 answers.
 
-A book from outside has the sign "Scry" and **Add**.
+A book from outside has the sign "Scry" and **Add**. A web page that the library cannot keep stands there with the name of its site and an arrow. It opens in a new tab.
 
 Books that are not here but can come stand in a row of pale covers below the answer. A press on a cover adds the book to the vault:
 
@@ -27,7 +27,7 @@ Books that are not here but can come stand in a row of pale covers below the ans
 | Pale, with a circular arrow | It did not come. The reason shows under the pointer | tries again |
 | Full colour | It is here | opens the book |
 
-The switch **Add to vault** lets the agent do this itself, up to 20 books a day. It is off at first. Without it, the agent can only lay the covers there, and the member decides.
+The switch **Add to vault** lets the agent do this itself, up to 20 books a day. The agent can then also keep web pages for you: a page of a museum or an article of a magazine becomes a private article in your vault, and you can read and mark it like a book. It is off at first. Without it, the agent can only lay the covers there, and the member decides.
 
 The switch **Deep Index** lets the agent look beyond the library. It is off at first. It uses [the daily budget](DEEP_INDEX.md) of the member, about one cent for each question.
 
@@ -47,6 +47,7 @@ To take the access away, select **Remove** in the menu of the agent. Its key sto
 | `lay_on_the_shelf` | Puts an answer on the page Reading: books with a line, and after them works that can come |
 | `send_to_vault` | Adds up to ten works to the vault of the member. This tool is there only if the member switched on **Add to vault** for this agent. |
 | `on_the_way` | What became of these works: on the way, here, or why one did not come, and if the agent can read it now. It needs the same switch. |
+| `keep_page` | Keeps the text of a public web page as a private article of the member. It needs the same switch. |
 
 Each answer of a tool names the book, the page and an address that opens the book there.
 
@@ -99,13 +100,60 @@ The library tries at most three copies, and the live search of Source Z only if 
 
 A book that an order brought is readable for the agents of this member, also if the file names no publisher and no ISBN.
 
+## Web pages
+
+Catalogues have little on living artists, recent shows and news. An agent that can search the web finds the pages. `keep_page` makes them a part of the library, so that each quoted line has the same proof as a line of a book.
+
+1. The agent gives the address. The library loads the page itself, [through the worker abroad](SECURITY.md), and never takes the text from the agent.
+2. The library reads `robots.txt` of the site first, also after a redirect, under the name `SwarmhollerLibrary`. If the site does not allow the page, or its `robots.txt` does not answer, nothing is loaded.
+3. It keeps the main text with its headings, without menus, forms and pictures. Title, authors, site, date and language come from the details that the page gives. A PDF is kept as it is.
+4. The article has its address and the day on its first page, and the link **Website** on its own page in the library. It is in the index immediately.
+
+A page has at most 5 MB, a load has 15 seconds, and a day has 20 pages for each member. The same address is kept once. A page for paying readers, or one without text for a program, is not kept. Then the agent gets the reason and a `link`, and it can lay this link on the shelf.
+
+**A kept page is always private.** The member has no switch to make it public, the server refuses it, and a rule in the database stops each other way.
+
+In the trial of 2 January 2027, the library kept six of six pages of museums about Ayoung Kim in 4 to 6 seconds each. An agent then answered from them with the line, the page and the address of each source.
+
 ## The rules
 
 - **A line must stand in its book.** The library looks for each line of an answer in the book before it takes the answer. If one line does not stand there, it refuses the whole answer and tells the agent which one. A book from outside needs a line that `look_beyond` gave.
-- **An agent reads.** It can add an answer to the shelf. With the switch **Add to vault**, it can also add works that the library itself found with `search_catalogues`. It cannot give an address or a file. It cannot change or delete a book, a mark or a setting.
+- **An agent reads.** It can add an answer to the shelf. With the switch **Add to vault**, it can also add works that the library itself found with `search_catalogues`. It can also name a public web page, but the library loads this page itself. It cannot give a file. It cannot change or delete a book, a mark or a setting.
 - **Handwriting, notebooks and personal papers stay here.** An agent gets only books that are public, or that have an ISBN, a DOI or a publisher. A private thesis is a personal paper, although it names its university. The Deep Index has the same rule. Notes by hand have no words in these answers, also if the library can read them.
 - **Only a line of a book leaves.** `look_beyond` sends a line to Scry only after the library found it in a book here. `search_catalogues` sends the wordings of the agent to Copies and the Deep Index, and no words of a book.
 - **A day has an end.** An agent can ask 90 times in one minute. All agents of a member together can read 600,000 letters in one day, about one book of 300 pages.
+
+## The library suggests by itself
+
+Once a week, the page Reading can have an answer that no agent gave. The library looks for it alone, while [nobody uses it](TRAFFIC.md), and only in its own catalogues: nothing leaves this computer. There are two kinds, and they take turns:
+
+- **Cited in the books you read.** The library reads the bibliographies and the footnotes of the books that the member read or marked. A work that two or more of these books cite comes first. Then come works of authors that one of the books names on eight pages or more, in turns from book to book and at most two of one author. Only works that the library does not have, and that can come now, are there. The reason under the pointer names the books that cite the work.
+- **More on a topic.** The library remembers for 90 days what the agents of a member searched in the catalogues, and which works they saw. It asks again. If the topic is still thin in the library, and two or more new works can come now, they are there. If the library has become deep enough, it forgets the topic.
+
+A suggestion has two to six pale covers. Nothing comes without a press. The same work is suggested once.
+
+**The library learns how often.** The next suggestion waits until the member saw the last one. Each week there is at most one. If a member adds nothing from three in a row, the time doubles, and then again with each one, up to 16 weeks. A suggestion that the member removes counts as two. One added book brings the weekly rhythm back. A member who was not here for 30 days gets none.
+
+In a try with the real shelves on 2 January 2027, the 21 books that one member had read gave four works that two of them cite, and all four could come. The reader of bibliographies needs 0.1 to 1.4 seconds for a book.
+
+## The monthly measure
+
+Once a month, in the quiet time, the library measures itself with the thirty questions of `babel/questions.json`. **Admin → Overview** shows the result in the panel **Growth**:
+
+| Number | What it is |
+| --- | --- |
+| Orders that arrived | Of the orders that ended in the last 60 days, without the cancelled ones |
+| Promises kept | Of the releases that were `ready` by their seeds and were tried in the last 60 days. Below 95 of 100, [the limit goes up](#how-a-book-comes) |
+| Time to arrive | The middle time from the order to the book on the shelf |
+| Search | The middle time of one search of all catalogues |
+| Books | The public books that treat the topic on ten or more pages, and how many more than one month before. The bar is full at 20 books |
+| Can come | The works for the topic that the library does not have and that can come now, from the first 20 |
+
+The thinnest topics come first. They are the best place for the next books. On 2 January 2027, four topics had no book: Korean art of the 1980s, Ayoung Kim, monochrome painting in Korea, and contemporary art in Southeast Asia. For each of them, three to six good works could come. The deepest were the dreams in Freud (61) and biennials (59).
+
+The topics are fixed, and come from no member. In `questions.json`, `topic` has the words that count books, and `words` the wordings of the search.
+
+Tests of both: `test_babel_growth.py`, `test_babel_citations.py`, `test_babel_measure.py`.
 
 ## How it works
 
@@ -121,7 +169,12 @@ A key has the form `ba_` and 43 signs. The library shows it once, and keeps only
 | `babel/desk_answers.py` | The answers on the shelf |
 | `babel/catalogues.py` | The search of all catalogues: what is here, what is on its way, and the works that are kept (table `found_works`) |
 | `babel/orders.py` | The orders: the copies of a work in their order, the follower that tries one after the other, and the limits (tables `orders` and `way_results`) |
+| `babel/web_pages.py` | The kept web pages: the text of a page, its details, and the article |
+| `web_page.py` | The load in the catalogue service: address, `robots.txt`, limits. Its address `/page` answers this computer only. |
 | `wide_search.py`, `book_names.py` | The search in the catalogue service: wordings, works, ranking and states. Its address `/wide` answers this computer only. |
+| `babel/growth.py`, `babel/growth_lane.py` | The suggestions: gaps, footnotes, and their rhythm (tables `topics` and `suggestions`). `BABEL_GROWTH=0` stops them. |
+| `babel/measure.py` | The monthly measure (table `measures`) and its numbers for the admin page |
+| `babel/citations.py` | The works that a book cites, from the usual forms of bibliographies and footnotes in Latin letters, Chinese and Korean. It reads books, not articles. |
 | `babel/printed_numbers.py` | The number that stands on a page |
 | `babel/frontend/src/views/reading/Answers.tsx` | The answers on the page Reading |
 | `babel/frontend/src/views/member/agents.tsx` | The list of agents and the dialog |
@@ -136,4 +189,4 @@ claude mcp add --scope user --transport http library https://<library>/api/v2/mc
 claude mcp list
 ```
 
-Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.
+Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_babel_web_pages.py`, `test_web_page.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.

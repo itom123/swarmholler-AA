@@ -35,6 +35,7 @@ import doors_lane
 import excerpts
 import format_lane
 import full_text
+import growth_lane
 import intake
 import jackets
 import metadata_quality
@@ -845,6 +846,8 @@ def main():
         lanes["book pages"] = book_pages_lane.make_lane
     if doors_lane.is_on():
         lanes["doors"] = doors_lane.make_lane
+    if growth_lane.is_on():
+        lanes["growth"] = growth_lane.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
     print("the control of the work is " + traffic.start(server.db, server.DATA_DIR), flush=True)
@@ -861,6 +864,7 @@ def main():
     print("original pages are " + ("on" if original_pages.is_on() else "off"), flush=True)
     print("the search in the pages of books is " + ("on" if "book pages" in lanes else "off"), flush=True)
     print("the search for the works that books mention is " + ("on" if "doors" in lanes else "off"), flush=True)
+    print("the search for books to suggest is " + ("on" if "growth" in lanes else "off"), flush=True)
     print("the backup of the repositories is " + ("on" if "repositories" in lanes else "off"), flush=True)
     for number in range(1, MOST_LANES):
         threading.Thread(target=extra_lane, args=(number,), name=f"lane-{number}", daemon=True).start()

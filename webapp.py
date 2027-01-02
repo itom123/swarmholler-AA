@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import logging
@@ -25,6 +26,7 @@ import site_icons
 import scry_lines
 import scry_lookup
 import sg_tunnel
+import web_page
 import wide_search
 from download_jobs import (
     DEFAULT_RETENTION_SECONDS,
@@ -596,9 +598,9 @@ class Handler(BaseHTTPRequestHandler):
         if content_type.lower() != "application/json":
             return self._json_error(415, "Expected application/json")
         path = urlsplit(self.path).path
-        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions", "/archive/precedent", "/wide") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies") and not path.startswith("/api/admin/proquest"):
+        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions", "/archive/precedent", "/wide", "/page") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies") and not path.startswith("/api/admin/proquest"):
             return self._json_error(404, "Not found")
-        if path == "/wide" and not self._is_on_this_pc():
+        if path in ("/wide", "/page") and not self._is_on_this_pc():
             return self._json_error(404, "Not found")
         try:
             args = self._read_json()
@@ -607,6 +609,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/wide":
             return self._wide(args)
+        if path == "/page":
+            return self._page(args)
         if path.startswith("/api/admin/manycopies"):
             if not self._is_live_admin_client():
                 return self._json_error(403, "Admin routes are local-only")
@@ -762,16 +766,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._json_error(400, str(exc))
         least = args.get("least")
         least = least if isinstance(least, int) and 1 <= least <= 50 else wide_search.READY_SEEDS
-        found = self.app.wide.get((asked, least))
+        is_local = args.get("is_local") is True
+        found = self.app.wide.get((asked, least, is_local))
         if found is None:
             try:
-                found = wide_search.wide(self.app.search, self._copies_of(asked), asked, least)
+                found = wide_search.wide(self.app.search, None if is_local else self._copies_of(asked), asked, least)
             except wide_search.Busy:
                 return self._json_error(429, "The library is searching for others. Try again in a moment.")
             LOG.info("wide search works=%s silent=%s seconds=%s", found["count"], ",".join(found["silent"]), found["seconds"])
             if not found["silent"] and all(work["reason"] != "not_checked" for work in found["works"]):
-                self.app.wide.put((asked, least), found)
+                self.app.wide.put((asked, least, is_local), found)
         return self._json(found)
+
+    def _page(self, args):
+        try:
+            address, data = web_page.fetch(args.get("address"))
+        except web_page.Refused as told:
+            LOG.info("web page refused=%s", told.reason)
+            return self._json({"refused": told.reason})
+        LOG.info("web page bytes=%s", len(data))
+        return self._json({"address": address, "data": base64.b64encode(data).decode("ascii")})
 
     def _copies_of(self, asked):
         if not self.app.manycopies.config.flags.get("search_enabled"):

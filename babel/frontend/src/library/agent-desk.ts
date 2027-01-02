@@ -7,8 +7,9 @@ export type FarFound = { row: Record<string, unknown>; line: DeskLine; reason: s
 export type WorkState = 'ready' | 'waits' | 'coming' | 'failed' | 'here'
 export type OrderTold = { state?: WorkState; share?: number; why?: ArrivalError; item?: string }
 export type WorkFound = { work: string; reason: string; isSlow?: boolean; row: { title: string; author: string; year: string; lang?: string } } & OrderTold & { state: WorkState }
+export type LinkFound = { link: string; title: string; reason: string }
 export type Leave = { mayLookBeyond: boolean; mayOrder: boolean }
-export type DeskFind = OwnFound | FarFound | WorkFound
+export type DeskFind = OwnFound | FarFound | WorkFound | LinkFound
 export type Answer = { id: string; question: string; createdAt: string; isNew: boolean; finds: DeskFind[] }
 export type Agent = { id: string; name: string; client: string | null; createdAt: string; lastUsedAt: string | null } & Leave
 export type AgentApp = 'claude' | 'code' | 'other'
@@ -28,6 +29,8 @@ export function agentName({ name, client }: Pick<Agent, 'name' | 'client'>): str
 
 export const isWork = (find: DeskFind): find is WorkFound => 'work' in find
 export const isFar = (find: DeskFind): find is FarFound => 'row' in find && !isWork(find)
+export const isLink = (find: DeskFind): find is LinkFound => 'link' in find
+export const siteOf = (address: string): string => (URL.canParse(address) ? new URL(address).hostname.replace(/^www\./, '') : '')
 export const isOnTheWay = ({ state }: WorkFound) => state === 'waits' || state === 'coming'
 
 export function withOrders(answers: readonly Answer[], orders: Readonly<Record<string, OrderTold>>): readonly Answer[] {

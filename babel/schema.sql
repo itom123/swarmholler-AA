@@ -268,6 +268,13 @@ CREATE INDEX IF NOT EXISTS items_purge_after
 CREATE INDEX IF NOT EXISTS items_moderated
   ON items(moderated_at DESC) WHERE moderated_at IS NOT NULL;
 
+CREATE TRIGGER IF NOT EXISTS items_web_pages_stay_private
+BEFORE UPDATE OF visibility ON items
+WHEN NEW.visibility = 'public' AND json_extract(NEW.extra, '$.web_page.address') IS NOT NULL
+BEGIN
+  SELECT RAISE(IGNORE);
+END;
+
 CREATE TABLE IF NOT EXISTS item_files (
   id                 TEXT PRIMARY KEY,
   item_id            TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
@@ -971,6 +978,32 @@ CREATE TABLE IF NOT EXISTS answers (
 );
 
 CREATE INDEX IF NOT EXISTS answers_user ON answers(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS topics (
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name     TEXT NOT NULL,
+  asked    TEXT NOT NULL CHECK (json_valid(asked) AND json_type(asked) = 'object'),
+  shown    TEXT NOT NULL CHECK (json_valid(shown) AND json_type(shown) = 'array'),
+  asked_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, name)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS suggestions (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('gap', 'footnotes')),
+  works      TEXT NOT NULL CHECK (json_valid(works) AND json_type(works) = 'array'),
+  made_at    TEXT NOT NULL,
+  removed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS suggestions_user ON suggestions(user_id, made_at);
+
+CREATE TABLE IF NOT EXISTS measures (
+  month   TEXT PRIMARY KEY CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+  made_at TEXT NOT NULL,
+  topics  TEXT NOT NULL CHECK (json_valid(topics) AND json_type(topics) = 'array')
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS traffic (
   id            INTEGER PRIMARY KEY CHECK (id = 1),

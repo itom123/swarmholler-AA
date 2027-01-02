@@ -11,7 +11,7 @@ import {
   setItemsVisibility, splitFileName, titleOf, trashItems, type Selection,
 } from '@/library/file-actions'
 import { openBook, useCanRead } from '@/library/reader'
-import { canAdd, isKept } from '@/library/user-library'
+import { canAdd, isKept, webAddress } from '@/library/user-library'
 import { actions, formatSize, KIND_LABEL, useStore, userById, viewerOf, type Item } from '@/proto/store'
 import { ConfirmDialog } from './ConfirmDialog'
 import { GlassField } from './GlassField'
@@ -153,7 +153,7 @@ export function useFileActions(item: Item, { onModerate, onTrashed, editing = fa
         '-',
         kept && { label: FILES.leave, onSelect: leave },
         viewer?.role === 'admin' && !!item.file.cover && { label: FILES.removeCover, onSelect: () => void removeCover(item) },
-        manage && { label: visibilityLabel, onSelect: toggleVisibility },
+        manage && !webAddress(item) && { label: visibilityLabel, onSelect: toggleVisibility },
         manage && { label: FILES.trash, onSelect: trash, destructive: true },
       ]
 
@@ -203,16 +203,17 @@ export function SelectionBar({ page, selection, trashed, onModerate, children }:
   const then = (work: Promise<unknown>) => work.then(clear)
   const kept = onModerate ? [] : selected.filter(isKept)
   const own = selected.filter((item) => !kept.includes(item))
-  const publish = () => then(onModerate ? onModerate('restore_public', own.filter((item) => item.visibility !== 'public')) : setItemsVisibility(own, 'public'))
-  const unpublish = () => then(onModerate ? onModerate('unpublish', own.filter((item) => item.visibility === 'public')) : setItemsVisibility(own, 'private'))
+  const open = own.filter((item) => !webAddress(item))
+  const publish = () => then(onModerate ? onModerate('restore_public', open.filter((item) => item.visibility !== 'public')) : setItemsVisibility(open, 'public'))
+  const unpublish = () => then(onModerate ? onModerate('unpublish', open.filter((item) => item.visibility === 'public')) : setItemsVisibility(open, 'private'))
   const entries: (MenuEntry | false)[] = trashed
     ? [
         { label: FILES.restore, onSelect: () => void then(restoreItems(usable)), disabled: !usable.length },
         { label: FILES.purge, onSelect: () => setPurging(true), destructive: true, disabled: !usable.length },
       ]
     : [
-        own.length > 0 && { label: FILES.makePublic, onSelect: () => void publish() },
-        own.length > 0 && { label: FILES.makePrivate, onSelect: () => void unpublish() },
+        open.length > 0 && { label: FILES.makePublic, onSelect: () => void publish() },
+        open.length > 0 && { label: FILES.makePrivate, onSelect: () => void unpublish() },
         '-',
         kept.length > 0 && { label: FILES.leave, onSelect: () => void then(leaveItems(kept)) },
         own.length > 0 && { label: FILES.trash, onSelect: () => void then(onModerate ? onModerate('remove', own) : trashItems(own)), destructive: true },

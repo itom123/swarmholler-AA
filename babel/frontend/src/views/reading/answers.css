@@ -213,6 +213,19 @@
   overflow-wrap: anywhere;
 }
 
+.find__site {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.find__site svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+
 .find__reason {
   margin: 12px 0 0;
   color: var(--ink);
