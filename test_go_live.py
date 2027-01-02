@@ -584,13 +584,63 @@ class GoLiveTests(unittest.TestCase):
             pids.append(self.site().run_record(mail)["pid"])
         self.assertEqual((self.tasks.log, len(set(pids))), (["stop mail", "start mail"] * 2, 2))
 
-    def test_a_failed_rollback_stops_the_tool(self):
+    def test_a_failed_rollback_is_tried_again_and_the_third_stops_the_tool(self):
         self.switched_over()
         self.commit({"wording.py": WORDING % ("two", True)})
-        with patch.object(go_live.Site, "confirm", side_effect=go_live.Failure("odd")):
-            self.assertIn("STOPPED: odd. Rolling back to", self.run_once())
-        self.assertEqual(self.state["mode"], "stopped")
+        results = []
+        with patch.object(go_live.Site, "confirm", side_effect=go_live.Failure("odd")), patch.object(go_live, "DISTURBED_SECONDS", 0):
+            for _ in range(go_live.FAILED_LIMIT):
+                results.append(self.run_once())
+        self.assertEqual([result.split(":")[0] for result in results], ["WAITING", "WAITING", "STOPPED"])
+        self.assertTrue(all("odd. Rolling back to" in result for result in results))
+        self.assertEqual((self.state["mode"], len(self.alerts)), ("stopped", 3))
         self.assertNotIn("issue", self.state)
+
+    def test_a_version_goes_live_after_its_rollback_failed_once(self):
+        self.switched_over()
+        target = self.commit({"wording.py": WORDING % ("two", True)})
+        with patch.object(go_live.Site, "confirm", side_effect=go_live.Failure("odd")):
+            self.assertIn("next try is in 10 minutes", self.run_once())
+        self.assertIn("WAITING", self.run_once())
+        self.state["disturbed"]["until"] = 0
+        self.assertIn("Took " + target[:7], self.run_once())
+        self.assertEqual((self.answer("library", "/text"), self.state["mode"]), ("two", "on"))
+        self.assertNotIn("disturbed", self.state)
+
+    def test_a_service_that_ended_is_started_again(self):
+        self.switched_over()
+        for mode in ("on", "stopped"):
+            with self.subTest(mode):
+                self.state["mode"] = mode
+                self.tasks.stop(go_live.SERVICES[0].task)
+                self.tasks.log.clear()
+                self.run_once()
+                self.assertEqual(self.tasks.log, ["start library"])
+                self.assertTrue(go_live.wait_until(lambda: self.site().health(go_live.SERVICES[0]).get("ok"), 6))
+                self.run_once()
+                self.assertEqual((self.tasks.log, self.alerts), (["start library"], []))
+                self.assertNotIn("down", self.state)
+
+    def test_a_service_stays_down_if_the_owner_wants_it(self):
+        self.switched_over()
+        self.tasks.stop(go_live.SERVICES[0].task)
+        self.tasks.log.clear()
+        for mode in ("off", "dry-run"):
+            self.state["mode"] = mode
+            self.run_once()
+        self.state["mode"] = "on"
+        self.tasks.disabled.add("library")
+        self.run_once()
+        self.assertEqual(self.tasks.log, [])
+
+    def test_a_service_that_keeps_ending_raises_one_notice(self):
+        self.switched_over()
+        self.tasks.stop(go_live.SERVICES[0].task)
+        with patch.object(self.tasks, "start") as start:
+            for _ in range(go_live.FAILED_LIMIT + 2):
+                self.run_once()
+        self.assertEqual((start.call_count, len(self.alerts)), (go_live.FAILED_LIMIT + 2, 1))
+        self.assertIn("library does not keep running", self.alerts[0])
 
     def test_a_broken_build_waits_for_its_page_to_change(self):
         self.switched_over()

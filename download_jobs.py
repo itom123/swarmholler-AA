@@ -37,6 +37,14 @@ WORKERS = 4
 CONVERSIONS = threading.BoundedSemaphore(2)
 MAX_ACTIVE_TOTAL = 100
 LIVE_SLOT_WAIT_SECONDS = 60
+DATABASE_WAIT_SECONDS = 60
+DATABASE_RETRY_SECONDS = 1
+DATABASE_BLOCKED = (
+    sqlite3.SQLITE_BUSY,
+    sqlite3.SQLITE_LOCKED,
+    sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_CANTOPEN,
+)
 ORPHAN_PATTERNS = (
     re.compile(r"^[0-9a-f]{32}\.[a-z0-9.]{1,8}$"),
     re.compile(r"^[a-z0-9._-]{1,125}-[0-9a-f]{12}\.pdf$"),
@@ -284,6 +292,7 @@ class JobManager:
         self._connections_lock = threading.Lock()
         self._instance_lock = instance_lock.acquire(str(self.db_path) + ".lock")
         try:
+            self._connect_at_start()
             self._init_db()
         except BaseException:
             instance_lock.release(self._instance_lock)
@@ -322,13 +331,35 @@ class JobManager:
             return cached
         db = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=15000")
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=NORMAL")
+        try:
+            db.execute("PRAGMA busy_timeout=15000")
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+        except BaseException:
+            db.close()
+            raise
         self._local.db = db
         with self._connections_lock:
             self._connections.append(db)
         return db
+
+    def _connect_at_start(self):
+        deadline = time.monotonic() + DATABASE_WAIT_SECONDS
+        told = False
+        while True:
+            try:
+                return self._connect()
+            except sqlite3.OperationalError as error:
+                code = getattr(error, "sqlite_errorcode", 0)
+                if code & 0xFF not in DATABASE_BLOCKED or time.monotonic() >= deadline:
+                    raise
+                if not told:
+                    LOG.warning(
+                        "the jobs database is blocked (%s); trying again for %s seconds",
+                        error.sqlite_errorname, DATABASE_WAIT_SECONDS,
+                    )
+                    told = True
+            time.sleep(DATABASE_RETRY_SECONDS)
 
     @contextmanager
     def _db(self):
