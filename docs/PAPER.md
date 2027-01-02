@@ -61,14 +61,14 @@ The library can show the notes of an earlier file on a file that it cut. The two
 
 This layer is from 29 December 2026, when the library still cut such files. Since 2 January 2027 it does [not cut them](../babel/README.md#a-file-with-notes-stays): the owner does not permit the exchange of a file with notes. The layer stays for older cuts, and for an original that comes to the tablet after the cut.
 
-Measured on 2 January 2027, numbers only:
+Measured on 2 January 2027, numbers only. A page whose notes were erased does not count:
 
 | Files on the tablet that were cut | Files | With notes | Pages with notes | Pages that show them |
 | --- | --- | --- | --- | --- |
 | By `cut_lane.py` | 5 | 2 | 27 | 27 |
-| By hand, on 26 December 2026 | 57 | 10 | 151 | 0 |
+| By hand, on 26 December 2026 | 57 | 8 | 149 | 0 |
 
-The cut by hand also trimmed the margins, so the pages have other sizes. For one of the 10 files (2 pages with notes) the sizes agree, but its original is in a different folder. All originals are kept, and the notes are still on the tablet and in the [search](#in-the-main-search).
+The cut by hand also trimmed the margins, so the pages have other sizes. For one of the 8 files (2 pages with notes) the sizes agree, but its original is in a different folder. All originals are kept, and the notes are still on the tablet and in the [search](#in-the-main-search).
 
 ### In an EPUB
 
