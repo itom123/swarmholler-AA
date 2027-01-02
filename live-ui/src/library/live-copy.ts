@@ -133,7 +133,6 @@ export const PQ = {
   read: 'Read online',
   capture: 'Capture PDF',
   capturing: 'Capturing pages',
-  captureBook: (title: string) => `Capture “${title}” as PDF from ProQuest`,
   readBook: (title: string) => `Read “${title}” on ProQuest`,
   openSite: 'Open on ProQuest',
   trouble: {
