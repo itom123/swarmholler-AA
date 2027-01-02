@@ -152,7 +152,7 @@ An entry waits as **Needs review** only if it has no title of its own and the mo
 
 ### Scans
 
-A PDF with fewer than 50 characters of text per page is a scan. The worker reads its first 8 pages, and the last 3 if no imprint is among them, with [Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) on the graphics card of this PC. The text then goes through the same steps as the text of any other book. No page image leaves the PC. The text goes to the configured model service, like the text of any other book.
+A PDF with fewer than 50 characters of text per page, or with [text that cannot be read](#text-that-cannot-be-read), is a scan. The worker reads its first 8 pages, and the last 3 if no imprint is among them, with [Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) on the graphics card of this PC. The text then goes through the same steps as the text of any other book. No page image leaves the PC. The text goes to the configured model service, like the text of any other book.
 
 | File | Role |
 |---|---|
@@ -173,16 +173,41 @@ A scan takes 15 to 35 seconds. The engine loads in 4 to 10 seconds. If it is not
 
 The first reading of a scan covers only its front and back pages, because the details need no more. `full_text.py` then reads all other pages in the background and puts the words into the file, so the book can be searched, selected and copied. It covers uploads, books from a reMarkable and the Reading Room. The owner decided this on 28 December 2026: at that time, 301 of 3,409 PDF files had no text.
 
-1. **Look.** One time for each PDF, after its details are ready and the [cutting](#two-page-sheets) is done. If at least 40% of 24 sample pages have fewer than 60 characters, it is a scan (`scan`). All pages below 60 characters are read, the others stay as they are.
+1. **Look.** One time for each PDF, after its details are ready and the [cutting](#two-page-sheets) is done. If at least 40% of 24 sample pages have fewer than 60 characters, it is a scan (`scan`). All pages below 60 characters are read, and the pages with [text that cannot be read](#text-that-cannot-be-read). The others stay as they are.
 2. **Read.** The [OCR engine](#scans) reads 12 pages at a time, only when no upload, no reMarkable scan and no Reading Room scan waits. Books on a shelf of a reader come first, then short books. Each answer is stored at once in `data/full-text-answers/`, so the work goes on at the same page after a restart. A page with a long list of short, similar entries can make the engine repeat itself until its limit; such a page is halved at a white gap and read in parts, down to a quarter of the page. A page that fails 3 times stays without text. The lane waits 5 minutes if the graphics card has less than 700 MiB free.
 3. **Place.** The engine gives a box for each paragraph, not for each line. `text_layer.py` looks for the printed lines in the box, also if the page is slightly turned, and shares the words between them by their width. An answer with far more words than the box can hold is a repetition and is not used. On an empty page the engine sometimes invents one paragraph about the cash management of a company, always with nearly the same words; this paragraph is not used (on 30 December 2026 it stood on 8 pages of 7 books).
 4. **Write.** The words are invisible text over the page. The page picture does not change.
 5. **Check.** Each page must look exactly the same as before, and at least 90% of the letters must come back from the new file. A page that loses letters, for example calligraphy with characters that touch, stays without text; `reason` names it. If a page looks different, or more than a quarter of the pages lose letters, the file does not change. A damaged page that no program can open becomes an empty page, so the page numbers stay the same; the file from before is kept as always.
-6. **Exchange.** As for [two-page sheets](#two-page-sheets). The file from before goes to `data/uncut-originals/`, but not if the book has a kept original already. Notes stay, because the page pictures are the same. The cover stays too, also if a person chose or refused it.
+6. **Exchange.** As for [two-page sheets](#two-page-sheets). The file from before goes to `data/uncut-originals/`, but not if the book has a kept original already. The cover stays, also if a person chose or refused it. A [file with notes](#a-file-with-notes-stays) is not exchanged.
 
 A file that failed waits for a better version: change `RECIPE` in `full_text.py`, and the worker tries all of them again at its next start, with the pages that it has read already.
 
 The table `full_texts` has one row for each file, and `GET /api/v2/admin/worker` shows the counts in `full_texts`. `BABEL_FULL_TEXT=0` sets it to off.
+
+#### Text that cannot be read
+
+Some pages look right, but the text behind them is nonsense: the font map of the file is broken, or an old text recognition failed. No search finds a word there. `is_garbled` in `text_layer.py` is the one rule for this. The first reading of an upload uses it too.
+
+- **The rule counts letter pairs.** In each language with Latin letters, approximately 100 pairs such as `th`, `en` and `de` make most of a text. A page with 200 signs or more cannot be read if these pairs are less than 8% of its signs. Thus the rule also finds a text in which each letter became a different letter. A count of letters or odd signs does not.
+- **Not judged:** a page with more than 30% of its text in another script, a page of numbers, and a short page. A row of equal signs, for example the dots in a table of contents, counts as one sign.
+- **The book decides.** One page of formulas or code can look like nonsense. Thus a book is garbled only if this is true for 10% of its pages with text. In a garbled book the limit is 20%, and pages with 20 signs count too.
+
+On 2 January 2027 the rule found 21 of 3,638 PDF files, and a sample of the text of each one was nonsense. The rule before it counted letters. On three pages in the middle it found 11 of the 21, and page by page it called pages in 531 books nonsense.
+
+**The new words take the place of the old text.** `Silence` in `text_layer.py` gives the page copies of its fonts. In the map of these copies, each sign is a space. The drawing does not use the map, so the picture stays the same. Then the words of the engine go over the page, as for a scan. The check compares these pages at 1,600 pixels, and no letter of the old text can be there. A page stays as it was if its words from the engine cannot be read, or if a font without its own shapes is drawn by its map.
+
+**Files from before.** The column `rule` has the number of the rule that looked at a file. For a file with a smaller number than `RULE` in `full_text.py`, the lane tests the words in the [index of book pages](../docs/BOOK_PAGES.md) and opens no file. Only a garbled book goes back to step 1. If you change the rule, increase `RULE`.
+
+#### A file with notes stays
+
+The notes of a reMarkable show only on exactly the same file. Thus `noted_files.py` stops the exchange in these cases:
+
+- The book came from the tablet, or the file, or an earlier edition of it, is in the list of files of the tablet (`identity.sqlite3`).
+- A member has marks or a bookmark in the file or in an earlier edition.
+
+The worker asks this before the work and again immediately before the exchange. If the list of the tablet cannot be read, the book waits for one hour and nothing changes.
+
+The words of such a book go to `data/page-texts/<sha256>.json`. The search in book pages, the agent desk and the X-ray use them in place of the text in the file. The reader cannot select them. They go away with the last entry that has the file.
 
 ### Books in other forms
 
@@ -554,7 +579,7 @@ If an item appears or goes, these fields change on other items with the same fil
 | `.env` | Non-secret runtime config (public origin, ports, transport) |
 | `secrets.env` | **Private** secure box: LLM + connector + optional Turnstile secrets |
 | `frontend/` | Live React source adapted from final prototype; `dist-live/index.html` is what `server.py` serves |
-| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `covers/` (covers of the books), `uncut-originals/` (originals of cut files), `converted-originals/` (originals of files in other forms), `set-originals/` (originals of sets), `djvu/` (the DjVu decoder), `ADMIN-CREDENTIALS.txt` |
+| `data/` | Private runtime data: `user-library.sqlite3`, `vault/`, `backups/`, `mail-preview/`, `reader/` (the downloaded engine), `original-pages/` (printed PDF files), `covers/` (covers of the books), `page-texts/` (words for the search, for files that must not change), `uncut-originals/` (originals of cut files), `converted-originals/` (originals of files in other forms), `set-originals/` (originals of sets), `djvu/` (the DjVu decoder), `ADMIN-CREDENTIALS.txt` |
 | `logs/` | Rotating service logs |
 
 ## Rebuild frontend

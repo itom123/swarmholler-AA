@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import DictionaryObject, NameObject, NumberObject, StreamObject
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, StreamObject
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "babel"))
@@ -23,6 +24,7 @@ os.environ["BABEL_DATA_DIR"] = _TMP
 os.environ["BABEL_LLM_API_KEY"] = ""
 os.environ["BABEL_OCR"] = "0"
 
+import book_pages  # noqa: E402
 import covers  # noqa: E402
 import cut_lane  # noqa: E402
 import editions  # noqa: E402
@@ -30,6 +32,8 @@ import full_text  # noqa: E402
 import ocr_engine  # noqa: E402
 import ocr_queue  # noqa: E402
 import ocr_render  # noqa: E402
+import page_texts  # noqa: E402
+import paper_index  # noqa: E402
 import server  # noqa: E402
 import text_layer  # noqa: E402
 import vault  # noqa: E402
@@ -71,6 +75,116 @@ def scan(path: Path, pages: int = 3) -> Path:
         page[NameObject("/Contents")] = writer._add_object(content)
     writer.write(str(path))
     return path
+
+
+PROSE = "The keeper of the quiet road counted the stones of the bridge and wrote nothing down that winter, because the river had taken the older book. " * 4
+FORMULAS = "x = a + b (1) y = c / d (2) z = (a + b) / (c - d) (3) f(x) = x + 1, g(y) = y - 1, h(z) = f(g(z)) (4) a < b, b < c => a < c (5) " * 4
+SHIFTED = staticmethod(lambda code: code - 29)
+CONTROL = staticmethod(lambda code: code % 26 + 1)
+PRIVATE = staticmethod(lambda code: 0xF000 + code)
+
+
+def said_by(text: str, font_map) -> str:
+    return "".join(mark if mark == " " else chr(font_map(ord(mark))) for mark in text)
+
+
+def typed(path: Path, *pages: tuple[str, object], in_a_form: bool = False) -> Path:
+    writer = PdfWriter()
+    wide = text_layer.font_for(writer)
+    for text, font_map in pages:
+        page = writer.add_blank_page(300, 450)
+        font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")})
+        if font_map:
+            pairs = "\n".join(f"<{code:02X}> <{font_map(code):04X}>" for code in range(33, 127))
+            unicode = StreamObject()
+            unicode.set_data(f"begincmap 1 begincodespacerange <00> <FF> endcodespacerange 94 beginbfchar\n{pairs}\nendbfchar endcmap".encode())
+            font[NameObject("/ToUnicode")] = writer._add_object(unicode)
+        is_wide = not text.isascii()
+        rows = [text[start:start + 50] for start in range(0, len(text), 50)]
+        shown = [f"<{text_layer.hexed(row)}>" if is_wide else "(" + row.replace("(", "\\(").replace(")", "\\)") + ")" for row in rows]
+        content = StreamObject()
+        content.set_data(("BT /F 9 Tf 11 TL 20 420 Td " + " ".join(f"{row} Tj T*" for row in shown) + " ET").encode("ascii"))
+        resources = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F"): wide if is_wide else writer._add_object(font)})})
+        if in_a_form:
+            content.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Form"), NameObject("/BBox"): ArrayObject(map(NumberObject, (0, 0, 300, 450))), NameObject("/Resources"): resources})
+            resources = DictionaryObject({NameObject("/XObject"): DictionaryObject({NameObject("/Fm"): writer._add_object(content)})})
+            content = StreamObject()
+            content.set_data(b"/Fm Do")
+        page[NameObject("/Resources")], page[NameObject("/Contents")] = resources, writer._add_object(content)
+    writer.write(str(path))
+    return path
+
+
+class Garbled(unittest.TestCase):
+    def test_text_behind_a_broken_font_map_cannot_be_read(self):
+        signs = str.maketrans("abcdefghijklmnopqrstuvwxyz", "\u00bf\u00be\u00bd\u00bc\u00bb\u00ba\u00b9\u00b8\u00b7\u00b6\u00b5\u00b4\u00b3\u00b2\u00b1\u00b0\u00af\u00ae\u00ad\u00ac\u00ab\u00aa\u00a9\u00a8\u00a7\u00a6")
+        for name, text in {
+            "shifted": said_by(PROSE, SHIFTED), "control": said_by(PROSE, CONTROL), "private": said_by(PROSE, PRIVATE), "signs": PROSE.translate(signs),
+            "unknown": "\ufffd\ufffd\ufffd \ufffd\ufffd " * 80, "unnamed": "(cid:12)(cid:7)~#0193 " * 200, "noise": "ii==i it, i ; : ; I 1i +ii : E i . i ;:1 i: :Z ii,:i= " * 12,
+            "one letter for the spaces": said_by(PROSE, CONTROL).replace(" ", "\u048c"), "letter by letter": " ".join(PROSE),
+        }.items():
+            with self.subTest(name):
+                self.assertTrue(text_layer.is_garbled(text))
+                self.assertIs(ocr_queue.is_garbled, text_layer.is_garbled)
+
+    def test_an_honest_page_can_be_read_in_each_script_and_form(self):
+        for name, text in {
+            "English": PROSE, "capitals": PROSE.upper(),
+            "French": "Il \u00e9tait tard lorsque le gardien ferma la porte du jardin et compta les pierres de la route sans rien \u00e9crire. " * 4,
+            "German": "Der H\u00fcter der stillen Stra\u00dfe z\u00e4hlte die Steine der Br\u00fccke und schrieb in jenem Winter nichts auf. " * 4,
+            "Polish": "Stra\u017cnik cichej drogi liczy\u0142 kamienie mostu i niczego nie zapisa\u0142 tej zimy, bo rzeka zabra\u0142a star\u0105 ksi\u0119g\u0119. " * 4,
+            "Turkish": "Sessiz yolun bek\u00e7isi k\u00f6pr\u00fcn\u00fcn ta\u015flar\u0131n\u0131 sayd\u0131 ve o k\u0131\u015f hi\u00e7bir \u015fey yazmad\u0131. " * 5,
+            "Finnish": "Hiljaisen tien vartija laski sillan kivet eik\u00e4 kirjoittanut mit\u00e4\u00e4n muistiin sin\u00e4 talvena. " * 5,
+            "Vietnamese": "Ng\u01b0\u1eddi g\u00e1c con \u0111\u01b0\u1eddng y\u00ean t\u0129nh \u0111\u1ebfm nh\u1eefng vi\u00ean \u0111\u00e1 c\u1ee7a c\u00e2y c\u1ea7u v\u00e0 kh\u00f4ng vi\u1ebft g\u00ec trong m\u00f9a \u0111\u00f4ng \u1ea5y. " * 5,
+            "Korean": "\uc870\uc6a9\ud55c \uae38\uc758 \uc9c0\uae30\ub294 \ub2e4\ub9ac\uc758 \ub3cc\uc744 \uc138\uace0 \uadf8 \uaca8\uc6b8\uc5d0\ub294 \uc544\ubb34\uac83\ub3c4 \uc801\uc9c0 \uc54a\uc558\ub2e4. " * 12,
+            "Chinese": "\u5b89\u9759\u9053\u8def\u7684\u5b88\u62a4\u4eba\u6570\u4e86\u6865\u4e0a\u7684\u77f3\u5934\uff0c\u90a3\u5e74\u51ac\u5929\u4ec0\u4e48\u4e5f\u6ca1\u6709\u5199\u3002\u201c\u6cb3\u6c34\u201d\uff01" * 20,
+            "Japanese": "\u9759\u304b\u306a\u9053\u306e\u756a\u4eba\u306f\u6a4b\u306e\u77f3\u3092\u6570\u3048\u3001\u305d\u306e\u51ac\u306f\u4f55\u3082\u66f8\u304b\u306a\u304b\u3063\u305f\u3002" * 20,
+            "Greek": "\u039f \u03c6\u03cd\u03bb\u03b1\u03ba\u03b1\u03c2 \u03c4\u03bf\u03c5 \u03ae\u03c3\u03c5\u03c7\u03bf\u03c5 \u03b4\u03c1\u03cc\u03bc\u03bf\u03c5 \u03bc\u03ad\u03c4\u03c1\u03b7\u03c3\u03b5 \u03c4\u03b9\u03c2 \u03c0\u03ad\u03c4\u03c1\u03b5\u03c2. " * 10,
+            "Russian": "\u0421\u0442\u043e\u0440\u043e\u0436 \u0442\u0438\u0445\u043e\u0439 \u0434\u043e\u0440\u043e\u0433\u0438 \u0441\u0447\u0438\u0442\u0430\u043b \u043a\u0430\u043c\u043d\u0438 \u043c\u043e\u0441\u0442\u0430. " * 10,
+            "Arabic": "\u062d\u0627\u0631\u0633 \u0627\u0644\u0637\u0631\u064a\u0642 \u0627\u0644\u0647\u0627\u062f\u0626 \u0639\u062f \u062d\u062c\u0627\u0631\u0629 \u0627\u0644\u062c\u0633\u0631. " * 12,
+            "numbers": "1204 17.50 3,118 0.25 99 1204 88.10 4,001 0.75 12 " * 20,
+            "a list of manuscripts": "MS 162b 21v : 1939-1940 MS 138 4a : 18.1.1949 MS 138 8b : 23.1.1949 " * 20,
+            "contents": "The road ........................ 12\nThe bridge ...................... 48\nThe older book ............ 97\n" * 8,
+            "an index": "anchor, 12, 48-51, 97; of stone, 101n3 bridge, 7, 9, 15-18, 203; old, 44 cedar, 19, 88, 140-42, 171 " * 6,
+            "an index with odd numerals": "anchor, \uf731\uf732, \uf734\uf738; of stone, \uf731\uf730\uf731 bridge, \uf737, \uf739; older, \uf734\uf734 " * 8,
+            "code": "def count(stones):\n    total = 0\n    for stone in stones:\n        total += stone.weight\n    return total\n" * 6,
+            "formulas between words": "If (a + b) = c, then the sum (c - b) is a, as in (3): f(x) = x + 1 for each x < n. " * 8,
+            "a short note": said_by("A few odd signs", SHIFTED),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(text_layer.is_garbled(text))
+
+    def test_some_odd_pages_do_not_make_a_garbled_book(self):
+        pages = [PROSE] * 46 + [FORMULAS] * 4
+        self.assertTrue(text_layer.is_garbled(FORMULAS))
+        self.assertEqual(text_layer.garbled_pages(len(pages), pages.__getitem__), [])
+
+    def test_in_a_garbled_book_the_short_pages_count_too(self):
+        pages = [PROSE] * 20 + [said_by(PROSE, SHIFTED)] * 8 + [said_by("The older book and the river", SHIFTED), "THE OLDER BOOK AND THE RIVER", ""]
+        self.assertEqual(text_layer.garbled_pages(len(pages), pages.__getitem__), list(range(20, 29)))
+
+    def test_only_the_pages_that_cannot_be_read_are_wanted(self):
+        korean = "\uc870\uc6a9\ud55c \uae38\uc758 \uc9c0\uae30\ub294 \ub2e4\ub9ac\uc758 \ub3cc\uc744 \uc138\uace0 \uadf8 \uaca8\uc6b8\uc5d0\ub294 \uc544\ubb34\uac83\ub3c4 \uc801\uc9c0 \uc54a\uc558\ub2e4. " * 10
+        path = typed(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", (PROSE, None), (PROSE, SHIFTED), (korean, None), (PROSE, CONTROL), (PROSE, PRIVATE), (PROSE, None))
+        self.assertEqual(text_layer.look(Looks(path)), {"pages": 6, "wanted": [1, 3, 4]})
+        honest = typed(path.with_name("b.pdf"), *[(PROSE, None)] * 12, (FORMULAS, None), (korean, None))
+        self.assertEqual(text_layer.look(Looks(honest)), {"pages": 14, "wanted": []})
+
+    def test_a_page_that_keeps_old_text_or_looks_different_is_left_out(self):
+        source = typed(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", (PROSE, SHIFTED))
+        document, target = Looks(source), source.with_name("b.pdf")
+        for name, falls_on, looks, short in (
+                ("the old text is gone", text_layer.Silence.falls_on, bars(*PAGE), []), ("the old text is there", lambda silence, page: True, bars(*PAGE), [0]),
+                ("another picture", text_layer.Silence.falls_on, None, [0])):
+            with self.subTest(name), mock.patch.object(text_layer.Silence, "falls_on", falls_on):
+                with mock.patch.object(text_layer, "picture", return_value=bars(*PAGE)):
+                    expected = text_layer.write(document, source, target, {0: SAID})
+                with mock.patch.object(text_layer, "picture", side_effect=lambda page, edge: looks or [str(id(page)).encode()]):
+                    self.assertEqual(text_layer.check(document, Looks(target), expected), short)
+
+    def test_a_file_that_was_read_before_wants_no_empty_page_again(self):
+        pages = [mock.Mock(**{"get_textpage.return_value": mock.Mock(count_chars=lambda text=text: len(text), get_text_range=lambda text=text: text)}) for text in ("", "", said_by(PROSE, SHIFTED), PROSE)]
+        self.assertEqual([text_layer.look(pages, is_read)["wanted"] for is_read in (False, True)], [[0, 1, 2], [2]])
 
 
 class Places(unittest.TestCase):
@@ -198,8 +312,8 @@ class Writer:
         if self.trouble:
             raise self.trouble
         document = Looks(source)
-        if task == "look":
-            return text_layer.look(document)
+        if task in text_layer.LOOKS:
+            return text_layer.look(document, text_layer.LOOKS[task])
         self.folder.mkdir(parents=True, exist_ok=True)
         with mock.patch.object(text_layer, "picture", return_value=bars(*PAGE)):
             expected = text_layer.write(document, Path(source), Path(target), text_layer.said_in(Path(said)))
@@ -232,22 +346,22 @@ class Reading(unittest.TestCase):
     def setUp(self):
         self.conn = server.db()
         self.addCleanup(self.conn.close)
-        for table in ("full_texts", "page_cuts", "covers", "item_files", "items", "users"):
+        for table in ("remarkable_documents", "reading_shelf", "reading_names", "file_editions", "full_texts", "page_cuts", "covers", "item_files", "items", "users"):
             self.conn.execute(f"DELETE FROM {table}")
         self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash) VALUES(1,'a@example.org','a','A','x')")
         self.conn.commit()
-        for folder in (full_text.folder_of(server.DATA_DIR), server.DATA_DIR / cut_lane.KEPT, server.DATA_DIR / covers.FOLDER):
+        for folder in (full_text.folder_of(server.DATA_DIR), server.DATA_DIR / cut_lane.KEPT, server.DATA_DIR / covers.FOLDER, server.DATA_DIR / page_texts.FOLDER):
             shutil.rmtree(folder, ignore_errors=True)
         for target in (mock.patch.object(full_text, "is_on", return_value=True), mock.patch.object(full_text, "RETRY_SECONDS", 0)):
             target.start()
             self.addCleanup(target.stop)
         self.lane, self.reading = full_text.Lane(Writer()), full_text.Reading()
 
-    def add(self, pages: int = 3, extra: dict | None = None, state: str = "ready") -> str:
+    def add(self, pages: int = 3, extra: dict | None = None, state: str = "ready", texts: tuple = ()) -> str:
         item_id, now = str(uuid.uuid4()), server.now_iso()
         place = server.UPLOADS / item_id / "original.pdf"
         place.parent.mkdir(parents=True)
-        scan(place, pages)
+        typed(place, *texts) if texts else scan(place, pages)
         self.conn.execute("INSERT INTO items(id,owner_id,kind,title,extra,metadata_state,created_at,updated_at) VALUES(?,1,'book','A Made Book',?,?,?,?)", (item_id, json.dumps(extra or {}), state, now, now))
         self.conn.execute(
             "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,'a.pdf','pdf','application/pdf',?,?,?)",
@@ -331,6 +445,142 @@ class Reading(unittest.TestCase):
         now, engine = self.stored(item_id)["sha256"], Engine()
         self.work(engine)
         self.assertEqual((self.row()["status"], engine.asked, self.stored(item_id)["sha256"]), ("has_text", [], now))
+
+    def index(self, **books) -> sqlite3.Connection:
+        book_pages.create(server.DATA_DIR)
+        index = self.enterContext(contextlib.closing(book_pages.connect(server.DATA_DIR)))
+        index.executescript("DELETE FROM words; DELETE FROM pages; DELETE FROM books")
+        for sha256, pages in books.items():
+            book_pages.add(index, sha256, pages, 1.0)
+        return index
+
+    def ledger(self, *files: str) -> Path:
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        with contextlib.closing(sqlite3.connect(folder / paper_index.LEDGER_NAME)) as conn:
+            conn.executescript("CREATE TABLE originals(sha256 TEXT); CREATE TABLE listed(sha256 TEXT); PRAGMA application_id=%d; PRAGMA user_version=%d" % paper_index.LEDGER)
+            conn.executemany("INSERT INTO listed VALUES(?)", [(one,) for one in files])
+            conn.commit()
+        target = mock.patch.object(paper_index, "_place", folder / "notes.sqlite3")
+        target.start()
+        self.addCleanup(target.stop)
+        return folder
+
+    def test_words_of_the_page_take_the_place_of_scrambled_text(self):
+        item_id = self.add(texts=((PROSE, None), (PROSE, SHIFTED), (PROSE, CONTROL)))
+        old, engine = self.stored(item_id)["sha256"], Engine()
+        self.work(engine)
+        new = PdfReader(server.UPLOADS / item_id / "original.pdf")
+        self.assertEqual((self.row()["status"], engine.asked), ("done", [1, 2]))
+        self.assertEqual([" ".join(new.pages[number].extract_text().split()) for number in (1, 2)], ["MADE HEADING The amber birch stands near the cedar, and the delta sleeps3 below."] * 2)
+        self.assertIn("keeper of the quiet road", " ".join(new.pages[0].extract_text().split()))
+        self.assertEqual(cut_lane.digest(cut_lane.kept_copy(server.DATA_DIR, old)), old)
+
+    def test_text_stays_if_the_engine_finds_nothing_better(self):
+        item_id = self.add(texts=((PROSE, SHIFTED), (PROSE, SHIFTED)))
+        old = self.stored(item_id)["sha256"]
+        with mock.patch.object(sys.modules[__name__], "SAID", "<|det|>text [100, 200, 900, 360]<|/det|>" + "ii==i ; I 1i +ii : E i . ;:1 i: :Z " * 3):
+            self.work(Engine())
+        self.assertEqual((self.row()["status"], self.stored(item_id)["sha256"]), ("has_text", old))
+
+    def test_a_book_from_before_is_looked_at_once_more_by_its_known_words(self):
+        broken, honest, late = (self.add(texts=((PROSE, font_map), (PROSE + str(number), None))) for number, font_map in enumerate((SHIFTED, None, SHIFTED)))
+        names = [self.stored(item_id)["sha256"] for item_id in (broken, honest, late)]
+        self.conn.execute("INSERT INTO full_texts(sha256,status,available_at,created_at) SELECT sha256,'has_text','2000','2000' FROM item_files")
+        self.conn.commit()
+        self.index(**{names[0]: [said_by(PROSE * 4, CONTROL), PROSE], names[1]: [PROSE, PROSE]})
+
+        def look_again() -> dict:
+            self.lane.before = self.conn.execute(full_text.LOOKED_AT_BEFORE, (full_text.RULE,)).fetchall()
+            asked = len(self.lane.before)
+            while self.lane.look_again(self.conn):
+                pass
+            rows = {row["sha256"]: (row["status"], row["rule"]) for row in self.conn.execute("SELECT * FROM full_texts")}
+            return asked, [rows[name] for name in names]
+
+        with mock.patch.object(self.lane.writer, "ask", side_effect=AssertionError("no file is opened")):
+            self.assertEqual(look_again(), (3, [("queued", 1), ("has_text", 1), ("has_text", 0)]))
+            self.assertEqual(look_again()[0], 1)
+        self.work(Engine())
+        self.assertEqual(self.conn.execute("SELECT status FROM full_texts WHERE sha256=?", (names[0],)).fetchone()[0], "done")
+
+    def test_a_scan_with_text_from_before_is_looked_at_as_it_is_now(self):
+        item_id = self.add(texts=(("", None), ("", None), (PROSE, SHIFTED)))
+        now = self.stored(item_id)["sha256"]
+        self.conn.execute("INSERT INTO full_texts(sha256,status,made,available_at,created_at) VALUES(?,'done',?,'2000','2000')", ("a" * 64, now))
+        self.conn.commit()
+        self.index(**{now: ["", "", said_by(PROSE, SHIFTED)]})
+        self.lane.before = self.conn.execute(full_text.LOOKED_AT_BEFORE, (full_text.RULE,)).fetchall()
+        self.assertTrue(self.lane.look_again(self.conn))
+        engine = Engine()
+        self.work(engine)
+        self.assertEqual(engine.asked, [2])
+        self.assertNotEqual(self.stored(item_id)["sha256"], now)
+        self.assertEqual({row["status"] for row in self.conn.execute("SELECT status FROM full_texts")}, {"done"})
+        self.assertEqual(self.conn.execute(full_text.LOOKED_AT_BEFORE, (full_text.RULE,)).fetchall(), [])
+
+    def test_a_file_with_notes_stays_and_only_the_search_gets_the_words(self):
+        def came_from_the_tablet(item_id, sha256):
+            self.conn.execute("UPDATE items SET extra='{\"remarkable_id\":\"made-up\"}' WHERE id=?", (item_id,))
+
+        def has_a_row_of_the_tablet(item_id, sha256):
+            self.conn.execute("INSERT INTO remarkable_documents(id,status,item_id,available_at,created_at) VALUES('made-up','taken',?,'2000','2000')", (item_id,))
+
+        def is_on_the_tablet(item_id, sha256):
+            self.ledger(sha256)
+
+        def was_on_the_tablet_before_a_change(item_id, sha256):
+            self.ledger("b" * 64)
+            self.conn.execute("INSERT INTO page_cuts(sha256,status,made,available_at,created_at) VALUES(?,'cut',?,'2000','2000')", ("b" * 64, sha256))
+
+        def was_on_the_tablet_before_an_exchange(item_id, sha256):
+            self.ledger("c" * 64)
+            self.conn.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps({"replaced_file": {"sha256": "c" * 64}}), item_id))
+
+        def read(book, marks):
+            def noted(item_id, sha256):
+                self.conn.execute("INSERT INTO reading_names(user_id,sha256,book_id) VALUES(1,?,?)", (sha256, item_id))
+                self.conn.execute("INSERT INTO reading_shelf(user_id,sha256,book,marks,updated_at) VALUES(1,?,?,?,'2000')", (sha256, json.dumps(book), marks))
+            return noted
+
+        for name, note, stays in (
+                ("came from the tablet", came_from_the_tablet, True), ("known to the intake", has_a_row_of_the_tablet, True), ("on the tablet", is_on_the_tablet, True),
+                ("on the tablet before a cut", was_on_the_tablet_before_a_change, True), ("on the tablet before an exchange", was_on_the_tablet_before_an_exchange, True),
+                ("marks", read({}, b"marks"), True), ("a bookmark", read({"bookmarks": [2]}, None), True), ("opened only", read({"near": 3}, None), False),
+                ("another book on the tablet", lambda item_id, sha256: self.ledger("d" * 64), False)):
+            self.setUp()
+            item_id = self.add(texts=((PROSE, None), (PROSE, SHIFTED)))
+            old, place = self.stored(item_id)["sha256"], server.UPLOADS / item_id / "original.pdf"
+            index = self.index(**{old: [PROSE, said_by(PROSE, SHIFTED)]})
+            note(item_id, old)
+            self.conn.commit()
+            self.work(Engine())
+            pages = page_texts.put_in(server.DATA_DIR, old, ["first", "second"])
+            with self.subTest(name):
+                self.assertEqual((self.row()["status"], self.stored(item_id)["sha256"] == old, cut_lane.digest(place) == old), ("done", stays, stays))
+                self.assertEqual((self.row()["made"] == old, pages[0], "amber birch" in pages[1]), (stays, "first", stays))
+                self.assertEqual(index.execute("SELECT COUNT(*) FROM books WHERE sha256=?", (old,)).fetchone()[0], 0 if stays else 1)
+                self.assertEqual(list(full_text.folder_of(server.DATA_DIR).iterdir()), [])
+            mock.patch.stopall()
+
+    def test_notes_that_come_during_the_work_keep_the_file(self):
+        item_id = self.add(texts=((PROSE, SHIFTED),))
+        old = self.stored(item_id)["sha256"]
+        with mock.patch.object(full_text.noted_files, "is_noted", side_effect=[False, True]):
+            self.work(Engine())
+        self.assertEqual((self.row()["status"], self.row()["made"], self.stored(item_id)["sha256"]), ("done", old, old))
+
+    def test_nothing_changes_while_the_index_of_the_tablet_cannot_be_read(self):
+        item_id = self.add(texts=((PROSE, SHIFTED),))
+        old, engine = self.stored(item_id)["sha256"], Engine()
+        (self.ledger() / paper_index.LEDGER_NAME).write_bytes(b"no database" * 500)
+        self.work(engine)
+        self.assertEqual((self.row()["status"], self.row()["attempts"], self.stored(item_id)["sha256"]), ("read", 0, old))
+        self.assertIn("index of the tablet", self.row()["reason"])
+        self.assertGreater(self.row()["available_at"], server.iso_after(seconds=full_text.LEDGER_SECONDS / 2))
+        self.ledger()
+        self.conn.execute("UPDATE full_texts SET available_at='2000'")
+        self.work(engine)
+        self.assertEqual((self.row()["status"], engine.asked), ("done", [0]))
 
     def test_the_work_goes_on_where_it_stopped(self):
         self.add(pages=8)
@@ -420,6 +670,36 @@ class RealFile(unittest.TestCase):
             text = pypdfium2.PdfDocument(target)[1].get_textpage().get_text_range()
         self.assertIn("amber birch", text)
         self.assertIn("古典时代的词与物", text)
+
+    def words_after(self, source: Path, answers: dict[int, str]):
+        target, said = source.with_name("made.pdf"), source.with_name("said.jsonl")
+        said.write_text("\n".join(json.dumps([number, answer]) for number, answer in answers.items()), encoding="utf-8")
+        with mock.patch.object(sys, "path", list(sys.path)):
+            wanted, answer = text_layer.main(LIBRARY, "look", str(source))["wanted"], text_layer.main(LIBRARY, "write", str(source), str(target), str(said))
+            import pypdfium2
+
+            before, after = pypdfium2.PdfDocument(source), pypdfium2.PdfDocument(target) if target.is_file() else None
+            same = after and all(text_layer.picture(before[number], 2000) == text_layer.picture(after[number], 2000) for number in range(len(before)))
+            return wanted, answer, same, after and [" ".join(page.get_textpage().get_text_range().split()) for page in after]
+
+    def test_scrambled_text_goes_and_the_picture_stays(self):
+        for in_a_form in (False, True):
+            source = typed(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", (PROSE, None), (PROSE, SHIFTED), (PROSE, CONTROL), (PROSE, PRIVATE), in_a_form=in_a_form)
+            wanted, answer, same, words = self.words_after(source, {number: SAID for number in (1, 2, 3)})
+            with self.subTest(in_a_form=in_a_form):
+                self.assertEqual((wanted, answer["written"], answer["left"], same), ([1, 2, 3], 3, [], True))
+                self.assertEqual(words[1:], ["MADE HEADING The amber birch stands near the cedar, and the delta sleeps3 below."] * 3)
+                self.assertIn("keeper of the quiet road", words[0])
+
+    def test_a_font_that_is_drawn_by_its_map_keeps_it(self):
+        source = typed(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", (PROSE, SHIFTED), (PROSE, SHIFTED))
+        writer = PdfWriter(clone_from=str(source))
+        below = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/CIDFontType2"), NameObject("/BaseFont"): NameObject("/Elsewhere"), NameObject("/FontDescriptor"): DictionaryObject()})
+        font = writer.pages[0]["/Resources"]["/Font"]["/F"]
+        font.update({NameObject("/Subtype"): NameObject("/Type0"), NameObject("/Encoding"): NameObject("/Identity-H"), NameObject("/DescendantFonts"): ArrayObject([writer._add_object(below)])})
+        silence = text_layer.Silence(writer)
+        self.assertEqual([silence.falls_on(writer.pages[number]) for number in (0, 0, 1)], [False, False, True])
+        self.assertIs(writer.pages[0]["/Resources"]["/Font"]["/F"], font)
 
     def test_a_file_with_a_damaged_page_is_repaired_first(self):
         folder = Path(tempfile.mkdtemp(dir=_TMP))

@@ -237,6 +237,16 @@ class Members(unittest.TestCase):
         self.conn.commit()
         self.assertEqual(set(self.lane(None)[1]), {"public", "private", "copy"})
 
+    def test_better_words_of_a_page_go_with_the_last_file(self):
+        import page_texts
+        here, gone = "public".ljust(64, "0"), "f" * 64
+        for name in (here, gone):
+            page_texts.keep(Path(self.tmp), name, {1: "better"})
+        self.lane(lambda stored, data: page_texts.put_in(data, stored.sha256, HARBOUR))
+        self.assertEqual(page_texts.put_in(Path(self.tmp), here, ["a", "b", "c"]), ["a", "better", "c"])
+        self.assertEqual(page_texts.put_in(Path(self.tmp), gone, ["a", "b", "c"]), ["a", "b", "c"])
+        self.assertEqual(self.ask(1, q="lantern"), (200, ["copy", "private"]))
+
     def test_a_file_that_cannot_be_read_waits(self):
         def read(stored, data):
             raise OSError("no")

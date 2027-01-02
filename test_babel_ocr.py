@@ -307,7 +307,7 @@ class QueueTests(unittest.TestCase):
 class ReadingTests(unittest.TestCase):
     def test_only_pdf_files_with_hardly_any_text_need_reading(self):
         def needs(extension, pages, characters):
-            return ocr_queue.needs_reading(extension, {"page_count": pages, "text": "x" * characters}, 30)
+            return ocr_queue.needs_reading(extension, {"page_count": pages, "text": ("the amber birch stands near the cedar " * 40)[:characters]}, 30)
 
         self.assertTrue(needs("pdf", 300, 0))
         self.assertTrue(needs("pdf", 300, 900))

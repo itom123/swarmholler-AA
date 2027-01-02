@@ -543,7 +543,8 @@ CREATE TABLE IF NOT EXISTS full_texts (
   attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   available_at TEXT NOT NULL,
   created_at   TEXT NOT NULL,
-  finished_at  TEXT
+  finished_at  TEXT,
+  rule         INTEGER NOT NULL DEFAULT 0 CHECK (rule >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS full_texts_next ON full_texts(status, available_at);
