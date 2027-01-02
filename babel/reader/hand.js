@@ -6,7 +6,6 @@ const MARKS = ['yellow', 'pink', 'green', 'blue', 'orange', 'violet']
 const COLOURS = { pen: ['ink', 'black', 'red', 'blue', 'green'], pencil: ['graphite', 'red', 'blue'], chisel: MARKS, round: MARKS, eraser: ['rubber'] }
 const ORDER = Object.entries(COLOURS).flatMap(([kind, colours]) => colours.map((colour) => `${kind} ${colour}`))
 const SHADE = '20,22,28'
-const SLANT = (-72 * Math.PI) / 180
 
 export const BEFORE = Math.ceil((WIDE * TIP) / CELL)
 export const REACH = Math.ceil(WIDE - (WIDE * TIP) / CELL)
@@ -27,8 +26,6 @@ export async function hand() {
 const LINES = {
   ring(line, { across }) { line.arc(0, 0, across / 2, 0, 2 * Math.PI) },
   dot(line, { across }) { line.arc(0, 0, across / 2, 0, 2 * Math.PI) },
-  edge(line, { across, thin }) { line.rect(-across / 2, -thin / 2, across, thin) },
-  film(line, { across, thin }) { line.roundRect(-across / 2, -thin / 2, across, thin, 1) },
 }
 
 export function painted({ size, before, mark, cell }, scale, image) {
@@ -37,16 +34,15 @@ export function painted({ size, before, mark, cell }, scale, image) {
   const ink = canvas.getContext('2d')
   ink.scale(canvas.width / size, canvas.height / size)
   ink.translate(before, before)
-  ink.save()
-  if (mark.shape === 'edge') ink.rotate(SLANT)
-  ink.beginPath()
-  LINES[mark.shape](ink, mark)
-  ink.fillStyle = mark.fill
-  ink.fill()
-  ink.lineWidth = 0.75
-  ink.strokeStyle = `rgba(${SHADE},${mark.line})`
-  ink.stroke()
-  ink.restore()
+  if (mark) {
+    ink.beginPath()
+    LINES[mark.shape](ink, mark)
+    ink.fillStyle = mark.fill
+    ink.fill()
+    ink.lineWidth = 0.75
+    ink.strokeStyle = `rgba(${SHADE},${mark.line})`
+    ink.stroke()
+  }
   if (image && cell !== null) {
     ink.imageSmoothingQuality = 'high'
     ink.drawImage(image, (cell % ACROSS) * CELL, Math.floor(cell / ACROSS) * CELL, CELL, CELL, (-WIDE * TIP) / CELL, (-WIDE * TIP) / CELL, WIDE, WIDE)

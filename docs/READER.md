@@ -60,10 +60,11 @@ The browser does the work: it draws the pages and sets EPUB and text files as bo
 | `graphics.js` | Compiles the graphics programs before the first drawing |
 | `light.js`, `marks.js` | Put the [light of the room](#the-light-of-the-room) on our glass, and our colours on the marks in the pages |
 | `desk.js`, `table.js` | [The light on a notebook](#the-light-on-a-notebook) |
-| `pen.js`, `nib.js`, `curves.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
+| `pen.js`, `nib.js`, `curves.js`, `fair.js`, `shapes.js` | [The stylus and the mouse, steady lines and even shapes](#the-pen) |
 | `tools.js` | [How the tools look](#how-the-tools-look) in the bar |
 | `hand.js`, `hand.webp` | [The tool at the pointer](#the-tool-at-the-pointer) |
-| `film.js`, `strips.js`, `tabs.js` | [Sticky strips](#sticky-strips): their place on the page, the tool, and the ends that stand out of the book |
+| `film.js`, `strips.js`, `tabs.js`, `sheets.js` | [Sticky strips](#sticky-strips): their place on the page, the tool, the strips of the open and the closed pages, and the sheet of film itself |
+| `fringe.js` | [The strips at the edge of a phone](#the-strips-at-the-edge) |
 | `tablet.js` | The [notes of the tablet](PAPER.md#in-the-reader) as a layer of the pages |
 | `lights.js` | The colours of highlighters, for the reader and for [notebooks](PAPER.md#notebooks) |
 | `tied.js`, `slip.js` | The notes of the tablet [in an EPUB](PAPER.md#in-an-epub): their place at the words and in the margin, and the slip that shows small handwriting large, or the original of a translated sentence |
@@ -557,20 +558,22 @@ Folio follows the pen with one simple filter, and treats a mouse as a pen of eve
 | Steadied over | 8 to 20 ms | 40 to 60 ms | 20 to 45 ms |
 | Width of the line | Pressure and tilt | Speed: thinner when quick, with fine ends | As the mouse |
 | Begins | At once. No tool has to be chosen: the last one is taken | With a tool in hand | With a tool in hand |
-| Other end or button | The eraser end and the button on the side erase | The right button does nothing, the wheel button moves a page that is close | |
-| Before it touches | The mark shows under the stylus, in its size and colour | The pointer is the tool, and its tip is the place of the ink. At rest only the mark stays | |
+| Other end or button | The eraser end and the button on the side erase | The right button erases, with each tool and without one. The wheel button moves a page that is close | |
+| Before it touches | The mark shows under the stylus, in its size and colour | Pen, pencil, highlighter and eraser: the pointer is the tool. [Strips have the usual pointer](#the-tool-at-the-pointer) | |
 
 A stylus that reports no real pressure gets the width of the mouse. The highlighter is even for a mouse and a finger. **Pressure** in the settings of a tool also sets how much the speed counts.
 
 A tap with a stylus stays a tap, and a stylus that is held on a word picks it up. A stylus that moves writes, also in the outer margin, where a finger or a mouse would turn the page.
 
+**The right button of a mouse erases** while it is held, and the pointer is the eraser for this time. The tool in hand stays. On the end of a strip, it takes the strip off. It never turns a page and opens no menu of the browser on the book. On a Mac, Ctrl with a click does the same. A quick mouse reports only a few places, so `nib.js` also erases between them (`wipe`).
+
 **How the line is made**
 
 1. **The ink is at the pen, and becomes steady behind it** (`Trail`). A filter that waits for the pen makes the line late, and this feels stiff. So the last point is always the place of the pen. The points behind it become steadier for up to 0.3 seconds, while the next ones arrive. A slow hand trembles, so it is steadied more. The trail counts time and not reports, so a mouse with 125 or 1,000 reports each second feels the same.
 2. **The next 14 ms are drawn ahead**, in the direction of the last 32 ms. Without this the line ends behind the pen, because the picture needs time to reach the screen.
-3. **When the pen is lifted, large curves are smoothed** (`settled`). How much depends on the curve at each point, so small loops in a long word keep their form. Corners and both ends stay where they are. A stroke below 3% of the width of the page does not change.
+3. **The line becomes fair behind the pen** (`Fair` in `fair.js`), and once more in full when the pen is lifted (`settled`). [How it does this](#a-fair-line). Corners and both ends stay where they are. A stroke below 3% of the width of the page does not change.
 4. **A clear circle, a clear oval and an almost straight line become even by themselves** (`shapeIn`). The limits are strict: the loop must be closed, larger than a letter and near to the shape. A cloud, an eight, a bracket and writing stay as they are.
-5. **Hold the pen still for half a second at the end** and a rough stroke becomes a line, a circle, an oval, a triangle or a box. While it is held, the pen pulls the shape larger or smaller and turns it. Lines, boxes and ovals that are almost level become level. A busy device can be late with its clock, so the times in the pointer events decide when the pen is lifted. A shape that was held is then made, and a line that moved on while the device was busy stays a line.
+5. **Hold the pen still for half a second at the end** and a rough stroke becomes a line, a wave, a circle, an oval, a triangle or a box. While it is held, the pen pulls the shape larger or smaller and turns it. Lines, boxes and ovals that are almost level become level. A busy device can be late with its clock, so the times in the pointer events decide when the pen is lifted. A shape that was held is then made, and a line that moved on while the device was busy stays a line.
 6. **With Shift the line is straight**, in steps of 15 degrees.
 
 A line that changes when the pen is lifted goes to its new form in 150 ms, and jumps if the system asks for less motion. The final stroke is stored before that. The next stroke, undo and a page that turns end the change at once.
@@ -578,6 +581,20 @@ A line that changes when the pen is lifted goes to its new form in 150 ms, and j
 **Undo** first brings back the stroke as it was drawn, and then removes it.
 
 A shape is stored as a usual stroke with a few points. Thus all devices, the export and an older version of the reader show it. A smoothed line has fewer points than before.
+
+### A fair line
+
+A wave shows each fault of a hand. An average over the neighbours takes the trembling away, but it also makes each crest lower, and a fixed strength is too weak for a large wave and too strong for a small one. The first version found a "corner" at each crest and kept its kinks. `fair.js` does this instead:
+
+- **The bend changes evenly.** The line is a balance between two wishes: stay near the hand, and change the bend as little as possible (the third differences of the points). It is solved twice, so that crests keep 90 to 100% of their height.
+- **Each place gets its own strength.** Eight strengths are tried, from 1.2% to 13.5% of the width of the page. Each point takes the strongest one that does not move the line away from the hand by more than a hand trembles. Thus a large wave becomes very smooth, and small letters in the same stroke keep their form.
+- **A mouse trembles more than a stylus,** so `TREMBLE` has a limit for each device. Steadiness moves this limit.
+- **A corner is a place that a smooth line would cut off** by more than 0.2% of the page, with a sharp turn. The crest of a wave is not one.
+- **While you draw,** only the last stretch behind the pen is solved again. What lies further back is final, so the line does not swim. The last point stays at the pen.
+
+Roughness of a wave that a mouse draws slowly (the mean change of the bend; the ideal wave has 13): 50 before, 23 now. While the line is drawn: 102 before, 36 now. In Chrome this adds about 1 ms to each picture, and the time between two pictures stays the same.
+
+**A wave that is held becomes even** (`waveIn` in `shapes.js`): at least three crests, with steps and heights that are almost the same. The crests then have one height and one distance. Without holding, a wave only becomes smooth and stays yours.
 
 **A long stroke must not become slow.** Folio drew the full stroke again for each picture, and Chrome checks the full path at each `closePath`. With 2,700 points one picture took up to 390 ms, and the end of the stroke 350 ms. Three things keep a picture at about 5 ms, and the end at 12 to 60 ms:
 
@@ -610,9 +627,10 @@ Rules for a new tool or a change:
 
 A drawing in the style of the bar is too coarse at the pointer. There the tools are small photographs of real objects: `hand.webp`, made with a path tracer. `hand.js` puts them on the page, and `nib.js` decides what the pointer shows.
 
-- **Do not disturb the reading.** This rule is above all others. The tools are slim, 46 px at most, with a faint shadow, and the words below stay readable. When the mouse rests for 1.4 seconds, the tool goes away and only the mark stays. It comes back with the first movement.
+- **The pointer is only a pointer.** It shows the tool, and it shows no preview of what the tool will make: no bar under a highlighter and no strip. The strip tool has the usual pointer of the system, and a highlighter gets it when the mouse rests. The owner asked for this on 2 January 2027.
+- **Do not disturb the reading.** This rule is above all others. The tools are slim, 46 px at most, with a faint shadow, and the words below stay readable. When the mouse rests for 1.4 seconds, the tool goes away and only the mark of a pen or the ring of the eraser stays. It comes back with the first movement.
 - **True measures.** All tools have the same scale: a pen of 140 x 10 mm, a pencil of 120 x 7 mm, a highlighter of 133 x 12 mm, an eraser of 43 x 18 mm. They stand at 38 degrees to the page.
-- **The mark is exact.** The tip is the place of the ink. Below it is the mark in its true size and colour: a dot, the edge of the highlighter at 72 degrees, or the ring of the eraser. On a dark page the mark of a dark ink is light.
+- **The mark is exact.** The tip is the place of the ink. Below it is the mark in its true size and colour: a dot, or the ring of the eraser. On a dark page the mark of a dark ink is light.
 - **No outline.** The light, the material and the shadow give the form.
 - A stylus is a pen itself. Under it there is only the mark, as Apple recommends for a hovering Pencil.
 
@@ -624,7 +642,7 @@ Browsers refuse a pointer larger than 128 px. Near the edge of the window, Chrom
 
 ## Sticky strips
 
-A strip of see-through film marks a line or a paragraph, and its end stands out of the book. Thus a member sees the marked places also when other pages are open. It is a sixth tool in the bar, next to the highlighters.
+A strip of see-through film marks a line or a paragraph, and its end stands out of the book. Thus a member sees the marked places also when other pages are open. It is the tool next to the highlighters in the bar.
 
 | The member | The strip |
 | --- | --- |
@@ -633,16 +651,32 @@ A strip of see-through film marks a line or a paragraph, and its end stands out 
 | Drags over words or lines | Film over these words. The first line gets the tab. If the words end before the line does, the tab stands alone in the margin. |
 | Taps a strip with the tool | **Remove** appears above it. |
 | Taps the end of a strip | On the open page: **Remove**. On another page: its words and its page, and a second tap goes there. |
-| Taps **Remove** | The strip comes off. Undo brings it back. The eraser also takes a strip off. |
+| Taps **Remove** | The strip comes off. Undo brings it back. The eraser and the right button of a mouse also take a strip off. |
 
 The label closes with a second tap on the strip, a tap elsewhere, Escape, a new mark, a turned page, or after 6 seconds. One tap never removes a strip.
 
 - **A strip is a mark like all others.** It is a stroke in the marks of its page (`tool: 'strip'` or `'tab'`) with the words below it. Thus the account, two devices, undo, the list of notes, new editions and a change of type treat it like a highlighter. The server and the tables did not change. A tab of the browser with older code shows it as highlighter.
-- **Lines of one paragraph are one strip.** Neighbouring lines with the same colour have one tab (`runsOf` in `film.js`).
+- **Lines of one paragraph are one strip.** Neighbouring lines with the same colour have one tab (`runsOf` in `film.js`). A strip that is laid twice on the same words is one strip, and both go together.
+- **A strip has one size.** It is 5 mm high and stands 12 mm out of the page, as if it came from a pad. It does not grow with the letters: on a large title it lies where you tapped. Only in very small print it is less high, so that it does not cover the next line.
+- **Vertical lines** get the film down the column, and the tab stands at the height where the passage begins. Tabs at the same height stand one below the other.
 - **A short strip holds on to the first word of its line,** so it stays one piece if the type changes. Its name in the list is the full line.
 - **A page without words** (a scan) takes strips too, at the height of the pointer.
-- **On the page** the film is painted into the picture of the marks, so the paper, the dark pages and the lamps treat it like ink. **Outside the page** it is a 3D sheet of the same plastic for all strips of the book (`tabs.js`), at the place of its leaf in the block. 300 strips take 0.013 ms for each picture at rest and 2.6 ms when one of them moves.
 - **The six colours** are the colours of the highlighter.
+
+### The sheet of film
+
+The first strips were two things: ink on the page, and a glossy sheet outside. The seam between them, their two kinds of light and their thick edge looked false. Now a strip is **one sheet** from the first word to its tip (`sheets.js`). It follows the page, also while the page turns, and leaves it at the edge with a small curl. Each strip curls and turns a little differently, always in the same way (`chanceOf`).
+
+| Layer | What it does |
+| --- | --- |
+| Shadow | Soft, on the block and on the table, below the free end only. Near the page it is narrow and dark, at the tip wide and pale. A page that stands in the air casts none. |
+| Dye | Multiplies what lies below it, as a clear film does. Print stays black. |
+| Film | The plastic in the light of the room, with each lamp. Thin over the words, and more solid where several layers of glue and colour lie outside the page. On dark paper it is stronger and the dye weaker, so that the print stays clear. |
+
+- **No thickness is drawn.** Real film has 0.05 mm. The edge is a fine darker line.
+- **Two piles for the whole book:** the strips of closed pages, and those of open or turning pages. Each pile is three draws, and is made again only if something in it changed. 300 strips: 0.008 ms for each picture at rest, 0.6 ms while a page turns (2.6 ms before).
+- **Strips are not in the picture of the marks.** A page with strips and no other marks needs no such picture, which saves up to 35 MB for each page.
+- `sheets.js` changes one line in the shader of Folio's `makeSkin` so that the film can be thin and solid in one sheet. If a new Folio has a different line there, the film has one density, and nothing breaks.
 
 `test_reader_strips.mjs` checks the places. The Chrome check puts strips on a line and on a paragraph, takes them off and brings them back.
 
@@ -675,6 +709,21 @@ With one page on the screen, the strips and the ribbons are beside it. `glance.j
 - With a tool in hand, close to the text, or with both pages on the screen, the finger does what it did before.
 
 `test_reader_glance.mjs` checks the movements. The Chrome check does them with real touches on a phone.
+
+### The strips at the edge
+
+An upright phone has no room beside the page, so the ends of the strips were off the screen. `fringe.js` shows them as small tabs at the edges of the screen: the strips of earlier pages on the left, of later pages on the right. The strips of the open page stand at their lines.
+
+| Movement | Result |
+| --- | --- |
+| Tap on a tab | The book opens at its page. A tab of the open page offers **Remove** |
+| Finger that stays on a tab, or slides along the edge | The label shows the words and the page of each strip below the finger. Let go to open it |
+| Swipe to the side that begins on a tab | The page turns |
+
+- A tab is small, but its field for the finger is up to 30 px wide. Tabs beside each other keep a small gap. With very many strips they lie closer, like the pages of a fan, and sliding still finds each one.
+- The tabs go away with a tool in hand, close to the text, and while the edge of the book is in view.
+
+`test_reader_fringe.mjs` checks the places. The Chrome check goes back to a strip with a tap at the edge.
 
 ### A screen that turns
 

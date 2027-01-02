@@ -19,6 +19,7 @@ const NEAR = 2
 const EDGE = 0.6
 const MOST_EDGES = 2
 const MOST_LEFT = 0.24
+const WAVE = { tops: 3, high: 0.005, flat: 0.02, uneven: 0.4, points: 240, dots: 12 }
 
 const minus = (a, b) => [a[0] - b[0], a[1] - b[1]]
 const plus = (a, b) => [a[0] + b[0], a[1] + b[1]]
@@ -53,6 +54,48 @@ function lineIn(points, { bend }) {
   const line = lineTo(from, to)
   const lift = minus(between(from, to, 0.5), between(line.from, line.to, 0.5))
   return { ...line, from: plus(line.from, lift), to: plus(line.to, lift) }
+}
+
+const meanOf = (list) => list.reduce((sum, value) => sum + value, 0) / list.length
+const spreadOf = (list) => rootMean(list.map((value) => value - meanOf(list))) / Math.abs(meanOf(list))
+
+function topsOf(flat, least) {
+  const tops = []
+  let [low, high, way] = [flat[0], flat[0], 0]
+  for (const point of flat) {
+    if (point[1] > high[1]) high = point
+    if (point[1] < low[1]) low = point
+    if (way <= 0 && point[1] - low[1] > least) {
+      if (way) tops.push(low)
+      way = 1
+      high = point
+    } else if (way >= 0 && high[1] - point[1] > least) {
+      if (way) tops.push(high)
+      way = -1
+      low = point
+    }
+    if (way > 0) low = point
+    if (way < 0) high = point
+  }
+  return tops
+}
+
+function waveIn(points) {
+  const [from, to] = [points[0], points.at(-1)]
+  const [chord, angle] = [apart(from, to), angleOf(minus(to, from))]
+  const flat = resampled(points, WAVE.points).map((point) => turned(minus(point, from), -angle))
+  const tops = topsOf(flat, Math.max(WAVE.high, WAVE.flat * chord))
+  if (tops.length < WAVE.tops) return null
+  const [steps, falls] = [0, 1].map((axis) => tops.slice(1).map((top, k) => Math.abs(top[axis] - tops[k][axis])))
+  const isOnward = tops.every((top, k) => !k || top[0] > tops[k - 1][0])
+  if (!isOnward || Math.max(spreadOf(steps), spreadOf(falls)) > WAVE.uneven) return null
+  const middle = (tops.length - 1) / 2
+  const step = tops.reduce((sum, [x], k) => sum + (k - middle) * x, 0) / tops.reduce((sum, _, k) => sum + (k - middle) ** 2, 0)
+  const centre = meanOf(tops.map(([x]) => x))
+  const level = meanOf(tops.slice(1).map(([, y], k) => (y + tops[k][1]) / 2))
+  const high = (meanOf(falls) / 2) * Math.sign(tops[0][1] - tops[1][1])
+  const [way, lift] = [levelled(angle, LEVEL), turned([0, level], angle)]
+  return { kind: 'wave', from: plus(from, lift), long: chord, angle: way, first: centre - middle * step, step, high }
 }
 
 function loopIn(points, { gap }) {
@@ -192,6 +235,8 @@ function tidyPolygon(polygon) {
 export function shapeIn(points, isHeld) {
   const rule = isHeld ? LOOSE : STRICT
   if (points.length < 5 || sizeOf(points) < rule.size) return null
+  const wave = isHeld && waveIn(points)
+  if (wave) return wave
   const even = resampled(points, LOOP)
   const line = lineIn(even, rule)
   if (line) return line
@@ -214,6 +259,14 @@ const areaOf = (points) => points.reduce((sum, [x, y], k) => { const [nx, ny] = 
 
 export function drawn(shape, like) {
   if (shape.kind === 'line') return Array.from({ length: SIDE }, (_, k) => between(shape.from, shape.to, k / (SIDE - 1)))
+  if (shape.kind === 'wave') {
+    const { from, long, angle, first, step, high } = shape
+    const count = Math.max(SIDE, Math.round((WAVE.dots * long) / step))
+    return Array.from({ length: count + 1 }, (_, k) => {
+      const x = (long * k) / count
+      return plus(from, turned([x, high * Math.cos((Math.PI * (x - first)) / step)], angle))
+    })
+  }
   const isBack = areaOf(like) < 0
   if (shape.kind === 'ellipse') {
     const { centre, wide, high, angle } = shape
@@ -233,6 +286,10 @@ export function pulled(shape, from, to) {
   const far = Math.hypot(...way)
   if (far < STILL) return shape
   if (shape.kind === 'line') return lineTo(shape.from, to)
+  if (shape.kind === 'wave') {
+    const line = lineTo(shape.from, to)
+    return { ...shape, angle: angleOf(minus(line.to, line.from)), long: Math.max(shape.step, apart(line.from, line.to)) }
+  }
   const end = plus(from, way.map((part) => part * (1 - STILL / far)))
   const centre = shape.centre ?? shape.corners.reduce(plus, [0, 0]).map((sum) => sum / shape.corners.length)
   const [before, after] = [minus(from, centre), minus(end, centre)]

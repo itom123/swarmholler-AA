@@ -10,6 +10,7 @@ import { connect as offerForms } from './change.js'
 import { connect as lookInYourBooks } from './own.js'
 import { connect as frameThePrint } from './frame.js'
 import { keepKeys } from './keys.js'
+import { connect as showTheFringe } from './fringe.js'
 import { connect as lookAtEdges } from './glance.js'
 import { connect as keepStacksLevel } from './level.js'
 import { followLight } from './light.js'
@@ -162,6 +163,7 @@ async function start() {
   ours.connect(app)
   markOnce(app.reader)
   lookAtEdges(app)
+  showTheFringe(app)
   followLinks(app)
   tellAbout(app)
   followTheScreen(app)

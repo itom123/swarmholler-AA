@@ -1,13 +1,13 @@
 import { InkLayer, inkSettings, makeStroke, MARKER_COLORS, TOOL_KIND } from '../js/ink.js'
 import { boxes, letterAt, plain, wordAt } from '../js/text.js'
 import { alongLine } from '../js/words.js'
-import { boxOf, isFilm, layOut, LONG, paint, SHORT, shorten, under, widthFor } from './film.js'
+import { boxOf, isFilm, layOut, LONG, SHORT, shorten, TALL, under, widthFor } from './film.js'
 
 const KEPT = 'folio.ink.v1'
 const FILM = { color: 'yellow', cut: SHORT, size: 1, opacity: 1, tip: 'chisel', smooth: 0, pressure: 0, lines: true }
-const HIGH_CM = 0.42
 const FAR_FROM_LINES = 1.6
 const DRAGGED_LINES = 0.9
+const LARGE = 1.7
 const DRAGGED_PX = 10
 const TOUCH_MS = 8
 const PREVIEW = { page: 0.8, left: 0.06, tall: 3.3 }
@@ -20,7 +20,7 @@ let hasNew = false
 const layouts = new WeakMap()
 
 export const changes = () => version
-export const isStripTool = (tool) => tool === LONG
+const isStripTool = (tool) => tool === LONG
 export const touch = () => { navigator.vibrate?.(TOUCH_MS) }
 export const inkOf = () => inkSettings.markerColor(LONG)
 
@@ -44,7 +44,8 @@ function sideOf(page, then) {
   const words = (isInView && reader.text?.words(page, then)) || null
   const place = reader.d.Wp / reader.d.Hp
   const ends = (v) => words?.lines.find(({ y0, y1, down, turned }) => !down && !turned && v >= y0 && v <= y1) ?? null
-  return { place, words, isRight: !!reader.sideWith(page), ends, column: words && reader.column(page) }
+  const size = { wide: reader.d.Wp, high: reader.d.Hp }
+  return { place, size, words, isRight: !!reader.sideWith(page), ends, column: words && reader.column(page) }
 }
 
 function nameAgain(stroke, { words, ends, place }) {
@@ -70,34 +71,21 @@ export function runsIn(ink) {
   return [...ink.marks.keys()].flatMap((page) => layoutOf(ink, page).map((run, at) => ({ ...run, page, at })))
 }
 
-export const runsInHand = () => (app.reader.ink?.over?.film ?? []).map((run) => ({ ...run, page: app.reader.ink.over.page, at: 'hand' }))
+export const runsInHand = () => (app.reader.inHand?.film ?? []).map((run) => ({ ...run, page: app.reader.inHand.page, at: 'hand' }))
 
 function without(ink, page, job) {
   const strokes = ink.marks.get(page)
+  if (!strokes?.some(isFilm)) return job()
   ink.marks.set(page, strokes.filter((stroke) => !isFilm(stroke)))
   try { return job() } finally { ink.marks.set(page, strokes) }
 }
 
-function drawFilms() {
-  const { redraw, drawOver, invalidate, eraseAt, load } = InkLayer.prototype
+function keepFilmOffTheInk() {
+  const { redraw, texture, invalidate, eraseAt, load } = InkLayer.prototype
   Object.assign(InkLayer.prototype, {
-    redraw(page) {
-      const picture = this.layers.get(page)
-      const runs = picture ? layoutOf(this, page) : []
-      if (!runs.length) return redraw.call(this, page)
-      const isBaseReady = !!picture.base && !picture.baseDirty
-      without(this, page, () => redraw.call(this, page))
-      const { base, bctx, ctx, canvas } = picture
-      if (base && isBaseReady) return
-      if (base) paint(bctx, runs, base.width, base.height)
-      paint(ctx, runs, canvas.width, canvas.height)
-    },
+    redraw(page) { without(this, page, () => redraw.call(this, page)) },
 
-    drawOver(page, ctx, width, height) {
-      const { over } = this
-      if (over?.page !== page || !over.film) return drawOver.call(this, page, ctx, width, height)
-      paint(ctx, over.film, width, height)
-    },
+    texture(page) { return without(this, page, () => texture.call(this, page)) },
 
     invalidate(page, strokes = true) {
       if (strokes) version += 1
@@ -138,24 +126,33 @@ function loose(tool, from, to, v) {
   const made = makeStroke(tool)
   const [x0, x1] = from < to ? [from, to] : [to, from]
   const line = [x0, v, (x0 + x1) / 2, v, x1, v].map((value) => Number(value.toFixed(4)))
-  return Object.assign(made, { w: Number(widthFor(HIGH_CM / Hp, place).toFixed(5)), pts: line, wf: [1, 1, 1] })
+  return Object.assign(made, { w: Number(widthFor(TALL / Hp, place).toFixed(5)), pts: line, wf: [1, 1, 1] })
 }
 
-function onLine(t, line, cut) {
+const farFrom = (line, u, v, place) => (line.down ? Math.abs(u - (line.x0 + line.x1) / 2) * place : Math.abs(v - (line.y0 + line.y1) / 2)) / line.h
+const isInColumn = ({ tip, pts }, { x0, x1 }) => tip === 'across' && pts[0] >= x0 && pts[0] <= x1
+
+function onLine(t, line, cut, i) {
   if (cut === LONG) return boxes(t, line.a, line.b).filter((box) => box.line === line).map((box) => alongLine(t, box, LONG))
-  let first = line.a
+  let first = line.down ? i : line.a
   while (first < line.b - 1 && !wordAt(t, first)) first += 1
   const [a, b] = wordAt(t, first) ?? [first, first + 1]
   const [box] = boxes(t, a, Math.min(b, line.b)).filter((box) => box.line === line)
   return box ? [Object.assign(alongLine(t, box, SHORT), { t: textOf(t, line) })] : []
 }
 
+function atHand(stroke, { place, size }, v) {
+  const { y0, y1 } = boxOf(stroke, place)
+  const half = TALL / size.high / 2
+  if (stroke.tip === 'across' || y1 - y0 < LARGE * 2 * half) return stroke
+  const by = Math.min(y1 - half, Math.max(y0 + half, v)) - (y0 + y1) / 2
+  return { ...stroke, pts: stroke.pts.map((value, k) => (k % 2 ? Number((value + by).toFixed(5)) : value)) }
+}
+
 function place() {
   const { reader } = app
-  const { follow: hand, ink } = reader
-  const { page, side, strokes } = hand
-  const film = layOut(strokes, side)
-  ink.setOver(strokes.length ? { page, film, strokes, wash: film.flatMap(({ films }) => films) } : null)
+  const { page, side, strokes } = reader.follow
+  reader.inHand = strokes.length ? { page, film: layOut(strokes, side) } : null
   version += 1
   app.invalidate()
 }
@@ -165,15 +162,15 @@ function begin({ page, u, v }) {
   const side = sideOf(page, () => {})
   const { words: t } = side
   const near = t && letterAt(t, u, v)
-  const line = near && Math.abs(v - (near.line.y0 + near.line.y1) / 2) < FAR_FROM_LINES * near.line.h ? near.line : null
+  const line = near && farFrom(near.line, u, v, side.place) < FAR_FROM_LINES ? near.line : null
   const runs = layoutOf(reader.ink, page)
   const { cut } = inkSettings.get(LONG)
-  const isOnLine = ({ strokes: [{ tool }], y0, y1 }) => cut === SHORT && tool === SHORT && v >= y0 && v <= y1
+  const isOnLine = ({ strokes: [stroke], line: own, y0, y1 }) => cut === SHORT && stroke.tool === SHORT && (line?.down ? isInColumn(stroke, line) : own && line ? own === line : v >= y0 && v <= y1)
   const lying = under(runs, u, v) ?? runs.find(isOnLine)
   reader.follow = { page, side, t: line && t, line, i: near?.i, u, v, lying, strokes: [], isDrawn: false }
   if (!lying) {
     app.clearPeek()
-    reader.follow.strokes = line ? onLine(t, line, cut) : [cut === LONG ? loose(LONG, 0.08, 0.92, v) : loose(SHORT, side.isRight ? 0.92 : 0.02, side.isRight ? 0.98 : 0.08, v)]
+    reader.follow.strokes = line ? onLine(t, line, cut, near.i).map((stroke) => atHand(stroke, side, v)) : [cut === LONG ? loose(LONG, 0.08, 0.92, v) : loose(SHORT, side.isRight ? 0.92 : 0.02, side.isRight ? 0.98 : 0.08, v)]
   }
   place()
 }
@@ -202,7 +199,7 @@ function finish(isKept) {
   const { reader } = app
   const { follow: hand, ink } = reader
   reader.follow = null
-  ink.setOver(null)
+  reader.inHand = null
   version += 1
   if (!hand || !isKept) return
   if (hand.lying && !hand.isDrawn) return reader.offerStrip(hand)
@@ -249,7 +246,7 @@ function preview() {
   const scale = Math.min(2, window.devicePixelRatio || 1)
   const [wide, high] = [canvas.width, canvas.height] = [Math.round((canvas.clientWidth || 300) * scale), Math.round((canvas.clientHeight || 72) * scale)]
   const pen = canvas.getContext('2d')
-  const { rgb, a, ui } = inkOf()
+  const { ui } = inkOf()
   const { cut } = inkSettings.get(LONG)
   const [edge, step, left] = [PREVIEW.page * wide, high / PREVIEW.tall, PREVIEW.left * wide]
   pen.fillStyle = '#d8dade'
@@ -264,16 +261,26 @@ function preview() {
   pen.fillStyle = 'rgba(38,34,30,0.86)'
   lines.forEach((words, k) => pen.fillText(words, left, high / 2 + (k - 1) * step))
   const [y, tall] = [high / 2 - 0.46 * step, 0.92 * step]
-  const from = cut === LONG ? left - 0.3 * step : edge - left
-  pen.globalCompositeOperation = 'multiply'
-  pen.fillStyle = `rgba(${rgb},${a})`
-  pen.fillRect(from, y, edge - from, tall)
-  pen.globalCompositeOperation = 'source-over'
-  pen.fillStyle = ui
-  pen.shadowColor = 'rgba(20,22,30,0.28)'
-  pen.shadowBlur = 5 * scale
-  pen.shadowOffsetY = 1.5 * scale
-  pen.fillRect(edge, y, 0.1 * wide, tall)
+  const [from, to] = [cut === LONG ? left - 0.3 * step : edge - 1.5 * left, edge + 0.1 * wide]
+  const film = (strengths, mode, end = to) => {
+    const colours = pen.createLinearGradient(edge - 1.5 * left, 0, to, 0)
+    strengths.forEach((share, k) => colours.addColorStop(k / (strengths.length - 1), `${ui}${Math.round(255 * share).toString(16).padStart(2, '0')}`))
+    pen.globalCompositeOperation = mode
+    pen.fillStyle = colours
+    pen.beginPath()
+    pen.roundRect(from, y, end - from, tall, [0, 2 * scale, 2 * scale, 0])
+    pen.fill()
+  }
+  pen.save()
+  pen.beginPath()
+  pen.rect(edge, 0, wide - edge, high)
+  pen.clip()
+  pen.filter = `blur(${2 * scale}px)`
+  pen.fillStyle = 'rgba(20,22,30,0.2)'
+  pen.fillRect(edge, y + 2.5 * scale, to - edge, tall)
+  pen.restore()
+  film([0.4, 0.5, 0.6], 'multiply')
+  film([0.06, 0.42, 0.7], 'source-over')
 }
 
 function buildPop() {
@@ -302,7 +309,7 @@ function serve(ui) {
 
 export function connect(folio) {
   app = folio
-  drawFilms()
+  keepFilmOffTheInk()
   takeOver(app.reader)
   serve(app.ui)
 }

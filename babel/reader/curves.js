@@ -5,11 +5,7 @@ const SLOW = 0.25
 const [AHEAD, SEEN] = [0.014, 8]
 const APART = 0.0015
 const STEP = 0.004
-const CORNER = 0.9
 const REACH = 3
-const SMALL = 0.03
-const [SHARE, WIDEST, BEND] = [0.09, 0.02, 0.22]
-const AROUND = 6
 
 export const apart = ([ax, ay], [bx, by]) => Math.hypot(bx - ax, by - ay)
 export const between = (a, b, t) => a.map((value, axis) => value + (b[axis] - value) * t)
@@ -131,55 +127,4 @@ export function turnAt(points, k, reach = REACH) {
   const [before, here, after] = [points[Math.max(0, k - reach)], points[k], points[Math.min(points.length - 1, k + reach)]]
   const angle = Math.atan2(after[1] - here[1], after[0] - here[0]) - Math.atan2(here[1] - before[1], here[0] - before[0])
   return Math.atan2(Math.sin(angle), Math.cos(angle))
-}
-
-function cornersOf(points) {
-  const turns = points.map((_, k) => (k < REACH || k >= points.length - REACH ? 0 : Math.abs(turnAt(points, k))))
-  return turns.flatMap((turn, k) => (turn > CORNER && turn === Math.max(...turns.slice(Math.max(0, k - REACH), k + REACH + 1)) ? [k] : []))
-}
-
-function bendAt(points) {
-  const bends = points.map((_, k) => Math.abs(turnAt(points, k)) / (REACH * STEP))
-  return bends.map((_, k) => {
-    const near = bends.slice(Math.max(0, k - AROUND), k + AROUND + 1)
-    return near.reduce((sum, bend) => sum + bend, 0) / near.length
-  })
-}
-
-function blurred(points, widths) {
-  const last = points.length - 1
-  const beyond = (k) => {
-    if (k >= 0 && k <= last) return points[k]
-    const [end, mirror] = k < 0 ? [points[0], points[-k]] : [points[last], points[2 * last - k]]
-    return [2 * end[0] - mirror[0], 2 * end[1] - mirror[1]]
-  }
-  return points.map((point, k) => {
-    const reach = Math.min(last, Math.ceil(3 * widths[k]))
-    let [x, y, all] = [point[0], point[1], 1]
-    for (let by = 1; by <= reach; by += 1) {
-      const weight = Math.exp(-(by * by) / (2 * widths[k] ** 2))
-      const [before, after] = [beyond(k - by), beyond(k + by)]
-      x += weight * (before[0] + after[0])
-      y += weight * (before[1] + after[1])
-      all += 2 * weight
-    }
-    return [x / all, y / all]
-  })
-}
-
-function flowing(points, widths) {
-  if (points.length < 4) return points
-  const once = blurred(points, widths)
-  const twice = blurred(once, widths)
-  return once.map(([x, y], k) => [2 * x - twice[k][0], 2 * y - twice[k][1]])
-}
-
-export function settled(points, strength) {
-  const size = sizeOf(points)
-  if (!strength || size < SMALL) return points
-  const even = resampled(points, Math.max(8, Math.round(lengthOf(points) / STEP) + 1))
-  const most = Math.min(WIDEST, SHARE * size)
-  const widths = bendAt(even).map((bend) => (Math.min(most, BEND / (bend || 1)) * Math.min(1, 0.4 + strength)) / STEP)
-  const stops = [0, ...cornersOf(even), even.length - 1]
-  return stops.slice(1).flatMap((stop, k) => flowing(even.slice(stops[k], stop + 1), widths.slice(stops[k], stop + 1)).slice(k ? 1 : 0))
 }

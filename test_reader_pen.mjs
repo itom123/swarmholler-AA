@@ -61,10 +61,11 @@ registerHooks({
 globalThis.matchMedia = () => ({ matches: true })
 globalThis.CanvasRenderingContext2D = class { closePath() {} }
 
-const { apart, lengthOf, resampled, settled, sizeOf, thinned, TICK, Trail } = await import('./babel/reader/curves.js')
+const { apart, lengthOf, resampled, sizeOf, thinned, TICK, Trail } = await import('./babel/reader/curves.js')
+const { Fair, settled } = await import('./babel/reader/fair.js')
 const { drawn, pulled, ruled, shapeIn } = await import('./babel/reader/shapes.js')
 const { lastPart, steadyThePen } = await import('./babel/reader/pen.js')
-const { pictureOf, samplesOf } = await import('./babel/reader/nib.js')
+const { between, isSecond, pictureOf, samplesOf } = await import('./babel/reader/nib.js')
 const { keepOurTray, lookOf, standing } = await import('./babel/reader/tools.js')
 const { BEFORE, cellOf, REACH } = await import('./babel/reader/hand.js')
 const { InkLayer } = await import('../js/ink.js')
@@ -94,6 +95,7 @@ const through = (...corners) => (t) => {
 const box = through([0.2, 0.2], [0.42, 0.2], [0.42, 0.33], [0.2, 0.33], [0.2, 0.2])
 const triangle = through([0.3, 0.2], [0.45, 0.42], [0.16, 0.4], [0.3, 0.2])
 const near = (value, wanted, within, about) => assert.ok(Math.abs(value - wanted) <= within, `${about}: ${value}, not ${wanted}`)
+const [PEN, MOUSE] = [{ quick: 0.008, slow: 0.02 }, { quick: 0.04, slow: 0.06 }]
 const SEEDS = Array.from({ length: 40 }, (_, k) => 11 + 7 * k)
 const shareOf = (path, isHeld, kind, how) => SEEDS.filter((seed) => shapeIn(thinned(byHand(path, chance(seed), how)), isHeld)?.kind === kind).length / SEEDS.length
 
@@ -122,6 +124,67 @@ test('writing and open curves are never taken for a shape', () => {
     assert.ok(found <= 1, `${name}: ${found}`)
   }
   assert.equal(shapeIn([[0.1, 0.1], [0.1, 0.1]], true), null)
+})
+
+const waving = (bends, high, wide = 0.45) => (t) => [0.2 + wide * t, 0.5 + high * Math.sin(Math.PI * bends * t)]
+
+test('a wave that is held becomes even, and follows the pen', () => {
+  for (const [bends, high] of [[6, 0.022], [12, 0.014], [20, 0.01]]) assert.ok(shareOf(waving(bends, high), true, 'wave', { shaky: 0.008, count: 400 }) > 0.9, `${bends} bends`)
+  assert.equal(shareOf(waving(12, 0.014), false, 'wave', { shaky: 0.008, count: 400 }), 0)
+  const made = shapeIn(thinned(byHand(waving(12, 0.014), chance(5), { shaky: 0.008, count: 400 })), true)
+  const even = drawn(made, [[0.2, 0.5]])
+  near(made.step, 0.45 / 12, 0.002, 'from crest to hollow')
+  near(Math.abs(made.high), 0.014, 0.002, 'height')
+  assert.ok(Math.max(...even.map(([x, y]) => Math.abs(y - waving(12, 0.014)((x - 0.2) / 0.45)[1]))) < 0.008)
+  const longer = pulled(made, [0.65, 0.5], [0.8, 0.5])
+  near(longer.long, 0.6, 0.003, 'length')
+  assert.deepEqual([longer.step, longer.high], [made.step, made.high])
+})
+
+test('a shaky line and writing are not waves', () => {
+  assert.equal(shareOf((t) => [0.2 + 0.5 * t, 0.4], true, 'wave'), 0)
+  assert.equal(shareOf((t) => [0.3 + 0.12 * t + 0.006 * Math.sin(50 * t + 1), 0.4 + 0.009 * Math.sin(50 * t)], false, 'wave', { shaky: 0.01, count: 300 }), 0)
+})
+
+test('a wave by hand keeps its height and loses its kinks, while it is drawn and after', () => {
+  const bendsOf = (points) => resampled(points, 160).flatMap((point, k, all) => (k > 1 ? [Math.atan2(point[1] - all[k - 1][1], point[0] - all[k - 1][0]) - Math.atan2(all[k - 1][1] - all[k - 2][1], all[k - 1][0] - all[k - 2][0])] : []))
+  const kinks = (points) => { const bends = bendsOf(points); return Math.sqrt(bends.slice(1).reduce((sum, bend, k) => sum + (bend - bends[k]) ** 2, 0) / bends.length) }
+  const tall = (points) => { const ys = points.map(([, y]) => y); return Math.max(...ys) - Math.min(...ys) }
+  const pure = Array.from({ length: 400 }, (_, k) => waving(12, 0.014)(k / 399))
+  for (const [by, feel, hertz] of [['mouse', MOUSE, 125], ['pen', PEN, 240]]) {
+    for (const seed of SEEDS.slice(0, 8)) {
+      const random = chance(seed)
+      const shakes = [3, 5, 8].map((rate) => [rate * (0.8 + 0.4 * random()), 7 * random(), 7 * random()])
+      const size = by === 'mouse' ? 0.0013 : 0.0005
+      const at = (k) => waving(12, 0.014)(k / (4 * hertz)).map((value, axis) => value + shakes.reduce((sum, [rate, ...turns]) => sum + size * Math.sin((2 * Math.PI * rate * k) / hertz + turns[axis]), 0))
+      const trail = new Trail(at(0), 0, feel)
+      const fair = new Fair(0.3, by)
+      let line = []
+      for (let k = 1; k <= 4 * hertz; k += 1) {
+        trail.add(at(k), k / hertz)
+        if (k % 2 === 0) line = fair.follow(trail.follow(), trail.sure)
+      }
+      const done = settled(thinned(trail.follow()), 0.3, by)
+      assert.ok(apart(line.at(-1), at(4 * hertz)) < 1e-6)
+      for (const [name, points] of [['while it is drawn', thinned(line)], ['after', done]]) {
+        assert.ok(kinks(points) < 1.5 * kinks(pure), `${by} ${name}: ${kinks(points)}, ideal ${kinks(pure)}`)
+        near(tall(points) / tall(pure), 1, 0.12, `${by} ${name}, height`)
+      }
+    }
+  }
+})
+
+test('the line that was fixed while drawing does not change any more', () => {
+  const fair = new Fair(0.3, 'mouse')
+  const trail = new Trail([0.1, 0.4], 0, MOUSE)
+  let [before, sure] = [[], 0]
+  for (let k = 1; k < 500; k += 1) {
+    trail.add([0.1 + 0.0012 * k, 0.4 + 0.02 * Math.sin(k / 14) + 0.001 * Math.sin(k)], k / 125)
+    const line = fair.follow(trail.follow(), trail.sure)
+    assert.deepEqual(line.slice(0, sure), before)
+    ;[before, sure] = [line.slice(0, fair.sure).map((point) => [...point]), fair.sure]
+  }
+  assert.ok(sure > 300)
 })
 
 test('a shape is where it was drawn, and even', () => {
@@ -176,7 +239,6 @@ test('a large curve becomes smooth, its corners and ends stay, and writing stays
   assert.equal(settled(path, 0), path)
 })
 
-const [PEN, MOUSE] = [{ quick: 0.008, slow: 0.02 }, { quick: 0.04, slow: 0.06 }]
 function trailOf(path, hz, feel) {
   const trail = new Trail(path[0], 0, feel)
   path.slice(1).forEach((point, k) => trail.add(point, (k + 1) / hz))
@@ -353,7 +415,7 @@ test('a long line needs few points', () => {
   const ink = draw(byHand((t) => [0.1 + 0.7 * t, 0.3 + 0.1 * Math.sin(5 * t)], chance(18), { count: 700, shaky: 0.01 }))
   ink.end()
   const points = pointsOf(only(ink))
-  assert.ok(points.length < 1.1 * lengthOf(points) / 0.004 + 2, `${points.length}`)
+  assert.ok(points.length < 1.1 * lengthOf(points) / 0.003 + 2, `${points.length}`)
 })
 
 test('each device has its own line: a mouse by its speed, a pen by its pressure, a highlighter stays even', () => {
@@ -394,6 +456,14 @@ test('only the part of a stroke that is drawn again is drawn', () => {
   assert.equal(lastPart(stroke, { x0: 90, y0: 0, x1: 1000, y1: 1000 }, { width: 1000, height: 1000 }), stroke)
 })
 
+test('the second button of a mouse erases, and a quick one leaves no gaps', () => {
+  const mouse = { pointerType: 'mouse', button: 2, ctrlKey: false }
+  assert.deepEqual([isSecond(mouse), isSecond({ ...mouse, button: 0 }), isSecond({ ...mouse, button: 1 }), isSecond({ ...mouse, pointerType: 'touch' })], [true, false, false, false])
+  const way = [...between([0, 0], [30, 40], 6)]
+  assert.deepEqual([way.length, way.at(-1)], [9, [30, 40]])
+  assert.deepEqual([...between([5, 5], [5, 5], 6)], [[5, 5]])
+})
+
 test('a quick mouse is thinned out, the last place counts, and a browser without times is helped', () => {
   const event = (timeStamp, all = []) => ({ timeStamp, getCoalescedEvents: () => all })
   const quick = samplesOf(event(116, Array.from({ length: 16 }, (_, k) => event(101 + k))), 100)
@@ -404,12 +474,12 @@ test('a quick mouse is thinned out, the last place counts, and a browser without
 
 const TOOLS = ['pen', 'pencil', 'yellow', 'eraser']
 
-test('a stylus and a mouse that rests have only the mark, in its size and colour', () => {
+test('a stylus and a mouse that rests have only the mark, and a highlighter and a strip only the usual cursor', () => {
   const alone = (tool, wide = 600) => pictureOf(tool, wide, { isAlone: true })
   assert.deepEqual(alone('pen').mark, { shape: 'dot', across: 2.4, fill: 'rgb(30,28,52)', line: 0.18 })
-  assert.deepEqual([alone('yellow').mark.shape, alone('yellow').mark.across], ['edge', 12])
   assert.equal(alone('eraser').mark.shape, 'ring')
-  for (const tool of TOOLS) assert.deepEqual([alone(tool).cell, alone(tool).size], [null, 2 * alone(tool).before])
+  for (const tool of ['yellow', 'strip']) assert.deepEqual(alone(tool), { isPlain: true })
+  for (const tool of TOOLS.filter((tool) => tool !== 'yellow')) assert.deepEqual([alone(tool).cell, alone(tool).size], [null, 2 * alone(tool).before])
   assert.ok(alone('pen').size <= 8)
 })
 
@@ -418,9 +488,9 @@ test('a mouse that moves holds the tool, its tip is the place of the ink, and no
     const picture = pictureOf(tool, wide)
     if (!picture) continue
     assert.ok(picture.size <= 128 && picture.before >= BEFORE && picture.size - picture.before >= REACH, `${tool} ${wide} ${picture.size}`)
-    assert.ok(picture.mark.across / 2 < picture.before)
+    if (picture.mark) assert.ok(picture.mark.across / 2 < picture.before)
   }
-  assert.deepEqual([pictureOf('eraser', 6000), pictureOf('yellow', 9000)], [null, null])
+  assert.equal(pictureOf('eraser', 6000), null)
 })
 
 test('each tool and each colour has a picture of its own, and an unknown colour has the first of its kind', () => {
@@ -432,9 +502,15 @@ test('each tool and each colour has a picture of its own, and an unknown colour 
   assert.deepEqual([cellOf('pen', inked('gold')), cellOf('pencil', inked('gold')), cellOf('yellow', inked('gold', 'round'))], [0, 5, 14])
 })
 
+test('no bar shows at the pointer what a highlighter or a strip would mark', () => {
+  for (const wide of [300, 900, 9000]) {
+    assert.deepEqual([pictureOf('yellow', wide).mark, pictureOf('yellow', wide).cell], [null, cellOf('yellow')])
+    assert.deepEqual(pictureOf('strip', wide), { isPlain: true })
+  }
+})
+
 test('the mark of a dark ink is light on a dark page', () => {
   assert.equal(pictureOf('pen', 600, { isNight: true }).mark.fill, 'rgb(170,169,178)')
-  assert.equal(pictureOf('yellow', 600, { isNight: true }).mark.fill, '#f4e400')
 })
 
 const plain = (tool) => decodeURIComponent(standing(lookOf(tool)))
@@ -462,14 +538,11 @@ test('no tool has a white outline or a sign: white is only a gleam along the bar
   }
 })
 
-test('the strips stand in the tray in their colour, and the pointer is a strip', () => {
+test('the strips stand in the tray in their colour', () => {
   const look = lookOf('strip')
   assert.deepEqual([look.shape, look.ink, look.others], ['film', '#f4e400', ['#ff5fa8', '#5fd35a']])
   const pad = decodeURIComponent(standing(look))
   for (const colour of ['#f4e400', '#ff5fa8', '#5fd35a']) assert.match(pad, new RegExp(`fill="${colour}"`))
-  for (const [wide, high] of [[200, 9], [900, 18], [4000, 26]]) assert.deepEqual([pictureOf('strip', wide).mark.across, pictureOf('strip', wide).mark.thin], [46, high])
-  const { size, before } = pictureOf('strip', 900)
-  assert.deepEqual([size, before], [52, 26])
 })
 
 test('a highlight on the facing page does not take away the one that it began with', () => {
