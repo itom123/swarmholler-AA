@@ -56,7 +56,7 @@ def member_message(code: str) -> str:
         "timeout": "ProQuest took too long to answer.",
         "bad_output": "ProQuest returned an unreadable answer.",
         "usage": "ProQuest could not accept this request.",
-        "read_only": "ProQuest lets you read this book online, but not download it.",
+        "read_only": "ProQuest does not offer this book for reading or download.",
         "rate_limited": "ProQuest search is temporarily limited. Try again later.",
         "not_found": "Search for this ProQuest book first.",
         "invalid_id": "That ProQuest book reference is not valid.",
@@ -168,6 +168,8 @@ class Config:
         "cache_fresh_seconds": 600,
         "download_timeout_seconds": 3600,
         "max_download_bytes": MAX_DOWNLOAD_BYTES,
+        "zoom_steps": 4,
+        "dpi": 262,
         "per_client_searches_per_minute": 20,
         "per_client_searches_per_hour": 200,
     }
@@ -368,6 +370,7 @@ class ProQuestLive:
         cache: ProQuestCache | None = None,
         local_search: Callable[..., Any] | None = None,
         library=None,
+        capture: Callable[..., dict[str, Any]] | None = None,
     ):
         self.config = config or Config()
         self.client = client
@@ -377,6 +380,7 @@ class ProQuestLive:
         self._cache = cache
         self.local_search = local_search
         self.library = library
+        self.capture = capture or self._capture_cli
         self._rate_lock = threading.RLock()
         self._rates: dict[str, deque[float]] = defaultdict(deque)
         self._slot = threading.Lock()
@@ -555,11 +559,93 @@ class ProQuestLive:
         row = self.cache.get_book(doc_id)
         if row is None:
             raise ProQuestError("not_found")
-        if row.get("access", "download") != "download":
+        if row.get("access", "download") not in {"download", "read"}:
             raise ProQuestError("read_only")
         if not confirm:
             raise ProQuestError("confirm_required")
         return self._row(row)
+
+    def _capture_cli(self, doc_id: str, target: str | os.PathLike[str], *, timeout: float, should_stop: Callable[[], bool] | None = None, progress_cb: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+        flags = self.config.flags
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        out_file = target.with_suffix(".stdout.json")
+        err_file = target.with_suffix(".stderr.txt")
+        command = [
+            sys.executable,
+            "-B",
+            str(CLI),
+            "--data-dir",
+            str(self.config.data_dir),
+            "scrape",
+            "--id",
+            doc_id,
+            "--out",
+            str(target),
+            "--zoom-steps",
+            str(int(flags.get("zoom_steps") or 4)),
+            "--dpi",
+            str(int(flags.get("dpi") or 262)),
+            "--json",
+        ]
+        if progress_cb is not None:
+            progress_cb(0, 0)
+        try:
+            with out_file.open("wb") as out, err_file.open("wb") as err:
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=err,
+                    cwd=str(self.config.root),
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                started = time.monotonic()
+                while process.poll() is None:
+                    if should_stop is not None and should_stop():
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                        raise ProQuestError("cancelled")
+                    if time.monotonic() - started > timeout:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                        raise ProQuestError("timeout")
+                    time.sleep(0.25)
+                code = int(process.returncode or 0)
+            stdout = out_file.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise ProQuestError("upstream") from exc
+        finally:
+            for path in (out_file, err_file):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        payload: Any = None
+        try:
+            payload = json.loads(stdout) if stdout.strip() else None
+        except json.JSONDecodeError:
+            payload = None
+        if code == 0 and isinstance(payload, dict) and payload.get("ok") is True:
+            return payload
+        error = payload.get("error") if isinstance(payload, dict) else None
+        error_code = str(error.get("code") or "") if isinstance(error, dict) else ""
+        mapping = {2: "usage", 3: "signed_out", 4: "network", 5: "upstream", 6: "bad_output", 7: "timeout", 130: "cancelled"}
+        known = {"usage", "signed_out", "network", "upstream", "bad_output", "timeout", "cancelled", "read_only", "rate_limited", "verification_failed", "too_large", "browser"}
+        mapped = error_code if error_code in known else mapping.get(code, "upstream")
+        if mapped == "browser":
+            mapped = "upstream"
+        message = str(error.get("message") or "").strip() if isinstance(error, dict) else ""
+        raise ProQuestError(mapped, message or member_message(mapped))
 
     def download(self, doc_id: str, stage_dir: str | os.PathLike[str], *, client: str = "", progress_cb: Callable[[int, int], None] | None = None, should_stop: Callable[[], bool] | None = None, owner: str | None = None) -> dict[str, Any]:
         flags = self.config.flags
@@ -574,30 +660,87 @@ class ProQuestLive:
         if not self._slot.acquire(blocking=False):
             raise ProQuestError("busy")
         stage = Path(stage_dir).resolve()
+        stage.mkdir(parents=True, exist_ok=True)
         title = _text(row.get("title") or doc_id, 300)
         author = _text(row.get("author"), 200)
         name = SAFE_NAME.sub("_", f"{title} - {author}".strip(" -"))[:160].strip(" .") or f"proquest_{doc_id}"
+        access = str(row.get("access") or "read")
+        if access not in {"download", "read"}:
+            self._slot.release()
+            raise ProQuestError("read_only")
+        started = time.monotonic()
+        scrape_used = False
         try:
-            got = self._ask("download", lambda site: site.download(
-                doc_id,
-                stage / "proquest.part",
-                progress=progress_cb,
-                should_stop=should_stop,
-                max_bytes=int(flags.get("max_download_bytes") or MAX_DOWNLOAD_BYTES),
-                max_seconds=float(flags.get("download_timeout_seconds") or 3600),
-            ))
+            got: dict[str, Any] | None = None
+            if access == "download":
+                try:
+                    got = self._ask("download", lambda site: site.download(
+                        doc_id,
+                        stage / "proquest.part",
+                        progress=progress_cb,
+                        should_stop=should_stop,
+                        max_bytes=int(flags.get("max_download_bytes") or MAX_DOWNLOAD_BYTES),
+                        max_seconds=float(flags.get("download_timeout_seconds") or 3600),
+                    ))
+                except ProQuestError as exc:
+                    if exc.code != "read_only":
+                        raise
+                    access = "read"
+            if access == "read":
+                scrape_used = True
+                target = stage / "proquest-reader.pdf"
+                timeout = float(flags.get("download_timeout_seconds") or 3600)
+
+                def capture() -> dict[str, Any]:
+                    return self.capture(doc_id, target, timeout=timeout, should_stop=should_stop, progress_cb=progress_cb)
+
+                try:
+                    payload = capture()
+                except ProQuestError as exc:
+                    if exc.code != "signed_out":
+                        raise
+                    try:
+                        site = self.client(self.config.data_dir)
+                    except ClientError as client_exc:
+                        raise ProQuestError(client_exc.code) from client_exc
+                    if not self._renewed(site):
+                        raise
+                    payload = capture()
+                if not isinstance(payload, dict):
+                    raise ProQuestError("bad_output")
+                if should_stop is not None and should_stop():
+                    raise ProQuestError("cancelled")
+                raw = target.read_bytes() if target.is_file() else b""
+                pages = _integer(payload.get("pages"), 1, 100000)
+                if not raw.startswith(b"%PDF-") or pages is None or int(payload.get("pages") or 0) != pages or len(raw) > int(flags.get("max_download_bytes") or MAX_DOWNLOAD_BYTES):
+                    raise ProQuestError("verification_failed")
+                got = {
+                    "extension": "pdf",
+                    "pages": pages,
+                    "size": len(raw),
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "md5": hashlib.md5(raw).hexdigest(),
+                    "path": target,
+                }
             final_path = stage / f"{name}.{got['extension']}"
             os.replace(got["path"], final_path)
+            if scrape_used:
+                self.cache.event("download", rows=int(got["pages"]), duration_ms=int((time.monotonic() - started) * 1000), exit_class="ok")
+                scrape_used = False
+            return {
+                "doc_id": doc_id,
+                "path": str(final_path),
+                "name": final_path.name,
+                "title": title,
+                "author": author,
+                **{field: got[field] for field in ("extension", "pages", "size", "sha256", "md5")},
+            }
+        except ProQuestError as exc:
+            if scrape_used:
+                self.cache.event("download", duration_ms=int((time.monotonic() - started) * 1000), exit_class=exc.code)
+            raise
         finally:
             self._slot.release()
-        return {
-            "doc_id": doc_id,
-            "path": str(final_path),
-            "name": final_path.name,
-            "title": title,
-            "author": author,
-            **{field: got[field] for field in ("extension", "pages", "size", "sha256", "md5")},
-        }
 
 
 __all__ = [

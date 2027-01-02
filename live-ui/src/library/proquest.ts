@@ -19,6 +19,7 @@ export type ProQuestRow = {
   format: string
   size: string
   canDownload: boolean
+  canScrape: boolean
   detail_url: string
   reader_url: string
 }
@@ -57,6 +58,7 @@ export function rowOf(raw: unknown): ProQuestRow | null {
     format: text(said.format).toUpperCase() || 'PDF',
     size: Number(said.size) > 0 ? formatSize(Number(said.size)) : '',
     canDownload: said.access === 'download',
+    canScrape: said.access === 'read',
     detail_url: text(said.detail_url),
     reader_url: text(said.reader_url),
   }

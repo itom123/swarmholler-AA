@@ -44,6 +44,10 @@ class ProQuestCliLoginTests(unittest.TestCase):
         self.assertEqual(proquest_cli.clean_text("Angela Carter\ufffds Fiction"), "Angela Carter's Fiction")
         self.assertEqual(proquest_cli.clean_text("Bad\ufffdTitle\ufffd"), "Bad'Title")
 
+    def test_the_scrape_command_accepts_its_page_and_image_settings(self):
+        args = proquest_cli.build_parser().parse_args(["--data-dir", "/tmp/pq", "scrape", "--id", "2002", "--out", "book.pdf", "--zoom-steps", "3", "--dpi", "200", "--json"])
+        self.assertEqual((args.command, args.id, args.zoom_steps, args.dpi), ("scrape", "2002", 3, 200.0))
+
 
 class ProQuestCliCallTests(SignedInTestCase):
     def call(self, *args):

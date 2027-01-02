@@ -101,8 +101,19 @@ class ProQuestApiTests(unittest.TestCase):
         self.assertEqual((status, [row["doc_id"] for row in json.loads(raw)["rows"]]), (200, ["2001", "2003"]))
         status, said = self.order(id="2001")
         self.assertEqual((status, said["error"]["code"]), (412, "confirm_required"))
+        captured_pdf = b"%PDF-1.4\n" + b"0" * 700 + b"\n%%EOF\n"
+
+        def fake_capture(doc_id, target, **kwargs):
+            Path(target).write_bytes(captured_pdf)
+            return {"pages": 6}
+
+        self.live.capture = fake_capture
         status, said = self.order(id="2002", confirm=True)
-        self.assertEqual((status, said["error"]["code"]), (403, "read_only"))
+        self.assertEqual(status, 202, said)
+        job = self.until(said["job"]["id"], lambda job: job["status"] in ("ready", "failed", "expired"))
+        self.assertEqual((job["status"], job["mode"]), ("ready", "proquest"), job)
+        status, headers, raw = self.request("GET", f"/api/jobs/{job['id']}/file")
+        self.assertEqual((status, raw, headers["content-type"]), (200, captured_pdf, "application/pdf"))
         for doc_id, start, kind in (("2001", b"%PDF-", "application/pdf"), ("2003", b"PK", "application/epub+zip")):
             status, said = self.order(id=doc_id, confirm=True)
             self.assertEqual(status, 202, said)

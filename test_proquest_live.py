@@ -90,11 +90,13 @@ class ProQuestLiveTests(SignedInTestCase):
         self.assertEqual(self.live.detail("2004")["title"], "Closed")
         self.assertIsNone(self.live.book("999999"))
 
-    def test_a_download_needs_a_known_free_book_and_a_yes(self):
+    def test_a_download_needs_a_known_book_and_a_yes(self):
         self.refused("not_found", self.live.check_download_admission, "2001", confirm=True)
         self.live.search("synthetic")
         self.refused("confirm_required", self.live.check_download_admission, "2001", confirm=False)
-        self.assertIn("read this book online", self.refused("read_only", self.live.check_download_admission, "2002", confirm=True).message)
+        self.live.cache.put_book({"doc_id": "2005", "title": "No access", "access": "none"})
+        self.refused("read_only", self.live.check_download_admission, "2005", confirm=True)
+        self.assertEqual(self.live.check_download_admission("2002", confirm=True)["doc_id"], "2002")
         self.assertEqual(self.live.check_download_admission("2001", confirm=True)["doc_id"], "2001")
 
     def test_a_download_has_a_plain_name_and_true_sums(self):
@@ -111,6 +113,24 @@ class ProQuestLiveTests(SignedInTestCase):
         self.refused("cancelled", self.live.download, "2001", self.root / "got", progress_cb=lambda *_: None, should_stop=iter([False, True]).__next__)
         self.assertEqual(self.live.download("2001", self.root / "got")["pages"], 12)
         self.assertEqual([(event["op"], event["exit_class"]) for event in self.live.admin_status()["events"]][:2], [("download", "ok"), ("download", "cancelled")])
+
+    def test_a_read_only_book_is_captured_by_the_reader_tool(self):
+        self.live.search("synthetic")
+        captured = {}
+
+        def fake(doc_id, target, *, timeout, should_stop=None, progress_cb=None):
+            captured["doc"] = doc_id
+            if progress_cb:
+                progress_cb(0, 0)
+            Path(target).write_bytes(b"%PDF-1.4\n" + b"0" * 64 + b"\n%%EOF\n")
+            return {"pages": 3}
+
+        self.live.capture = fake
+        got = self.live.download("2002", self.root / "got")
+        file = Path(got["path"]).read_bytes()
+        self.assertEqual((got["extension"], got["pages"], got["name"]), ("pdf", 3, "Only for Readers - Example, Ada; Fixture, Ben.pdf"))
+        self.assertEqual(got["sha256"], hashlib.sha256(file).hexdigest())
+        self.assertEqual(captured["doc"], "2002")
 
     def test_the_admin_check_asks_the_site(self):
         self.assertIsNone(self.live.admin_check()["health"]["error"])
