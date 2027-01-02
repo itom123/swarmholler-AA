@@ -115,6 +115,14 @@ A page has at most 5 MB, a load has 15 seconds, and a day has 20 pages for each 
 
 In the trial of 2 January 2027, the library kept six of six pages of museums about Ayoung Kim in 4 to 6 seconds each. An agent then answered from them with the line, the page and the address of each source.
 
+## The rules
+
+- **A line must stand in its book.** The library looks for each line of an answer in the book before it takes the answer. If one line does not stand there, it refuses the whole answer and tells the agent which one. A book from outside needs a line that `look_beyond` gave.
+- **An agent reads.** It can add an answer to the shelf. With the switch **Add to vault**, it can also add works that the library itself found with `search_catalogues`. It can also name a public web page, but the library loads this page itself. It cannot give a file. It cannot change or delete a book, a mark or a setting.
+- **Handwriting, notebooks and personal papers stay here.** An agent gets only books that are public, or that have an ISBN, a DOI or a publisher. A private thesis is a personal paper, although it names its university. The Deep Index has the same rule. Notes by hand have no words in these answers, also if the library can read them.
+- **Only a line of a book leaves.** `look_beyond` sends a line to Scry only after the library found it in a book here. `search_catalogues` sends the wordings of the agent to Copies and the Deep Index, and no words of a book.
+- **A day has an end.** An agent can ask 90 times in one minute. All agents of a member together can read 600,000 letters in one day, about one book of 300 pages.
+
 ## The library suggests by itself
 
 Once a week, the page Reading can have an answer that no agent gave. The library looks for it alone, while [nobody uses it](TRAFFIC.md), and only in its own catalogues: nothing leaves this computer. There are two kinds, and they take turns:
@@ -145,13 +153,7 @@ The thinnest topics come first. They are the best place for the next books. On 2
 
 The topics are fixed, and come from no member. In `questions.json`, `topic` has the words that count books, and `words` the wordings of the search.
 
-## The rules
-
-- **A line must stand in its book.** The library looks for each line of an answer in the book before it takes the answer. If one line does not stand there, it refuses the whole answer and tells the agent which one. A book from outside needs a line that `look_beyond` gave.
-- **An agent reads.** It can add an answer to the shelf. With the switch **Add to vault**, it can also add works that the library itself found with `search_catalogues`. It can also name a public web page, but the library loads this page itself. It cannot give a file. It cannot change or delete a book, a mark or a setting.
-- **Handwriting, notebooks and personal papers stay here.** An agent gets only books that are public, or that have an ISBN, a DOI or a publisher. A private thesis is a personal paper, although it names its university. The Deep Index has the same rule. Notes by hand have no words in these answers, also if the library can read them.
-- **Only a line of a book leaves.** `look_beyond` sends a line to Scry only after the library found it in a book here. `search_catalogues` sends the wordings of the agent to Copies and the Deep Index, and no words of a book.
-- **A day has an end.** An agent can ask 90 times in one minute. All agents of a member together can read 600,000 letters in one day, about one book of 300 pages.
+Tests of both: `test_babel_growth.py`, `test_babel_citations.py`, `test_babel_measure.py`.
 
 ## How it works
 
@@ -167,12 +169,12 @@ A key has the form `ba_` and 43 signs. The library shows it once, and keeps only
 | `babel/desk_answers.py` | The answers on the shelf |
 | `babel/catalogues.py` | The search of all catalogues: what is here, what is on its way, and the works that are kept (table `found_works`) |
 | `babel/orders.py` | The orders: the copies of a work in their order, the follower that tries one after the other, and the limits (tables `orders` and `way_results`) |
-| `babel/growth.py`, `babel/growth_lane.py` | The suggestions: gaps, footnotes, and their rhythm (tables `topics` and `suggestions`). `BABEL_GROWTH=0` stops them. |
-| `babel/measure.py` | The monthly measure (table `measures`) and its numbers for the admin page |
-| `babel/citations.py` | The works that a book cites, from the usual forms of bibliographies and footnotes in Latin letters, Chinese and Korean. It reads books, not articles. |
 | `babel/web_pages.py` | The kept web pages: the text of a page, its details, and the article |
 | `web_page.py` | The load in the catalogue service: address, `robots.txt`, limits. Its address `/page` answers this computer only. |
 | `wide_search.py`, `book_names.py` | The search in the catalogue service: wordings, works, ranking and states. Its address `/wide` answers this computer only. |
+| `babel/growth.py`, `babel/growth_lane.py` | The suggestions: gaps, footnotes, and their rhythm (tables `topics` and `suggestions`). `BABEL_GROWTH=0` stops them. |
+| `babel/measure.py` | The monthly measure (table `measures`) and its numbers for the admin page |
+| `babel/citations.py` | The works that a book cites, from the usual forms of bibliographies and footnotes in Latin letters, Chinese and Korean. It reads books, not articles. |
 | `babel/printed_numbers.py` | The number that stands on a page |
 | `babel/frontend/src/views/reading/Answers.tsx` | The answers on the page Reading |
 | `babel/frontend/src/views/member/agents.tsx` | The list of agents and the dialog |
@@ -187,4 +189,4 @@ claude mcp add --scope user --transport http library https://<library>/api/v2/mc
 claude mcp list
 ```
 
-Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_babel_web_pages.py`, `test_babel_growth.py`, `test_babel_measure.py`, `test_babel_citations.py`, `test_web_page.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.
+Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_babel_web_pages.py`, `test_web_page.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.
