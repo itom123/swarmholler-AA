@@ -23,6 +23,9 @@ WRITTEN_BY_HAND = frozenset(("pen", "pencil", "strip", "eraser"))
 HYPHEN = re.compile(r"(\w)[-\u00ad\u00ac] (?=[^\W\d_A-Z])")
 
 
+FETCHED = "SELECT item_id FROM arrivals WHERE user_id=:user AND state='ready' UNION SELECT item_id FROM orders WHERE user_id=:user AND item_id IS NOT NULL"
+
+
 class Missing(Exception):
     pass
 
@@ -41,9 +44,10 @@ def books(conn: sqlite3.Connection, user, name: str | None = None) -> dict[str, 
     rows = conn.execute(
         f"SELECT i.*, f.sha256, lower(f.extension) AS extension, f.page_count FROM {reading_shelf.STORED} WHERE {reading_shelf.VISIBLE} AND lower(f.extension) IN {READ}"
         f"{' AND i.id=:name' if name else ''} ORDER BY {reading_shelf.OWN_FIRST}", {"user": user["id"], "admin": False, "name": name}).fetchall()
+    fetched = {row[0] for row in conn.execute(FETCHED, {"user": user["id"]})}
     found: dict[str, Kept] = {}
     for row in rows:
-        if beyond.is_published(row) and row["id"] not in found:
+        if row["id"] not in found and (row["id"] in fetched or beyond.is_published(row)):
             found[row["id"]] = Kept(row, row["sha256"], row["extension"])
     return found
 

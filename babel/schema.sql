@@ -795,7 +795,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
                    'outbox.retry', 'outbox.cancel', 'database.backup',
                    'database.write',
                    'live.fetch.request', 'live.fetch.ready', 'live.fetch.failed',
-                   'live.settings.update', 'live.cache.clear'
+                   'live.settings.update', 'live.cache.clear',
+                   'order.added', 'order.ready', 'order.failed', 'order.cancelled'
                  )),
   target_type    TEXT,
   target_id      TEXT,
@@ -909,12 +910,47 @@ CREATE TABLE IF NOT EXISTS agent_keys (
   key_hash        TEXT NOT NULL UNIQUE,
   client          TEXT,
   may_look_beyond INTEGER NOT NULL DEFAULT 0 CHECK (may_look_beyond IN (0, 1)),
+  may_order       INTEGER NOT NULL DEFAULT 0 CHECK (may_order IN (0, 1)),
   created_at      TEXT NOT NULL,
   last_used_at    TEXT,
   revoked_at      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS agent_keys_user ON agent_keys(user_id);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agent_id   TEXT REFERENCES agent_keys(id) ON DELETE SET NULL,
+  work_id    TEXT NOT NULL,
+  work       TEXT NOT NULL CHECK (json_valid(work) AND json_type(work) = 'object'),
+  question   TEXT NOT NULL DEFAULT '',
+  state      TEXT NOT NULL CHECK (state IN ('coming', 'ready', 'failed')),
+  reason     TEXT,
+  ways       TEXT NOT NULL CHECK (json_valid(ways) AND json_type(ways) = 'array'),
+  later      TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(later) AND json_type(later) = 'array'),
+  way        TEXT CHECK (way IS NULL OR json_valid(way)),
+  tried      INTEGER NOT NULL DEFAULT 0,
+  not_before REAL,
+  arrival_id TEXT,
+  item_id    TEXT REFERENCES items(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  changed_at TEXT NOT NULL,
+  UNIQUE (user_id, work_id)
+);
+
+CREATE INDEX IF NOT EXISTS orders_state ON orders(state, created_at);
+
+CREATE TABLE IF NOT EXISTS way_results (
+  way      TEXT NOT NULL,
+  place    TEXT NOT NULL,
+  tried_at TEXT NOT NULL,
+  seconds  REAL,
+  bytes    INTEGER,
+  seeds    INTEGER,
+  result   TEXT NOT NULL,
+  PRIMARY KEY (way, place, tried_at)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS found_works (
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

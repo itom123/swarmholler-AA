@@ -1,20 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogIcon, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
 import Switch from '@/components/liquid-glass/controls/Switch'
 import { toast } from '@/app/toast'
 import { MB, memberFill } from '@/copy/member'
-import { agentName, APPS, HIDDEN_KEY, serverAt, setupFor, type Agent, type AgentApp } from '@/library/agent-desk'
+import { agentName, APPS, CONNECTORS, HIDDEN_KEY, serverAt, setupFor, type Agent, type AgentApp, type Leave } from '@/library/agent-desk'
 import { copyLater, copyWithToast } from '@/library/clipboard'
-import { allowBeyond, connectAgent, removeAgent, useAgents } from '@/library/desk'
+import { allow, connectAgent, removeAgent, useAgents } from '@/library/desk'
 import { moneyLeft } from '@/library/money'
 import { useStore } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { GlassStrip } from '@/ui/GlassStrip'
-import { CheckIcon, CopyIcon, IndexIcon } from '@/ui/icons'
+import { CheckIcon, CopyIcon, IndexIcon, PlusIcon } from '@/ui/icons'
 import { Panel, Stamp } from '@/ui/kit'
 import { MoreMenu } from '@/ui/MoreMenu'
-import { SourceOrb } from '@/ui/SourceOrb'
+import { SourceOrb, type SourceIcon, type SourceTone } from '@/ui/SourceOrb'
 import './agents.css'
 
 const W = MB.agents
@@ -26,9 +26,19 @@ function Setup({ text }: { text: string }) {
   return <code className="setup__code" tabIndex={0}>{parts.map((part, index) => (index % 2 ? <span key={index} data-key={part.startsWith('ba_') || undefined}>{part}</span> : part))}</code>
 }
 
+function LeaveRow({ tone, icon, label, limit, isOn, onChange }: { tone: SourceTone; icon: SourceIcon; label: string; limit: string; isOn: boolean; onChange: (next: boolean) => void }) {
+  return (
+    <div className="connect__leave">
+      <SourceOrb tone={isOn ? tone : 'index'} icon={icon} />
+      <span className="connect__limit">{limit}</span>
+      <Switch label={label} labelSide="left" checked={isOn} onChange={onChange} color="#0a6cff" />
+    </div>
+  )
+}
+
 function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose: () => void }) {
-  const [app, setApp] = useState<AgentApp>('code')
-  const [isFar, setFar] = useState(false)
+  const [app, setApp] = useState<AgentApp>('claude')
+  const [leave, setLeave] = useState<Leave>({ mayLookBeyond: false, mayOrder: false })
   const [made, setMade] = useState<{ id: string; key: string } | null>(null)
   const [isPlain, setPlain] = useState(false)
   const [isCopied, setCopied] = useState(false)
@@ -50,7 +60,7 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
   }, [isCopied])
 
   const copy = async () => {
-    const agentMade = making.current ??= connectAgent(words.name, isFar)
+    const agentMade = making.current ??= connectAgent(words.name, leave)
     const done = copyLater(agentMade.then((fresh) => setupFor(app, origin, fresh.key))).catch(() => false)
     try { setMade(await agentMade) } catch (failure) {
       making.current = null
@@ -64,9 +74,9 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
     stays.current = false
     if (!open && !isKept) onClose()
   }
-  const allow = (next: boolean) => {
-    setFar(next)
-    void making.current?.then(({ id }) => allowBeyond(id, next)).catch((failure) => { setFar(!next); sayWhy(failure) })
+  const change = (what: keyof Leave) => (isOn: boolean) => {
+    setLeave((all) => ({ ...all, [what]: isOn }))
+    void making.current?.then(({ id }) => allow(id, { [what]: isOn })).catch((failure) => { setLeave((all) => ({ ...all, [what]: !isOn })); sayWhy(failure) })
   }
 
   return (
@@ -79,7 +89,7 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
           <>
             <GlassStrip className="glass-strip--fill connect__apps" aria-label={W.apps} value={app} onValueChange={(next: AgentApp) => { setApp(next); setCopied(false) }} options={APPS.map((value) => ({ value, label: W.app[value].name }))} size="md" />
             <div className="setup" data-waits={made !== null || undefined}>
-              {app === 'other' && (
+              {app !== 'code' && (
                 <div className="setup__line">
                   <code className="setup__code">{serverAt(origin)}</code>
                   <button type="button" className="setup__copy" aria-label={W.copyAddress} title={W.copyAddress} onClick={() => void copyWithToast(serverAt(origin), W.addressCopied)}><CopyIcon /></button>
@@ -87,16 +97,16 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
               )}
               <Setup text={setupFor(app, origin, key)} />
             </div>
-            <p className="connect__how">{words.how}{made && <span className="spin" role="status" aria-label={W.waiting} />}</p>
+            <p className="connect__how">
+              <span>{words.how.split('{connector}').map((part, index) => <Fragment key={part}>{index > 0 && <a href={CONNECTORS} target="_blank" rel="noreferrer">{W.connector}</a>}{part}</Fragment>)}</span>
+              {made && <span className="spin" role="status" aria-label={W.waiting} />}
+            </p>
           </>
         )}
-        {deep?.enabled && (
-          <div className="connect__deep" data-on={isFar || undefined}>
-            <SourceOrb tone={isFar ? 'deep' : 'index'} icon={IndexIcon} />
-            <span className="connect__cost">{memberFill(W.cost, { limit: moneyLeft(deep.limit) })}</span>
-            <Switch label={W.deep} labelSide="left" checked={isFar} onChange={allow} color="#0a6cff" />
-          </div>
-        )}
+        <div className="connect__leaves">
+          <LeaveRow tone="local" icon={PlusIcon} label={W.order} limit={W.most} isOn={leave.mayOrder} onChange={change('mayOrder')} />
+          {deep?.enabled && <LeaveRow tone="deep" icon={IndexIcon} label={W.deep} limit={memberFill(W.cost, { limit: moneyLeft(deep.limit) })} isOn={leave.mayLookBeyond} onChange={change('mayLookBeyond')} />}
+        </div>
         <GlassDialogFooter>
           {isIn ? <GlassDialogClose variant="solid" className="dialog-main">{W.done}</GlassDialogClose> : (
             <>
@@ -111,18 +121,20 @@ function ConnectDialog({ viewerId, onClose }: { viewerId: number | null; onClose
 }
 
 function AgentRow({ agent, hasDeep, onRemove }: { agent: Agent; hasDeep: boolean; onRemove: () => void }) {
-  const { id, mayLookBeyond, lastUsedAt } = agent
+  const { id, mayLookBeyond, mayOrder, lastUsedAt } = agent
   const name = agentName(agent)
   const isFar = hasDeep && mayLookBeyond
+  const change = (leave: Partial<Leave>) => void allow(id, leave).catch(sayWhy)
   return (
     <li className="row agent">
       <span className="agent__who">
         <span className="row__label">{name}</span>
-        {isFar && <span className="agent__deep" title={W.deep}><SourceOrb tone="deep" icon={IndexIcon} /><span className="visually-hidden">{W.deep}</span></span>}
+        {mayOrder && <span className="agent__leave" title={W.order}><SourceOrb tone="local" icon={PlusIcon} /><span className="visually-hidden">{W.order}</span></span>}
+        {isFar && <span className="agent__leave" title={W.deep}><SourceOrb tone="deep" icon={IndexIcon} /><span className="visually-hidden">{W.deep}</span></span>}
       </span>
       <span className="agent__end">
         <span className="row__value">{lastUsedAt ? <Stamp at={Date.parse(lastUsedAt)} /> : W.unused}</span>
-        <MoreMenu label={memberFill(W.more, { name })} entries={[hasDeep && { label: isFar ? W.deepOff : W.deepOn, onSelect: () => void allowBeyond(id, !mayLookBeyond).catch(sayWhy) }, '-', { label: MB.common.remove, onSelect: onRemove, destructive: true }]} />
+        <MoreMenu label={memberFill(W.more, { name })} entries={[{ label: mayOrder ? W.orderOff : W.orderOn, onSelect: () => change({ mayOrder: !mayOrder }) }, hasDeep && { label: isFar ? W.deepOff : W.deepOn, onSelect: () => change({ mayLookBeyond: !mayLookBeyond }) }, '-', { label: MB.common.remove, onSelect: onRemove, destructive: true }]} />
       </span>
     </li>
   )

@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import byteoffset_index
 import byteoffset_fetch
@@ -66,6 +67,17 @@ class ByteoffsetIndexTests(unittest.TestCase):
         sizes = [byteoffset_index.size(digest, self.db) for digest in ("1" * 32, "2" * 32, "3" * 32, "no digest")]
         self.assertEqual(sizes, [4608, 0, 0, 0])
         self.assertEqual(byteoffset_index.size("1" * 32, self.root / "absent.db"), 0)
+
+    def test_the_load_is_all_blocks_that_the_file_touches(self):
+        byteoffset_index.build(self.meta, self.inventory, self.db)
+        loads = [byteoffset_index.load(digest, self.cache, self.db) for digest in ("1" * 32, "2" * 32, "f" * 32)]
+        self.assertEqual(loads, [16384, 16384, 0])
+        self.assertEqual(byteoffset_index.load("1" * 32, self.root / "absent", self.db), 0)
+        with patch.object(byteoffset_index, "_piece_length", side_effect=ValueError):
+            self.assertEqual(byteoffset_index.load("1" * 32, self.cache, self.db), 0)
+        with patch.object(byteoffset_index, "_piece_length", return_value=64):
+            self.assertEqual([byteoffset_index.load(digest, self.cache, self.db) for digest in ("1" * 32, "2" * 32)], [192, 320])
+            self.assertEqual(byteoffset_index.load("2" * 32, self.cache, self.db, hint=10**6), 320)
 
     def test_generic_length_detection_for_tar_padded_epub(self):
         import hashlib

@@ -7,12 +7,27 @@ Nothing of this is on before a member connects an agent.
 ## For a member
 
 1. On the profile page, go to **Agents** and press **Connect**.
-2. Select the app. Press **Copy command** and run it in a terminal. For Claude Desktop, put the settings in its file.
+2. Select the app.
+   - **Claude** is Claude in the browser, on the desktop and on a phone. Open the link to its connectors, select **Add custom connector**, and give it the address. Select **API key**, and paste the key. Claude then keeps the connector for the account, so that it works on each device. On a team plan, only an owner can add a connector, and all members of the team would then use this one key: do not do this.
+   - For **Claude Code**, press **Copy command** and run it in a terminal.
+   - **Other** gives the address and the key for a different app.
 3. The field glows while the library waits. When the agent asks for the first time, the dialog says that it is connected.
 
 Then ask the agent about your books. If you ask for the books, it lays them on the page **Reading**. The newest answer is open when you see it for the first time. After that, each answer is one row with its covers. A tap opens it. The library keeps the last 30 answers.
 
 A book from outside has the sign "Scry" and **Add**.
+
+Books that are not here but can come stand in a row of pale covers below the answer. A press on a cover adds the book to the vault:
+
+| Cover | Meaning | A press |
+| --- | --- | --- |
+| Pale, with a plus | The book can come | adds it |
+| Pale, with a light that stands still | It waits its turn | opens a menu with **Cancel** |
+| Pale, with a light on its edge | It is on its way. The light goes as far round the cover as the file is | opens a menu with **Cancel** |
+| Pale, with a circular arrow | It did not come. The reason shows under the pointer | tries again |
+| Full colour | It is here | opens the book |
+
+The switch **Add to vault** lets the agent do this itself, up to 20 books a day. It is off at first. Without it, the agent can only lay the covers there, and the member decides.
 
 The switch **Deep Index** lets the agent look beyond the library. It is off at first. It uses [the daily budget](DEEP_INDEX.md) of the member, about one cent for each question.
 
@@ -29,7 +44,9 @@ To take the access away, select **Remove** in the menu of the agent. Its key sto
 | `names` | The names of the [X-ray](XRAY.md), and nothing that comes after the place where the member reads. The agent can ask for the whole book only if the member wants that. |
 | `marks` | The lines that the member marked with a highlighter |
 | `look_beyond` | Who else has or quotes a line, and if a book exists. This tool is there only if the member switched on the Deep Index for this agent. |
-| `lay_on_the_shelf` | Puts an answer on the page Reading |
+| `lay_on_the_shelf` | Puts an answer on the page Reading: books with a line, and after them works that can come |
+| `send_to_vault` | Adds up to ten works to the vault of the member. This tool is there only if the member switched on **Add to vault** for this agent. |
+| `on_the_way` | What became of these works: on the way, here, or why one did not come, and if the agent can read it now. It needs the same switch. |
 
 Each answer of a tool names the book, the page and an address that opens the book there.
 
@@ -63,10 +80,29 @@ An agent sees no file sum, no address and no name of a release. It gets a `work`
 
 The ranking looks at the words of the title and the author, at whole phrases, at the number of copies, and at the language and the years that were asked for. The first wording counts more. Solutions, summaries and workbooks go down. `babel/questions.json` has thirty questions to measure a change of this ranking.
 
+## How a book comes
+
+A work often has several copies in different places. An order goes through them in this order, and takes the first one that arrives:
+
+1. [Copies](MANYCOPIES.md): one file, in seconds.
+2. A release with sufficient seeds.
+3. Source Z, if it has the book and at least three downloads of the day are left. It goes before the releases if the member asked for three books or fewer, because then a person waits.
+4. Copies and papers that are less certain, then a part of a large package up to 1 GB.
+
+The library tries at most three copies, and the live search of Source Z only if a book with the same title, author, volume and language is there.
+
+- **A copy that sends nothing gives its place to the next one.** A release has its files in blocks, and a block counts only when it is complete. The block is often 256 MB, also for a small book. So the library waits one minute, and one more second for each quarter of a megabyte of the block: about 18 minutes for 256 MB. In the trial, such books needed 5 to 10 minutes.
+- **The last copy gets more time** if no other book waits. If one waits, it steps aside and has one more turn after six hours. After three days, the order ends.
+- **A day has 20 books** for each member, counted over all their agents and their own presses on the covers. One book at a time uses the releases, and two while [nobody uses the library](TRAFFIC.md). Nothing starts if the disk has less than 50 GB free.
+- **The library learns.** It notes what each release did (table `way_results`). If a release failed two times in 30 days with no success after that, its books are `uncertain`. After three times, they are not offered. If fewer than 95 of 100 books that were `ready` arrive, the number of seeds for `ready` goes up by itself: 5, 8, 12, then 20.
+- **The file decides.** The file must have the sum of its catalogue entry. Then it goes the same way as each book that a member adds: [the vault](VAULT.md) checks it, reads its details and makes its text searchable. The book is private or public by the same rules as before.
+
+A book that an order brought is readable for the agents of this member, also if the file names no publisher and no ISBN.
+
 ## The rules
 
 - **A line must stand in its book.** The library looks for each line of an answer in the book before it takes the answer. If one line does not stand there, it refuses the whole answer and tells the agent which one. A book from outside needs a line that `look_beyond` gave.
-- **An agent reads.** It can add an answer to the shelf and nothing else. It cannot change, add or delete a book, a mark or a setting.
+- **An agent reads.** It can add an answer to the shelf. With the switch **Add to vault**, it can also add works that the library itself found with `search_catalogues`. It cannot give an address or a file. It cannot change or delete a book, a mark or a setting.
 - **Handwriting, notebooks and personal papers stay here.** An agent gets only books that are public, or that have an ISBN, a DOI or a publisher. A private thesis is a personal paper, although it names its university. The Deep Index has the same rule. Notes by hand have no words in these answers, also if the library can read them.
 - **Only a line of a book leaves.** `look_beyond` sends a line to Scry only after the library found it in a book here. `search_catalogues` sends the wordings of the agent to Copies and the Deep Index, and no words of a book.
 - **A day has an end.** An agent can ask 90 times in one minute. All agents of a member together can read 600,000 letters in one day, about one book of 300 pages.
@@ -84,6 +120,7 @@ A key has the form `ba_` and 43 signs. The library shows it once, and keeps only
 | `babel/desk_books.py` | Which books an agent can see, their pages, names and marks, and the proof of a line |
 | `babel/desk_answers.py` | The answers on the shelf |
 | `babel/catalogues.py` | The search of all catalogues: what is here, what is on its way, and the works that are kept (table `found_works`) |
+| `babel/orders.py` | The orders: the copies of a work in their order, the follower that tries one after the other, and the limits (tables `orders` and `way_results`) |
 | `wide_search.py`, `book_names.py` | The search in the catalogue service: wordings, works, ranking and states. Its address `/wide` answers this computer only. |
 | `babel/printed_numbers.py` | The number that stands on a page |
 | `babel/frontend/src/views/reading/Answers.tsx` | The answers on the page Reading |
@@ -99,4 +136,4 @@ claude mcp add --scope user --transport http library https://<library>/api/v2/mc
 claude mcp list
 ```
 
-Tests: `test_babel_desk.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.
+Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.

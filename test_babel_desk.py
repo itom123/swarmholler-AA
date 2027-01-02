@@ -84,7 +84,8 @@ class Members(unittest.TestCase):
         self.enterContext(patch.object(beyond, "ask_service", self.catalogues))
         self.works, self.silent = [], []
         self.enterContext(patch.object(desk, "GATE", desk_keys.Gate()))
-        for table in ("agent_keys", "answers", "deep_searches", "reading_shelf", "found_works", "arrivals", "file_sums"):
+        self.enterContext(patch.object(desk.orders, "has_room", lambda *_: True))
+        for table in ("agent_keys", "answers", "deep_searches", "reading_shelf", "found_works", "arrivals", "orders", "file_sums"):
             self.conn.execute(f"DELETE FROM {table}")
         self.conn.commit()
         desk._rows.clear()
@@ -393,7 +394,7 @@ class Catalogues(Members):
             work("The Winter Harbour", "Tanabe, Aiko"), work("Lantern Making", "Tom Pike"), work("Lantern Songs", "Ada Verrell", "uncertain", "few_seeds"),
             work("Lantern Law", "Iva Brandt", "not_available", "no_seeds", doi="10.5555/lantern"), work("Lantern Light", "Ada Verrell", way={"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:7"})]
         found = self.call("search_catalogues", words=["lantern", "lantern "], author="", languages=["en"], from_year=1980, limit=5)
-        self.assertEqual(self.asked, [("wide", {"words": ["lantern"], "author": "", "kind": "book", "languages": ["en"], "from_year": 1980, "to_year": 0, "limit": 20})])
+        self.assertEqual(self.asked, [("wide", {"words": ["lantern"], "author": "", "kind": "book", "languages": ["en"], "from_year": 1980, "to_year": 0, "limit": 20, "least": 5})])
         self.assertEqual([(one["state"], one.get("time"), one.get("reason")) for one in found["works"]], [
             ("here", None, None), ("ready", "a few minutes", None), ("uncertain", "can take hours", None), ("not_available", None, "No source has it now."), ("ready", "a few seconds", None)])
         here, ready, *_ = found["works"]
@@ -477,6 +478,100 @@ class Catalogues(Members):
         for answer in (lambda *_: (_ for _ in ()).throw(OSError()), lambda *_: (429, {"error": "The library is searching for others."}, None), lambda *_: (200, ["no works"], None)):
             with patch.object(beyond, "ask_service", answer):
                 self.assertRegex(self.refused("search_catalogues", words=["lantern"]), "did not answer|for others")
+
+
+class Ordering(Members):
+    FIND = {"book": HARBOUR, "line": "counted the lanterns along the breakwater", "reason": "It counts them."}
+
+    def setUp(self):
+        super().setUp()
+        self.works = [work("Lantern Making", "Tom Pike"), work("Lantern Songs", "Ada Verrell", "uncertain", "few_seeds"), work("The Winter Harbour", "Aiko Tanabe"), work("Lantern Law", "Iva Brandt", "not_available", "no_seeds")]
+        self.may = self.connect(mayOrder=True)
+        self.making, self.songs, *_ = (one.get("work") for one in self.call("search_catalogues", words=["lantern"])["works"])
+
+    def shelf(self):
+        return {find["row"]["title"]: find for answer in self.page("GET", "/answers")[1]["answers"] for find in answer["finds"] if "work" in find}
+
+    def lay(self, *names):
+        return self.call("lay_on_the_shelf", question="Who sings?", finds=[*([self.FIND] if not names else []), *({"work": name, "reason": "It can come."} for name in names or (self.making, self.songs))])
+
+    def told(self, state, **more):
+        self.conn.execute(f"UPDATE orders SET state=?{''.join(f', {name}=?' for name in more)}", (state, *more.values()))
+        self.conn.commit()
+
+    def test_only_an_agent_with_leave_sees_the_two_tools(self):
+        names = {key: {tool["name"] for tool in self.rpc("tools/list", key=key)[1]["result"]["tools"]} for key in (self.key, self.may["key"])}
+        self.assertEqual(names[self.may["key"]] - names[self.key], {"send_to_vault", "on_the_way"})
+        hello = [self.rpc("initialize", {"protocolVersion": desk.VERSIONS[0]}, key)[1]["result"]["instructions"] for key in (self.key, self.may["key"])]
+        self.assertEqual(["send_to_vault" in one for one in hello], [False, True])
+        self.assertIn("Add to vault", self.refused("send_to_vault", works=[self.making]))
+
+    def test_the_member_gives_and_takes_the_leave(self):
+        name = self.page("GET", "/agents")[1]["agents"][0]["id"]
+        for body, status in (({"mayOrder": True}, 200), ({"mayOrder": "yes"}, 400), ({"role": True}, 400), ({}, 400)):
+            self.assertEqual(self.page("PATCH", f"/agents/{name}", body)[0], status, body)
+        self.assertEqual(self.page("PATCH", f"/agents/{name}", {"mayOrder": False}, member=2)[0], 404)
+        self.assertEqual({(one["mayOrder"], one["mayLookBeyond"]) for one in self.page("GET", "/agents")[1]["agents"]}, {(True, False)})
+
+    def test_an_agent_orders_and_hears_what_became_of_it(self):
+        sent = self.call("send_to_vault", self.may["key"], works=[self.making, self.making, "w_000000000000"], question="Who sings?")
+        self.assertEqual([(one["work"], one["state"]) for one in sent["works"]], [(self.making, "on_the_way"), ("w_000000000000", "refused")])
+        self.assertEqual(sent["left_today"], desk.orders.A_DAY - 1)
+        row = self.conn.execute("SELECT question, agent_id FROM orders").fetchone()
+        self.assertEqual(tuple(row), ("Who sings?", self.may["id"]))
+        for state, more, told in (("coming", {}, {"state": "on_the_way"}), ("failed", {"reason": "silent"}, {"state": "did_not_come", "reason": "No source sent it."}), ("ready", {"item_id": HARBOUR}, {"state": "here", "book": HARBOUR, "is_readable": True})):
+            self.told(state, **more)
+            [one] = self.call("on_the_way", self.may["key"])["works"]
+            self.assertEqual({name: one.get(name) for name in told}, told)
+        self.assertEqual(self.call("on_the_way", self.connect(2, mayOrder=True)["key"])["works"], [])
+
+    def test_odd_orders_are_refused_in_words(self):
+        for works in (None, [], "w_1", [3], [self.making] * 11):
+            self.assertIn("1 to 10", self.refused("send_to_vault", self.may["key"], works=works))
+
+    def test_works_stand_on_the_shelf_after_the_books_and_say_their_state(self):
+        self.lay()
+        first, *works = self.page("GET", "/answers")[1]["answers"][0]["finds"]
+        self.assertEqual(first["item"], HARBOUR)
+        self.assertEqual(works, [
+            {"work": self.making, "reason": "It can come.", "row": {"title": "Lantern Making", "author": "Tom Pike", "year": "1987", "lang": "en"}, "state": "ready"},
+            {"work": self.songs, "reason": "It can come.", "row": {"title": "Lantern Songs", "author": "Ada Verrell", "year": "1987", "lang": "en"}, "state": "ready", "isSlow": True}])
+        self.assertIn("cannot come", self.refused("lay_on_the_shelf", question="Who?", finds=[{"work": catalogues.name_of(self.works[3]), "reason": "No."}]))
+        self.assertIn("not known", self.refused("lay_on_the_shelf", question="Who?", finds=[{"work": "w_000000000000", "reason": "No."}]))
+
+    def test_the_member_adds_a_work_from_the_shelf_and_stops_it(self):
+        self.lay()
+        self.conn.execute("DELETE FROM found_works")
+        self.conn.commit()
+        self.assertEqual(self.page("POST", f"/orders/{self.making}")[0], 200)
+        self.assertEqual(self.shelf()["Lantern Making"]["state"], "waits")
+        self.assertEqual(self.page("GET", "/orders")[1], {"orders": {self.making: {"state": "waits"}}})
+        self.assertEqual(self.page("GET", "/orders", member=2)[1], {"orders": {}})
+        self.assertEqual(self.page("DELETE", f"/orders/{self.making}", member=2)[0], 404)
+        self.assertEqual(self.page("DELETE", f"/orders/{self.making}")[0], 200)
+        self.assertEqual(self.page("GET", "/orders")[1], {"orders": {self.making: {}}})
+        self.assertEqual(self.shelf()["Lantern Making"]["state"], "ready")
+        self.assertEqual(self.page("DELETE", f"/orders/{self.making}")[0], 404)
+        for name in ("w_1", "x", HARBOUR):
+            self.assertEqual(self.page("POST", f"/orders/{name}")[0], 404)
+        self.assertEqual(self.page("POST", "/orders/w_000000000000"), (409, {"error": {"code": "refused", "message": desk.orders.NOT_KNOWN}}))
+
+    def test_a_work_on_the_shelf_becomes_the_book_or_says_why_it_did_not_come(self):
+        self.lay()
+        self.page("POST", f"/orders/{self.making}")
+        self.told("failed", reason="silent")
+        self.assertEqual({name: self.shelf()["Lantern Making"].get(name) for name in ("state", "why", "item")}, {"state": "failed", "why": "silent", "item": None})
+        self.told("ready", item_id=HARBOUR)
+        self.assertEqual({name: self.shelf()["Lantern Making"].get(name) for name in ("state", "why", "item")}, {"state": "here", "why": None, "item": HARBOUR})
+
+    def test_a_work_that_came_by_another_way_is_here_too(self):
+        self.works = [work("Evenings on the Lake", "Aiko Tanabe")]
+        self.lay(self.call("search_catalogues", words=["evenings"])["works"][0]["work"])
+        self.assertEqual(self.shelf()["Evenings on the Lake"]["state"], "ready")
+        self.conn.execute("UPDATE items SET title='Evenings on the Lake' WHERE id=?", (CHAPTERS,))
+        self.conn.commit()
+        self.addCleanup(lambda: (self.conn.execute("UPDATE items SET title='Evenings on the Quay' WHERE id=?", (CHAPTERS,)), self.conn.commit()))
+        self.assertEqual((self.shelf()["Evenings on the Lake"]["state"], self.shelf()["Evenings on the Lake"]["item"]), ("here", CHAPTERS))
 
 
 class Beyond(Members):

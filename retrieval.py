@@ -15,6 +15,7 @@ from manifests import verify
 
 TORRENT_BASE_SECONDS = 300
 TORRENT_SECONDS_PER_MIB = 60
+SLOWEST_LOAD = 256 * 1024
 MAX_TRANSFER_SECONDS = 6 * 3600
 
 
@@ -213,7 +214,16 @@ def download(path, hit, folder, timeout=600, *, local=False):
         raise FileExistsError(f"Already exists: {target}")
     if hit.get("byteoffset"):
         size = int(hit.get("size") or 0)
-        budget = torrent_timeout(max(size, 8 * 1024 * 1024), timeout)
+        import byteoffset_index
+
+        load = byteoffset_index.load(hit["md5"], hint=size)
+        budget = min(
+            max(
+                torrent_timeout(max(size, 8 * 1024 * 1024), timeout),
+                TORRENT_BASE_SECONDS + load // SLOWEST_LOAD,
+            ),
+            _max_transfer_seconds(),
+        )
         job_progress.emit("prepared", 0, size, "Torrent byte range selected")
         folder.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(folder).free < size + 512 * 1024**2:

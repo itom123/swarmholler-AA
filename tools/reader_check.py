@@ -315,6 +315,16 @@ def find_a_translation(server) -> None:
         conn.commit()
 
 
+def find_works(server) -> None:
+    def work(title: str, author: str, state: str, name: str) -> dict:
+        edition = {"title": title, "year": 1991, "format": "epub", "size": 900_000, "language": "en", "md5": name * 32, "state": state, "reason": "", "way": {"mode": "file", "md5": name * 32, "id": f"md5:{name}", "name": "made-up.epub"}, "place": name * 40, "seeds": 9}
+        return {"name": title.lower(), "title": title, "author": author, "year": 1991, "language": "en", "kind": "book", "found_by": [], "points": 2.0, "copies": 1, "state": state, "reason": "", "at_source_z": False, "editions": [edition]}
+
+    works = [work("Night Ferries and Other Short Crossings of the Inner Sea", "Leila Haddad", "ready", "e"), work("Harbour Lights", "Tobias Achterberg", "uncertain", "f")]
+    importlib.import_module("beyond").ask_service = lambda *_: (200, {"works": works, "count": 2, "asked": ["local index"], "silent": [], "seconds": 0.1}, None)
+    importlib.import_module("orders").has_room = lambda *_: True
+
+
 def find_lines(server, known: dict[str, str]) -> str:
     beyond = importlib.import_module("beyond")
     line = " ".join(said_in(server, known)[2][1].split()[:9])
@@ -516,6 +526,8 @@ def main() -> int:
         line = find_lines(server, items["epub"]) if "beyond" in args.parts else None
         find_a_translation(server)
         place_of_a_line = read_the_pages(server, items["pdf"]) if "own" in args.parts else None
+        if "own" in args.parts:
+            find_works(server)
         design = home / "design"
         if "covers" in args.parts:
             threading.Thread(target=design_when, args=(design, server, items["txt"]), daemon=True).start()

@@ -1,11 +1,12 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import { current, send } from '@/proto/store'
-import type { Agent, Answer } from './agent-desk'
+import { current, lookNow, send } from '@/proto/store'
+import { isOnTheWay, isWork, withOrders, type Agent, type Answer, type Leave, type OrderTold } from './agent-desk'
 
 type Desk = { answers: readonly Answer[] | null; agents: readonly Agent[] | null; isHeard: boolean }
 
 const BASE = '/api/v2/desk'
 const LOOK_MS = 12_000
+const COMING_MS = 2_500
 const WAIT_MS = 1_500
 const BARE: Desk = { answers: null, agents: null, isHeard: false }
 
@@ -55,7 +56,40 @@ function useDesk(viewerId: number | null, look: () => Promise<void>, every: numb
   return shown
 }
 
-export const useAnswers = (viewerId: number | null) => useDesk(viewerId, lookAtAnswers, desk.isHeard ? LOOK_MS : null).answers
+const worksOf = (answers: Desk['answers']) => answers?.flatMap(({ finds }) => finds.filter(isWork)) ?? []
+const isAnyComing = () => worksOf(desk.answers).some(isOnTheWay)
+const arrived = () => worksOf(desk.answers).filter(({ state }) => state === 'here').length
+
+async function lookAtOrders() {
+  const asker = owner
+  try {
+    const { orders } = await ask<{ orders: Record<string, OrderTold> }>('orders')
+    if (asker !== owner || !desk.answers) return
+    const before = arrived()
+    set({ answers: withOrders(desk.answers, orders) })
+    if (arrived() > before) void lookNow()
+  } catch { }
+}
+
+export function useAnswers(viewerId: number | null): Desk['answers'] {
+  const { answers } = useDesk(viewerId, lookAtAnswers, desk.isHeard ? LOOK_MS : null)
+  const isComing = isAnyComing()
+  useEffect(() => {
+    if (!isComing) return
+    const timer = window.setInterval(() => { if (!document.hidden) void lookAtOrders() }, COMING_MS)
+    return () => clearInterval(timer)
+  }, [isComing])
+  return answers
+}
+
+async function changeOrder(work: string, method: 'POST' | 'DELETE', next: OrderTold) {
+  const before = desk.answers
+  if (before) set({ answers: withOrders(before, { [work]: next }) })
+  try { await ask(`orders/${work}`, method) } finally { await lookAtOrders() }
+}
+
+export const orderWork = (work: string) => changeOrder(work, 'POST', { state: 'waits' })
+export const cancelOrder = (work: string) => changeOrder(work, 'DELETE', {})
 export const useAgents = (viewerId: number | null, isWaiting: boolean) => useDesk(viewerId, lookAtAgents, isWaiting ? WAIT_MS : null).agents
 
 export const markSeen = () => void ask('answers', 'POST', {}).catch(() => {})
@@ -69,15 +103,15 @@ export async function removeAnswer(id: string) {
   }
 }
 
-export async function connectAgent(name: string, mayLookBeyond: boolean): Promise<{ id: string; key: string }> {
-  const made = await ask<{ id: string; key: string }>('agents', 'POST', { name, mayLookBeyond })
+export async function connectAgent(name: string, leave: Leave): Promise<{ id: string; key: string }> {
+  const made = await ask<{ id: string; key: string }>('agents', 'POST', { name, ...leave })
   void lookAtAgents()
   return made
 }
 
-export async function allowBeyond(id: string, mayLookBeyond: boolean) {
-  set({ agents: desk.agents?.map((agent) => (agent.id === id ? { ...agent, mayLookBeyond } : agent)) ?? null })
-  try { await ask(`agents/${id}`, 'PATCH', { mayLookBeyond }) } finally { await lookAtAgents() }
+export async function allow(id: string, leave: Partial<Leave>) {
+  set({ agents: desk.agents?.map((agent) => (agent.id === id ? { ...agent, ...leave } : agent)) ?? null })
+  try { await ask(`agents/${id}`, 'PATCH', leave) } finally { await lookAtAgents() }
 }
 
 export async function removeAgent(id: string) {
