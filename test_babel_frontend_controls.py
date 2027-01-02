@@ -154,6 +154,18 @@ class BalanceTests(unittest.TestCase):
         for other in ("ManyCopies", "Results", "LiveZ"):
             self.assertNotIn("signpost", (FRONTEND / "ui" / f"{other}.tsx").read_text(encoding="utf-8").lower())
 
+    def test_proquest_capture_label_is_short_and_shares_download_width(self):
+        for root in (FRONTEND, ROOT / "live-ui" / "src"):
+            copy = (root / "library" / "live-copy.ts").read_text(encoding="utf-8")
+            self.assertIn("capture: 'Capture',", copy)
+            self.assertIn("capturing: 'Capturing',", copy)
+            self.assertNotIn("Capture PDF", copy)
+            styles = (root / "results.css").read_text(encoding="utf-8")
+            self.assertNotIn("min-width: 196px", styles)
+            self.assertIn(".rec--proquest .found:not(:has(> .found__why)) > :is(a, button)[data-main]", styles)
+        lane = (FRONTEND / "ui" / "ProQuest.tsx").read_text(encoding="utf-8")
+        self.assertIn("const CAPTURE = { download: PQ.capture, coming: PQ.capturing }", lane)
+
 
 class SpellingSuggestionTests(unittest.TestCase):
     def test_suggestion_sits_beside_the_status_in_the_search_bar(self):

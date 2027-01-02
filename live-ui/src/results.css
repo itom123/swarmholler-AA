@@ -220,10 +220,6 @@
   min-width: 148px;
 }
 
-.rec--proquest .found > button[data-main]:only-child {
-  min-width: 196px;
-}
-
 @media (max-width: 359px) {
   .rec.rec--proquest {
     grid-template-areas: 'sign body' 'side side';

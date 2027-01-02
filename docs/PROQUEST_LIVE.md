@@ -2,12 +2,12 @@
 
 Status: live since 1 January 2027, for all members. The owner decided this on that day.
 
-ProQuest is the white stage of Copies. It searches the catalogue of the library whose login is saved. A book with a free file downloads directly. A book for reading only is captured from the ProQuest reader in Chrome and made into a PDF.
+ProQuest is the white stage of Copies. It searches the catalogue of the library whose login is saved. A book with a free file downloads directly. A book for reading only is captured from the ProQuest reader in Chrome: page-image readers become a PDF, and EPUB readers are rebuilt as a reflowable EPUB.
 
 ## What a member sees
 
 - **Download**, with the format and the size: ProQuest gives the complete file without a lock (`drmFree`), as PDF or EPUB.
-- **Capture PDF**: ProQuest gives only the reader. The library opens the reader in headless Chrome, walks every page image and writes the captured pages into a PDF. Read online stays available beside the capture action.
+- **Capture**: ProQuest gives only the reader. The library opens the reader in headless Chrome. A PDF page-image reader is written into a PDF; an EPUB reader is rebuilt from its decrypted chapters, styles and images into an EPUB. `Read online` stays available beside the capture action.
 - **All / Downloadable**: the second list has only books to download. ProQuest makes this list, thus the pages are full.
 - A download shows its size, its speed and the time that is left, as each other source does. The row of the book shows the same job: a bar with Cancel, then the file, or the reason and Try again.
 
@@ -15,6 +15,7 @@ ProQuest is the white stage of Copies. It searches the catalogue of the library 
 
 - `proquest_client.py`: the web client. It uses only the Python standard library, and no browser.
 - `proquest_reader.py`: the Chrome reader walk and PDF writer for books for reading only.
+- `proquest_epub.py`: the EPUB 3 package builder for books that open in the ProQuest EPUB reader.
 - `proquest_live.py`: switches, cache, limits for each member, names of files.
 - `proquest_cli.py`: `login`, `renew`, `status`, `search`, `detail`, `download` and `scrape` for the operator. `login`, `renew` and `scrape` use Chrome; `search`, `detail` and `download` use the plain client.
 - `webapp.py`: `/api/live/proquest/*`, `/api/admin/proquest*` and the order of a download.

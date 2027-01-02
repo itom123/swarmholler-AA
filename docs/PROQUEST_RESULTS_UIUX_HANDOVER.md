@@ -45,7 +45,8 @@ The owner supplied a toolbar reference picture with the request. Use that pictur
 
 4. **Actions by book type.**
    - `access: download`: direct file action (`Download`) with format and size, plus the existing Open on ProQuest entry.
-   - `access: read`: `Capture PDF` action that queues the headless Chrome reader capture. Keep `Read online` available in the overflow/entries. Show a capturing/busy state and a clear retry/error message if capture fails.
+   - `access: read`: `Capture` action that queues the headless Chrome reader capture. Keep `Read online` available in the overflow/entries. Show a `Capturing` busy state and a clear retry/error message if capture fails.
+   - The `Capture` button uses the same minimum action width as `Download` (148px). The old 196px `Capture PDF`-only minimum is removed; the busy label is `Capturing`.
    - `access: none`: `Read online` only when the reader URL is available; otherwise no capture action.
    - Do not change the backend routes, job confirmation, session renewal or file validation.
 
@@ -77,7 +78,7 @@ After changing shared interface files, run `python tools/shared_ui.py` so `live-
 - [x] The deep Copies chip and ProQuest result signpost use the same white monochrome glow language.
 - [x] The toolbar matches the owner's attached picture and retains source identity, range, All/Downloadable, saved/stale, loading/empty/error, retry and pager controls.
 - [x] The toolbar and cards match Many Copies spacing and work at 320, 390, 820 and 1440 px without clipping or overlap.
-- [x] Direct-download rows show Download; read-only rows show Capture PDF plus a Read online entry; unavailable rows show no false capture action.
+- [x] Direct-download rows show Download; read-only rows show Capture plus a Read online entry; unavailable rows show no false capture action.
 - [x] Busy, captured, failed and retry states are readable and accessible.
 - [x] Reduced-motion and keyboard/focus checks pass.
 - [x] `npm run typecheck` and a live build pass in `babel/frontend` and `live-ui`; `node --test test_page_logic.mjs test_proquest_client.mjs` passes; `python tools/shared_ui.py --check` reports no differences.
