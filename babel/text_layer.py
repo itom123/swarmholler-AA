@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import collections
 import contextlib
 import functools
 import json
 import re
 import struct
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -28,6 +29,11 @@ LOOK_PAGES = 24
 MOST_FORMS = 6
 FEW_LETTERS = 60
 SCAN_SHARE = 0.4
+LINE_RUN, LEAST_PAGES = 3, 3
+LINE_SHARE = 0.25
+LONGEST_LINE = 550
+REST, LITTLE_TEXT = 20, 300
+TALLEST_LINE = 0.05
 EDGE = 1600
 CHECK_EDGE = 240
 KEPT_WORDS, MOST_WORDS = 0.9, 1.02
@@ -54,6 +60,7 @@ _OTHER_SCRIPT = re.compile(r"[^\W\d_\x00-\u036f]{2,}")
 _STRANGE = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd]")
 _UNNAMED = re.compile(r"\(cid:\d+\)")
 _REPEATED = re.compile(r"([^\w\s\x00-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd])(?:\s*\1)+")
+_NUMBER = re.compile(r"\d+")
 _UNCOUNTED = re.compile(r"[\s\d\u00ad\u2000-\u206f\u3000-\u303f\uff00-\uffef]+")
 NARROW, BROAD = set("ijltfrI.,:;'!|()[]’‘-"), set("mwMW—@%")
 
@@ -225,7 +232,7 @@ def place(text: str, lines: list[Line]) -> list[Placed]:
     return placed
 
 
-def page_words(answer: str, ink: list[bytes]) -> list[Placed]:
+def page_words(answer: str, ink: list[bytes], places: Iterable[tuple[float, float, float, float]] = ()) -> list[Placed]:
     height, width = len(ink), len(ink[0])
     found = []
     for _, box, text in parts(answer):
@@ -233,7 +240,9 @@ def page_words(answer: str, ink: list[bytes]) -> list[Placed]:
         wide, lines = sum(width_of(word) + SPACE * spaced for word, spaced in words_of(text)), lines_in(ink, area)
         if wide > MOST_LETTERS * sum((line.right - line.left) / (line.bottom - line.top) for line in lines):
             lines = even_lines(area, wide)
-        found += place(text, lines)
+        words = place(text, lines)
+        free = [word for word in words if is_free(word, places)]
+        found += free if len(free) > len(words) / 2 else []
     return found
 
 
@@ -252,6 +261,29 @@ def ways(box: tuple[float, float, float, float], rotation: int):
         180: (lambda u, v: (right - u * wide, bottom + v * high)),
         270: (lambda u, v: (right - v * wide, top - u * high)),
     }[rotation % 360]
+
+
+def standing(words, width: int, height: int, box: tuple[float, float, float, float], rotation: int) -> list[tuple[float, float, float, float]]:
+    left, bottom, right, top = box
+    turned = {0: lambda s, t: (s, 1 - t), 90: lambda s, t: (t, s), 180: lambda s, t: (1 - s, t), 270: lambda s, t: (1 - t, 1 - s)}[rotation % 360]
+    found = []
+    for number in range(words.count_rects()):
+        x, y, x_end, y_end = words.get_rect(number)
+        ends = [turned((at - left) / (right - left), (up - bottom) / (top - bottom)) for at, up in ((x, y), (x_end, y_end))]
+        across, down = (sorted(end[side] * long for end in ends) for side, long in enumerate((width, height)))
+        if min(across[1] - across[0], down[1] - down[0]) < TALLEST_LINE * max(width, height):
+            found.append((across[0], down[0], across[1], down[1]))
+    return found
+
+
+def is_free(word: Placed, places: Iterable[tuple[float, float, float, float]]) -> bool:
+    line, across = word.line, (word.left + word.right) / 2
+    down = (line.top + line.bottom) / 2 + line.slope * (across - (line.left + line.right) / 2)
+    for left, top, right, bottom in places:
+        near = min(right - left, bottom - top) / 2
+        if left - near < across < right + near and top - near < down < bottom + near:
+            return False
+    return True
 
 
 def hexed(text: str) -> str:
@@ -502,30 +534,61 @@ def garbled_pages(count: int, text_of: Callable[[int], str]) -> list[int]:
     return [number for number in range(count) if is_garbled(text_of(number), FEW_SIGNS, DOUBTFUL)] if found >= GARBLED_SHARE * with_text else []
 
 
+def runs_of(text: str) -> list[tuple[tuple[str, ...], int, int]]:
+    words = list(_WORD.finditer(text))
+    said = [_NUMBER.sub("0", word.group()) for word in words]
+    return [(tuple(said[at:at + LINE_RUN]), words[at].start(), words[min(at + LINE_RUN, len(words)) - 1].end()) for at in range(max(min(1, len(words)), len(words) - LINE_RUN + 1))]
+
+
+def line_on_the_pages(texts: list[str]) -> set[tuple[str, ...]]:
+    seen = collections.Counter(run for text in texts for run in {run for run, _, _ in runs_of(text)})
+    least = max(LEAST_PAGES, LINE_SHARE * sum(map(bool, texts)))
+    return {run for run, count in seen.items() if count >= least}
+
+
+def without(line: set[tuple[str, ...]], text: str) -> str:
+    kept, at = [], 0
+    for run, start, end in runs_of(text):
+        if run in line:
+            kept.append(text[at:max(at, start)])
+            at = end
+    return " ".join(" ".join([*kept, text[at:]]).split())
+
+
+def bare_pages(count: int, text_of: Callable[[int], str | None]) -> list[int]:
+    some = [text_of(number) for number in sample(count)]
+    line = line_on_the_pages([text or "" for text in some])
+
+    def has_less(text: str | None, most: int) -> bool:
+        return text is not None and (len(text) < FEW_LETTERS or len(text) < LONGEST_LINE and len(without(line, text)) < most)
+
+    lined = sum(has_less(text, REST) and len(text) >= FEW_LETTERS for text in some)
+    least, most = (REST, LITTLE_TEXT) if lined >= LEAST_PAGES else (0, 0)
+    if sum(has_less(text, least) for text in some) < SCAN_SHARE * len(some):
+        return []
+    return [number for number in range(count) if has_less(text_of(number), most)]
+
+
+def has_only_a_line(count: int, text_of: Callable[[int], str]) -> bool:
+    return any(len(text_of(number)) >= FEW_LETTERS for number in bare_pages(count, text_of))
+
+
 def look(document, is_read: bool = False) -> dict:
     count = len(document)
 
     @functools.cache
-    def seen(number: int) -> tuple[int | None, str]:
+    def seen(number: int) -> str | None:
         page = loaded(document, number)
-        if page is None:
-            return None, ""
-        words = page.get_textpage()
-        return words.count_chars(), words.get_text_range()
+        return None if page is None else page.get_textpage().get_text_range()
 
-    def is_bare(number: int) -> bool:
-        letters_there, _ = seen(number)
-        return letters_there is not None and letters_there < FEW_LETTERS
-
-    wanted = set(garbled_pages(count, lambda number: seen(number)[1]))
-    if count and not is_read and sum(map(is_bare, sample(count))) >= SCAN_SHARE * len(sample(count)):
-        wanted.update(filter(is_bare, range(count)))
+    wanted = set(garbled_pages(count, lambda number: seen(number) or ""))
+    if not is_read:
+        wanted.update(bare_pages(count, seen))
     return {"pages": count, "wanted": sorted(wanted)}
 
 
-def has_old_text(page) -> bool:
-    words = page.get_textpage()
-    return words.count_chars() >= FEW_LETTERS or is_garbled(words.get_text_range(), FEW_SIGNS, DOUBTFUL)
+def cannot_be_read(page) -> bool:
+    return is_garbled(page.get_textpage().get_text_range(), FEW_SIGNS, DOUBTFUL)
 
 
 def write(document, source: Path, target: Path, answers: dict[int, str]) -> dict[int, int]:
@@ -536,13 +599,11 @@ def write(document, source: Path, target: Path, answers: dict[int, str]) -> dict
     for number, answer in answers.items():
         if not answer.strip() or loaded(document, number) is None:
             continue
-        ink = ink_of(picture(document[number], EDGE))
-        words = page_words(answer, ink)
-        if words:
-            page = writer.pages[number]
-            if has_old_text(document[number]) and (is_garbled("".join(word.text for word in words), FEW_SIGNS) or not silence.falls_on(page)):
-                continue
-            put(writer, page, font, drawing(words, len(ink[0]), len(ink), shown_box(page), page.rotation))
+        ink, page, is_lost = ink_of(picture(document[number], EDGE)), writer.pages[number], cannot_be_read(document[number])
+        shape = len(ink[0]), len(ink), shown_box(page), page.rotation
+        words = page_words(answer, ink, () if is_lost else standing(document[number].get_textpage(), *shape))
+        if words and not (is_lost and (is_garbled("".join(word.text for word in words), FEW_SIGNS) or not silence.falls_on(page))):
+            put(writer, page, font, drawing(words, *shape))
             expected[number] = letters("".join(word.text for word in words))
     if expected:
         writer.write(str(target))
@@ -557,12 +618,12 @@ def check(before, after, expected: dict[int, int]) -> list[int]:
         known, made = loaded(before, number), loaded(after, number)
         if known is None:
             continue
-        is_replaced = number in expected and has_old_text(known)
+        is_replaced = number in expected and cannot_be_read(known)
         if made is None or not is_replaced and picture(known, CHECK_EDGE) != picture(made, CHECK_EDGE):
             raise ValueError(f"page {number + 1} looks different")
         if number not in expected:
             continue
-        found = letters(made.get_textpage().get_text_range())
+        found = letters(made.get_textpage().get_text_range()) - (0 if is_replaced else letters(known.get_textpage().get_text_range()))
         if found < KEPT_WORDS * expected[number] or is_replaced and (found > MOST_WORDS * expected[number] or picture(known, EDGE) != picture(made, EDGE)):
             short.append(number)
     return short

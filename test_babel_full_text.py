@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, StreamObject
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, RectangleObject, StreamObject
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "babel"))
@@ -61,17 +61,31 @@ def bars(*lines: tuple[int, int, int, int], slope: float = 0.0) -> list[bytes]:
 PAGE = ((100, 50, 300, 68), (40, 122, 360, 140), (40, 150, 350, 168), (40, 178, 180, 196))
 
 
-def scan(path: Path, pages: int = 3) -> Path:
+LICENCE = "Made Press, a made book. Created from a-made-library on 2016-05-{0:02} 16:{0:02}:35, p. {0}. All rights reserved."
+ON_THE_PICTURE = "<|det|>text [50, 970, 950, 984]<|/det|>"
+
+
+def scan(path: Path, pages: int = 3, stamps: tuple[str, ...] = (), rotation: int = 0, box: tuple[int, int, int, int] = (0, 0, 300, 450)) -> Path:
     writer = PdfWriter()
+    font = writer._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica"), NameObject("/Encoding"): NameObject("/WinAnsiEncoding")}))
     for number in range(pages):
         page = writer.add_blank_page(300, 450)
+        to_page = text_layer.ways(box, rotation)
+        start, along, up = to_page(0, 1), to_page(1, 1), to_page(0, 0)
+        wide, high = [[(end[side] - start[side]) for side in (0, 1)] for end in (along, up)]
+        page.mediabox, page.rotation = RectangleObject(box), rotation
         image = StreamObject()
         image.set_data(b"".join(bars(*PAGE, (10, 10, 12 + number, 14))))
         image.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Image"), NameObject("/Width"): NumberObject(WIDTH), NameObject("/Height"): NumberObject(HEIGHT),
                       NameObject("/ColorSpace"): NameObject("/DeviceGray"), NameObject("/BitsPerComponent"): NumberObject(8)})
         content = StreamObject()
-        content.set_data(b"300 0 0 450 0 0 cm /Im Do")
-        page[NameObject("/Resources")] = DictionaryObject({NameObject("/XObject"): DictionaryObject({NameObject("/Im"): writer._add_object(image.flate_encode())})})
+        said = f"q {wide[0]} {wide[1]} {high[0]} {high[1]} {start[0]} {start[1]} cm /Im Do Q"
+        if stamps:
+            at = to_page(0.06, 0.98)
+            turn = [round(part / (part_x ** 2 + part_y ** 2) ** 0.5) for (part_x, part_y) in (wide, high) for part in (part_x, part_y)]
+            said += f" BT /F 5 Tf {' '.join(map(str, turn))} {at[0]} {at[1]} Tm ({stamps[number % len(stamps)].format(number + 1)}) Tj ET"
+        content.set_data(said.encode("ascii"))
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/XObject"): DictionaryObject({NameObject("/Im"): writer._add_object(image.flate_encode())}), NameObject("/Font"): DictionaryObject({NameObject("/F"): font})})
         page[NameObject("/Contents")] = writer._add_object(content)
     writer.write(str(path))
     return path
@@ -185,6 +199,90 @@ class Garbled(unittest.TestCase):
     def test_a_file_that_was_read_before_wants_no_empty_page_again(self):
         pages = [mock.Mock(**{"get_textpage.return_value": mock.Mock(count_chars=lambda text=text: len(text), get_text_range=lambda text=text: text)}) for text in ("", "", said_by(PROSE, SHIFTED), PROSE)]
         self.assertEqual([text_layer.look(pages, is_read)["wanted"] for is_read in (False, True)], [[0, 1, 2], [2]])
+
+
+class OneLineOnEachPage(unittest.TestCase):
+    def wanted(self, pages: list[str | None]) -> list[int]:
+        return text_layer.bare_pages(len(pages), pages.__getitem__)
+
+    def test_a_page_with_the_same_line_as_the_others_has_no_text_of_its_own(self):
+        others = LICENCE, "Made Press offers each reader more made books. Ask the made library about {0} others, by post or at http://made.example/{0}.", "This copy is for the members of a made school. It was sent on day {0} of the year. Do not print it again."
+        for name, pages in {
+            "numbers and times": [LICENCE.format(number) for number in range(1, 41)],
+            "roman numbers": [f"Writer, A Made. A Made Book : Made Press, . p {label} http://made.example/id/10?page={number} Copyright Made Press. . All rights reserved." for number, label in enumerate("i ii iii iv v vi vii viii".split(), 1)],
+            "three forms of the line": [others[number % 3].format(number) for number in range(1, 41)],
+            "without spaces": ["\u5b89\u9759\u51fa\u7248\u793e\uff1a\u8fd9\u672c\u4e66\u53ea\u4f9b\u9605\u89c8\uff0c\u8bf7\u52ff\u8f6c\u8f7d\u3002" * 4] * 9,
+            "most pages empty": ["" if number % 6 else LICENCE.format(number) for number in range(1, 25)],
+            "a short article": [LICENCE.format(number) for number in range(1, 4)],
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.wanted(pages), list(range(len(pages))))
+                self.assertTrue(text_layer.has_only_a_line(len(pages), pages.__getitem__))
+
+    def test_only_pages_without_much_text_are_wanted(self):
+        first = LICENCE.format(1) + " A Made Article. A Made Writer. The Made Review; Spring 2009; 29, 1; pg. 33"
+        pages = [first, *(LICENCE.format(number) for number in range(2, 30)), LICENCE.format(30) + PROSE, None, ""]
+        self.assertEqual(self.wanted(pages), [*range(29), 31])
+
+    def test_an_honest_book_is_left_alone(self):
+        words = "anchor birch cedar delta ember frost grove harbor island jasmine kettle lantern meadow nectar orchard pebble quartz river saddle timber".split()
+        some = lambda number, count: " ".join(words[(number * 7 + at * (number % 5 + 1)) % len(words)] for at in range(count))
+        for name, page in {
+            "a running head": lambda number: f"{number} THE OLDER BOOK AND THE QUIET ROAD " + some(number, 60),
+            "a licence line under a text": lambda number: some(number, 60) + LICENCE.format(number),
+            "slides": lambda number: f"A Made School, a course about roads and bridges {number} " + some(number, 8),
+            "forms": lambda number: f"Name: {some(number, 2)} Street: {some(number + 1, 2)} Town: {some(number + 2, 1)} Number of stones: {number} Signed: {some(number + 3, 2)}",
+            "tables": lambda number: f"Stones of the bridge, year and weight. {some(number, 3)} {number} 12 14 {some(number + 1, 3)} 17 {number} 88",
+            "pictures with captions": lambda number: f"Plate {number}. {some(number, 5)}. Oil on canvas, 20 x 30 cm. Courtesy of the made museum.",
+            "the same long page": lambda number: PROSE,
+            "two pages": lambda number: LICENCE.format(number) if number < 3 else None,
+        }.items():
+            pages = [text for number in range(1, 41) if (text := page(number)) is not None]
+            with self.subTest(name):
+                self.assertEqual(self.wanted(pages), [])
+
+    def test_some_picture_pages_do_not_make_a_scan(self):
+        pages = [LICENCE.format(number) + (PROSE if number % 10 > 2 else "") for number in range(40)]
+        self.assertEqual(self.wanted(pages), [])
+
+    def test_one_short_page_under_a_running_head_does_not_make_a_scan(self):
+        head = "THE OLDER BOOK AND THE QUIET ROAD, A MADE BOOK OF BRIDGES"
+        for lined, is_scan in ((1, False), (3, True)):
+            pages = [head] * (10 - lined) + [f"{head} {number + 10} XV." for number in range(lined)] + [head + PROSE] * 14
+            with self.subTest(lined):
+                self.assertEqual(bool(self.wanted(pages)), is_scan)
+
+    def test_a_file_that_was_read_before_is_not_read_again(self):
+        path = scan(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", 5, (LICENCE,))
+        self.assertEqual([text_layer.look(Looks(path), is_read)["wanted"] for is_read in (False, True)], [[0, 1, 2, 3, 4], []])
+
+    def test_words_that_do_not_come_back_are_noticed_beside_the_old_line(self):
+        document = Looks(scan(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", 3, (LICENCE,)))
+        with mock.patch.object(text_layer, "picture", return_value=[]):
+            self.assertEqual(text_layer.check(document, document, {1: 40}), [1])
+
+    def test_the_place_of_old_text_is_found_on_a_turned_page(self):
+        box = (10, 20, 310, 470)
+        for rotation in (0, 90, 180, 270):
+            to_page = text_layer.ways(box, rotation)
+            width, height = (400, 600) if rotation % 180 == 0 else (600, 400)
+            ends = to_page(0.1, 0.9), to_page(0.8, 0.92)
+            line = [min(end[side] for end in ends) for side in (0, 1)] + [max(end[side] for end in ends) for side in (0, 1)]
+            words = mock.Mock(count_rects=lambda: 2, get_rect=[line, box].__getitem__)
+            places = text_layer.standing(words, width, height, box, rotation)
+            with self.subTest(rotation):
+                self.assertEqual([tuple(map(round, place)) for place in places], [tuple(map(round, (0.1 * width, 0.9 * height, 0.8 * width, 0.92 * height)))])
+                on, above = (text_layer.Placed("word", 0.3 * width, 0.4 * width, text_layer.Line(0.1 * width, 0.8 * width, top * height, (top + 0.02) * height, 0.0)) for top in (0.9, 0.86))
+                self.assertEqual([text_layer.is_free(word, places) for word in (on, above)], [False, True])
+
+
+    def test_a_paragraph_on_the_old_line_goes_as_a_whole_and_others_lose_only_what_is_there(self):
+        ink, said = text_layer.ink_of(bars(*PAGE)), "<|det|>text [100, 200, 900, 360]<|/det|>"
+        first, second = (40, 122, 360, 140), (40, 150, 350, 168)
+        text = "amber birch cedar delta ember frost grove harbor island jasmine kettle lantern meadow nectar orchard pebble"
+        for places, left in (((), 16), ((first,), 9), ((first, second), 0), (((40, 400, 360, 420),), 16)):
+            with self.subTest(places):
+                self.assertAlmostEqual(len(text_layer.page_words(said + text, ink, places)), left, delta=1 if left not in (0, 16) else 0)
 
 
 class Places(unittest.TestCase):
@@ -301,7 +399,9 @@ class Page:
 
     def get_textpage(self):
         text = self.page.extract_text() or ""
-        return mock.Mock(count_chars=lambda: len(text), get_text_range=lambda: text)
+        rects = []
+        self.page.extract_text(visitor_text=lambda said, _, at, font, size: rects.append((at[4], at[5] - size / 5, at[4] + size * len(said.strip()) / 2, at[5] + size)) if said.strip() else None)
+        return mock.Mock(count_chars=lambda: len(text), get_text_range=lambda: text, count_rects=lambda: len(rects), get_rect=rects.__getitem__)
 
 
 class Writer:
@@ -357,11 +457,11 @@ class Reading(unittest.TestCase):
             self.addCleanup(target.stop)
         self.lane, self.reading = full_text.Lane(Writer()), full_text.Reading()
 
-    def add(self, pages: int = 3, extra: dict | None = None, state: str = "ready", texts: tuple = ()) -> str:
+    def add(self, pages: int = 3, extra: dict | None = None, state: str = "ready", texts: tuple = (), stamps: tuple = ()) -> str:
         item_id, now = str(uuid.uuid4()), server.now_iso()
         place = server.UPLOADS / item_id / "original.pdf"
         place.parent.mkdir(parents=True)
-        typed(place, *texts) if texts else scan(place, pages)
+        typed(place, *texts) if texts else scan(place, pages, stamps)
         self.conn.execute("INSERT INTO items(id,owner_id,kind,title,extra,metadata_state,created_at,updated_at) VALUES(?,1,'book','A Made Book',?,?,?,?)", (item_id, json.dumps(extra or {}), state, now, now))
         self.conn.execute(
             "INSERT INTO item_files(id,item_id,storage_key,original_filename,extension,mime_type,size_bytes,sha256,created_at) VALUES(?,?,?,'a.pdf','pdf','application/pdf',?,?,?)",
@@ -438,10 +538,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(editions.keeps_its_pages(place, before, "pdf", [{1}]), [False])
 
     def test_a_book_with_text_is_left_alone(self):
-        item_id = self.add()
-        self.work(Engine())
-        self.conn.execute("DELETE FROM full_texts")
-        self.conn.execute("DELETE FROM page_cuts")
+        item_id = self.add(texts=((PROSE, None), (PROSE.upper(), None), (PROSE[::-1], None)))
         now, engine = self.stored(item_id)["sha256"], Engine()
         self.work(engine)
         self.assertEqual((self.row()["status"], engine.asked, self.stored(item_id)["sha256"]), ("has_text", [], now))
@@ -475,6 +572,48 @@ class Reading(unittest.TestCase):
         self.assertIn("keeper of the quiet road", " ".join(new.pages[0].extract_text().split()))
         self.assertEqual(cut_lane.digest(cut_lane.kept_copy(server.DATA_DIR, old)), old)
 
+    def test_a_line_that_stands_on_each_page_stays_and_comes_only_once(self):
+        item_id = self.add(pages=4, stamps=(LICENCE,))
+        old, engine = self.stored(item_id)["sha256"], Engine()
+        with mock.patch.object(sys.modules[__name__], "SAID", SAID + ON_THE_PICTURE + "Made Pres, a made book. Created frorn a-made-library on 2016-05-02 16:02:35, p. 2. All rights reserved."):
+            self.work(engine)
+        pages = [" ".join(page.extract_text().split()) for page in PdfReader(server.UPLOADS / item_id / "original.pdf").pages]
+        self.assertEqual((self.row()["status"], engine.asked), ("done", [0, 1, 2, 3]))
+        self.assertNotEqual(self.stored(item_id)["sha256"], old)
+        for number, text in enumerate(pages, 1):
+            self.assertEqual(text.replace(LICENCE.format(number), "").strip(), "MADE HEADING The amber birch stands near the cedar, and the delta sleeps3 below.")
+            self.assertEqual(text.count("Made Pre"), 1)
+
+    def test_a_file_stays_if_the_engine_reads_only_the_line(self):
+        item_id = self.add(pages=4, stamps=(LICENCE,))
+        old = self.stored(item_id)["sha256"]
+        with mock.patch.object(sys.modules[__name__], "SAID", ON_THE_PICTURE + LICENCE.format(1)):
+            self.work(Engine())
+        self.assertEqual((self.row()["status"], self.row()["reason"], self.stored(item_id)["sha256"]), ("has_text", "no words on the pages", old))
+
+    def test_a_file_with_notes_and_only_a_line_gives_its_words_to_the_search(self):
+        item_id = self.add(pages=4, stamps=(LICENCE,))
+        old = self.stored(item_id)["sha256"]
+        self.ledger(old)
+        self.work(Engine())
+        self.assertEqual((self.row()["status"], self.row()["made"], self.row()["reason"], self.stored(item_id)["sha256"]), ("done", old, full_text.FOR_THE_SEARCH, old))
+        self.assertIn("amber birch", page_texts.put_in(server.DATA_DIR, old, [""] * 4)[3])
+
+    def test_files_with_only_a_line_are_found_among_the_known_words(self):
+        lined, honest, made = (self.add(pages=4 + number) for number in range(3))
+        names = [self.stored(item_id)["sha256"] for item_id in (lined, honest, made)]
+        self.conn.execute("INSERT INTO full_texts(sha256,status,rule,available_at,created_at) SELECT sha256,'has_text',1,'2000','2000' FROM item_files WHERE sha256<>?", (names[2],))
+        self.conn.execute("INSERT INTO full_texts(sha256,status,made,rule,available_at,created_at) VALUES(?,'done',?,1,'2000','2000')", ("a" * 64, names[2]))
+        self.conn.commit()
+        lines = [LICENCE.format(number) for number in range(1, 9)]
+        self.index(**{names[0]: lines, names[1]: [PROSE + line for line in lines], names[2]: lines})
+        self.lane.before = self.conn.execute(full_text.LOOKED_AT_BEFORE, (full_text.RULE,)).fetchall()
+        with mock.patch.object(self.lane.writer, "ask", side_effect=AssertionError("no file is opened")):
+            while self.lane.look_again(self.conn):
+                pass
+        rows = {row["sha256"]: (row["status"], row["rule"]) for row in self.conn.execute("SELECT * FROM full_texts")}
+        self.assertEqual(rows, {names[0]: ("queued", full_text.RULE), names[1]: ("has_text", full_text.RULE), "a" * 64: ("done", full_text.RULE)})
+
     def test_text_stays_if_the_engine_finds_nothing_better(self):
         item_id = self.add(texts=((PROSE, SHIFTED), (PROSE, SHIFTED)))
         old = self.stored(item_id)["sha256"]
@@ -498,7 +637,7 @@ class Reading(unittest.TestCase):
             return asked, [rows[name] for name in names]
 
         with mock.patch.object(self.lane.writer, "ask", side_effect=AssertionError("no file is opened")):
-            self.assertEqual(look_again(), (3, [("queued", 1), ("has_text", 1), ("has_text", 0)]))
+            self.assertEqual(look_again(), (3, [("queued", full_text.RULE), ("has_text", full_text.RULE), ("has_text", 0)]))
             self.assertEqual(look_again()[0], 1)
         self.work(Engine())
         self.assertEqual(self.conn.execute("SELECT status FROM full_texts WHERE sha256=?", (names[0],)).fetchone()[0], "done")
@@ -690,6 +829,17 @@ class RealFile(unittest.TestCase):
                 self.assertEqual((wanted, answer["written"], answer["left"], same), ([1, 2, 3], 3, [], True))
                 self.assertEqual(words[1:], ["MADE HEADING The amber birch stands near the cedar, and the delta sleeps3 below."] * 3)
                 self.assertIn("keeper of the quiet road", words[0])
+
+    def test_a_line_on_each_page_comes_only_once_and_the_picture_stays(self):
+        heard = "Made Pres, a made book. Created frorn a-made-library on 2016-05-02 16:02:35, p. 2. All rights reserved."
+        for rotation, box in ((0, (0, 0, 300, 450)), (90, (0, 0, 450, 300)), (180, (0, 0, 300, 450)), (270, (20, 30, 470, 330))):
+            source = scan(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", 4, (LICENCE,), rotation, box)
+            wanted, answer, same, words = self.words_after(source, {number: SAID + ON_THE_PICTURE + heard for number in range(3)})
+            with self.subTest(rotation):
+                self.assertEqual((wanted, answer["written"], answer["left"], same), ([0, 1, 2, 3], 3, [], True))
+                for number, text in enumerate(words[:3], 1):
+                    self.assertEqual(text.replace(LICENCE.format(number), "").split(), "MADE HEADING The amber birch stands near the cedar, and the delta sleeps3 below.".split())
+                self.assertEqual(words[3], LICENCE.format(4))
 
     def test_a_font_that_is_drawn_by_its_map_keeps_it(self):
         source = typed(Path(tempfile.mkdtemp(dir=_TMP)) / "a.pdf", (PROSE, SHIFTED), (PROSE, SHIFTED))
