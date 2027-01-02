@@ -61,7 +61,7 @@ function measured(region, { W, H }) {
   const isWhole = blocks.some(({ align }) => align === 'left')
   const x0 = W * (isWhole ? Math.min(left, ...columns.map((column) => column.left)) : left)
   const x1 = W * (isWhole ? Math.max(right, ...columns.map((column) => column.right)) : right)
-  return { x0, x1, first: H * lines[0].base, last: H * lines.at(-1).base, count: lines.length, pitch, h: H * blocks[0].h * (blocks[0].scale ?? 1), top: H * Math.min(...lines.map(({ y0 }) => y0)), foot: H * Math.max(...lines.map(({ y1 }) => y1)) }
+  return { x0, x1, first: H * lines[0].base, last: H * Math.max(...lines.map(({ base }) => base)), count: lines.length, pitch, h: H * blocks[0].h * (blocks[0].scale ?? 1), top: H * Math.min(...lines.map(({ y0 }) => y0)), foot: H * Math.max(...lines.map(({ y1 }) => y1)) }
 }
 
 const WIDE_SHARE = (text) => (text.match(/[\u2e80-\u9fff\uac00-\ud7af]/g)?.length ?? 0) / Math.max(1, text.length)

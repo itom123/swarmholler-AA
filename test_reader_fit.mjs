@@ -403,6 +403,16 @@ test('a few words that stand in the room of a long paragraph are not left under 
   assert.ok(made.blocks.every((block) => made.lines.some((line) => line.block === block)))
 })
 
+test('a paragraph with a shorter text on its first rows uses the room down to its own last row', () => {
+  const rows = ['from the old harbour master, who had kept the keys', 'and a small lamp in each window of his stone house']
+  const [long] = chained([...ENGLISH.slice(0, 3), ...ENGLISH.slice(0, 2)].map((text, k) => ({ text, base: 0.2 + 0.022 * k })))
+  const [short] = chained(rows.map((text, k) => ({ text, base: 0.2 + 0.022 * k })))
+  const made = inChinese([long, short], [CHINESE.repeat(4), CHINESE])
+  assert.deepEqual([made.blocks[0].lines.length, collisions(made).length, made.left.length], [5, 0, 0])
+  assert.ok(made.lines.every(({ size }) => size > 11), JSON.stringify(made.lines.map(({ size }) => Math.round(size))))
+  assert.ok(Math.max(...made.lines.map(({ y }) => y)) > 1000 * (long.lines.at(-1).base - 0.022))
+})
+
 test('labels beside a list whose first rows are wide are all set with the list', () => {
   const at = (row) => 0.2 + 0.022 * row
   const [list] = chained(['Keeper of the lamps Anna Holm', 'Keeper of the boats Peter Lund', 'Maria Strand', 'Jonas Vik', 'Clara Berg', 'Henrik Dahl', 'Sofia Lind', 'Oskar Nord'].map((text, k) => ({ text, x0: k < 2 ? 0.12 : 0.34, x1: 0.56, base: at(k) })))

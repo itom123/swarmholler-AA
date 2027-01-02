@@ -245,7 +245,13 @@ function evenHeights(lines, words) {
   const isRough = pairs.length > 4 && pairs.filter(([k, next]) => Math.abs(lines[k].h / lines[next].h - 1) > ROUGH.off).length > ROUGH.share * pairs.length
   const rate = median(lines.map(({ h }, k) => (wide[k] ? h / wide[k] : 0)).filter(Boolean))
   if (!rate) return lines
-  const guess = lines.map(({ h }, k) => (isRough && wide[k] ? rate * wide[k] : h))
+  const isWritten = lines.map(({ a, b }) => count(words.str.slice(a, b)) > RAISED.letters)
+  const stepOf = (line) => Math.min(...lines.filter((other, k) => isWritten[k] && sharesColumn(line, other)).map(({ base }) => Math.abs(base - line.base)).filter((step) => step > LEVEL * line.h))
+  const inRoom = (line, high) => {
+    const step = high > line.h ? stepOf(line) : Infinity
+    return high > SOLID[0] * step ? Math.max(line.h, SOLID[1] * step) : high
+  }
+  const guess = lines.map((line, k) => (isRough && wide[k] ? inRoom(line, rate * wide[k]) : line.h))
   const alike = (k, other) => (wide[k] ? Math.abs(wide[other] / wide[k] - 1) < (isRough ? 0.16 : 0.1) : isRough && Math.abs(guess[other] / guess[k] - 1) < 0.35)
   const isTight = (k, other) => { const step = Math.abs(lines[other]?.base - lines[k].base); return wide[other] && step > 0.3 * guess[other] && step < TIGHT * guess[other] }
   return lines.map((line, k) => {
@@ -444,6 +450,7 @@ function possible(lines) {
 function join(words, lines) {
   let text = ''
   const at = []
+  const starts = []
   lines.forEach((line, k) => {
     if (k) {
       const isBroken = BROKEN.test(text) && /^\p{Ll}/u.test(line.text)
@@ -455,6 +462,7 @@ function join(words, lines) {
         at.push(line.a)
       }
     }
+    starts.push(text.length)
     for (let i = line.a; i < line.b; i += 1) {
       if (words.str[i] === '\u00ad' && i < line.b - 1 || line.skips?.has(i)) continue
       const isNote = line.notes?.has(i)
@@ -468,7 +476,7 @@ function join(words, lines) {
       at.push(i)
     }
   })
-  return { text, at }
+  return { text, at, starts }
 }
 
 const boxOf = (lines) => ({ x0: Math.min(...lines.map(({ x0 }) => x0)), x1: Math.max(...lines.map(({ x1 }) => x1)), y0: Math.min(...lines.map(({ y0 }) => y0)), y1: Math.max(...lines.map(({ y1 }) => y1)) })
@@ -531,7 +539,7 @@ export function blocksOf(words) {
     for (const own of parted(run, Math.max(whole.right, ...run.map(({ x1 }) => x1)))) {
       const isEdge = run.length === 1 && (own[0].base < EDGE.top || own[0].base > EDGE.foot)
       const part = isEdge && own[0].h < EDGE.least * size ? own.map((line) => ({ ...line, h: EDGE.least * size })) : possible(own)
-      const { text: plain, at } = join(words, part)
+      const { text: plain, at, starts } = join(words, part)
       const text = withNoteMarks(plain, known)
       const letters = text.match(LETTERS)?.length ?? 0
       const isSaid = text.length < SAID && STOPS.test(text) && REAL_WORD.test(text) && !text.match(CODE)
@@ -540,7 +548,7 @@ export function blocksOf(words) {
       const column = !own.isPoem && run.length > 2 && alignOf(run, wholeColumn(part[0])) === 'left' ? { left: Math.min(...run.map(({ x0 }) => x0)), right: Math.max(...run.map(({ x1 }) => x1)) } : wholeColumn(part[0])
       const kind = part[0].isEntry ? 'caption' : own.isPoem ? 'verse' : kindOf(part, text, { size, column, edge, foot, isAlone: run.length < 3, isUnder: lines.some((other) => sharesColumn(other, part[0]) && part[0].base - other.base > 0.4 * other.h && part[0].base - other.base < TIGHT * other.h) })
       blocks.push(withInset({
-        kind, text, at, lines: part, drift: part[0].drift ?? 0, ...boxOf(part), column, align: alignOf(part, column), h: median(part.map(({ h }) => h)),
+        kind, text, at, starts, lines: part, drift: part[0].drift ?? 0, ...boxOf(part), column, align: alignOf(part, column), h: median(part.map(({ h }) => h)),
         indent: part.length > 1 ? Math.max(0, edgeOf(part[0]) - Math.min(...part.slice(1).map(edgeOf))) : Math.max(0, edgeOf(part[0]) - column.left),
         isEntry: part[0].isEntry, isEdge,
       }))
@@ -647,15 +655,7 @@ export function chain(blocks, before, after) {
   })
 }
 
-function rowsOf({ lines }) {
-  const rows = []
-  let at = 0
-  for (const { text } of lines) {
-    rows.push([at, at + text.length])
-    at += text.length + 1
-  }
-  return rows
-}
+const rowsOf = ({ text, starts }) => starts.map((from, k) => [from, from + text.slice(from, starts[k + 1]).trimEnd().length])
 
 export function moveLines(blocks, words, by) {
   const raw = words.lines.filter((line) => by.has(line))

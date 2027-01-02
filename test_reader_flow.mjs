@@ -208,6 +208,13 @@ test('a poem stays one poem with its own lines', () => {
   assert.deepEqual(blocksOf(page([...LONG, ...ragged.map((text, k) => ({ text, x1: 0.1 + 0.0148 * text.length, base: 0.24 + 0.022 * k }))])).map(({ kind }) => kind).includes('verse'), false)
 })
 
+test('a wide space inside a verse takes no letter from the verses after it', () => {
+  const rows = POEM.map((text, k) => (k === 1 ? text.replace('came to', 'came  to') : text))
+  const poem = chain(blocksOf(page([...LONG, ...verse(rows, 0.24)]))).at(-1)
+  assert.equal(poem.kind, 'verse')
+  assert.deepEqual(pieceOf(poem).text, POEM)
+})
+
 test('lines that end early on purpose stay lines, and a question with a year is a sentence', () => {
   const rows = ['to the harbour', 'six boats and a lamp', 'then the old wall', 'two men who wait', 'and the stone']
   const list = rows.map((text) => ({ text, x0: 0.1, x1: 0.1 + 0.011 * text.length }))
@@ -311,6 +318,13 @@ test('a number that starts a paragraph stays in it if the next line starts below
 test('type that is higher than its lines gets a size that fits', () => {
   const [block] = blocksOf(page(LONG.map((text, k) => ({ text, h: 0.03, base: 0.2 + 0.02 * k }))))
   assert.ok(block.h < 0.02 && block.h > 0.014)
+})
+
+test('a row of a rough scan that is too wide for its words gets no type that is higher than the step to the next row', () => {
+  const rows = [...LONG, ...NEXT, ...LONG.slice(0, 2)].map((text, k) => ({ text, h: k % 2 ? 0.0145 : 0.016, base: 0.2 + 0.019 * k }))
+  const last = blocksOf(page([...rows, { text: 'and the quiet harbour.', x0: 0.1, x1: 0.75, h: 0.0145, base: 0.352 }])).at(-1)
+  assert.match(last.text, /and the quiet harbour\.$/)
+  assert.ok(last.lines.at(-1).h < 0.019 && last.lines.at(-1).h > 0.014)
 })
 
 test('a row that a crooked scan gives in pieces does not make its type small', () => {
