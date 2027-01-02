@@ -88,7 +88,7 @@ The ranking looks at the words of the title and the author, at whole phrases, at
 A work often has several copies in different places. An order goes through them in this order, and takes the first one that arrives:
 
 1. [Copies](MANYCOPIES.md): one file, in seconds.
-2. Source Z, if it has the book and at least three downloads of the day are left. It sends a file in seconds. If the member asked for more than three books at a time, it goes after the releases, because then nobody waits for one of them.
+2. Source Z, if it has the book and at least three downloads of the day are left. It sends a file in seconds. If it is busy, the order waits up to ten minutes for it. If the member asked for more than three books at a time, it goes after the releases, because then nobody waits for one of them.
 3. A release with sufficient seeds. The copy that loads least comes first: a small book in a block of 256 MB costs 256 MB, and few seeds make each megabyte slower. A PDF or an EPUB in the language of the work goes before all others.
 4. Copies and papers that are less certain, then a part of a large package up to 1 GB.
 

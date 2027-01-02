@@ -289,6 +289,16 @@ class Orders(vault_tests.VaultTests):
         self.assertEqual(self.over(second), ("ready", None))
         self.assertEqual([post["mode"] for post in self.jobs.posts], ["zlive", "file"])
 
+    def test_a_source_z_that_stays_busy_does_not_hold_an_order(self):
+        self.pause = 12
+        name = self.work(self.edition(data=pdf("second")))
+        self.order(name)
+        self.turn()
+        self.assertEqual(self.jobs.posts, [])
+        self.now += 620
+        self.assertEqual(self.over(name), ("ready", None))
+        self.assertEqual([post["mode"] for post in self.jobs.posts], ["file"])
+
     def test_the_page_hears_the_share_and_the_time_that_is_left(self):
         name = self.work(self.edition(held=True))
         self.order(name)

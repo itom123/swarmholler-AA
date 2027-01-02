@@ -29,7 +29,7 @@ MOST_COPIES = 3
 SILENT_SECONDS, LAST_SECONDS, LOOK_SECONDS, IDLE_SECONDS = 60.0, 180.0, 2.0, 30.0
 SLOWEST_LOAD = 256 * 1024
 LEAST_LOAD, MANY_SEEDS, UNPROVEN = 32 * 1024 ** 2, 10, 1.5
-SLOW_AFTER, SLOW_LEFT, LONGEST_PAUSE = 90.0, 600, 60.0
+SLOW_AFTER, SLOW_LEFT, LONGEST_PAUSE, LONGEST_BUSY = 90.0, 600, 60.0, 600.0
 AGAIN_SECONDS, LATER_SECONDS, PATIENCE_SECONDS = 600.0, 6 * 3600.0, 12 * 3600.0
 MOST_RETRIES, LATE_SECONDS, LONGEST_SECONDS = 3, 1800.0, 3 * 86400.0
 KEEP_LEFT = 3
@@ -360,9 +360,11 @@ class Follower:
         work = json.loads(row["work"])
         if way["by"] == SOURCE_Z:
             found = self.at_source_z(conn, user, work)
-            if isinstance(found, float):
+            if isinstance(found, float) and row["created_at"] > catalogues.stamp(self.clock() - LONGEST_BUSY):
                 self.change(conn, row, not_before=self.clock() + found)
                 return
+            if isinstance(found, float):
+                found = "unavailable"
             if isinstance(found, str):
                 if found == "no_downloads_left":
                     self.change(conn, row, way=json.dumps(way), ways=json.dumps(rest, ensure_ascii=False))
