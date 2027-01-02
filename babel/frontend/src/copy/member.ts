@@ -113,6 +113,7 @@ export const MB = {
     subjects: 'Subjects',
     description: 'Description',
     journalName: 'Journal',
+    website: 'Website',
     issn: 'ISSN',
     volume: 'Volume',
     issue: 'Issue',

@@ -56,6 +56,11 @@ function asList(value: unknown): string[] {
 
 const THESIS = /^(?:an? )?(?:\w+ (?:university|college) )?(?:doctoral|ph\.?\s?d\.?|d\.?phil\.?|m\.?phil\.?|master['’]?s) (?:thesis|dissertation)\b/i
 
+export function webAddress({ extra }: Item): string | null {
+  const address = (extra?.web_page as { address?: unknown } | undefined)?.address
+  return typeof address === 'string' && address.startsWith('https://') ? address : null
+}
+
 export const isThesis = ({ extra, meta }: Item): boolean => !!extra?.thesis_file || [meta.subtitle, meta.description].some((said) => THESIS.test(said ?? ''))
 
 export function mayLeave(item: Item): boolean {

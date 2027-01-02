@@ -8,6 +8,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `webapp.py` — `ThreadingHTTPServer`: static single page, JSON API, job routes, file Range delivery, status cache, client allowlist, health.
 - `federation.py` — D0–D7 search orchestration, merge, hydration.
 - `wide_search.py`, `book_names.py` — one question with several wordings to all local catalogues, for the agents of members: works, ranking, and a tested state for each work. Contract: [AGENT_DESK.md](AGENT_DESK.md).
+- `web_page.py` — loads one public web page or PDF for an agent of a member, after the `robots.txt` of its site. Contract: [AGENT_DESK.md](AGENT_DESK.md#web-pages).
 - `download_jobs.py` — `JobManager`: SQLite WAL job store, instance lock, thread-local connections, two workers, dedupe subscriptions, retention, cancel, stage timings, startup reconciliation.
 - `retrieval.py` — manifest member selection and verified single-file transfer; peer timeout formula.
 - `sg_tunnel.py` — per-invocation SSH client; typed errors; health/tunnel worker hash log.

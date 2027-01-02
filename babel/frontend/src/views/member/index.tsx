@@ -8,6 +8,7 @@ import { FILES } from '@/copy/files'
 import { READER } from '@/copy/reader'
 import { MB, memberFill } from '@/copy/member'
 import { addToVault, canManage, canPreview, downloadPath, dropArrival, offerVault, previewPath, retryItem, setItemsVisibility, useSelection, type Selection } from '@/library/file-actions'
+import { siteOf } from '@/library/agent-desk'
 import { useFileDrop } from '@/library/file-drop'
 import { filterArrivals } from '@/library/item-filter'
 import { languageName } from '@/library/names'
@@ -15,7 +16,7 @@ import { usePaged } from '@/library/paging'
 import { openBook, useCanRead, useReaderVersion } from '@/library/reader'
 import { isConverted } from '@/library/found'
 import { dismissUpload, uploadAll, useUploads } from '@/library/upload-queue'
-import { canAdd, isKept, isMine, onTheWay } from '@/library/user-library'
+import { canAdd, isKept, isMine, onTheWay, webAddress } from '@/library/user-library'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
 import { actions, canSee, FORMATS, formatSize, KIND_LABEL, MiB, usedBytes, useStore, viewerOf, type Arrival, type Item, type ItemMeta, type Kind, type MetaField, type UploadError, type Visibility } from '@/proto/store'
 import { ActionButton, SPINNER } from '@/ui/ActionButton'
@@ -347,6 +348,7 @@ function VaultRow({ item, selection }: { item: Item; selection: Selection }) {
   const files = useFileActions(item)
   const trashed = item.deletedAt !== null
   const other = visibility === 'public' ? MB.common.private : MB.common.public
+  const source = webAddress(item)
   return (
     <li className="mb-item" data-selected={selection.has(item.id) || undefined} {...files.rowProps}>
       <SelectBox item={item} selection={selection} />
@@ -356,7 +358,7 @@ function VaultRow({ item, selection }: { item: Item; selection: Selection }) {
         <p className="mb-item__by">
           {trashed
             ? <>{FILES.labels.deleted} <Stamp at={item.deletedAt} />{item.purgeAfter ? <> · {FILES.purgesOn} <Stamp at={item.purgeAfter} /></> : null}{files.locked ? ` · ${FILES.removedByAdmin}` : ''}</>
-            : joined([item.meta.authors.join(', '), KIND_LABEL[item.kind] ?? item.kind, item.meta.year])}
+            : joined([item.meta.authors.join(', '), source ? item.meta.journalName || siteOf(source) : KIND_LABEL[item.kind] ?? item.kind, item.meta.year])}
         </p>
       </div>
       {!trashed && (
@@ -364,7 +366,7 @@ function VaultRow({ item, selection }: { item: Item; selection: Selection }) {
           <StateChip item={item} />
           <span className="mb-item__share">
             <VisibilityChip visibility={visibility} />
-            {!isKept(item) && <Switch checked={visibility === 'public'} onChange={(next) => void setItemsVisibility([item], next ? 'public' : 'private')} label={memberFill(MB.profile.visibilityLabel, { title: item.meta.title, visibility: other.toLowerCase() })} color="#0a6cff" size="sm" />}
+            {!isKept(item) && !webAddress(item) && <Switch checked={visibility === 'public'} onChange={(next) => void setItemsVisibility([item], next ? 'public' : 'private')} label={memberFill(MB.profile.visibilityLabel, { title: item.meta.title, visibility: other.toLowerCase() })} color="#0a6cff" size="sm" />}
           </span>
         </div>
       )}
@@ -539,7 +541,7 @@ function ItemEditor({ item }: { item: Item }) {
         <div className="mb-kind"><KindChoice kind={kind} ext={item.file.ext} onChange={setKind} /></div>
         <Editor item={item} kind={kind} draft={draft} offer />
         <div className="mb-actions">
-          <VisibilityChoice visibility={visibility} onChange={setVisibility} />
+          {!webAddress(item) && <VisibilityChoice visibility={visibility} onChange={setVisibility} />}
           <GlassButton size="lg" onClick={() => navigate(`/item/${item.id}`)}>{MB.common.cancel}</GlassButton>
           <ActionButton size="lg" material="tinted" className={INK} onAction={save} pendingLabel={MB.upload.saving} successLabel={MB.upload.saved} errorLabel={MB.edit.notSaved}>{MB.edit.save}</ActionButton>
         </div>
@@ -579,6 +581,7 @@ function ItemView({ item }: { item: Item }) {
   const opens = readable || canPreview(item)
   const { meta } = item
   const journal = item.kind === 'journal'
+  const source = webAddress(item)
   const about = journal ? meta.abstract : meta.description
   const tags = [...meta.subjects, ...meta.keywords]
   const named = owner && (owner.showOnPublic || viewer?.id === owner.id || viewer?.role === 'admin')
@@ -590,7 +593,7 @@ function ItemView({ item }: { item: Item }) {
     [MB.common.sharedBy, named ? <A to={`/u/${owner.username}`}>{owner.displayName}</A> : MB.common.member],
   ]
   const issue: [string, ReactNode][] = !journal ? [] : [
-    [MB.fields.journalName, meta.journalName],
+    source ? [MB.fields.website, <a className="quiet-link" href={source} target="_blank" rel="noopener noreferrer">{meta.journalName || siteOf(source)}<ExternalIcon /></a>] : [MB.fields.journalName, meta.journalName],
     [MB.fields.volume, meta.volume],
     [MB.fields.issue, meta.issue],
     [MB.fields.pages, meta.pages],

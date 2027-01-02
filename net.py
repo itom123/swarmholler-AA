@@ -10,6 +10,12 @@ from urllib.parse import urlsplit
 import sg_tunnel
 
 
+class Status(OSError):
+    def __init__(self, host, status):
+        super().__init__(f"{host} returned HTTP {status}")
+        self.status = status
+
+
 def _remaining(deadline):
     delay = deadline - time.monotonic()
     if delay <= 0:
@@ -17,7 +23,7 @@ def _remaining(deadline):
     return delay
 
 
-def fetch_https(url, path, limit, deadline):
+def fetch_https(url, path, limit, deadline, check=None):
     host = sg_tunnel.tunnel_host()
     for _ in range(5):
         parts = urlsplit(url)
@@ -29,6 +35,8 @@ def fetch_https(url, path, limit, deadline):
             or not re.fullmatch(r"[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", parts.hostname)
         ):
             raise ValueError("Expected a public HTTPS URL")
+        if check:
+            check(url)
         delay = _remaining(deadline)
         try:
             result = sg_tunnel.fetch_http(url, path, limit, delay, host)
@@ -38,11 +46,11 @@ def fetch_https(url, path, limit, deadline):
         redirect = str(result.get("redirect_url") or "")
         size = path.stat().st_size if path.exists() else 0
         if status == "200" and size <= limit:
-            return
+            return url
         if status == "200":
             raise ValueError("Fetched resource exceeds size limit")
         if not status.startswith("3") or not redirect:
-            raise OSError(f"{parts.hostname} returned HTTP {status or '000'}")
+            raise Status(parts.hostname, status or "000")
         url = redirect
     raise ValueError("Too many redirects")
 

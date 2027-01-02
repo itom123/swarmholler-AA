@@ -169,6 +169,18 @@ class WebAppTests(unittest.TestCase):
         with patch.object(webapp.wide_search, "wide", side_effect=webapp.wide_search.Busy):
             self.assertEqual(ask(words=["other"])[0], 429)
 
+    def test_a_web_page_is_loaded_for_the_library_server_only(self):
+        def ask(headers=None):
+            status, _, raw = self.request("POST", "/page", {"address": "https://museum.example/lamps"}, headers)
+            return status, json.loads(raw)
+
+        with patch.object(webapp.web_page, "fetch", return_value=("https://museum.example/lamps", b"<p>lamp</p>")) as asked:
+            self.assertEqual(ask({"X-Forwarded-For": "203.0.113.7"})[0], 404)
+            self.assertFalse(asked.called)
+            self.assertEqual(ask(), (200, {"address": "https://museum.example/lamps", "data": "PHA+bGFtcDwvcD4="}))
+        with patch.object(webapp.web_page, "fetch", side_effect=webapp.web_page.Refused("robots")):
+            self.assertEqual(ask(), (200, {"refused": "robots"}))
+
     def test_an_answer_with_a_silent_source_is_not_kept(self):
         for number, more in enumerate(({"silent": ["copies"], "works": []}, {"silent": [], "works": [{"reason": "not_checked"}]})):
             with patch.object(webapp.wide_search, "wide", return_value={"count": 0, "asked": [], "seconds": 0.1} | more) as asked:

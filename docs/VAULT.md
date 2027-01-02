@@ -5,13 +5,14 @@ The vault of a member is the list of their books. It has two kinds:
 - **Own items.** The member is the owner. An item is private at first: only its owner and the administrators see it. The owner can make it public and private again at any time. Books and articles of the librarian [become public by themselves](../babel/README.md#the-intake), if no notes are inside the file. A thesis does not.
 - **[Kept books](#kept-books).** Public books of the library that the member keeps. The vault has only a reference to them, and no second entry or file.
 
-A book comes into the vault in five ways:
+A book comes into the vault in six ways:
 
 | Way | Route in `/api/v2` | File |
 | --- | --- | --- |
 | Upload | `POST /items/uploads`, then [pieces](#an-upload-comes-in-pieces) | From the browser |
 | Found book: **Read** or **Add to vault** | `POST /arrivals` with `result` | The server gets it from the job service |
 | A pale cover on the page Reading, or an agent with the switch **Add to vault** | `POST /desk/orders/<work>` or the tool `send_to_vault` | [An order](AGENT_DESK.md#how-a-book-comes) makes one arrival after the other until one brings the book |
+| An agent keeps a web page | The tool `keep_page` | [The text of the page](AGENT_DESK.md#web-pages) as an EPUB, or the PDF. It is always private |
 | Download, then **Add to vault** | `POST /arrivals` with `job` | The file of the download. No second download |
 | Public book of another member: **Add to vault** | `POST /items/<id>/keep` | None. The vault refers to the book |
 

@@ -268,6 +268,13 @@ CREATE INDEX IF NOT EXISTS items_purge_after
 CREATE INDEX IF NOT EXISTS items_moderated
   ON items(moderated_at DESC) WHERE moderated_at IS NOT NULL;
 
+CREATE TRIGGER IF NOT EXISTS items_web_pages_stay_private
+BEFORE UPDATE OF visibility ON items
+WHEN NEW.visibility = 'public' AND json_extract(NEW.extra, '$.web_page.address') IS NOT NULL
+BEGIN
+  SELECT RAISE(IGNORE);
+END;
+
 CREATE TABLE IF NOT EXISTS item_files (
   id                 TEXT PRIMARY KEY,
   item_id            TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
