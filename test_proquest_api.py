@@ -11,9 +11,10 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
+import download_jobs
 import webapp
 from proquest_live import Config, ProQuestLive
-from test_proquest_live import FakeRunner
+from test_proquest_client import ProQuestSite
 
 CLIENT = "testclient0123456789"
 
@@ -30,16 +31,17 @@ class ProQuestApiTests(unittest.TestCase):
             "SWARMHOLLER_MANYCOPIES_CACHE": str(self.root / "manycopies_live.db"),
             "SWARMHOLLER_MANYCOPIES_FLAGS": str(self.root / "manycopies_live.json"),
         }))
-        self.runner = FakeRunner()
+        self.site = ProQuestSite()
+        self.addCleanup(self.site.close)
+        self.site.sign_in(self.root / "proquest-data")
         config = Config(
             self.root,
             flags_path=self.root / "proquest_live.json",
             cache_path=self.root / "proquest_live.db",
             stage_path=self.root / "proquest-stage",
             data_dir=self.root / "proquest-data",
-            binary=["proquest_cli.py"],
         )
-        self.live = ProQuestLive(config, runner=self.runner)
+        self.live = ProQuestLive(config)
         self.server = webapp.build_server(
             lambda *args, **kwargs: [],
             host="127.0.0.1",
@@ -75,39 +77,69 @@ class ProQuestApiTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_status_search_admission_and_job_delivery(self):
-        status, _, raw = self.request("GET", "/api/live/proquest/status")
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(raw)["available"], "ready")
+    def order(self, **more):
+        status, _, raw = self.request("POST", "/api/jobs", {"mode": "proquest", "title": "A Synthetic Book", "client": CLIENT, **more})
+        return status, json.loads(raw)
 
-        status, _, raw = self.request("GET", "/api/live/proquest/search?q=synthetic&page=1")
-        self.assertEqual(status, 200)
-        found = json.loads(raw)
-        self.assertEqual(found["rows"][0]["doc_id"], "6234902")
-        self.assertEqual(found["rows"][0]["source"], "proquest")
-
-        status, _, raw = self.request("POST", "/api/jobs", {"mode": "proquest", "id": "6234902", "title": "A Synthetic Book"})
-        self.assertEqual(status, 412, raw)
-        self.assertEqual(json.loads(raw)["error"]["code"], "confirm_required")
-
-        status, _, raw = self.request("POST", "/api/jobs", {"mode": "proquest", "id": "6234902", "title": "A Synthetic Book", "confirm": True, "client": CLIENT})
-        self.assertEqual(status, 202, raw)
-        job_id = json.loads(raw)["job"]["id"]
-        deadline = time.time() + 8.0
-        current = None
-        while time.time() < deadline:
+    def until(self, job_id, done):
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
             status, _, raw = self.request("GET", f"/api/jobs/{job_id}")
             self.assertEqual(status, 200)
-            current = json.loads(raw)["job"]
-            if current["status"] in ("ready", "failed", "expired"):
-                break
-            time.sleep(0.05)
-        self.assertEqual(current["status"], "ready", current)
-        self.assertEqual(current["mode"], "proquest")
-        status, headers, raw = self.request("GET", f"/api/jobs/{job_id}/file")
-        self.assertEqual(status, 200)
-        self.assertTrue(raw.startswith(b"%PDF-"))
-        self.assertEqual(headers["content-type"], "application/pdf")
+            job = json.loads(raw)["job"]
+            if done(job):
+                return job
+            time.sleep(0.02)
+        self.fail(job)
+
+    def test_a_book_goes_from_the_search_to_the_finished_file(self):
+        status, _, raw = self.request("GET", "/api/live/proquest/status")
+        self.assertEqual((status, json.loads(raw)["available"]), (200, "ready"))
+        status, _, raw = self.request("GET", "/api/live/proquest/search?q=synthetic&page=1")
+        self.assertEqual((status, [row["doc_id"] for row in json.loads(raw)["rows"]]), (200, ["2001", "2002", "2003", "2004"]))
+        status, _, raw = self.request("GET", "/api/live/proquest/search?q=synthetic&page=1&downloadable=1")
+        self.assertEqual((status, [row["doc_id"] for row in json.loads(raw)["rows"]]), (200, ["2001", "2003"]))
+        status, said = self.order(id="2001")
+        self.assertEqual((status, said["error"]["code"]), (412, "confirm_required"))
+        status, said = self.order(id="2002", confirm=True)
+        self.assertEqual((status, said["error"]["code"]), (403, "read_only"))
+        for doc_id, start, kind in (("2001", b"%PDF-", "application/pdf"), ("2003", b"PK", "application/epub+zip")):
+            status, said = self.order(id=doc_id, confirm=True)
+            self.assertEqual(status, 202, said)
+            job = self.until(said["job"]["id"], lambda job: job["status"] in ("ready", "failed", "expired"))
+            self.assertEqual((job["status"], job["mode"]), ("ready", "proquest"), job)
+            status, headers, raw = self.request("GET", f"/api/jobs/{job['id']}/file")
+            self.assertEqual((status, raw, headers["content-type"]), (200, self.site.books[doc_id]["file"], kind))
+            self.assertTrue(raw.startswith(start))
+
+    def test_a_cancelled_download_says_so_and_the_next_one_starts(self):
+        gate = self.site.hold = threading.Semaphore(0)
+        gate.wait = lambda seconds: gate.acquire(timeout=seconds)
+        self.request("GET", "/api/live/proquest/search?q=synthetic&page=1")
+        _, said = self.order(id="2001", confirm=True)
+        self.until(said["job"]["id"], lambda job: job["status"] == "downloading")
+        self.assertEqual(self.request("DELETE", f"/api/jobs/{said['job']['id']}")[0], 200)
+        gate.release(20)
+        job = self.until(said["job"]["id"], lambda job: job["status"] in ("ready", "failed"))
+        self.assertEqual((job["status"], job["error"]), ("failed", "Cancelled"))
+        _, said = self.order(id="2003", confirm=True)
+        self.assertEqual(self.until(said["job"]["id"], lambda job: job["status"] in ("ready", "failed"))["status"], "ready")
+
+    def test_a_running_download_shows_its_size_and_its_end(self):
+        gate = self.site.hold = threading.Semaphore(0)
+        gate.wait = lambda seconds: gate.acquire(timeout=seconds)
+        self.request("GET", "/api/live/proquest/search?q=synthetic&page=1")
+        _, said = self.order(id="2001", confirm=True)
+        total = len(self.site.books["2001"]["file"]) + 500
+        with patch.object(download_jobs, "ETA_WARMUP_SECONDS", 0.3):
+            for _ in range(3):
+                time.sleep(0.3)
+                gate.release()
+            job = self.until(said["job"]["id"], lambda job: job["eta_seconds"])
+        self.assertEqual((job["status"], job["bytes_total"]), ("downloading", total))
+        self.assertTrue(0 < job["bytes_downloaded"] < total and 0 < job["progress"] < 99, job)
+        gate.release(20)
+        self.assertEqual(self.until(said["job"]["id"], lambda job: job["status"] in ("ready", "failed"))["status"], "ready")
 
 
 if __name__ == "__main__":

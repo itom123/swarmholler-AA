@@ -1,8 +1,10 @@
 import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
-import { plainTitle } from './names.ts'
+import { languageName, plainTitle } from './names.ts'
+import { formatSize } from './size.ts'
 import type { QueueResult } from './types.ts'
 
+export type ProQuestGroup = 'all' | 'downloadable'
 export type ProQuestStatus = { search: boolean; downloads: boolean }
 export type ProQuestRow = {
   doc_id: string
@@ -15,14 +17,16 @@ export type ProQuestRow = {
   isbns: string[]
   abstract: string
   format: string
+  size: string
+  canDownload: boolean
   detail_url: string
   reader_url: string
 }
-export type ProQuestPage = { page: number; size: number; next: number | null; rows: ProQuestRow[]; savedAt: number | null }
+export type ProQuestPage = { group: ProQuestGroup; page: number; size: number; next: number | null; rows: ProQuestRow[]; savedAt: number | null }
 export type ProQuestError = Error & { code: string }
 export type ProQuestApi = {
   status(): Promise<ProQuestStatus>
-  search(req: { q: string; page: number; refresh?: boolean; signal?: AbortSignal }): Promise<ProQuestPage>
+  search(req: { q: string; group: ProQuestGroup; page: number; refresh?: boolean; signal?: AbortSignal }): Promise<ProQuestPage>
   queue(row: ProQuestRow): Promise<QueueResult>
 }
 
@@ -44,13 +48,15 @@ export function rowOf(raw: unknown): ProQuestRow | null {
     doc_id: docId,
     title: plainTitle(text(said.title)) || docId,
     authors,
-    author: text(said.author) || authors.join(', '),
+    author: text(said.author) || authors.join('; '),
     publisher: text(said.publisher),
     year: text(said.year),
-    language: text(said.language),
+    language: languageName(text(said.language)),
     isbns,
     abstract: text(said.abstract),
     format: text(said.format).toUpperCase() || 'PDF',
+    size: Number(said.size) > 0 ? formatSize(Number(said.size)) : '',
+    canDownload: said.access === 'download',
     detail_url: text(said.detail_url),
     reader_url: text(said.reader_url),
   }
@@ -79,12 +85,13 @@ export const proQuestApi: ProQuestApi = {
     const said = await ask(`${PATH}/status`)
     return { search: said.enabled === true, downloads: said.downloads_enabled === true }
   },
-  async search({ q, page, refresh, signal }) {
-    const query = new URLSearchParams({ q, page: String(page), ...(refresh && { refresh: '1' }) })
+  async search({ q, group, page, refresh, signal }) {
+    const query = new URLSearchParams({ q, page: String(page), ...(group === 'downloadable' && { downloadable: '1' }), ...(refresh && { refresh: '1' }) })
     const said = await ask(`${PATH}/search?${query}`, { signal })
     const nextPage = said.has_more === true ? Number(said.next_page) : NaN
     const at = Date.parse(text(said.cached_at))
     return {
+      group,
       page,
       size: Number(said.page_size) || 10,
       next: Number.isFinite(nextPage) && nextPage > page ? nextPage : null,
