@@ -13,6 +13,7 @@ import traceback
 from pathlib import Path
 
 import server  # isort: skip
+import backlog
 import editions
 import ocr_engine
 import vault
@@ -122,7 +123,7 @@ def exchange(conn: sqlite3.Connection, data: Path, held: sqlite3.Row, made: Path
             if changed != 1:
                 raise Changed("the item has another file now")
             conn.execute("UPDATE reading_room_assets SET bytes=?, sha256=?, updated_at=? WHERE item_id=?", (size, made_sha256, now, held["item_id"]))
-            extra = json.loads(held["extra"] or "{}")
+            extra = {name: value for name, value in json.loads(held["extra"] or "{}").items() if name != backlog.EXPORT_MARKS}
             extra["replaced_file"] = replaced or {
                 "kept_as": f"{KEPT}/{held['sha256']}.pdf", "size_bytes": held["size_bytes"], "page_count": held["page_count"],
                 "sha256": held["sha256"], "reason": reason, "replaced_at": now,
@@ -213,6 +214,9 @@ class Lane(Watched):
         answer = self.cutter.cut(source, made)
         if "whole" in answer:
             settle(conn, sha256, "whole", answer["whole"])
+            if answer.get("marks"):
+                for held in holders:
+                    backlog.set_export_marks(conn, held["item_id"])
             conn.commit()
             return
         keep_original(self.cutter.data, source, sha256)

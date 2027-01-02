@@ -7,6 +7,7 @@ import catalogue
 import metadata_quality
 
 COMPLETE = "complete"
+EXPORT_MARKS = "export_marks"
 RECIPE_KEY, RECIPE = "gaps_recipe", 2
 MOST_AT_ONCE = 2000
 NEEDED = {"book": ("authors", "year", "publisher"), "journal": ("authors", "year", "journal_name")}
@@ -56,7 +57,11 @@ def attention(item, state: str, error: str | None, suggestion) -> dict | None:
         return {"why": WHY_FAILED.get(error or "", "service"), "missing": []}
     if state == "needs_review":
         return {"why": "service" if warnings_of(suggestion) & set(PASSING_TROUBLE) else "title", "missing": []}
-    lacks = [] if extra_of(item).get(COMPLETE) else missing(item)
+    if extra_of(item).get(COMPLETE):
+        return None
+    if extra_of(item).get(EXPORT_MARKS):
+        return {"why": "pages", "missing": []}
+    lacks = missing(item)
     return {"why": "missing", "missing": [SHOWN_AS.get(field, field) for field in lacks]} if lacks else None
 
 
@@ -72,6 +77,10 @@ def queue(conn: sqlite3.Connection, item_id: str, now: str) -> bool:
         conn.execute("INSERT INTO enrichment_jobs(item_id,status,phase,progress,attempts,max_attempts,available_at,created_at) VALUES(?,'queued','extract',0,0,3,?,?)", (item_id, now, now))
     conn.execute("UPDATE items SET metadata_state='queued', extra=CASE WHEN json_valid(extra) THEN json_remove(extra,?) ELSE extra END, updated_at=? WHERE id=?", (f"$.{COMPLETE}", now, item_id))
     return True
+
+
+def set_export_marks(conn: sqlite3.Connection, item_id: str) -> None:
+    conn.execute("UPDATE items SET extra=json_set(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,?,json('true')) WHERE id=?", (f"$.{EXPORT_MARKS}", item_id))
 
 
 def set_complete(conn: sqlite3.Connection, item_id: str, on: bool, now: str) -> bool:

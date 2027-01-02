@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -34,6 +35,9 @@ KEPT_INK = 0.96
 ROOM = 0.002
 KEPT_TEXT = 0.97
 DARK_PAPER = 90
+EXPORT_MARK = re.compile(r"^[ \t]*page(?: break)? (?:\d{1,4}|[ivxlc]{1,7})[ \t]*$", re.IGNORECASE | re.MULTILINE)
+LEAST_MARKS = 3
+MARKED_SAMPLE = 8
 
 
 class Unsure(Exception):
@@ -351,6 +355,21 @@ def check(before, after, folds: dict[int, float]) -> None:
         raise ValueError("the pages do not add up")
 
 
+def is_full_of_marks(texts: list[str]) -> bool:
+    counts = [len(EXPORT_MARK.findall(text.replace("\r", "\n"))) for text in texts]
+    return bool(counts) and sum(counts) >= LEAST_MARKS * len(counts) and sum(1 for count in counts if count) > len(counts) / 2
+
+
+def words_of_some_pages(book) -> list[str]:
+    numbers = sorted({int((step + 0.5) * len(book) / MARKED_SAMPLE) for step in range(MARKED_SAMPLE)})
+    texts = []
+    for number in numbers:
+        words = book[number].get_textpage()
+        texts.append(words.get_text_range())
+        words.close()
+    return texts
+
+
 def cut(library: str, source: Path, target: Path) -> dict:
     if library:
         sys.path.append(library)
@@ -365,7 +384,7 @@ def cut(library: str, source: Path, target: Path) -> dict:
             raise Unsure("single pages")
         usual = fold_of_book(sizes, [look(before[number]) for number in chosen])
     except Unsure as reason:
-        return {"whole": str(reason)}
+        return {"whole": str(reason), "marks": is_full_of_marks(words_of_some_pages(before))}
     folds = {}
     for number in wide:
         page = before[number]

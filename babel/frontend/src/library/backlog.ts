@@ -1,11 +1,11 @@
 import type { Item } from '@/proto/store'
 
-export type Why = 'title' | 'no_text' | 'format' | 'file' | 'service' | 'missing'
+export type Why = 'title' | 'no_text' | 'format' | 'file' | 'service' | 'pages' | 'missing'
 export type MissingField = 'authors' | 'year' | 'publisher' | 'journalName'
 export type Attention = { why: Why; missing: MissingField[] }
 export type Reason = Exclude<Why, 'missing'> | MissingField
 
-export const REASONS: readonly Reason[] = ['title', 'file', 'format', 'no_text', 'service', 'authors', 'year', 'publisher', 'journalName']
+export const REASONS: readonly Reason[] = ['title', 'file', 'format', 'no_text', 'pages', 'service', 'authors', 'year', 'publisher', 'journalName']
 
 const RETRY_HELPS: readonly Why[] = ['file', 'service']
 
