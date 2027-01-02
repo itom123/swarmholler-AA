@@ -12,8 +12,9 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from proquest_client import DEFAULT_DATA_DIR, ClientError as CliError, ProQuestClient, atomic_json, clean_text, read_json, state_path, storage_path
+from proquest_reader import DEFAULT_DPI, DEFAULT_ZOOM_STEPS, capture_reader
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 DEFAULT_BASE = "https://ebookcentral.proquest.com/"
 RESULT_SELECTOR = ".pub-list-item-description > a, a[href*='detail.action?docID='], a[href*='/#/detail?docID=']"
 VIEWPORT = {"width": 1440, "height": 1000}
@@ -350,6 +351,39 @@ def command_download(args: argparse.Namespace) -> dict:
     return {"ok": True, **ProQuestClient(data_dir(args.data_dir)).download(doc_id_of(args.id), Path(args.out).expanduser().resolve(), progress=tell)}
 
 
+def command_scrape(args: argparse.Namespace) -> dict:
+    from playwright.sync_api import sync_playwright
+    root = data_dir(args.data_dir)
+    state = read_json(state_path(root))
+    if not state.get("base_url"):
+        raise CliError("signed_out", "No ProQuest login profile. Run the login command first.")
+    base = str(state["base_url"])
+    doc_id = doc_id_of(args.id)
+    output = Path(args.out).expanduser().resolve()
+    if output.exists():
+        output.unlink()
+    zoom_steps = max(0, min(int(args.zoom_steps), 12))
+    dpi = float(args.dpi or DEFAULT_DPI)
+    fallback = ""
+    try:
+        fallback = str(ProQuestClient(root).detail(doc_id).get("title") or "")
+    except Exception:
+        fallback = ""
+    with sync_playwright() as playwright:
+        context = open_session(playwright, root)
+        try:
+            page = open_page(context)
+            page.goto(action_url(base, "reader.action", {"docID": doc_id}), wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1200)
+            if page_login_required(page):
+                raise CliError("signed_out", "The ProQuest session is signed out. Run the login or renew command again.")
+            result = capture_reader(context, page, doc_id, output, zoom_steps=zoom_steps, dpi=dpi, title_fallback=fallback)
+            save_storage(context, root)
+            return result
+        finally:
+            context.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="proquest_cli.py", description="Headless ProQuest Ebook Central CLI for Swarmholler.")
     parser.add_argument("--data-dir", default=None)
@@ -379,6 +413,12 @@ def build_parser() -> argparse.ArgumentParser:
     download.add_argument("--id", required=True)
     download.add_argument("--out", required=True)
     download.add_argument("--json", action="store_true")
+    scrape = sub.add_parser("scrape")
+    scrape.add_argument("--id", required=True)
+    scrape.add_argument("--out", required=True)
+    scrape.add_argument("--zoom-steps", type=int, default=DEFAULT_ZOOM_STEPS)
+    scrape.add_argument("--dpi", type=float, default=DEFAULT_DPI)
+    scrape.add_argument("--json", action="store_true")
     return parser
 
 
@@ -390,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
     parser = build_parser()
     args = parser.parse_args(argv)
-    handlers = {"login": command_login, "status": command_status, "renew": command_renew, "search": command_search, "detail": command_detail, "download": command_download}
+    handlers = {"login": command_login, "status": command_status, "renew": command_renew, "search": command_search, "detail": command_detail, "download": command_download, "scrape": command_scrape}
     try:
         payload = handlers[args.command](args)
         print(json.dumps(payload, ensure_ascii=False, indent=2))

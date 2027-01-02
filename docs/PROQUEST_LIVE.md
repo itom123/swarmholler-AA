@@ -2,20 +2,21 @@
 
 Status: live since 1 January 2027, for all members. The owner decided this on that day.
 
-ProQuest is the white stage of Copies. It searches the catalogue of the library whose login is saved, and it downloads the books that ProQuest gives as a free file.
+ProQuest is the white stage of Copies. It searches the catalogue of the library whose login is saved. A book with a free file downloads directly. A book for reading only is captured from the ProQuest reader in Chrome and made into a PDF.
 
 ## What a member sees
 
 - **Download**, with the format and the size: ProQuest gives the complete file without a lock (`drmFree`), as PDF or EPUB.
-- **Read online**: the publisher does not permit this. The button opens the reader of ProQuest, which can ask for the login of the library.
+- **Capture PDF**: ProQuest gives only the reader. The library opens the reader in headless Chrome, walks every page image and writes the captured pages into a PDF. Read online stays available beside the capture action.
 - **All / Downloadable**: the second list has only books to download. ProQuest makes this list, thus the pages are full.
 - A download shows its size, its speed and the time that is left, as each other source does.
 
 ## Parts
 
 - `proquest_client.py`: the web client. It uses only the Python standard library, and no browser.
+- `proquest_reader.py`: the Chrome reader walk and PDF writer for books for reading only.
 - `proquest_live.py`: switches, cache, limits for each member, names of files.
-- `proquest_cli.py`: `login`, `renew`, `status`, `search`, `detail` and `download` for the operator. Only `login` and `renew` use Chrome.
+- `proquest_cli.py`: `login`, `renew`, `status`, `search`, `detail`, `download` and `scrape` for the operator. `login`, `renew` and `scrape` use Chrome; `search`, `detail` and `download` use the plain client.
 - `webapp.py`: `/api/live/proquest/*`, `/api/admin/proquest*` and the order of a download.
 - `download_jobs.py`: the queue. ProQuest shares it with the live Z-Library source.
 - `babel/frontend/src/library/proquest.ts`, `useProQuest.ts` and `ui/ProQuest.tsx`: the results.
@@ -40,11 +41,13 @@ All addresses start with `https://ebookcentral.proquest.com/lib/<library-slug>/a
 
 **ProQuest writes into each file** which library made it, the date and the time. In a PDF this is on each page, and the metadata also have a session number. Do not remove these lines.
 
-## Why the page copier is gone
+## Direct file first, reader capture fallback
 
-The first version opened the reader in Chrome, turned each page and made a PDF from the pictures. It knew no size, thus it could show no time. A book of 457 pages used 10 GB of memory and stopped after 13 minutes. The file of ProQuest for this book has 21 MB and real text, and it came in 4 seconds.
+The direct file is the default. It has a known size, real text, speed and time left, and the complete book arrives in seconds. The file API remains the first path for every book whose `access` is `download`.
 
-The copier also made files of books that the publisher gives only for reading. The library does not do this now.
+When ProQuest gives no free file (`access: read`), the library falls back to the Chrome page walk. `proquest_live.py` starts `proquest_cli.py scrape` in a subprocess. The CLI opens the reader with the saved cookies in a fresh headless Chrome, switches EPUB to PDF, zooms four steps by default and walks from the first page to the last. Page images are ordered by their reader containers and written into a PDF at 262 DPI. The result is verified as `%PDF-` before the job publishes it.
+
+The fallback keeps the reader's page images and does not remove the ProQuest session and library marks. A capture is slower than a direct file, and the PDF is image-only; the reader page count, image sizes and SHA-256 are recorded for verification. The old 457-page failure was in the page copier; large captures still need memory and can take minutes.
 
 ## Login
 
@@ -52,7 +55,7 @@ The copier also made files of books that the publisher gives only for reading. T
 
 If the university also wants a new sign-in, members read "ProQuest needs a new sign-in. Ask an admin." Then the operator must run `login`. This is the only manual step.
 
-Install Playwright into the `.venv` of the live folder. `login` and `renew` need it, and the library runs `renew` with its own Python:
+Install Playwright and Pillow into the `.venv` of the live folder. `login`, `renew` and `scrape` need them, and the library runs them with its own Python:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r tools\requirements-proquest.txt
@@ -106,6 +109,7 @@ Check the login:
 .venv\Scripts\python.exe proquest_cli.py search --query "writing handbook" --downloadable
 .venv\Scripts\python.exe proquest_cli.py detail --id 6234902
 .venv\Scripts\python.exe proquest_cli.py download --id 6234902 --out book.pdf
+.venv\Scripts\python.exe proquest_cli.py scrape --id 6234902 --out capture.pdf --zoom-steps 4 --dpi 262
 ```
 
 | Exit | Meaning |
@@ -129,7 +133,7 @@ Check the login:
 - `GET /api/live/proquest/search?q=<query>&page=<n>&downloadable=0|1&refresh=0|1`: `state` (`fresh`, `cached`, `stale`), `page_size`, `has_more`, `next_page`, `rows`, `notice`. Each row has `access` (`download`, `read`, `none`), `format` and `size` in bytes.
 - `GET /api/live/proquest/book?id=<docID>`: the saved row.
 - `GET /api/live/proquest/detail?id=<docID>`: asks ProQuest again and adds `pages`.
-- `POST /api/jobs` with `{"mode": "proquest", "id": "6234902", "confirm": true}`. Without `confirm` the answer is `412`, for a book that is only for reading `403 read_only`.
+- `POST /api/jobs` with `{"mode": "proquest", "id": "6234902", "confirm": true}`. Without `confirm` the answer is `412`. A book with `access: read` is admitted and captured from the reader; a book with `access: none` answers `403 read_only`.
 - `GET` and `POST /api/admin/proquest`, `POST /api/admin/proquest/check` (asks ProQuest for the login), `POST /api/admin/proquest/clear-cache`. Babel has the same under `/api/v2/admin/proquest*`.
 
 The switches are `search_enabled` and `downloads_enabled`. Both are on. They are in `proquest_live.json` in the data root, with the limits. Environment: `SWARMHOLLER_PROQUEST_FLAGS`, `SWARMHOLLER_PROQUEST_CACHE`, `SWARMHOLLER_PROQUEST_STAGE`, `SWARMHOLLER_PROQUEST_DATA`.
@@ -137,7 +141,7 @@ The switches are `search_enabled` and `downloads_enabled`. Both are on. They are
 ## Tests
 
 - `test_proquest_client.py` has a small made-up ProQuest. The real client speaks to it, also in `test_proquest_live.py`, `test_proquest_api.py` and `test_proquest_cli.py`. Do not put a made-up client in its place: with one, the tests passed while each real call failed.
-- `python tools\proquest_fixture_test.py` also tests `login` with Chrome.
+- `python tools\proquest_fixture_test.py` also tests `login` with Chrome, direct download and the synthetic reader capture (six pages, 900×1350 image XObjects).
 - `test_proquest_client.mjs` tests the page's side.
 
 Tests make their own files. Books, cookies and the name of the library stay out of this repository.

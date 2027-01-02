@@ -10,8 +10,9 @@ import type { ProQuestLookup } from '@/library/useProQuest.ts'
 import { FoundActions } from './FoundActions.tsx'
 import { GlassStrip } from './GlassStrip.tsx'
 import { Hit, wordsOf } from './Hit.tsx'
-import { AlertIcon, ExternalIcon } from './icons.tsx'
+import { AlertIcon, DownloadIcon, ExternalIcon } from './icons.tsx'
 import { revealSection } from './ListPager.tsx'
+import { MoreMenu } from './MoreMenu.tsx'
 import { Chip } from './parts.tsx'
 import { Pager } from './Results.tsx'
 import { PROQUEST_ORB } from './section-look.tsx'
@@ -84,10 +85,15 @@ function ProQuestCard({ row, n, words, lookup, onQueued }: Props & { row: ProQue
   const trouble = order && !busy ? saying(PQ.why, order) : undefined
   const byline = [shortAuthors(row.author, words), row.publisher].filter(Boolean).join(' · ')
   const canDownload = row.canDownload && lookup.status.downloads
+  const canCapture = row.canScrape && lookup.status.downloads
   const leave = (to: string) => { window.open(to, '_blank', 'noopener') }
   const fetchNow = () => {
     if (!busy) void lookup.fetchNow(row).then((made) => { if (made) onQueued(made, row.title, false) })
   }
+  const entries = [
+    { label: PQ.openSite, onSelect: () => leave(row.detail_url) },
+    ...(row.canScrape ? [{ label: PQ.read, onSelect: () => leave(row.reader_url) }] : []),
+  ]
   return (
     <li className="rec rec--proquest" data-source="PROQUEST">
       <span className="rec__n">
@@ -105,9 +111,15 @@ function ProQuestCard({ row, n, words, lookup, onQueued }: Props & { row: ProQue
         </ul>
       </div>
       <div className="rec__side">
-        {canDownload
-          ? <FoundActions row title={row.title} tone={INK} place={NOWHERE} deeds={['download']} room busy={busy} trouble={trouble} entries={[{ label: PQ.openSite, onSelect: () => leave(row.detail_url) }]} onDeed={fetchNow} onAgain={fetchNow} onWarm={quiet} />
-          : <GlassButton size="md" material="tinted" className={SOFT} icon={<ExternalIcon />} iconPosition="start" data-row="" aria-label={PQ.readBook(row.title)} onClick={() => leave(row.reader_url)}>{PQ.read}</GlassButton>}
+        {canDownload && <FoundActions row title={row.title} tone={INK} place={NOWHERE} deeds={['download']} room busy={busy} trouble={trouble} entries={entries} onDeed={fetchNow} onAgain={fetchNow} onWarm={quiet} />}
+        {!canDownload && canCapture && (
+          <>
+            {trouble && <span className="rec__reason" role="status">{trouble}</span>}
+            <GlassButton size="md" material="tinted" className={SOFT} icon={busy ? <span className="spin" /> : <DownloadIcon />} iconPosition="start" disabled={busy} data-row="" aria-label={PQ.captureBook(row.title)} onClick={fetchNow}>{trouble ? T.retry : busy ? PQ.capturing : PQ.capture}</GlassButton>
+            <MoreMenu label={fill(T.moreA11y, { title: row.title })} entries={entries} />
+          </>
+        )}
+        {!canDownload && !canCapture && <GlassButton size="md" material="tinted" className={SOFT} icon={<ExternalIcon />} iconPosition="start" data-row="" aria-label={PQ.readBook(row.title)} onClick={() => leave(row.reader_url)}>{PQ.read}</GlassButton>}
       </div>
     </li>
   )

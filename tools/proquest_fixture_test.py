@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 from http.cookies import SimpleCookie
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from PIL import Image, ImageDraw
+from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -14,14 +20,85 @@ sys.path.insert(0, str(ROOT))
 from test_proquest_client import LIBRARY, ProQuestSite
 
 SIGN_IN = b'<!doctype html><title>Sign in</title><form><input type="password" name="password"></form>'
+LABELS = ["Cover", "Preface", "i", "1", "2", "Index"]
+
+
+def page_image(index: int) -> bytes:
+    image = Image.new("RGB", (900, 1350), (235, 240, 246))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((40, 40, 860, 1310), outline=(40, 60, 90), width=6)
+    draw.text((90, 100), f"Synthetic fixture page {index + 1}", fill=(20, 30, 50))
+    sink = io.BytesIO()
+    image.save(sink, format="JPEG", quality=88)
+    return sink.getvalue()
 
 
 class SiteWithPages(ProQuestSite):
     university = "open"
 
     def page(self, handler):
-        path = handler.path.removeprefix(LIBRARY)
+        url = urlsplit(handler.path)
+        path_only = url.path.removeprefix(LIBRARY)
+        query = parse_qs(url.query)
         cookies = SimpleCookie(handler.headers.get("Cookie") or "")
+        signed = "SESSION" in cookies and cookies["SESSION"].value == self.session and "UNIVERSITY" in cookies and cookies["UNIVERSITY"].value == self.university
+        if path_only == "reader.action":
+            if not signed:
+                handler.send(200, SIGN_IN, "text/html")
+                return
+            html = f"""<!doctype html><title>Reader fixture</title>
+<div class="book-title">Only for Readers</div>
+<button id="tool-viewlarger" aria-label="Zoom In">Zoom In</button>
+<span id="tool-current-page-loc">i</span>
+<button id="tool-pager-prev">Previous</button>
+<button id="tool-pager-next">Next</button>
+<div id="pages"></div>
+<script>
+const labels = {json.dumps(LABELS)};
+let current = 2;
+let zoomCount = 0;
+const label = document.getElementById('tool-current-page-loc');
+const previous = document.getElementById('tool-pager-prev');
+const next = document.getElementById('tool-pager-next');
+const zoom = document.getElementById('tool-viewlarger');
+const pages = document.getElementById('pages');
+function render() {{
+  label.textContent = labels[current];
+  previous.disabled = current === 0;
+  next.disabled = current === labels.length - 1;
+  pages.innerHTML = '';
+  const from = Math.max(0, current - 1);
+  const to = Math.min(labels.length - 1, current + 1);
+  for (let page = from; page <= to; page += 1) {{
+    const container = document.createElement('div');
+    container.id = 'mainPageContainer_' + (page + 1);
+    container.style.width = '900px';
+    container.style.height = '1350px';
+    const image = document.createElement('img');
+    image.src = 'docImage.action?encrypted=page-' + (page + 1);
+    image.style.width = '900px';
+    image.style.height = '1350px';
+    container.appendChild(image);
+    pages.appendChild(container);
+  }}
+}}
+previous.addEventListener('click', () => {{ if (previous.disabled) return; if (current > 0) {{ current -= 1; render(); }} }});
+next.addEventListener('click', () => {{ if (next.disabled) return; if (current < labels.length - 1) {{ current += 1; render(); }} }});
+zoom.addEventListener('click', () => {{ zoomCount += 1; if (zoomCount >= 4) zoom.disabled = true; }});
+render();
+</script>"""
+            handler.send(200, html.encode(), "text/html")
+            return
+        if path_only == "docImage.action":
+            if not signed:
+                handler.send(403, b"", "text/plain")
+                return
+            encrypted = (query.get("encrypted") or [""])[0]
+            tail = encrypted.rsplit("-", 1)[-1]
+            number = int(tail) if tail.isdigit() else 1
+            handler.send(200, page_image(number - 1), "image/jpeg")
+            return
+        path = handler.path.removeprefix(LIBRARY)
         session = ("Set-Cookie", f"SESSION={self.session}; Path=/; HttpOnly; SameSite=Lax")
         if path == "home.action?test_auth=1":
             handler.send(200, b"<!doctype html><title>Home</title>", "text/html", [session, ("Set-Cookie", f"UNIVERSITY={self.university}; Path=/; HttpOnly; SameSite=Lax")])
@@ -52,6 +129,18 @@ def main() -> int:
             assert [row["access"] for row in run(folder, "search", "--query", "synthetic")["rows"]] == ["download", "read", "download", "read"]
             got = run(folder, "download", "--id", "2001", "--out", str(folder / "book.pdf"))
             assert (folder / "book.pdf").read_bytes() == site.books["2001"]["file"], got
+            capture = run(folder, "scrape", "--id", "2002", "--out", str(folder / "capture.pdf"), "--zoom-steps", "4")
+            assert capture["pages"] == 6, capture
+            assert all(size == {"width": 900, "height": 1350} for size in capture["image_sizes"]), capture
+            reader = PdfReader(str(folder / "capture.pdf"))
+            assert len(reader.pages) == 6, len(reader.pages)
+            dimensions = set()
+            for page in reader.pages:
+                resources = page.get("/Resources").get_object()
+                for reference in resources.get("/XObject").get_object().values():
+                    obj = reference.get_object()
+                    dimensions.add((obj.get("/Width"), obj.get("/Height")))
+            assert dimensions == {(900, 1350)}, dimensions
             site.session = "two"
             run(folder, "search", "--query", "synthetic", code=3)
             assert run(folder, "renew")["signed_in"]
