@@ -23,7 +23,7 @@ To take the access away, select **Remove** in the menu of the agent. Its key sto
 | Tool | What it gives |
 | --- | --- |
 | `find_books` | The books of the member and the public ones, by title or author |
-| `find_lines` | The lines on all pages that have the words. Up to six wordings in one call; a star stands for each ending. If no page has all the words, the closest pages come, with a note. |
+| `find_lines` | The lines on all pages that have the words. Up to six wordings in one call; a star stands for each ending. If no page has all the words, the closest pages come, with a note. A name gets no such pages, because a part of a name is a different person. `depth` tells how many books treat each wording. |
 | `search_catalogues` | Books and papers outside the library, by the words of their titles. Each one says if it is here, and if it can come into the library. It is free. |
 | `read_pages` | The text of up to six pages |
 | `names` | The names of the [X-ray](XRAY.md), and nothing that comes after the place where the member reads. The agent can ask for the whole book only if the member wants that. |
@@ -35,9 +35,15 @@ Each answer of a tool names the book, the page and an address that opens the boo
 
 A PDF has two numbers for a page. `page` is its place in the file. `printed_page` is the number that stands on the page, and the one for a citation. The library finds it from the text: if half of the 21 pages around it have a number at the head or the foot with the same distance to their place in the file, this distance is right. If not, there is no `printed_page`. In a sample of 400 PDFs, 295 of the 352 books with 40 pages or more had one.
 
+## How deep a topic is
+
+A page that names a topic once is not an answer about the topic. So `find_lines` also counts, for each wording, the books that have it on ten or more pages. Two words must stand near each other: at most eight words apart. If fewer than four books have the first wording in this way, the answer has the sign `thin`, and the agent tells the member that the library is thin here. Then it searches the catalogues.
+
+In the library of 2 January 2027, 629 books treat "Freud", 27 "mirror stage", 7 "Hito Steyerl", 3 "Korean art" and none "Ayoung Kim". The count needs 0.01 to 0.2 seconds. It stops after 0.3 seconds: a topic that needs longer is not thin.
+
 ## The search of all catalogues
 
-The pages of the library answer a question only if its books treat it. For each other topic, an agent uses `search_catalogues`. It asks the catalogues that the library keeps on its own computer, and [Copies](MANYCOPIES.md) if it is on. An agent gives up to six wordings of one question, also in different languages. The search puts the copies of one work together, and the works that fit best come first. A search needs one to four seconds.
+For a topic that the library does not have, an agent uses `search_catalogues`. It asks the catalogues that the library keeps on its own computer, and [Copies](MANYCOPIES.md) if it is on. An agent gives up to six wordings of one question, also in different languages. The search puts the copies of one work together, and the works that fit best come first. A search needs one to four seconds.
 
 Each work has one of these states. None of them comes from a catalogue entry alone:
 
