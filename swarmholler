@@ -371,8 +371,10 @@ if __name__ == "__main__":
         if args.open:
             webbrowser.open(url)
         try:
+            import seed_counts
             import spelling
             spelling.warm()
+            seed_counts.start()
             server.serve_forever()
         except KeyboardInterrupt:
             pass

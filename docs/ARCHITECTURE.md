@@ -11,6 +11,7 @@ The blind-review pack lives in `topology-handover-20261221/`. This page supplies
 - `download_jobs.py` — `JobManager`: SQLite WAL job store, instance lock, thread-local connections, two workers, dedupe subscriptions, retention, cancel, stage timings, startup reconciliation.
 - `retrieval.py` — manifest member selection and verified single-file transfer; peer timeout formula.
 - `sg_tunnel.py` — per-invocation SSH client; typed errors; health/tunnel worker hash log.
+- `seed_counts.py` — fresh seed counts of all releases each week, through the worker ([WORKER.md](WORKER.md#seed-counts)).
 - `sg_worker.py` — remote one-shot protocol v1 worker; URL resolution guard, expected-size/disk checks, stall timer, slot locks, nice/ionice.
 - `open_papers.py` — DOI → open-access PDF through metadata gateway and HTTPS candidates.
 - `doi_form.py` — the one spelling of a DOI. It loads no other module, so Babel can use it without the download side: [going live](GOING_LIVE.md#what-a-run-does) restarts a service for each file that it loads, and waits for manual work if one of them is `sg_worker.py`.
