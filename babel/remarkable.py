@@ -25,6 +25,7 @@ import original_pages
 import plain_title
 import published
 import reading_shelf
+import traffic
 import vault
 from watchdog import Watched
 
@@ -425,7 +426,7 @@ class Scans:
     def step(self, conn: sqlite3.Connection, engine) -> bool:
         roots = folders()
         row = next_row(conn, "scan") if roots else None
-        if not row:
+        if not row or not traffic.may_begin(is_heavy=True, is_alone=row["attempts"] > 0):
             return bool(roots) and self.read_front(conn, engine) or bool(self.other and self.other.step(conn, engine))
         path = file_of(home_of(roots, row["id"]), row["id"])
         if path is None:
@@ -450,7 +451,7 @@ class Scans:
         row = conn.execute(
             "SELECT t.*, f.storage_key FROM front_texts t LEFT JOIN item_files f ON f.item_id=t.item_id AND f.sha256=t.sha256 "
             "WHERE t.status='queued' AND t.available_at<=? ORDER BY t.created_at LIMIT 1", (server.now_iso(),)).fetchone()
-        if not row:
+        if not row or not traffic.may_begin(is_heavy=True, is_alone=row["attempts"] > 0):
             return False
         status, text, attempts, wait = "failed", "", row["attempts"] + 1, 0.0
         if row["storage_key"]:
@@ -494,9 +495,10 @@ class Lane(Watched):
             notice(self.left_out)
             self.left_out = []
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection, roots: list[Path]) -> bool:
         for status, work in (("added", self.finish), ("waiting", self.take)):
-            if row := next_row(conn, status):
+            if (row := next_row(conn, status)) and traffic.may_begin():
                 root = home_of(roots, row["id"])
                 try:
                     work(conn, root, row)

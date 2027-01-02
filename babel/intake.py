@@ -19,6 +19,7 @@ import notices
 import original_pages
 import published
 import remarkable
+import traffic
 import vault
 from remarkable import Reader, Unread
 from watchdog import Watched
@@ -168,10 +169,13 @@ class Lane(Watched):
     def silent_for(self) -> float:
         return 0.0 if self.reader.child else super().silent_for()
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         item = next((row for row in arrived(conn) if self.waits.get(row["id"], 0.0) <= time.monotonic()), None)
         if not item:
             return self.open_one(conn) or self.look_for_gaps(conn)
+        if not traffic.may_begin():
+            return False
         try:
             twin = the_same_book(conn, self.reader, item, self.beat)
         except (Unread, ValueError, OSError, subprocess.SubprocessError, RuntimeError) as problem:
@@ -193,7 +197,7 @@ class Lane(Watched):
 
     def open_one(self, conn: sqlite3.Connection) -> bool:
         item = next((row for row in to_open(conn) if self.waits.get(row["id"], 0.0) <= time.monotonic()), None)
-        if not item:
+        if not item or not traffic.may_begin():
             return False
         try:
             reason = why_private(self.reader, item)
@@ -216,7 +220,7 @@ class Lane(Watched):
         return True
 
     def look_for_gaps(self, conn: sqlite3.Connection) -> bool:
-        if time.monotonic() < self.rests_until:
+        if time.monotonic() < self.rests_until or not traffic.may_begin(traffic.GROWS):
             return False
         if not ask_for_gaps(conn):
             return ask_again_after_trouble(conn)

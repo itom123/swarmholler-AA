@@ -22,6 +22,7 @@ import instance_lock  # noqa: E402
 import repositories as store  # noqa: E402
 import repository_extras as extras  # noqa: E402
 import repository_search as search  # noqa: E402
+import traffic  # noqa: E402
 from repository_commands import EVERYWHERE, Commands, Trouble, hidden  # noqa: E402
 from repository_copy import Copy  # noqa: E402
 
@@ -31,6 +32,8 @@ PAUSES = (10, 30, 60, 120, 300)
 RETRIES = (30, 120, 600, 1800, 3600)
 AGAIN_SECONDS = 15
 SIGN_SECONDS = 5
+TIME_SECONDS = 10
+LATE_MS = 24 * 3600 * 1000
 FREE_BYTES = 20 * 1024 ** 3
 WIKI_MS = 6 * 3600 * 1000
 CHECK_MS = 7 * 24 * 3600 * 1000
@@ -98,7 +101,8 @@ class Keeper:
         self.failures = 0
         self.lock = None
         self.told: set[str] = set()
-        self.sign_at = 0.0
+        self.sign_at = self.time_at = 0.0
+        self.is_calm = True
         self.index_lock = threading.Lock()
         self.shares: dict[int, float] = {}
         store.create(self.data)
@@ -225,6 +229,9 @@ class Keeper:
         now = store.now_ms()
         rows = self.conn.execute(
             "SELECT * FROM repositories WHERE remove=1 OR (due=1 AND wanted=1 AND on_github='yes' AND next_try_at<=?) ORDER BY remove DESC, copied_at IS NULL, CASE WHEN copied_at IS NULL THEN github_kb ELSE 0 END, pushed_at DESC", (now,)).fetchall()
+        if rows and not traffic.may_run(self.data, traffic.BETTER):
+            may_be_late = traffic.may_run(self.data, traffic.ORDERED)
+            rows = [row for row in rows if may_be_late and now - (row["pushed_at"] or 0) > LATE_MS]
         first = sum(1 for number in self.copying if self.is_first(number))
         for row in rows:
             if len(self.copying) >= COPIES_AT_ONCE:
@@ -506,6 +513,11 @@ class Keeper:
             self.failures = 0
             self.set_trouble(None)
 
+    def has_time(self, now: float) -> bool:
+        if now >= self.time_at:
+            self.time_at, self.is_calm = now + TIME_SECONDS, traffic.may_run(self.data, traffic.BETTER)
+        return self.is_calm
+
     def turn(self, pool: ThreadPoolExecutor, side: ThreadPoolExecutor, reading: ThreadPoolExecutor | None = None) -> None:
         now = time.monotonic()
         if now >= self.sign_at:
@@ -517,8 +529,9 @@ class Keeper:
             self.conn.execute("UPDATE repositories SET share=?, state='copying' WHERE id=? AND busy=1 AND share<>?", (round(share, 2), number, round(share, 2)))
         if not self.trouble():
             self.hand_out(pool)
-            self.hand_out_extras(side)
-        if reading and self.trouble() not in PLACE_TROUBLE:
+            if self.has_time(now):
+                self.hand_out_extras(side)
+        if reading and self.trouble() not in PLACE_TROUBLE and self.has_time(now):
             self.hand_out_index(reading, now)
         self.tell_owner()
 

@@ -13,6 +13,7 @@ import server  # isort: skip
 import covers
 import ocr_engine
 import pages_lane
+import traffic
 from pages_lane import Later
 from watchdog import Watched
 
@@ -46,10 +47,11 @@ def claim(conn: sqlite3.Connection, kinds: tuple[str, ...]) -> sqlite3.Row | Non
     row = conn.execute(
         "SELECT c.sha256, CASE c.status WHEN 'queued' THEN c.attempts+1 ELSE 1 END AS attempts, f.storage_key, f.extension FROM covers c JOIN item_files f ON f.sha256=c.sha256 JOIN items i ON i.id=f.item_id "
         f"WHERE (c.status='queued' AND c.available_at<=? OR c.status IN ('made','none','failed') AND c.recipe<?) AND f.extension IN {among(kinds)} AND i.deleted_at IS NULL "
-        "ORDER BY c.status<>'queued', c.created_at DESC, c.sha256 LIMIT 1", (server.now_iso(), covers.RECIPE)).fetchone()
-    if row:
-        conn.execute("UPDATE covers SET status='running', attempts=? WHERE sha256=?", (row["attempts"], row["sha256"]))
-        conn.commit()
+        f"ORDER BY c.status<>'queued', {traffic.WANTED_FIRST.format('c.sha256')}, c.created_at DESC, c.sha256 LIMIT 1", (server.now_iso(), covers.RECIPE)).fetchone()
+    if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"])):
+        return None
+    conn.execute("UPDATE covers SET status='running', attempts=? WHERE sha256=?", (row["attempts"], row["sha256"]))
+    conn.commit()
     return row
 
 
@@ -145,6 +147,7 @@ class Lane(Watched):
         self.fills_at = 0.0
         self.sweeps_at = time.monotonic() + SWEEP_SECONDS
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = claim(conn, WITH_PDF if self.maker.pdf_library() else KINDS)
         if not row:

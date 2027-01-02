@@ -341,6 +341,16 @@ class Copying(KeeperCase):
         self.assertEqual([entry["name"] for entry in index["repositories"]], ["maker/one", "maker/two"])
         self.assertTrue((self.root / index["repositories"][0]["code"] / "HEAD").is_file())
 
+    def test_a_busy_library_lets_only_late_backups_run(self):
+        one = self.hub.make("one")
+        for allowed, age, copied in (((), 30, False), ((sync.traffic.ORDERED,), 2, False), ((sync.traffic.ORDERED,), 30, True)):
+            with self.subTest(allowed=allowed, age=age), mock.patch.object(sync.traffic, "may_run", side_effect=lambda data, rank: rank in allowed):
+                self.turn()
+                self.keeper.conn.execute("UPDATE repositories SET pushed_at=?, due=1, copied_at=NULL", (store.now_ms() - age * 3600 * 1000,))
+                self.keeper.hand_out(self.pools[0])
+                self.rest()
+                self.assertEqual(bool(self.row(one)["copied_at"]), copied)
+
     def test_no_working_files_are_made(self):
         one = self.hub.make("one", files={"src/app.py": "print(1)\n"})
         self.until_quiet()

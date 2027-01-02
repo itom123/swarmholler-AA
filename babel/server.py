@@ -62,6 +62,7 @@ import recognise  # noqa: E402
 import shared_accounts
 import site_icons  # noqa: E402
 import tablet  # noqa: E402
+import traffic  # noqa: E402
 import upload_pieces  # noqa: E402
 import translation_api  # noqa: E402
 from translator import Translator  # noqa: E402
@@ -1191,7 +1192,7 @@ def state_sections(conn: sqlite3.Connection, user) -> dict:
             "reader": READER.version if user else None,
             "originalPages": bool(user) and original_pages.is_on(),
         },
-        "worker": worker_health(conn), "backups": backups_list() if is_admin else [],
+        "worker": {**worker_health(conn), "traffic": traffic.shown(conn, now_iso()) if is_admin else None}, "backups": backups_list() if is_admin else [],
         "arrivals": arrivals.section(HERE, conn, uid, FOLLOWER.share_of) if user else [],
         "deepIndex": deep_index.budget(conn, uid) if user else None,
         "turnstileSiteKey": turnstile_site_key(),
@@ -1491,6 +1492,7 @@ class Handler(BaseHTTPRequestHandler):
         u = self.current_user(conn)
         if not u:
             raise ApiError(401, "unauthenticated", "Please sign in to continue.")
+        traffic.VISITS.note(db, u["id"], self.path.partition("?")[0])
         return u
 
     def require_admin(self, conn: sqlite3.Connection):
@@ -2678,6 +2680,15 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE enrichment_jobs SET status='queued', phase='extract', progress=0, attempts=0, worker_id=NULL, lease_expires_at=NULL, available_at=?, last_error_code=NULL, last_error_text=NULL, started_at=NULL, finished_at=NULL WHERE id=?", (now_iso(), jid))
             conn.execute("UPDATE items SET metadata_state='queued', updated_at=? WHERE id=?", (now_iso(), j["item_id"]))
             audit(conn, u["id"], "worker.retry", "item", j["item_id"]); conn.commit(); self.send_json(202, {"ok": True}); return
+        if method == "PUT" and path == "/admin/traffic":
+            is_on = self.read_json().get("everything")
+            if not isinstance(is_on, bool):
+                raise ApiError(400, "invalid_request", "A switch is on or off.")
+            traffic.run_everything(conn, is_on, time.time())
+            audit(conn, u["id"], "settings.update", "traffic", None, {"everything": is_on})
+            conn.commit()
+            self.send_json(200, {"ok": True, "traffic": traffic.shown(conn, now_iso())})
+            return
         if method == "POST" and path == "/admin/worker/entries":
             body = self.read_json(); action = body.get("action"); ids = body.get("ids")
             if action not in ("retry", "complete", "reopen") or not isinstance(ids, list) or not 1 <= len(ids) <= backlog.MOST_AT_ONCE or not all(isinstance(one, str) for one in ids):
@@ -2821,14 +2832,17 @@ class Handler(BaseHTTPRequestHandler):
         if stored and not vault.discard(HERE, row["id"], stored["storage_key"]):
             self.log_message("purge left a file behind for item %s", row["id"])
 
-    def readable_file(self, conn: sqlite3.Connection, item_id: str) -> sqlite3.Row:
-        f = reading_shelf.file_named(conn, self.require_user(conn), item_id)
+    def readable_file(self, conn: sqlite3.Connection, item_id: str, is_opened: bool = False) -> sqlite3.Row:
+        user = self.require_user(conn)
+        f = reading_shelf.file_named(conn, user, item_id)
         if not f:
             raise ApiError(404, "not_found", "Nothing here.")
+        if is_opened:
+            traffic.VISITS.note(db, user["id"], sha256=f["sha256"])
         return f
 
     def item_download(self, conn: sqlite3.Connection, item_id: str, inline: bool = False):
-        f = self.readable_file(conn, item_id)
+        f = self.readable_file(conn, item_id, is_opened=True)
         self.send_stored_file(resolve_storage_path(f["storage_key"]), f["mime_type"], f["original_filename"], f["extension"], inline)
 
     def item_cover(self, conn: sqlite3.Connection, item_id: str, width: int, known: str):
@@ -2871,7 +2885,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"ok": True})
 
     def item_pages(self, conn: sqlite3.Connection, method: str, item_id: str, as_pdf: bool):
-        f = self.readable_file(conn, item_id)
+        f = self.readable_file(conn, item_id, is_opened=True)
         if f["extension"] != "epub":
             raise ApiError(404, "not_found", "Nothing here.")
         if as_pdf:

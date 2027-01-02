@@ -20,6 +20,7 @@ import notices
 import ocr_engine
 import pages_lane
 import remarkable
+import traffic
 import vault
 from watchdog import Watched
 
@@ -60,10 +61,10 @@ def fill(conn: sqlite3.Connection) -> None:
 
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     row = conn.execute(
-        "SELECT b.sha256 FROM box_sets b JOIN item_files f ON f.sha256=b.sha256 JOIN items i ON i.id=f.item_id WHERE b.status='queued' AND b.available_at<=? AND i.deleted_at IS NULL "
+        "SELECT b.sha256, b.attempts FROM box_sets b JOIN item_files f ON f.sha256=b.sha256 JOIN items i ON i.id=f.item_id WHERE b.status='queued' AND b.available_at<=? AND i.deleted_at IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM item_files o JOIN items h ON h.id=o.item_id WHERE o.sha256=b.sha256 AND h.metadata_state='enriching') "
-        "ORDER BY i.metadata_state<>'queued', i.created_at DESC, b.sha256 LIMIT 1", (server.now_iso(),)).fetchone()
-    if not row:
+        f"ORDER BY {traffic.WANTED_FIRST.format('b.sha256')}, i.metadata_state<>'queued', i.created_at DESC, b.sha256 LIMIT 1", (server.now_iso(),)).fetchone()
+    if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"]), is_heavy=True, is_alone=row["attempts"] > 0):
         return None
     conn.execute("UPDATE box_sets SET status='running', attempts=attempts+1 WHERE sha256=?", (row["sha256"],))
     conn.commit()
@@ -151,6 +152,7 @@ class Lane(Watched):
     def silent_for(self) -> float:
         return 0.0 if self.maker.child else super().silent_for()
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = claim(conn)
         if not row:

@@ -195,11 +195,21 @@ export type Settings = {
   police?: { enabled: boolean }
 }
 
+export type Traffic = {
+  state: 'quiet' | 'normal' | 'busy' | 'protect'
+  reason: string
+  amount: number | null
+  freeUntil: number | null
+  controlsFrom: number | null
+  queues: Record<string, number>
+}
+
 export type WorkerHealth = {
   online: boolean
   lastHeartbeat: number
   model: string
   version: string
+  traffic?: Traffic | null
 }
 
 export type Backup = { name: string; size: number; trigger: 'manual' | 'before_write'; at: number }
@@ -624,6 +634,7 @@ export const actions = {
   setUserLiveLimit: (id: number, daily_limit: number | null) => write(() => send(`/api/v2/admin/users/${id}/live-limit`, 'PATCH', { daily_limit })),
   moderateItem: (id: string, action: 'unpublish' | 'restore_public' | 'remove') => write(() => send(`/api/v2/admin/items/${id}/moderate`, 'POST', { action })),
   saveSettings: (patch: Partial<Settings>) => write(() => send('/api/v2/admin/settings', 'PUT', patch), (s) => ({ ...s, settings: { ...s.settings, ...patch } })),
+  runEverything: (everything: boolean) => write(() => send('/api/v2/admin/traffic', 'PUT', { everything })),
   changeMail: (id: number, action: 'retry' | 'cancel') => write(() => send('/api/v2/admin/outbox', 'POST', { id, action })),
   backupNow: async (): Promise<Backup> => (await write(() => send('/api/v2/admin/backup', 'POST', {}))).backup,
 }

@@ -15,6 +15,7 @@ from pathlib import Path
 import closed_browser
 import covers
 import jacket_studio
+import traffic
 from watchdog import Watched
 
 FOLDER = "jackets"
@@ -147,6 +148,8 @@ def next_order(server, conn: sqlite3.Connection) -> tuple[str, dict] | None:
         item = server.item_for(conn, {"id": row["user_id"]}, row)
         if not 0 < len(title_of(item)) <= MOST_LETTERS:
             continue
+        if not traffic.may_begin():
+            return None
         key = key_of(item)
         taken = conn.execute(CLAIM, {"key": key, "now": now, "most": MOST_ATTEMPTS, "wait": WAIT_SECONDS}).rowcount
         conn.commit()
@@ -155,6 +158,7 @@ def next_order(server, conn: sqlite3.Connection) -> tuple[str, dict] | None:
     return None
 
 
+@traffic.one_piece
 def run_one(server, conn: sqlite3.Connection, designer) -> bool:
     take_new_drawings(conn, server.DATA_DIR)
     found = next_order(server, conn) if allowed(conn) else None

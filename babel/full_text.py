@@ -15,6 +15,7 @@ import covers
 import cut_lane
 import ocr_engine
 import text_layer
+import traffic
 from watchdog import Watched
 
 WRITER = server.ROOT / "text_layer.py"
@@ -54,7 +55,7 @@ def fill(conn: sqlite3.Connection) -> None:
 def next_row(conn: sqlite3.Connection, *states: str) -> sqlite3.Row | None:
     return conn.execute(
         f"SELECT t.* FROM full_texts t WHERE t.status IN ({','.join('?' * len(states))}) AND t.available_at<=? AND {IS_SETTLED} "
-        f"ORDER BY t.status<>'read', {IN_USE_FIRST} LIMIT 1", (*states, server.now_iso())).fetchone()
+        f"ORDER BY t.status<>'read', {traffic.WANTED_FIRST.format('t.sha256')}, {IN_USE_FIRST} LIMIT 1", (*states, server.now_iso())).fetchone()
 
 
 def folder_of(data: Path) -> Path:
@@ -118,7 +119,7 @@ class Reading:
         if not is_on() or time.monotonic() < self.resume_at:
             return False
         row = next_row(conn, "scan")
-        if not row:
+        if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"]), is_heavy=True, is_alone=row["attempts"] > 0):
             return False
         sha256 = row["sha256"]
         try:
@@ -167,9 +168,10 @@ class Lane(Watched):
     def silent_for(self) -> float:
         return 0.0 if self.writer.child else super().silent_for()
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = next_row(conn, "read", "queued")
-        if not row:
+        if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"]), is_heavy=True, is_alone=row["attempts"] > 0):
             return False
         try:
             (self.write if row["status"] == "read" else self.look)(conn, row["sha256"])

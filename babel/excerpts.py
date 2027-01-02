@@ -23,6 +23,7 @@ import doubles
 import full_text
 import notices
 import ocr_engine
+import traffic
 import vault
 from imprint import imprint
 from remarkable import Reader
@@ -165,11 +166,12 @@ class Lane(Watched):
         for sha256 in rows.keys() - self.known.keys():
             self.known[sha256] = rows[sha256], read_marks(self.data, sha256)
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = conn.execute(
             "SELECT t.* FROM text_marks t WHERE t.status='queued' AND t.available_at<=? AND EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=t.sha256 AND i.deleted_at IS NULL) "
-            "ORDER BY t.created_at, t.sha256 LIMIT 1", (server.now_iso(),)).fetchone()
-        if not row:
+            f"ORDER BY {traffic.WANTED_FIRST.format('t.sha256')}, t.created_at, t.sha256 LIMIT 1", (server.now_iso(),)).fetchone()
+        if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"])):
             return False
         sha256 = row["sha256"]
         try:

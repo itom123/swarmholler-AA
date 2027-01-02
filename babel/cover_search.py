@@ -20,6 +20,7 @@ import cover_lane
 import covers
 import full_text
 import ocr_engine
+import traffic
 from pages_lane import Later
 from remarkable import Reader
 from watchdog import Watched
@@ -110,7 +111,7 @@ class Words:
 
     def step(self, conn: sqlite3.Connection, engine) -> bool:
         row = conn.execute("SELECT s.item_id FROM cover_searches s JOIN items i ON i.id=s.item_id WHERE s.status='unread' AND s.available_at<=? AND i.deleted_at IS NULL LIMIT 1", (server.now_iso(),)).fetchone()
-        if not row:
+        if not row or not traffic.may_begin(traffic.GROWS, is_heavy=True):
             return bool(self.other and self.other.step(conn, engine))
         try:
             engine.start()
@@ -139,9 +140,10 @@ class Lane(Watched):
     def silent_for(self) -> float:
         return 0.0 if self.reader.child else super().silent_for()
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         item = next_item(conn)
-        if not item:
+        if not item or not traffic.may_begin(traffic.rank_of(conn, item["sha256"], traffic.GROWS)):
             return False
         try:
             if item["search"] == "found" and picture_of(self.data, item["id"]).is_file() and item["asked"] == asked_for(item):

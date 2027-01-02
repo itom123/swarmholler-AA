@@ -17,6 +17,7 @@ import backlog
 import cut_lane
 import ebook_convert
 import editions
+import traffic
 import vault
 from watchdog import Watched
 
@@ -50,11 +51,11 @@ def fill(conn: sqlite3.Connection) -> None:
 
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     row = conn.execute(
-        "SELECT c.sha256 FROM page_cuts c JOIN item_files f ON f.sha256=c.sha256 JOIN items i ON i.id=f.item_id WHERE c.status='queued' AND c.available_at<=? "
+        "SELECT c.sha256, c.attempts FROM page_cuts c JOIN item_files f ON f.sha256=c.sha256 JOIN items i ON i.id=f.item_id WHERE c.status='queued' AND c.available_at<=? "
         f"AND f.extension IN ({_LISTED}) AND i.deleted_at IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM item_files o JOIN items h ON h.id=o.item_id WHERE o.sha256=c.sha256 AND h.metadata_state='enriching') "
-        "ORDER BY c.created_at LIMIT 1", (server.now_iso(),)).fetchone()
-    if not row:
+        f"ORDER BY {traffic.WANTED_FIRST.format('c.sha256')}, c.created_at LIMIT 1", (server.now_iso(),)).fetchone()
+    if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"]), is_heavy=True, is_alone=row["attempts"] > 0):
         return None
     conn.execute("UPDATE page_cuts SET status='running', attempts=attempts+1 WHERE sha256=?", (row["sha256"],))
     conn.commit()
@@ -149,6 +150,7 @@ class Lane(Watched):
     def silent_for(self) -> float:
         return 0.0 if self.is_at_work else super().silent_for()
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = claim(conn)
         if not row:

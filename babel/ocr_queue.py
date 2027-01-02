@@ -9,6 +9,7 @@ from pathlib import Path
 
 import ocr_engine
 import server
+import traffic
 from watchdog import Watched
 
 PARKED = "9999-12-31T23:59:59.000Z"
@@ -65,9 +66,9 @@ def settle_waiting(conn: sqlite3.Connection, error: str) -> None:
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     now = server.now_iso()
     row = conn.execute(
-        f"{server.LAST_SERVED} SELECT o.item_id FROM ocr_jobs o JOIN items i ON i.id=o.item_id LEFT JOIN served ON served.owner_id=i.owner_id "
-        "WHERE o.status='queued' AND o.available_at<=? ORDER BY served.at, o.created_at LIMIT 1", (now,)).fetchone()
-    if not row:
+        f"{server.LAST_SERVED} SELECT o.item_id, o.attempts, f.sha256 FROM ocr_jobs o JOIN items i ON i.id=o.item_id LEFT JOIN item_files f ON f.item_id=i.id LEFT JOIN served ON served.owner_id=i.owner_id "
+        f"WHERE o.status='queued' AND o.available_at<=? ORDER BY {traffic.WANTED_FIRST.format('f.sha256')}, served.at, o.created_at LIMIT 1", (now,)).fetchone()
+    if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"]), is_heavy=True, is_alone=row["attempts"] > 0):
         return None
     conn.execute("UPDATE ocr_jobs SET status='running', attempts=attempts+1, started_at=? WHERE item_id=? AND status='queued'", (now, row["item_id"]))
     conn.commit()
@@ -99,6 +100,7 @@ class Lane(Watched):
         self.pauses = 0
         self.down_since: float | None = None
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = claim(conn)
         if not row:

@@ -928,6 +928,40 @@ CREATE TABLE IF NOT EXISTS answers (
 
 CREATE INDEX IF NOT EXISTS answers_user ON answers(user_id, created_at);
 
+CREATE TABLE IF NOT EXISTS traffic (
+  id            INTEGER PRIMARY KEY CHECK (id = 1),
+  state         TEXT NOT NULL CHECK (state IN ('quiet', 'normal', 'busy', 'protect')),
+  reason        TEXT NOT NULL,
+  amount        REAL,
+  since         INTEGER NOT NULL,
+  seen_at       INTEGER NOT NULL,
+  controls_from INTEGER NOT NULL,
+  free_until    INTEGER NOT NULL DEFAULT 0,
+  waits         TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(waits) AND json_type(waits) = 'object')
+);
+
+CREATE TABLE IF NOT EXISTS traffic_hours (
+  hour    TEXT PRIMARY KEY,
+  members INTEGER NOT NULL DEFAULT 0,
+  quiet   INTEGER NOT NULL DEFAULT 0,
+  normal  INTEGER NOT NULL DEFAULT 0,
+  busy    INTEGER NOT NULL DEFAULT 0,
+  protect INTEGER NOT NULL DEFAULT 0,
+  begun   INTEGER NOT NULL DEFAULT 0,
+  waited  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS presence (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  seen_at INTEGER NOT NULL,
+  sha256  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS wanted_books (
+  sha256 TEXT PRIMARY KEY,
+  rank   INTEGER NOT NULL
+);
+
 CREATE TRIGGER IF NOT EXISTS file_sums_go_with_the_last_file AFTER DELETE ON item_files
 WHEN NOT EXISTS (SELECT 1 FROM item_files WHERE sha256 = OLD.sha256)
 BEGIN

@@ -200,6 +200,16 @@ class PoliceLifeTests(unittest.TestCase):
         for stage in stages.values():
             stage.assert_called_once_with()
 
+    def test_the_heavy_stages_wait_while_the_library_is_busy(self):
+        stages = {name: mock.Mock(return_value="done") for name in ("follow", "look", "confirm", "mend", "learn", "tell")}
+        for name, stage in stages.items():
+            stage.__name__ = name
+        with mock.patch.multiple(police, **stages), mock.patch.object(police.traffic, "may_run", return_value=False):
+            result = police.work()
+        self.assertEqual({name: result[name] for name in stages}, {name: "waits for a calmer hour" if name in ("look", "confirm", "mend") else "done" for name in stages})
+        for name in ("look", "confirm", "mend"):
+            stages[name].assert_not_called()
+
     def test_a_hundred_reports_of_one_page_make_one_eye_request(self):
         for number in range(100):
             self.report(str(number))

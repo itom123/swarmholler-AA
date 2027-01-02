@@ -19,6 +19,7 @@ import desk_answers
 import desk_books
 import desk_keys
 import doors
+import traffic
 from desk_books import Kept, Missing
 from translator import Trouble
 
@@ -371,6 +372,7 @@ def speak(handler, conn: sqlite3.Connection, method: str, context) -> None:
         handler.send_json(202, None)
         return
     desk_keys.note_use(conn, user)
+    traffic.VISITS.note(context.db, user["id"])
     try:
         answer = {"result": reply(Call(context, conn, user, Path(context.DATA_DIR), origin), asked, params)}
     except Refusal as refused:
