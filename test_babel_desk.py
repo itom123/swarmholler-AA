@@ -245,7 +245,7 @@ class Books(Members):
     def test_wordings_are_searched_together_and_a_star_stands_for_the_ending(self):
         found = self.call("find_lines", words=["zeppelin", "keep* breakwat*"])
         self.assertEqual({line["found_by"] for line in found["lines"]}, {"keep* breakwat*"})
-        self.assertNotIn("note", found)
+        self.assertNotIn("No page", found["note"])
         self.assertEqual(self.call("find_lines", words=["keep*"])["lines"][0]["line"], self.call("find_lines", words="keeper")["lines"][0]["line"])
         self.assertIn("star", self.call("find_lines", words=["zeppelin"])["note"])
         self.assertIn("at least one word", self.refused("find_lines", words=["", "  "]))
@@ -269,6 +269,35 @@ class Books(Members):
         found = self.call("find_lines", words="candles breakwater")
         self.assertTrue(found["lines"])
         self.assertIn("No page has all", found["note"])
+
+    def test_a_name_has_no_near_misses(self):
+        found = self.call("find_lines", words=["Ayoung Breakwater", "Marek Breakwater Lanterns"])
+        self.assertEqual(found["lines"], [])
+        self.assertIn("No page has these words", found["note"])
+        self.assertTrue(self.call("find_lines", words=["Ayoung Breakwater", "candles breakwater"])["lines"])
+
+    def test_the_library_says_how_deep_a_topic_is(self):
+        page = "The glass towns of the north were drawn by many hands before the flood came over them and ruined every roof that the old masons had left beside the slow river. "
+        with contextlib.closing(book_pages.connect(Path(self.tmp))) as index:
+            for number in (0, 2, 3, 4):
+                book_pages.add(index, str(number) * 64, [page + str(leaf) for leaf in range(12)], 1.0)
+        try:
+            found = self.call("find_lines", words=["glass towns", "flood", "lanterns"])
+            self.assertEqual((found["depth"], found["thin"]), ({"glass towns": 3, "flood": 3, "lanterns": 0}, True))
+            self.assertIn("search_catalogues", found["note"])
+            with patch.object(desk, "DEEP", 3):
+                found = self.call("find_lines", words=["glass towns"])
+                self.assertEqual((found["depth"], "thin" in found, "note" in found), ({"glass towns": 3}, False, False))
+                self.assertTrue(self.call("find_lines", words=["glass ruined"])["thin"])
+                self.assertNotIn("thin", self.call("find_lines", words=["glass hands flood"]))
+                self.assertNotIn("depth", self.call("find_lines", words="glass towns", book=HARBOUR))
+            with patch.object(desk, "DEPTH_SECONDS", -1), patch.object(book_pages, "STEPS", 1):
+                self.assertNotIn("thin", self.call("find_lines", words="glass towns"))
+        finally:
+            with contextlib.closing(book_pages.connect(Path(self.tmp))) as index:
+                for number, change in ((0, "lanterns"), (2, "torches"), (3, "lamps")):
+                    book_pages.add(index, str(number) * 64, [text.replace("lanterns", change) for text in PAGES], 1.0)
+                book_pages.add(index, "4" * 64, [], 1.0)
 
     def test_pages_come_whole_and_in_parts(self):
         found = self.call("read_pages", book=HARBOUR, page=1, count=2)

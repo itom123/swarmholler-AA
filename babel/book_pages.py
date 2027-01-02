@@ -37,6 +37,7 @@ LOOKED_AT_LINES = 120
 SURE = 0.5
 MUCH = 0.18
 NEAR = 12
+NEAR_TOPIC, PAGES_OF_A_TOPIC = 8, 10
 SMALL = frozenset(
     """a also am an and any are as at au aus auf be been but by can de dem den der des did die do does du ein eine el en es est et for from had has have he her him his how i il im in ist into is it its
     la las le les lo los mit my ne nicht no non not of on or our par pas per pour qui que she si so su sur than that the their them then there these they this those to too un una und une up us van very von
@@ -375,6 +376,16 @@ class Search:
             if best:
                 return [found for _, found in sorted(best.values(), key=lambda one: -one[0])[:BOOKS]]
         return []
+
+    def depth(self, query: str) -> int:
+        terms = telling(terms_of(query))
+        if not terms:
+            return 0
+        words = [quote(spoken(term).strip().rstrip("*")) + ("*" if term[-1] == "*" else "") for term in terms]
+        match = f"NEAR({' '.join(words)}, {NEAR_TOPIC})" if len(words) == 2 else " AND ".join(words)
+        kept, values = ("", []) if self.allowed is None else (" AND b.sha256 IN (SELECT value FROM json_each(?))", [json.dumps(sorted(self.allowed))])
+        return self.conn.execute(
+            f"SELECT count(*) FROM (SELECT p.book FROM words JOIN pages p ON p.key=words.rowid JOIN books b ON b.key=p.book WHERE words MATCH ?{kept} GROUP BY p.book HAVING count(*)>=?)", (match, *values, PAGES_OF_A_TOPIC)).fetchone()[0]
 
     def find(self, query: str) -> list[Found]:
         phrase = quoted(query)
