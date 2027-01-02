@@ -30,7 +30,7 @@ ANSWERS = "full-text-answers"
 REASON = "text added to a scan"
 FOR_THE_SEARCH = "the file has notes: its text is for the search only"
 RECIPE = "recipe 5: "
-RULE = 1
+RULE = 2
 PAGES_AT_ONCE = 12
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 60
@@ -233,7 +233,8 @@ class Lane(Watched):
                 pages[number - 1] = f"{pages.get(number - 1, '')} {text}"
         now = server.now_iso()
         conn.execute("UPDATE full_texts SET rule=? WHERE sha256=?", (RULE, row["sha256"]))
-        if text_layer.garbled_pages(max(pages, default=-1) + 1, lambda number: pages.get(number, "")):
+        known = max(pages, default=-1) + 1, lambda number: pages.get(number, "")
+        if text_layer.garbled_pages(*known) or not row["made"] and text_layer.has_only_a_line(*known):
             conn.execute(
                 "INSERT INTO full_texts(sha256,available_at,created_at,rule) VALUES(?1,?2,?2,?3) "
                 "ON CONFLICT(sha256) DO UPDATE SET status='queued', made=NULL, reason=NULL, attempts=0, wanted=0, answered=0, available_at=excluded.available_at", (row["now"], now, RULE))
