@@ -220,8 +220,11 @@ def load(md5, cache_dir=CACHE, db_path=DB, hint=0):
     if not located:
         return 0
     path = Path(cache_dir) / (located["btih"] + ".torrent")
-    stat = path.stat()
-    length = _piece_length(str(path), stat.st_mtime_ns, stat.st_size)
+    try:
+        stat = path.stat()
+        length = _piece_length(str(path), stat.st_mtime_ns, stat.st_size)
+    except (OSError, ValueError):
+        return 0
     last = located["byte_start"] + max(1, int(located["window"] or hint or 1)) - 1
     return (last // length - located["byte_start"] // length + 1) * length
 

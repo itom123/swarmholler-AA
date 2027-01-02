@@ -72,6 +72,9 @@ class ByteoffsetIndexTests(unittest.TestCase):
         byteoffset_index.build(self.meta, self.inventory, self.db)
         loads = [byteoffset_index.load(digest, self.cache, self.db) for digest in ("1" * 32, "2" * 32, "f" * 32)]
         self.assertEqual(loads, [16384, 16384, 0])
+        self.assertEqual(byteoffset_index.load("1" * 32, self.root / "absent", self.db), 0)
+        with patch.object(byteoffset_index, "_piece_length", side_effect=ValueError):
+            self.assertEqual(byteoffset_index.load("1" * 32, self.cache, self.db), 0)
         with patch.object(byteoffset_index, "_piece_length", return_value=64):
             self.assertEqual([byteoffset_index.load(digest, self.cache, self.db) for digest in ("1" * 32, "2" * 32)], [192, 320])
             self.assertEqual(byteoffset_index.load("2" * 32, self.cache, self.db, hint=10**6), 320)

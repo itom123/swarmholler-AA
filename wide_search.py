@@ -320,12 +320,7 @@ def clear_size(way: dict) -> int:
 
 
 def load_of(way: dict) -> int:
-    if not way.get("byteoffset"):
-        return 0
-    try:
-        return byteoffset_index.load(str(way["md5"]), hint=int(way.get("size") or 0))
-    except (OSError, ValueError):
-        return 0
+    return byteoffset_index.load(str(way["md5"]), hint=int(way.get("size") or 0)) if way.get("byteoffset") else 0
 
 
 def hoped_seeds(row: dict) -> int:
