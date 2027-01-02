@@ -33,6 +33,7 @@ from download_jobs import (
     DEFAULT_SWEEP_INTERVAL,
     JobManager,
     JobLimitExceeded,
+    WORKERS,
 )
 from request_activity import RequestActivity
 import zlib_live
@@ -266,7 +267,7 @@ class Application:
         jobs_db,
         bind_host="0.0.0.0",
         timeout=600,
-        workers=2,
+        workers=WORKERS,
         retention_seconds=DEFAULT_RETENTION_SECONDS,
         cleanup_interval=DEFAULT_SWEEP_INTERVAL,
         allow_nets=None,
@@ -1336,7 +1337,7 @@ def build_server(
     downloads_dir=None,
     jobs_db=None,
     timeout=600,
-    workers=2,
+    workers=WORKERS,
     retention_seconds=DEFAULT_RETENTION_SECONDS,
     cleanup_interval=DEFAULT_SWEEP_INTERVAL,
     allow_nets=None,

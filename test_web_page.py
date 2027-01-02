@@ -61,7 +61,7 @@ class WebPageTests(unittest.TestCase):
             self.sites[f"https://museum.example/{number}"] = found
             with patch.object(web_page, "LARGEST", 40):
                 self.assertEqual(self.refused(f"https://museum.example/{number}"), reason)
-        for wrong, reason in ((OSError("curl (exit 63)"), "too_large"), (OSError("worker is busy: two transfers are already running"), "busy"), (TimeoutError("late"), "no_answer")):
+        for wrong, reason in ((OSError("curl (exit 63)"), "too_large"), (OSError("worker is busy: no place is free for one more transfer"), "busy"), (TimeoutError("late"), "no_answer")):
             self.sites["https://museum.example/wrong"] = wrong
             with patch.object(web_page, "SECONDS", 0.3):
                 self.assertEqual(self.refused("https://museum.example/wrong"), reason)

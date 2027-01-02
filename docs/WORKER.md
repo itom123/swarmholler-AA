@@ -20,7 +20,7 @@ Requests may include `"v":1`. Worker accepts old requests without it. The first 
 
 Peer requests add `stall_seconds` and optional `expected_size`; the worker refuses to start unless free space covers `expected_size + 512 MiB`, aborts if free space drops under 256 MiB, measures allocated bytes on POSIX, and exits with a `stalled` event when no bytes arrive for the stall window. HTTPS requests validate a public DNS name, resolve it once, reject any non-global answer, pin the address with curl `--resolve`, disable proxies, and never follow redirects inside curl. The local client handles redirects by issuing a new validated request.
 
-At most two workers run at once via non-blocking `flock` slot files. Children run below normal CPU/I/O priority when `nice`/`ionice` exist. Peer upload defaults to 1 MiB/s; override with `SWARMHOLLER_ARIA2_MAX_UPLOAD` (empty disables) and optionally `SWARMHOLLER_ARIA2_MAX_DOWNLOAD`.
+At most four workers run at once via non-blocking `flock` slot files. The third and the fourth start only if the host has 192 MiB of free memory (`MemAvailable`), because other services run there too. Without a place, the worker says `busy`, and the vault asks again after some seconds. Three places can go to [orders](AGENT_DESK.md#how-a-book-comes), so one stays for a member who presses a download. On 2 January 2027, four transfers from blocks of 256 MB took 150 MB of memory together, and the host kept more than 400 MB free. Children run below normal CPU/I/O priority when `nice`/`ionice` exist. Peer upload defaults to 1 MiB/s; override with `SWARMHOLLER_ARIA2_MAX_UPLOAD` (empty disables) and optionally `SWARMHOLLER_ARIA2_MAX_DOWNLOAD`.
 
 ## One book from a large release
 
@@ -32,7 +32,7 @@ Mode `range` loads one book out of a large file of a release. A release comes in
 
 ## Seed counts
 
-Mode `seeds` takes `count` and then 20 bytes for each release. It asks the public tracker for 70 releases at a time and gives back `{"<release>": [seeders, completed, leechers]}`. It is light, so it does not take one of the two places.
+Mode `seeds` takes `count` and then 20 bytes for each release. It asks the public tracker for 70 releases at a time and gives back `{"<release>": [seeders, completed, leechers]}`. It is light, so it does not take one of the places.
 
 `seed_counts.py` in the job service looks twice a day. If the counts are older than 7 days, it asks for all releases again: 25,505 releases took 64 seconds on 2 January 2027. It changes nothing if fewer than half of the releases with seeds still have some, because then the tracker lost its memory. An older worker does not know this mode; the service writes one warning and keeps the old counts.
 

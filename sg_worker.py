@@ -29,7 +29,9 @@ STALE_SECONDS = 24 * 60 * 60
 RESERVE = 512 * 1024**2
 MAX_MANIFEST = 64 * 1024**2
 MIN_FREE_BYTES = 256 * 1024**2
-MAX_WORKERS = 2
+MAX_WORKERS = 4
+ALWAYS_OPEN = 2
+MEMORY_FOR_MORE = 192 * 1024**2
 DISK_QUEUE = 64 * 1024**2
 QUIET_SECONDS = 30.0
 TRACKER = ("tracker.opentrackr.org", 1337)
@@ -188,13 +190,23 @@ def _sweep_stale(root):
             pass
 
 
+def _free_memory(source="/proc/meminfo"):
+    try:
+        lines = Path(source).read_text(encoding="ascii").splitlines()
+        return next(int(line.split()[1]) * 1024 for line in lines if line.startswith("MemAvailable:"))
+    except (OSError, StopIteration, ValueError, IndexError):
+        return 0
+
+
 def _acquire_slot(root):
-    """Take one of two non-blocking worker slots; None on non-POSIX tests."""
+    """Take one of the non-blocking worker slots; None on non-POSIX tests."""
     try:
         import fcntl
     except ImportError:
         return None
     for index in range(1, MAX_WORKERS + 1):
+        if index > ALWAYS_OPEN and _free_memory() < MEMORY_FOR_MORE:
+            break
         path = Path(root) / f".swarmholler-slot-{index}.lock"
         stream = path.open("a+", encoding="ascii")
         try:
@@ -207,7 +219,7 @@ def _acquire_slot(root):
         stream.write(str(os.getpid()))
         stream.flush()
         return stream
-    raise RuntimeError("worker is busy: two transfers are already running")
+    raise RuntimeError("worker is busy: no place is free for one more transfer")
 
 
 def _polite(command):

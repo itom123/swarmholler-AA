@@ -20,6 +20,7 @@ class Orders(vault_tests.VaultTests):
         self.orders, self.catalogues, self.now = self.mod.orders, self.mod.orders.catalogues, time.time()
         self.live, self.left, self.asked_live, self.pause = [], 7, [], None
         self.enterContext(patch.object(self.orders, "has_room", lambda *_: True))
+        self.at_once = self.orders.TRANSFERS
         self.enterContext(patch.object(self.orders, "TRANSFERS", 9))
         self.make_follower()
 
@@ -385,6 +386,23 @@ class Orders(vault_tests.VaultTests):
                 self.jobs.let_go(edition["way"])
             self.assertEqual([self.over(name) for name in names], [("ready", None)] * 3)
         self.assertEqual((seen, [post["title"] for post in self.jobs.posts]), ([1, 1, 1], ["First", "Second", "Few"]))
+
+    def test_three_load_at_the_same_time_and_the_next_one_takes_the_first_free_place(self):
+        editions = [self.edition(data=pdf(f"at once {count}"), held=True) | {"load": (40 + count) * 1024 ** 2} for count in range(5)]
+        names = [self.work(edition, title=f"Lantern {count}") for count, edition in enumerate(editions)]
+        with patch.object(self.orders, "ways_of", lambda work, _: [{"by": "torrent", "edition": work["editions"][0]}]), patch.object(self.orders, "TRANSFERS", self.at_once):
+            for name in names:
+                self.order(name)
+            self.until(lambda: len(self.jobs.posts) == 3)
+            for _ in range(3):
+                self.turn()
+            self.assertEqual([post["title"] for post in self.jobs.posts], ["Lantern 0", "Lantern 1", "Lantern 2"])
+            self.jobs.let_go(editions[1]["way"])
+            self.until(lambda: len(self.jobs.posts) == 4)
+            self.assertEqual(self.jobs.posts[-1]["title"], "Lantern 3")
+            for edition in (editions[0], *editions[2:]):
+                self.jobs.let_go(edition["way"])
+            self.assertEqual([self.over(name) for name in names], [("ready", None)] * 5)
 
     def test_nothing_new_begins_while_the_pc_is_protected_and_packages_wait_for_quiet(self):
         def state(name):

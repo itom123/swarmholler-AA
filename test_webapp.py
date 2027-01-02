@@ -406,6 +406,30 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(raw, payload)
         self.assertEqual(headers["content-type"], "application/pdf")
 
+    def test_only_two_conversions_run_at_the_same_time(self):
+        at_work, most, gate = [], [], threading.Lock()
+
+        def convert(raw, **_more):
+            with gate:
+                at_work.append(raw)
+                most.append(len(at_work))
+            time.sleep(0.05)
+            with gate:
+                at_work.remove(raw)
+            return raw
+
+        names = [self.root / f"{count}.lit" for count in range(4)]
+        for name in names:
+            name.write_bytes(b"ITOLITLS")
+        deliver = self.server.app.jobs._prepare_delivery
+        with patch.object(ebook_convert, "convert_for_reading", side_effect=convert):
+            threads = [threading.Thread(target=deliver, args=(name, "", {"mode": "zlive"})) for name in names]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(5)
+        self.assertEqual((len(most), max(most)), (4, 2))
+
     def test_lit_is_converted_before_delivery(self):
         raw_bytes = b"ITOLITLS" + (b"synthetic lit payload" * 200)
         digest = hashlib.md5(raw_bytes).hexdigest()

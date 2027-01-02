@@ -33,7 +33,7 @@ SLOW_AFTER, SLOW_LEFT, LONGEST_PAUSE, LONGEST_BUSY = 90.0, 600, 60.0, 600.0
 AGAIN_SECONDS, LATER_SECONDS, PATIENCE_SECONDS = 600.0, 6 * 3600.0, 12 * 3600.0
 MOST_RETRIES, LATE_SECONDS, LONGEST_SECONDS = 3, 1800.0, 3 * 86400.0
 KEEP_LEFT = 3
-TRANSFERS, TRANSFERS_IN_QUIET = 1, 2
+TRANSFERS = 3
 LEAST_FREE = 50 * 1024 ** 3
 LARGEST_PACKAGE = 1024 ** 3
 NEWS_HOURS = 72
@@ -355,7 +355,7 @@ class Follower:
         way, rest = ways[0], ways[1:]
         if way["by"] == PACKAGE and state != traffic.QUIET and catalogues.stamp(self.clock() - PATIENCE_SECONDS) < row["created_at"]:
             return
-        if way["by"] in (TORRENT, PACKAGE) and self.transfers(conn) >= (TRANSFERS_IN_QUIET if state == traffic.QUIET else TRANSFERS):
+        if way["by"] in (TORRENT, PACKAGE) and self.transfers(conn) >= TRANSFERS:
             return
         work = json.loads(row["work"])
         if way["by"] == SOURCE_Z:

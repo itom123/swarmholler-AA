@@ -33,6 +33,8 @@ from sg_tunnel import TransferStalled, TunnelUnavailable, WorkerError
 ACTIVE = ("queued", "resolving", "downloading", "verifying", "converting")
 LOG = logging.getLogger(__name__)
 MAX_ACTIVE_PER_CLIENT = 10
+WORKERS = 4
+CONVERSIONS = threading.BoundedSemaphore(2)
 MAX_ACTIVE_TOTAL = 100
 LIVE_SLOT_WAIT_SECONDS = 60
 ORPHAN_PATTERNS = (
@@ -251,7 +253,7 @@ class JobManager:
         db_path,
         *,
         timeout=600,
-        workers=2,
+        workers=WORKERS,
         retention_seconds=DEFAULT_RETENTION_SECONDS,
         cleanup_interval=DEFAULT_SWEEP_INTERVAL,
         live=None,
@@ -1449,7 +1451,8 @@ class JobManager:
             return raw_path
         job_progress.emit("converting", 0, 0, f"Converting {extension.upper()} to {form.upper()}")
         try:
-            return ebook_convert.convert_for_reading(raw_path, title=title, authors=params.get("authors") or "", timeout=self.timeout)
+            with CONVERSIONS:
+                return ebook_convert.convert_for_reading(raw_path, title=title, authors=params.get("authors") or "", timeout=self.timeout)
         except ebook_convert.ConverterMissing:
             if form == "pdf":
                 return raw_path
