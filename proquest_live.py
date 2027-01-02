@@ -6,6 +6,8 @@ import logging
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -20,6 +22,9 @@ from proquest_client import DEFAULT_DATA_DIR, ClientError, ProQuestClient, read_
 
 LOG = logging.getLogger(__name__)
 ROOT = data_root()
+CLI = Path(__file__).resolve().with_name("proquest_cli.py")
+RENEW_SECONDS = 75.0
+RENEW_PAUSE_SECONDS = 120.0
 MAX_ROWS = 20
 ROWS = 2
 MAX_PAGE = 1000
@@ -61,6 +66,18 @@ def member_message(code: str) -> str:
         "verification_failed": "The ProQuest file is not complete.",
         "too_large": "The ProQuest file is too large.",
     }.get(code, "ProQuest is temporarily unavailable.")
+
+
+def renewal(data_dir: Path) -> list[str]:
+    return [sys.executable, "-B", str(CLI), "--data-dir", str(data_dir), "renew", "--json"]
+
+
+def renew_login(data_dir: Path) -> bool:
+    try:
+        done = subprocess.run(renewal(data_dir), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=RENEW_SECONDS, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
 
 
 def normalize_query(value: Any) -> str:
@@ -347,12 +364,16 @@ class ProQuestLive:
         config: Config | None = None,
         *,
         client: Callable[[Path], ProQuestClient] = ProQuestClient,
+        renew: Callable[[Path], bool] = renew_login,
         cache: ProQuestCache | None = None,
         local_search: Callable[..., Any] | None = None,
         library=None,
     ):
         self.config = config or Config()
         self.client = client
+        self.renew = renew
+        self._renew_lock = threading.Lock()
+        self._renew_after = 0.0
         self._cache = cache
         self.local_search = local_search
         self.library = library
@@ -374,7 +395,13 @@ class ProQuestLive:
         started = time.monotonic()
         code = "stopped"
         try:
-            answer = question(self.client(self.config.data_dir))
+            site = self.client(self.config.data_dir)
+            try:
+                answer = question(site)
+            except ClientError as exc:
+                if exc.code != "signed_out" or not self._renewed(site):
+                    raise
+                answer = question(self.client(self.config.data_dir))
             code = "ok"
             return answer
         except ClientError as exc:
@@ -382,6 +409,17 @@ class ProQuestLive:
             raise ProQuestError(code) from exc
         finally:
             self.cache.event(op, duration_ms=int((time.monotonic() - started) * 1000), exit_class=code)
+
+    def _renewed(self, site: ProQuestClient) -> bool:
+        with self._renew_lock:
+            if site.is_outdated():
+                return True
+            if time.monotonic() < self._renew_after:
+                return False
+            done = self.renew(self.config.data_dir)
+            self._renew_after = time.monotonic() + RENEW_PAUSE_SECONDS
+            self.cache.event("renew", exit_class="ok" if done else "signed_out")
+            return done
 
     def _rate_check(self, client: str) -> int | None:
         if not client:

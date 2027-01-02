@@ -17,20 +17,26 @@ SIGN_IN = b'<!doctype html><title>Sign in</title><form><input type="password" na
 
 
 class SiteWithPages(ProQuestSite):
+    university = "open"
+
     def page(self, handler):
         path = handler.path.removeprefix(LIBRARY)
+        cookies = SimpleCookie(handler.headers.get("Cookie") or "")
+        session = ("Set-Cookie", f"SESSION={self.session}; Path=/; HttpOnly; SameSite=Lax")
         if path == "home.action?test_auth=1":
-            handler.send(200, b"<!doctype html><title>Home</title>", "text/html", [("Set-Cookie", f"SESSION={self.session}; Path=/; HttpOnly; SameSite=Lax")])
-        elif "SESSION" not in SimpleCookie(handler.headers.get("Cookie") or ""):
+            handler.send(200, b"<!doctype html><title>Home</title>", "text/html", [session, ("Set-Cookie", f"UNIVERSITY={self.university}; Path=/; HttpOnly; SameSite=Lax")])
+        elif "UNIVERSITY" in cookies and cookies["UNIVERSITY"].value == self.university:
+            handler.send(200, b"<!doctype html><title>Search</title>", "text/html", [session])
+        elif "SESSION" not in cookies:
             handler.send(200, SIGN_IN, "text/html")
         else:
             handler.send(200, b"<!doctype html><title>Search</title>", "text/html")
 
 
-def run(folder: Path, *command: str) -> dict:
+def run(folder: Path, *command: str, code: int = 0) -> dict:
     env = {**os.environ, "SWARMHOLLER_PROQUEST_DATA": str(folder / "profile")}
     result = subprocess.run([sys.executable, str(ROOT / "proquest_cli.py"), *command, "--json"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=180)
-    if result.returncode != 0:
+    if result.returncode != code:
         raise AssertionError(f"{command[0]} failed ({result.returncode})\n{result.stdout}\n{result.stderr}")
     return json.loads(result.stdout)
 
@@ -46,6 +52,12 @@ def main() -> int:
             assert [row["access"] for row in run(folder, "search", "--query", "synthetic")["rows"]] == ["download", "read", "download", "read"]
             got = run(folder, "download", "--id", "2001", "--out", str(folder / "book.pdf"))
             assert (folder / "book.pdf").read_bytes() == site.books["2001"]["file"], got
+            site.session = "two"
+            run(folder, "search", "--query", "synthetic", code=3)
+            assert run(folder, "renew")["signed_in"]
+            assert run(folder, "search", "--query", "synthetic")["rows"]
+            site.session, site.university = "three", "closed"
+            run(folder, "renew", code=3)
             print(json.dumps({"result": "PASS", "size": got["size"]}))
     finally:
         site.close()

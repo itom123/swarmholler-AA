@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -17,6 +18,7 @@ DEFAULT_BASE = "https://ebookcentral.proquest.com/"
 RESULT_SELECTOR = ".pub-list-item-description > a, a[href*='detail.action?docID='], a[href*='/#/detail?docID=']"
 VIEWPORT = {"width": 1440, "height": 1000}
 BROWSER_ARGS = ["--disable-blink-features=AutomationControlled"]
+RENEW_SECONDS = 25.0
 EXIT_CODES = {"ok": 0, "usage": 2, "signed_out": 3, "network": 4, "upstream": 5, "bad_output": 6, "timeout": 7, "read_only": 8, "verification_failed": 9, "too_large": 10, "rate_limited": 11, "cancelled": 130}
 
 
@@ -166,6 +168,19 @@ def launch_context(playwright, root: Path, headless: bool):
     return context
 
 
+def open_session(playwright, root: Path):
+    try:
+        browser = playwright.chromium.launch(channel="chrome", headless=True, args=BROWSER_ARGS)
+    except Exception as first:
+        try:
+            browser = playwright.chromium.launch(headless=True, args=BROWSER_ARGS)
+        except Exception as second:
+            raise CliError("browser", f"Could not launch Chrome or bundled Chromium: {first}; {second}") from second
+    context = browser.new_context(viewport=VIEWPORT)
+    apply_storage(context, root)
+    return context
+
+
 def open_page(context):
     page = context.pages[0] if context.pages else context.new_page()
     page.set_default_timeout(15000)
@@ -268,6 +283,35 @@ def command_login(args: argparse.Namespace) -> dict:
             context.close()
 
 
+def has_session(context, base: str) -> bool:
+    try:
+        return bool(context.request.get(urljoin(base, "api/session"), timeout=15000).json().get("userID"))
+    except Exception:
+        return False
+
+
+def command_renew(args: argparse.Namespace) -> dict:
+    root = data_dir(args.data_dir)
+    base = str(read_json(state_path(root)).get("base_url") or "")
+    if not base:
+        raise CliError("signed_out", "No ProQuest login. Run the login command first.")
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as playwright:
+        context = open_session(playwright, root)
+        try:
+            page = open_page(context)
+            page.goto(action_url(base, "search.action", {"query": "the"}), wait_until="domcontentloaded", timeout=30000)
+            until = time.monotonic() + RENEW_SECONDS
+            while not has_session(context, base):
+                if time.monotonic() > until:
+                    raise CliError("signed_out", "The library asks for a new sign-in. Run the login command.")
+                page.wait_for_timeout(500)
+            save_storage(context, root)
+            return {"ok": True, "signed_in": True}
+        finally:
+            context.close()
+
+
 def command_status(args: argparse.Namespace) -> dict:
     root = data_dir(args.data_dir)
     state = read_json(state_path(root))
@@ -320,6 +364,8 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status")
     status.add_argument("--verify", action="store_true")
     status.add_argument("--json", action="store_true")
+    renew = sub.add_parser("renew")
+    renew.add_argument("--json", action="store_true")
     search = sub.add_parser("search")
     search.add_argument("--query", required=True)
     search.add_argument("--page", type=int, default=1)
@@ -344,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
     parser = build_parser()
     args = parser.parse_args(argv)
-    handlers = {"login": command_login, "status": command_status, "search": command_search, "detail": command_detail, "download": command_download}
+    handlers = {"login": command_login, "status": command_status, "renew": command_renew, "search": command_search, "detail": command_detail, "download": command_download}
     try:
         payload = handlers[args.command](args)
         print(json.dumps(payload, ensure_ascii=False, indent=2))

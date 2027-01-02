@@ -15,7 +15,7 @@ ProQuest is the white stage of Copies. It searches the catalogue of the library 
 
 - `proquest_client.py`: the web client. It uses only the Python standard library, and no browser.
 - `proquest_live.py`: switches, cache, limits for each member, names of files.
-- `proquest_cli.py`: `login`, `status`, `search`, `detail` and `download` for the operator. Only `login` uses Chrome.
+- `proquest_cli.py`: `login`, `renew`, `status`, `search`, `detail` and `download` for the operator. Only `login` and `renew` use Chrome.
 - `webapp.py`: `/api/live/proquest/*`, `/api/admin/proquest*` and the order of a download.
 - `download_jobs.py`: the queue. ProQuest shares it with the live Z-Library source.
 - `babel/frontend/src/library/proquest.ts`, `useProQuest.ts` and `ui/ProQuest.tsx`: the results.
@@ -46,9 +46,13 @@ The first version opened the reader in Chrome, turned each page and made a PDF f
 
 The copier also made files of books that the publisher gives only for reading. The library does not do this now.
 
-## Login is the only manual step
+## Login
 
-Install Playwright for `login`:
+**ProQuest ends a session that nobody uses.** On 2 January 2027 a session was gone after less than two hours. The sign-in at the university stays longer. Thus the library renews the session itself: on the answer `UNAUTHORIZED` it runs `proquest_cli.py renew`, which opens ProQuest in a hidden Chrome with the saved cookies, and then it asks again. This takes some seconds. It occurs one time for all members who wait, and not again for two minutes.
+
+If the university also wants a new sign-in, members read "ProQuest needs a new sign-in. Ask an admin." Then the operator must run `login`. This is the only manual step.
+
+Install Playwright into the `.venv` of the live folder. `login` and `renew` need it, and the library runs `renew` with its own Python:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r tools\requirements-proquest.txt

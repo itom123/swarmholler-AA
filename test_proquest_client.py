@@ -168,7 +168,7 @@ class SignedInTestCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.data = self.root / "login"
         self.site = ProQuestSite()
         self.addCleanup(self.site.close)
