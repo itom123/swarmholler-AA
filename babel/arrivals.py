@@ -416,6 +416,7 @@ class Way:
     after: float = 0.0
     errors: int = 0
     share: float | None = None
+    left: int | None = None
     silent_since: float | None = None
 
 
@@ -460,6 +461,10 @@ class Follower:
     def share_of(self, arrival_id: str) -> float | None:
         way = self._ways.get(arrival_id)
         return way.share if way else None
+
+    def progress_of(self, arrival_id: str) -> tuple[float | None, int | None]:
+        way = self._ways.get(arrival_id)
+        return (way.share, way.left) if way else (None, None)
 
     def _spawn(self, work: Callable[[], None]) -> None:
         thread = threading.Thread(target=work, name="arrivals", daemon=True)
@@ -634,6 +639,8 @@ class Follower:
             progress = job.get("progress")
             if isinstance(progress, (int, float)) and progress > 0:
                 way.share = max(way.share or 0.0, min(round(progress / 100, 2), 1.0))
+            left = job.get("eta_seconds")
+            way.left = left if state == "downloading" and isinstance(left, int) else None
             return QUEUE_SECONDS if state == "queued" else LOOK_SECONDS
         if state in ("ready", "failed"):
             self.api.audit_live_jobs(user["id"], {"jobs": [job]})

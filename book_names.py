@@ -13,6 +13,7 @@ WORD = re.compile(r"[^\W_]+\*?")
 YEAR = re.compile(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)")
 VOLUME = re.compile(r"\b(?:vol(?:ume)?s?|band|bd|tome|tomo|teil|part|book|livre|libro|t|v|pt)\.?\s*([0-9]{1,3}|[ivx]{1,5})\b|第?\s*([0-9一二三四五六七八九十]{1,3})\s*[卷册巻冊권輯辑]|([上中下])[卷册巻冊]|[(（]([0-9]{1,2}|[上中下])[)）]", re.I)
 MAIN_TITLE = re.compile(r"[:;,.=(\[/：；，。（［【〔·]| [-–—] ")
+COMPANION = re.compile(r"\b(documentary collection|(?:study|readers?|teachers?|students?|instructors?) (?:guide|manual|companion|edition)|work ?book|source ?book|solutions?(?: manual)?|answer key|test bank)\b")
 TONGUES = {
     "english": "en", "german": "de", "deutsch": "de", "french": "fr", "spanish": "es", "italian": "it", "portuguese": "pt", "dutch": "nl", "russian": "ru", "chinese": "zh", "japanese": "ja", "korean": "ko",
     "polish": "pl", "latin": "la", "greek": "el", "turkish": "tr", "arabic": "ar", "hebrew": "he", "czech": "cs", "hungarian": "hu", "swedish": "sv", "danish": "da", "norwegian": "no", "finnish": "fi", "ukrainian": "uk",
@@ -38,6 +39,17 @@ def volume_of(title: str) -> str:
     found = VOLUME.search(title)
     sign = next((part for part in found.groups() if part), "").lower() if found else ""
     return LATIN_NUMBERS.get(sign, sign)
+
+
+def companion_of(title: str) -> str:
+    found = COMPANION.search(plain(title).replace("'", "").replace("\u2019", ""))
+    return found[1].replace(" ", "") if found else ""
+
+
+def said_once(author: str) -> str:
+    family, comma, rest = str(author or "").partition(",")
+    names = words_in(rest)
+    return rest.strip() if comma and family.strip() and len(names) > 1 and names[-len(words_in(family)):] == words_in(family) else author
 
 
 def main_title(title: str, author: str = "") -> str:

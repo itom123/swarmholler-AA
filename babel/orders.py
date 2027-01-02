@@ -20,7 +20,7 @@ import desk_answers
 import doors
 import traffic
 import vault
-from book_names import tongue_of, volume_of
+from book_names import companion_of, said_once, tongue_of, volume_of
 
 LOG = logging.getLogger("orders")
 
@@ -28,6 +28,8 @@ A_DAY, AT_ONCE, FEW = 20, 10, 3
 MOST_COPIES = 3
 SILENT_SECONDS, LAST_SECONDS, LOOK_SECONDS, IDLE_SECONDS = 60.0, 180.0, 2.0, 30.0
 SLOWEST_LOAD = 256 * 1024
+LEAST_LOAD, MANY_SEEDS, UNPROVEN = 32 * 1024 ** 2, 10, 1.5
+SLOW_AFTER, SLOW_LEFT, LONGEST_PAUSE = 90.0, 600, 60.0
 AGAIN_SECONDS, LATER_SECONDS, PATIENCE_SECONDS = 600.0, 6 * 3600.0, 12 * 3600.0
 MOST_RETRIES, LATE_SECONDS, LONGEST_SECONDS = 3, 1800.0, 3 * 86400.0
 KEEP_LEFT = 3
@@ -46,11 +48,33 @@ REASONS = {
     "not_found": "No source has it now.", "silent": "No source sent it.", "unreadable": "The files that came were damaged.", "unavailable": "The sources did not answer.", "off": "The source is switched off.", "interrupted": "The download broke off."}
 
 
+def is_proven(edition: dict[str, Any]) -> bool:
+    return edition["state"] == catalogues.READY
+
+
+def cost_of(way: dict[str, Any]) -> float:
+    if way["by"] not in (TORRENT, PACKAGE):
+        return 0.0
+    edition = way["edition"]
+    return max(edition.get("load") or 0, edition.get("size") or 0, LEAST_LOAD) * (1.0 if is_proven(edition) else UNPROVEN) / min(max(edition.get("seeds") or 0, 1), MANY_SEEDS)
+
+
+def quickest(ways: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    tongues = set(str(ways[0]["edition"].get("language") or "").split(",")) - {""} if ways else set()
+
+    def place(way: dict[str, Any]) -> tuple:
+        edition = way["edition"]
+        own = set(str(edition.get("language") or "").split(",")) - {""}
+        return bool(tongues and own and not tongues & own), FORMS.get(str(edition.get("format") or ""), 0) > 1, cost_of(way)
+
+    return sorted(ways, key=place)
+
+
 def ways_of(work: dict[str, Any], is_waited_for: bool) -> list[dict[str, Any]]:
     kinds: dict[str, list[dict[str, Any]]] = {COPIES: [], TORRENT: [], "few": [], PACKAGE: []}
     for edition in work["editions"]:
         mode = (edition.get("way") or {}).get("mode")
-        if not mode or edition["state"] == catalogues.NOT_AVAILABLE:
+        if not mode or edition["state"] == catalogues.NOT_AVAILABLE or companion_of(edition.get("title") or "") != companion_of(work.get("title") or ""):
             continue
         if mode != "file":
             kinds[COPIES if edition["state"] == catalogues.READY else "few"].append({"by": PAPER if mode == "open" else COPIES, "edition": edition})
@@ -58,9 +82,10 @@ def ways_of(work: dict[str, Any], is_waited_for: bool) -> list[dict[str, Any]]:
             if (edition.get("package") or 0) <= LARGEST_PACKAGE:
                 kinds[PACKAGE].append({"by": PACKAGE, "edition": edition})
         else:
-            kinds[TORRENT if edition["state"] == catalogues.READY else "few"].append({"by": TORRENT, "edition": edition})
-    live = [{"by": SOURCE_Z}] if work.get("at_source_z") or not kinds[COPIES] and not kinds[TORRENT] else []
-    near = [*live, *kinds[TORRENT]] if is_waited_for else [*kinds[TORRENT], *live]
+            kinds[TORRENT if is_proven(edition) or edition["reason"] == "not_checked" else "few"].append({"by": TORRENT, "edition": edition})
+    torrents = quickest(kinds[TORRENT])
+    live = [{"by": SOURCE_Z}] if work.get("at_source_z") or is_waited_for and work.get("kind") != "article" or not kinds[COPIES] and not torrents else []
+    near = [*live, *torrents] if is_waited_for else [*torrents, *live]
     found, copies = [], 0
     for way in (*kinds[COPIES], *near, *kinds["few"], *kinds[PACKAGE]):
         copies += way["by"] != SOURCE_Z
@@ -71,7 +96,13 @@ def ways_of(work: dict[str, Any], is_waited_for: bool) -> list[dict[str, Any]]:
 
 def has_few_seeds(row: sqlite3.Row) -> bool:
     ways = json.loads(row["ways"])
-    return not row["arrival_id"] and bool(ways) and ways[0].get("edition", {}).get("state") == catalogues.UNCERTAIN
+    edition = ways[0].get("edition", {}) if ways else {}
+    return not row["arrival_id"] and edition.get("state") == catalogues.UNCERTAIN and edition.get("reason") != "not_checked"
+
+
+def next_cost(row: sqlite3.Row) -> float:
+    ways = json.loads(row["ways"])
+    return cost_of(ways[0]) if ways and not row["arrival_id"] else 0.0
 
 
 def place_of(way: dict[str, Any]) -> str:
@@ -85,7 +116,7 @@ def title_of(work: dict[str, Any]) -> str:
 def details_of(work: dict[str, Any], edition: dict[str, Any]) -> dict[str, Any]:
     languages = [tongue for tongue in str(edition.get("language") or work.get("language") or "").split(",") if tongue]
     return {
-        "title": title_of(work), "authors": [name for name in catalogues.NAMES.split(work["author"]) if name], "year": edition.get("year") or work.get("year"), "language": languages[0] if len(languages) == 1 else None,
+        "title": title_of(work), "authors": [name for name in catalogues.NAMES.split(said_once(work["author"])) if name], "year": edition.get("year") or work.get("year"), "language": languages[0] if len(languages) == 1 else None,
         "isbn": " ".join(edition.get("isbns") or []), "doi": edition.get("doi"), "size": edition.get("size"), "kind": "journal" if work["kind"] == "article" else "book", "journal": work.get("journal")}
 
 
@@ -165,14 +196,14 @@ LISTED = (
     "WHERE o.user_id=? AND (o.state='coming' OR o.changed_at>=?) ORDER BY o.created_at DESC, o.id")
 
 
-def listed(conn: sqlite3.Connection, user_id: int, share_of: Callable[[str], float | None], hours: float = NEWS_HOURS) -> dict[str, dict[str, Any]]:
+def listed(conn: sqlite3.Connection, user_id: int, progress_of: Callable[[str], tuple[float | None, int | None]], hours: float = NEWS_HOURS) -> dict[str, dict[str, Any]]:
     found = {}
     for row in conn.execute(LISTED, (user_id, catalogues.stamp(time.time() - 3600 * hours))):
-        share = share_of(row["arrival_id"]) if row["arrival_id"] and row["state"] == "coming" else None
+        share, left = progress_of(row["arrival_id"]) if row["arrival_id"] and row["state"] == "coming" else (None, None)
         state = "waits" if row["state"] == "coming" and not share and not row["job_id"] else "gone" if row["state"] == "ready" and (row["deleted_at"] or not row["item_id"]) else row["state"]
         found[row["work_id"]] = {
             "state": state, "work": json.loads(row["work"]), "item": row["item_id"] if state == "ready" else None, "sha256": row["sha256"], "changed_at": row["changed_at"], "created_at": row["created_at"],
-            **({"share": share} if share is not None else {}), **({"is_late": True} if state == "waits" and (row["not_before"] or 0) > time.time() + LATE_SECONDS else {}), **({"reason": REASONS.get(row["reason"], REASONS["unavailable"]), "why": row["reason"]} if state == "failed" else {})}
+            **({"share": share} if share is not None else {}), **({"left": left} if left is not None else {}), **({"is_late": True} if state == "waits" and (row["not_before"] or 0) > time.time() + LATE_SECONDS else {}), **({"reason": REASONS.get(row["reason"], REASONS["unavailable"]), "why": row["reason"]} if state == "failed" else {})}
     return found
 
 
@@ -184,9 +215,11 @@ def best_live(rows: list[dict[str, Any]], work: dict[str, Any], most: int) -> di
     for place, row in enumerate(rows):
         form, size, tongue = str(row.get("extension") or row.get("format") or "").lower(), int(row.get("filesize") or row.get("size_bytes") or row.get("size") or 0), tongue_of(row.get("language"))
         title = str(row.get("title") or "")
-        if form in FORMS and size <= most and doors.is_titled(doors.names_of_title(title), names) and doors.is_by(wanted, [str(row.get("author") or "")]) and volume_of(title) == volume_of(work["title"]) and (not tongue or not tongues or tongue in tongues):
-            fitting.append((FORMS[form], place, {**row, "size": size, "form": form}))
-    return min(fitting, key=lambda one: one[:2])[2] if fitting else None
+        authors = [str(name) for name in row.get("authors") or ()]
+        is_it = doors.is_titled(doors.names_of_title(title), names) and doors.is_by(wanted, authors) and volume_of(title) == volume_of(work["title"]) and companion_of(title) == companion_of(work["title"])
+        if form in FORMS and size <= most and is_it and (not tongue or not tongues or tongue in tongues):
+            fitting.append((size > doors.HEAVY, FORMS[form], place, {**row, "size": size, "form": form}))
+    return min(fitting, key=lambda one: one[:3])[3] if fitting else None
 
 
 class Follower:
@@ -225,8 +258,8 @@ class Follower:
         rows = conn.execute("SELECT o.* FROM orders o JOIN users u ON u.id=o.user_id WHERE o.state='coming' AND u.status='active' ORDER BY o.created_at, o.id").fetchall()
         turns: dict[int, int] = defaultdict(int)
         placed = []
-        for row in rows:
-            placed.append((has_few_seeds(row), turns[row["user_id"]], row["created_at"], row["id"]))
+        for row in sorted(rows, key=lambda row: (has_few_seeds(row), next_cost(row), row["created_at"], row["id"])):
+            placed.append((has_few_seeds(row), turns[row["user_id"]], next_cost(row), row["created_at"], row["id"]))
             turns[row["user_id"]] += 1
         for *_, name in sorted(placed):
             if self._is_stopped:
@@ -266,22 +299,28 @@ class Follower:
             conn.execute("DELETE FROM arrivals WHERE id=? AND state='failed'", (arrival["id"],))
             conn.commit()
             self.failed(conn, row, arrival["error"] or "unavailable")
-        elif arrival["job_id"] and self.is_silent(conn, user, row, arrival["job_id"]):
+        elif arrival["job_id"] and (trouble := self.trouble(conn, user, row, arrival["job_id"])):
             if job := arrivals.drop(self.api, conn, user["id"], arrival["id"]):
                 self.arrivals.cancel(user["id"], job)
-            self.failed(conn, row, "silent")
+            self.failed(conn, row, trouble)
 
-    def is_silent(self, conn: sqlite3.Connection, user, row: sqlite3.Row, job_id: str) -> bool:
-        way, is_last = json.loads(row["way"]), not json.loads(row["ways"])
+    def trouble(self, conn: sqlite3.Connection, user, row: sqlite3.Row, job_id: str) -> str | None:
+        way, ways = json.loads(row["way"]), json.loads(row["ways"])
+        is_last = not ways
         if way["by"] not in (TORRENT, PACKAGE):
-            return False
+            return None
         patience = max(LAST_SECONDS if is_last else 0, SILENT_SECONDS + (way["edition"].get("load") or 0) / SLOWEST_LOAD)
         if is_last and not conn.execute(WAITS_FOR_A_TRANSFER, (self.clock(), TORRENT, PACKAGE)).fetchone():
-            return False
+            return None
         _, answer = self.service.call(self.api.legacy_client_id(user), "GET", f"/api/jobs/{job_id}")
         job = answer.get("job") or {}
         began = float(job.get("started_at") or 0)
-        return job.get("status") in ("resolving", "downloading") and bool(began) and not job.get("bytes_downloaded") and self.clock() - began > patience
+        if job.get("status") not in ("resolving", "downloading") or not began:
+            return None
+        if not job.get("bytes_downloaded"):
+            return "silent" if self.clock() - began > patience else None
+        has_other = any(other["by"] == TORRENT for other in ways)
+        return "slow" if has_other and not way.get("again") and self.clock() - began > SLOW_AFTER and (job.get("eta_seconds") or 0) > SLOW_LEFT else None
 
     def failed(self, conn: sqlite3.Connection, row: sqlite3.Row, error: str) -> None:
         way, ways = json.loads(row["way"]), json.loads(row["ways"])
@@ -297,9 +336,11 @@ class Follower:
             values["not_before"] = None if len(ways) > 1 else self.clock() + AGAIN_SECONDS
         elif error in ("silent", "not_found") and way["by"] == TORRENT and not way.get("again"):
             later.append({**way, "again": True})
+        elif error == "slow":
+            later.insert(0, {**way, "again": True, "is_slow": True})
         if not ways and later and row["created_at"] > catalogues.stamp(self.clock() - LONGEST_SECONDS):
             ways, later = later, []
-            values["not_before"] = values.get("not_before") or self.clock() + LATER_SECONDS
+            values["not_before"] = values.get("not_before") or (None if ways[0].get("is_slow") else self.clock() + LATER_SECONDS)
         self.change(conn, row, **values, ways=json.dumps(ways, ensure_ascii=False), later=json.dumps(later, ensure_ascii=False))
         if not ways:
             self.end(conn, row, "failed", error)
@@ -319,6 +360,9 @@ class Follower:
         work = json.loads(row["work"])
         if way["by"] == SOURCE_Z:
             found = self.at_source_z(conn, user, work)
+            if isinstance(found, float):
+                self.change(conn, row, not_before=self.clock() + found)
+                return
             if isinstance(found, str):
                 if found == "no_downloads_left":
                     self.change(conn, row, way=json.dumps(way), ways=json.dumps(rest, ensure_ascii=False))
@@ -345,7 +389,7 @@ class Follower:
     def transfers(self, conn: sqlite3.Connection) -> int:
         return conn.execute("SELECT count(*) FROM orders WHERE state='coming' AND arrival_id IS NOT NULL AND json_extract(way,'$.by') IN (?,?)", (TORRENT, PACKAGE)).fetchone()[0]
 
-    def at_source_z(self, conn: sqlite3.Connection, user, work: dict[str, Any]) -> dict[str, Any] | str:
+    def at_source_z(self, conn: sqlite3.Connection, user, work: dict[str, Any]) -> dict[str, Any] | str | float:
         client, limit = self.api.legacy_client_id(user), self.api.live_limit_of(conn, user)
         most = int(self.api.setting(conn, "upload_max_bytes", self.api.GiB) or self.api.GiB)
         conn.rollback()
@@ -358,6 +402,9 @@ class Follower:
         author = doors.family_of(next(iter(catalogues.NAMES.split(work["author"])), ""))
         title = doors.TAIL.sub("", work["title"]) or work["title"]
         status, answer = self.service.call(client, "GET", f"/api/live/search?{urllib.parse.urlencode({'q': f'{title} {author}'.strip()[:180]})}", seconds=arrivals.FILE_SECONDS)
+        pause = answer.get("retry_after")
+        if status == 429 and isinstance(pause, (int, float)) and pause <= LONGEST_PAUSE:
+            return max(1.0, float(pause))
         rows = answer.get("rows")
         if status != 200 or not isinstance(rows, list):
             return "unavailable"
