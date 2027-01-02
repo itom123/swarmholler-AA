@@ -118,8 +118,9 @@ class ProQuestLiveTests(SignedInTestCase):
         self.live.search("synthetic")
         captured = {}
 
-        def fake(doc_id, target, *, timeout, should_stop=None, progress_cb=None):
+        def fake(doc_id, target, *, timeout, should_stop=None, progress_cb=None, metadata=None):
             captured["doc"] = doc_id
+            captured["metadata"] = metadata
             if progress_cb:
                 progress_cb(0, 0)
             Path(target).write_bytes(b"%PDF-1.4\n" + b"0" * 64 + b"\n%%EOF\n")
@@ -131,6 +132,23 @@ class ProQuestLiveTests(SignedInTestCase):
         self.assertEqual((got["extension"], got["pages"], got["name"]), ("pdf", 3, "Only for Readers - Example, Ada; Fixture, Ben.pdf"))
         self.assertEqual(got["sha256"], hashlib.sha256(file).hexdigest())
         self.assertEqual(captured["doc"], "2002")
+        self.assertEqual(captured["metadata"]["title"], "Only for Readers")
+
+    def test_a_read_only_epub_is_published_as_epub(self):
+        import zipfile
+        self.live.search("synthetic")
+
+        def fake(doc_id, target, **kwargs):
+            with zipfile.ZipFile(target, "w") as book:
+                book.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                book.writestr("META-INF/container.xml", b"<container/>")
+                book.writestr("OEBPS/content.opf", b"<package/>")
+            return {"pages": 2, "extension": "epub"}
+
+        self.live.capture = fake
+        got = self.live.download("2002", self.root / "got")
+        self.assertEqual((got["extension"], got["pages"], got["name"]), ("epub", 2, "Only for Readers - Example, Ada; Fixture, Ben.epub"))
+        self.assertTrue(Path(got["path"]).read_bytes().startswith(b"PK"))
 
     def test_the_admin_check_asks_the_site(self):
         self.assertIsNone(self.live.admin_check()["health"]["error"])

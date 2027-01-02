@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import zipfile
+import xml.etree.ElementTree as ET
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -47,12 +49,14 @@ class SiteWithPages(ProQuestSite):
                 handler.send(200, SIGN_IN, "text/html")
                 return
             if (query.get("docID") or [""])[0] == "2004":
+                port = handler.server.server_address[1]
                 epub_html = """<!doctype html><title>EPUB Reader fixture</title>
 <style>html,body{margin:0}.epub-container{width:1040px;height:842px;overflow:hidden;background:#fff}iframe{width:1040px;height:842px;border:0;display:block}</style>
 <div id="pageInfo"><span class="pageno-status">Page 1 of 3</span><span class="current ga_reader_toolbar_page_location_btn">1</span><span class="endPage"> / 3</span></div>
 <button id="prevPage" disabled>Previous</button><button id="nextPage">Next</button>
 <div class="epub-container"><iframe id="epubjs-view-fixture"></iframe></div>
 <script>
+const baseUrl = 'http://127.0.0.1:""" + str(port) + """/lib/example/epubfs/2004/OPS/chapter.xhtml';
 const labels = ['EPUB fixture page 1', 'EPUB fixture page 2', 'EPUB fixture page 3'];
 let current = 0;
 const info = document.querySelector('.current');
@@ -67,7 +71,7 @@ function render() {
   next.disabled = current === labels.length - 1;
   previous.className = previous.disabled ? 'disabled' : '';
   next.className = next.disabled ? 'disabled' : '';
-  frame.srcdoc = '<!doctype html><body style="margin:0;padding:80px;background:#fff;font:40px sans-serif"><h1>' + labels[current] + '</h1></body>';
+  frame.srcdoc = '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><base href="' + baseUrl + '"><title>EPUB Fixture Chapter</title></head><body><h1>' + labels[current] + '</h1></body></html>';
 }
 previous.addEventListener('click', () => { if (current > 0) { current -= 1; render(); } });
 next.addEventListener('click', () => { if (current < labels.length - 1) { current += 1; render(); } });
@@ -170,12 +174,26 @@ def main() -> int:
                     obj = reference.get_object()
                     dimensions.add((obj.get("/Width"), obj.get("/Height")))
             assert dimensions == {(900, 1350)}, dimensions
-            epub_capture = run(folder, "scrape", "--id", "2004", "--out", str(folder / "epub.pdf"))
-            assert epub_capture["pages"] == 3, epub_capture
-            assert epub_capture["capture_mode"] == "epub-screenshots", epub_capture
+            epub_capture = run(folder, "scrape", "--id", "2004", "--out", str(folder / "epub.epub"), "--title", "Only for Readers", "--author", "Ada Example; Ben Fixture", "--publisher", "Example Press", "--language", "eng", "--isbn", "9780000000001", "--date", "2024")
+            assert epub_capture["extension"] == "epub" and epub_capture["capture_mode"] == "epub-rebuild", epub_capture
+            assert epub_capture["pages"] == 1 and epub_capture["reader_total_pages"] == 3, epub_capture
             assert epub_capture["last_label"] == "3" and epub_capture["end_reason"] == "next-disabled", epub_capture
-            epub_reader = PdfReader(str(folder / "epub.pdf"))
-            assert len(epub_reader.pages) == 3, len(epub_reader.pages)
+            with zipfile.ZipFile(folder / "epub.epub") as archive:
+                names = set(archive.namelist())
+                assert {"mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/chapter.xhtml"} <= names, names
+                assert archive.read("mimetype") == b"application/epub+zip"
+                assert archive.testzip() is None
+                opf = ET.fromstring(archive.read("OEBPS/content.opf"))
+                dc = "{http://purl.org/dc/elements/1.1/}"
+                assert opf.find(".//" + dc + "title").text == "Only for Readers"
+                assert [node.text for node in opf.findall(".//" + dc + "creator")] == ["Ada Example", "Ben Fixture"]
+                assert opf.find(".//" + dc + "publisher").text == "Example Press"
+                assert opf.find(".//" + dc + "language").text == "en"
+                assert {node.text for node in opf.findall(".//" + dc + "identifier")} >= {"urn:proquest:2004", "9780000000001"}
+                for item in opf.findall(".//{http://www.idpf.org/2007/opf}manifest/{http://www.idpf.org/2007/opf}item"):
+                    assert "OEBPS/" + item.attrib["href"] in names, item.attrib
+                for name in ("OEBPS/nav.xhtml", "OEBPS/chapter.xhtml"):
+                    ET.fromstring(archive.read(name))
             site.session = "two"
             run(folder, "search", "--query", "synthetic", code=3)
             assert run(folder, "renew")["signed_in"]
