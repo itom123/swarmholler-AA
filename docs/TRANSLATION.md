@@ -137,7 +137,7 @@ No rule knows every book. Thus `fit.js` looks at each page after it is set, befo
 
 1. Does a line lie on another line? A small touch is permitted (`CLASH`).
 2. If yes, each paragraph that is concerned is set again in its own place, in the room that its original had.
-3. If two paragraphs share a printed row, they are set together in their common room, with the size of the longer one.
+3. If two paragraphs share a printed row, they are set together in their common room, with the size of the longer one. This room ends at the lowest row of the two, also if the paragraph that comes last ends higher.
 4. If the words of one paragraph stand in the room of another, beside its lines, and the new lines of the other lie on them, the two are also set together. An example is the start of a row before a formula, or a label beside a list of names. A third paragraph that they then touch joins them if it stands completely in their room. If not, this step is taken back.
 5. If a paragraph still does not fit, it stays in the original. The rest of the page is translated. The paragraph with the least text gives way first.
 
@@ -164,6 +164,8 @@ Some text layers give one row in pieces that lie a little over each other, or wi
 - `moveLines` moves a row by the distance of the piece that gave the row its height. If more than one piece has this height, the longest one counts. In a crooked row each piece has its own height and its own distance. The height of one piece with the distance of another puts the row beside its ink, and the eraser misses it.
 
 A row whose part of the translation is empty also stays in the original. `cutAt` prefers a cut at a comma, so two cuts can come to the same comma. `sharesOf` then makes the cuts of this sentence between paragraphs of the page without this preference (`cutterOf`), and each row gets its words.
+
+If the heights of the rows in a scan are not reliable, `evenHeights` in `flow.js` finds the size of the type from the width of each row and its letters. A text layer with missing words, or with words in the wrong row, has rows that are too wide for their letters. Their type became up to two times too large. Thus a size from the width that is higher than the distance to the nearest row permits (`SOLID`) is made smaller until it fits. It does not become smaller than the height that the engine gives.
 
 A single line that starts very far from the left edge of its column (`INDENT`) keeps its own left edge (`withInset`). If not, a row of a narrow text at the side is set over the text at its left.
 
