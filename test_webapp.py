@@ -166,6 +166,12 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(ask(words=["glass  towns"]), (200, found))
             self.assertEqual(asked.call_count, 1)
             self.assertEqual(asked.call_args.args[2].wordings, ("glass towns",))
+            self.enterContext(patch.dict(self.server.app.manycopies.config.flags, {"search_enabled": True}))
+            ask(words=["glass towns"], is_local=True)
+            self.assertIsNone(asked.call_args.args[1])
+            self.assertEqual(asked.call_count, 2)
+            ask(words=["glass doors"])
+            self.assertIsNotNone(asked.call_args.args[1])
         with patch.object(webapp.wide_search, "wide", side_effect=webapp.wide_search.Busy):
             self.assertEqual(ask(words=["other"])[0], 429)
 

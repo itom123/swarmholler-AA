@@ -115,6 +115,19 @@ A page has at most 5 MB, a load has 15 seconds, and a day has 20 pages for each 
 
 In the trial of 2 January 2027, the library kept six of six pages of museums about Ayoung Kim in 4 to 6 seconds each. An agent then answered from them with the line, the page and the address of each source.
 
+## The library suggests by itself
+
+Once a week, the page Reading can have an answer that no agent gave. The library looks for it alone, while [nobody uses it](TRAFFIC.md), and only in its own catalogues: nothing leaves this computer. There are two kinds, and they take turns:
+
+- **Cited in the books you read.** The library reads the bibliographies and the footnotes of the books that the member read or marked. A work that two or more of these books cite comes first. Then come works of authors that one of the books names on eight pages or more, in turns from book to book and at most two of one author. Only works that the library does not have, and that can come now, are there. The reason under the pointer names the books that cite the work.
+- **More on a topic.** The library remembers for 90 days what the agents of a member searched in the catalogues, and which works they saw. It asks again. If the topic is still thin in the library, and two or more new works can come now, they are there. If the library has become deep enough, it forgets the topic.
+
+A suggestion has two to six pale covers. Nothing comes without a press. The same work is suggested once.
+
+**The library learns how often.** The next suggestion waits until the member saw the last one. Each week there is at most one. If a member adds nothing from three in a row, the time doubles, and then again with each one, up to 16 weeks. A suggestion that the member removes counts as two. One added book brings the weekly rhythm back. A member who was not here for 30 days gets none.
+
+In a try with the real shelves on 2 January 2027, the 21 books that one member had read gave four works that two of them cite, and all four could come. The reader of bibliographies needs 0.1 to 1.4 seconds for a book.
+
 ## The rules
 
 - **A line must stand in its book.** The library looks for each line of an answer in the book before it takes the answer. If one line does not stand there, it refuses the whole answer and tells the agent which one. A book from outside needs a line that `look_beyond` gave.
@@ -137,6 +150,8 @@ A key has the form `ba_` and 43 signs. The library shows it once, and keeps only
 | `babel/desk_answers.py` | The answers on the shelf |
 | `babel/catalogues.py` | The search of all catalogues: what is here, what is on its way, and the works that are kept (table `found_works`) |
 | `babel/orders.py` | The orders: the copies of a work in their order, the follower that tries one after the other, and the limits (tables `orders` and `way_results`) |
+| `babel/growth.py`, `babel/growth_lane.py` | The suggestions: gaps, footnotes, and their rhythm (tables `topics` and `suggestions`). `BABEL_GROWTH=0` stops them. |
+| `babel/citations.py` | The works that a book cites, from the usual forms of bibliographies and footnotes in Latin letters, Chinese and Korean. It reads books, not articles. |
 | `babel/web_pages.py` | The kept web pages: the text of a page, its details, and the article |
 | `web_page.py` | The load in the catalogue service: address, `robots.txt`, limits. Its address `/page` answers this computer only. |
 | `wide_search.py`, `book_names.py` | The search in the catalogue service: wordings, works, ranking and states. Its address `/wide` answers this computer only. |
@@ -154,4 +169,4 @@ claude mcp add --scope user --transport http library https://<library>/api/v2/mc
 claude mcp list
 ```
 
-Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_babel_web_pages.py`, `test_web_page.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.
+Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_babel_web_pages.py`, `test_babel_growth.py`, `test_babel_citations.py`, `test_web_page.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.

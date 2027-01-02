@@ -171,10 +171,23 @@ def from_the_deep_index(context, conn: sqlite3.Connection, user, said: dict[str,
     return more
 
 
-def search(context, conn: sqlite3.Connection, user, said: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[dict[str, Any], str | None]]]:
-    most, wanted = int(context.setting(conn, "upload_max_bytes", context.GiB) or context.GiB), {**said, "limit": max(SEEN, said["limit"]), "least": least_seeds(conn)}
-    failures = lessons(conn)
+def limits(context, conn: sqlite3.Connection) -> tuple[int, int, dict[str, int]]:
+    said = int(context.setting(conn, "upload_max_bytes", context.GiB) or context.GiB), least_seeds(conn), lessons(conn)
     conn.rollback()
+    return said
+
+
+def fresh(context, conn: sqlite3.Connection, user, holdings: Holdings, said: dict[str, Any]) -> list[dict[str, Any]]:
+    most, least, failures = limits(context, conn)
+    works = [learned(fitting(work, most), failures) for work in ask(context, user, {**said, "least": least, "is_local": True})["works"]]
+    found = [work for work in works if work["state"] == READY and work["found_by"] and not holdings.book(work) and not holdings.is_coming(work)]
+    conn.rollback()
+    return found
+
+
+def search(context, conn: sqlite3.Connection, user, said: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[dict[str, Any], str | None]]]:
+    most, least, failures = limits(context, conn)
+    wanted = {**said, "limit": max(SEEN, said["limit"]), "least": least}
     answer = ask(context, user, wanted)
     if user["may_look_beyond"] and sum(map(is_good, answer["works"])) < GOOD:
         more = from_the_deep_index(context, conn, user, said)

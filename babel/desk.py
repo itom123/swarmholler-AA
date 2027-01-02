@@ -21,6 +21,7 @@ import desk_answers
 import desk_books
 import desk_keys
 import doors
+import growth
 import orders
 import traffic
 import web_pages
@@ -39,7 +40,7 @@ KEPT_ROWS, KEPT_HOURS = 400, 24 * 3650
 SEARCH_SECONDS = 2 * book_pages.SECONDS
 NOTHING = "No page has these words. Try other words for the same thing, fewer words in one wording, or a star for the ending: fail*."
 THIN = "Few books here treat the first wording. If it is the topic of the question, tell the member that the library is thin here, and ask search_catalogues."
-DEEP, DEPTH_SECONDS, LONGEST_NAME = 4, 0.3, 4
+LONGEST_NAME = 4
 NAME_WORD = re.compile(r"[^\W\d_][\w'’-]*")
 SOME = "No page has all the words of a wording. These pages have most of them."
 ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -170,18 +171,6 @@ def is_a_name(wording: str) -> bool:
     return 1 < len(words) <= LONGEST_NAME and all(word[0].isupper() for word in words)
 
 
-def depths(data: Path, named: dict[str, Kept], wordings: list[str]) -> dict[str, int]:
-    found: dict[str, int] = {}
-    with contextlib.closing(book_pages.connect(data, True)) as index:
-        book_pages.in_time(index, DEPTH_SECONDS)
-        search = book_pages.Search(index, named)
-        with contextlib.suppress(sqlite3.OperationalError):
-            for wording in wordings:
-                if not book_pages.is_line(wording):
-                    found[wording] = search.depth(wording)
-    return found
-
-
 def printed_in(data: Path, places: list[tuple[Kept, int]]) -> dict[str, dict[str, int]]:
     if not places:
         return {}
@@ -201,8 +190,8 @@ def find_lines(call: Call, said: dict[str, Any]) -> dict[str, Any]:
         kept = named[one.sha256]
         find = book_pages.told(one, kept.row["id"], kept.extension)
         lines.append({**desk_books.card(kept), kept.place: one.number, **printed.get(one.sha256, {}), "line": plain(one.line), "pages_with_it": one.count, **({"found_by": wording} if len(wordings) > 1 else {}), "address": address(call, kept.row["id"], find)})
-    depth = depths(call.data, named, wordings) if book_pages.is_made(call.data) and not said.get("book") else {}
-    is_thin = depth.get(wordings[0], DEEP) < DEEP
+    depth = desk_books.depths(call.data, named, wordings) if book_pages.is_made(call.data) and not said.get("book") else {}
+    is_thin = depth.get(wordings[0], desk_books.DEEP) < desk_books.DEEP
     note = " ".join(filter(None, (NOTHING if not lines else "" if is_whole else SOME, THIN if is_thin else "")))
     return {"lines": lines, **({"depth": depth} if depth else {}), **({"thin": True} if is_thin else {}), **({"note": note} if note else {})}
 
@@ -252,6 +241,7 @@ def search_catalogues(call: Call, said: dict[str, Any]) -> dict[str, Any]:
     if not asked["words"] and not asked["author"]:
         raise Missing('Give "words" or "author".')
     answer, found = catalogues.search(call.context, call.conn, call.user, asked)
+    growth.remember(call.conn, call.user["id"], asked, [catalogues.name_of(work) for work, _ in found], call.context.now_iso())
     works = [catalogues.told(work, {"book": book, "address": address(call, book)} if book else None) for work, book in found]
     note = catalogues.note_of(answer, works)
     return {"works": works, "count": answer["count"], "asked": answer["asked"], "silent": answer["silent"], **({"note": note} if note else {})}
@@ -549,6 +539,7 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
     elif (method, what, bool(name)) == ("DELETE", "answers", True):
         if not desk_answers.remove(conn, user["id"], name):
             raise missing
+        growth.removed(conn, user["id"], name, now)
     elif (method, what, name) == ("POST", "agents", ""):
         said = handler.read_json(MOST_SETTINGS)
         if not isinstance(said.get("name"), str) or not all(isinstance(said.get(leave, False), bool) for leave in desk_keys.LEAVES):

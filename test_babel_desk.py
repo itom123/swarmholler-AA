@@ -287,13 +287,13 @@ class Books(Members):
             found = self.call("find_lines", words=["glass towns", "flood", "lanterns"])
             self.assertEqual((found["depth"], found["thin"]), ({"glass towns": 3, "flood": 3, "lanterns": 0}, True))
             self.assertIn("search_catalogues", found["note"])
-            with patch.object(desk, "DEEP", 3):
+            with patch.object(desk_books, "DEEP", 3):
                 found = self.call("find_lines", words=["glass towns"])
                 self.assertEqual((found["depth"], "thin" in found, "note" in found), ({"glass towns": 3}, False, False))
                 self.assertTrue(self.call("find_lines", words=["glass ruined"])["thin"])
                 self.assertNotIn("thin", self.call("find_lines", words=["glass hands flood"]))
                 self.assertNotIn("depth", self.call("find_lines", words="glass towns", book=HARBOUR))
-            with patch.object(desk, "DEPTH_SECONDS", -1), patch.object(book_pages, "STEPS", 1):
+            with patch.object(desk_books, "DEPTH_SECONDS", -1), patch.object(book_pages, "STEPS", 1):
                 self.assertNotIn("thin", self.call("find_lines", words="glass towns"))
         finally:
             with contextlib.closing(book_pages.connect(Path(self.tmp))) as index:

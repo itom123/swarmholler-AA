@@ -766,15 +766,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json_error(400, str(exc))
         least = args.get("least")
         least = least if isinstance(least, int) and 1 <= least <= 50 else wide_search.READY_SEEDS
-        found = self.app.wide.get((asked, least))
+        is_local = args.get("is_local") is True
+        found = self.app.wide.get((asked, least, is_local))
         if found is None:
             try:
-                found = wide_search.wide(self.app.search, self._copies_of(asked), asked, least)
+                found = wide_search.wide(self.app.search, None if is_local else self._copies_of(asked), asked, least)
             except wide_search.Busy:
                 return self._json_error(429, "The library is searching for others. Try again in a moment.")
             LOG.info("wide search works=%s silent=%s seconds=%s", found["count"], ",".join(found["silent"]), found["seconds"])
             if not found["silent"] and all(work["reason"] != "not_checked" for work in found["works"]):
-                self.app.wide.put((asked, least), found)
+                self.app.wide.put((asked, least, is_local), found)
         return self._json(found)
 
     def _page(self, args):

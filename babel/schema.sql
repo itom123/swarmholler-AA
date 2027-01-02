@@ -979,6 +979,26 @@ CREATE TABLE IF NOT EXISTS answers (
 
 CREATE INDEX IF NOT EXISTS answers_user ON answers(user_id, created_at);
 
+CREATE TABLE IF NOT EXISTS topics (
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name     TEXT NOT NULL,
+  asked    TEXT NOT NULL CHECK (json_valid(asked) AND json_type(asked) = 'object'),
+  shown    TEXT NOT NULL CHECK (json_valid(shown) AND json_type(shown) = 'array'),
+  asked_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, name)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS suggestions (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('gap', 'footnotes')),
+  works      TEXT NOT NULL CHECK (json_valid(works) AND json_type(works) = 'array'),
+  made_at    TEXT NOT NULL,
+  removed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS suggestions_user ON suggestions(user_id, made_at);
+
 CREATE TABLE IF NOT EXISTS traffic (
   id            INTEGER PRIMARY KEY CHECK (id = 1),
   state         TEXT NOT NULL CHECK (state IN ('quiet', 'normal', 'busy', 'protect')),

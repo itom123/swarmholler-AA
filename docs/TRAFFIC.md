@@ -1,6 +1,6 @@
 # One control for the background work
 
-The worker has 16 kinds of background work and the details of new books. Each kind asks `babel/traffic.py` for a ticket before each piece of work: one book, 12 pages of a scan, one cover. It gives the ticket back after the piece. Thus work stops only at clean points, and nothing starts again from the beginning.
+The worker has 17 kinds of background work and the details of new books. Each kind asks `babel/traffic.py` for a ticket before each piece of work: one book, 12 pages of a scan, one cover. It gives the ticket back after the piece. Thus work stops only at clean points, and nothing starts again from the beginning.
 
 ## The four states
 
@@ -24,7 +24,7 @@ The control learns the quiet and the busy hours each day from the last 28 days (
 | 1 `WAITED_FOR` | The book that a member has open, and original pages that a member asked for |
 | 2 `ORDERED` | New books of a member from the last day, up to 40. A larger upload, an import and files from Google Drive have rank 3 |
 | 3 `BETTER` | Details, covers, text of scans, conversions, full text, jackets |
-| 4 `GROWS` | The search for covers and for the works that books mention, old gaps in the details |
+| 4 `GROWS` | The search for covers and for the works that books mention, old gaps in the details, [suggestions](AGENT_DESK.md#the-library-suggests-by-itself) |
 
 - `wanted_books` has the ranks 1 and 2. The control writes it, and each lane takes these books first.
 - Lanes with the same rank take turns: who waits longest goes first.
