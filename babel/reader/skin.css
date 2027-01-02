@@ -812,6 +812,63 @@ body[data-mode='shelf'] #bar-name {
   text-overflow: ellipsis;
 }
 
+#fringe {
+  position: fixed;
+  z-index: 4;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+#fringe button {
+  position: absolute;
+  top: var(--y);
+  width: var(--out);
+  height: var(--high);
+  padding: 0;
+  border: 0;
+  background: linear-gradient(rgb(255 255 255 / 0.22), transparent 1.5px, transparent calc(100% - 1px), rgb(20 22 30 / 0.2)), color-mix(in srgb, var(--tone) 74%, transparent);
+  box-shadow: 0 1px 2.5px rgb(20 22 30 / 0.16);
+  pointer-events: auto;
+  touch-action: none;
+  transition: width 0.2s var(--glide);
+}
+
+#fringe .after {
+  right: 0;
+  border-radius: 3px 0 0 3px;
+}
+
+#fringe .before {
+  left: 0;
+  border-radius: 0 3px 3px 0;
+}
+
+#fringe button::after {
+  position: absolute;
+  inset-block: calc(-1 * var(--pad));
+  width: 30px;
+  content: '';
+}
+
+#fringe .after::after {
+  right: 0;
+}
+
+#fringe .before::after {
+  left: 0;
+}
+
+#fringe [data-up] {
+  width: 30px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #fringe button {
+    transition: none;
+  }
+}
+
 #rb-tablet path {
   transition: opacity 0.2s ease;
 }
@@ -2275,7 +2332,7 @@ input[type='range']:active {
   cursor: grabbing;
 }
 
-body[data-tool] #stage {
+body:is([data-tool], [data-erasing]) #stage {
   cursor: var(--nib, crosshair);
 }
 
@@ -2389,7 +2446,7 @@ body[data-tone='dark'] .dot {
   background-blend-mode: multiply;
 }
 
-body[data-lit] :is(.dot, .cloths button, .kinds .pic, .papers .pic, #lp-board .pic, .styles .pg, .leads canvas, #ip-preview, .this-book canvas, .covers canvas, .notes canvas, .books .sp i, .chips .strip) {
+body[data-lit] :is(.dot, .cloths button, .kinds .pic, .papers .pic, #lp-board .pic, .styles .pg, .leads canvas, #ip-preview, .this-book canvas, .covers canvas, .notes canvas, .books .sp i, .chips .strip, #fringe) {
   --accent: #0a6cff;
   filter: url('#lamplight');
 }

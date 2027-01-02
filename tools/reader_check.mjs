@@ -117,11 +117,12 @@ class Page {
     return this.draw(Array.from({ length: 11 }, (_, k) => from.map((at, side) => at + ((to[side] - at) * k) / 10)))
   }
 
-  async draw(path, rest = 0) {
-    const move = (type, [x, y], more) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...more })
+  async draw(path, rest = 0, button = 'left') {
+    const buttons = button === 'left' ? 1 : 2
+    const move = (type, [x, y], more) => this.send('Input.dispatchMouseEvent', { type, x, y, button, ...more })
     await move('mouseMoved', path[0], { button: 'none' })
-    await move('mousePressed', path[0], { buttons: 1, clickCount: 1 })
-    for (const point of path.slice(1)) await move('mouseMoved', point, { buttons: 1 })
+    await move('mousePressed', path[0], { buttons, clickCount: 1 })
+    for (const point of path.slice(1)) await move('mouseMoved', point, { buttons })
     await wait(rest)
     await move('mouseReleased', path.at(-1), { clickCount: 1 })
   }
@@ -444,7 +445,7 @@ async function desktop() {
     await page.inside((_window, { reader }) => { if (reader.ink.undoStack.length) reader.undo(); if (reader.tool === 'pen') reader.setTool('pen') })
     return [wrong, same('marks after a tap', after, before + 1)]
   })
-  await check('each tool stands in the tray in its ink, is the pointer of a mouse, and leaves only its mark when the mouse rests', async () => {
+  await check('each tool stands in the tray in its ink, pen and eraser are the pointer of a mouse, and a strip or a highlighter that rests is a plain pointer', async () => {
     const wrong = []
     await page.inside((_window, folio) => folio.ui.pokeChrome())
     const tools = await page.inside((_window, folio) => folio.ui.tools.map((button) => button.dataset.tool))
@@ -461,9 +462,9 @@ async function desktop() {
         const [place, small, stage, nib] = [at, ...['#tray-mini .tool', '#stage', '#nib'].map((part) => document.querySelector(part))].map((part) => window.getComputedStyle(part))
         const box = at.getBoundingClientRect()
         const bar = document.getElementById('tray').getBoundingClientRect()
-        return { place: place.backgroundImage.slice(0, 24), small: small.backgroundImage === place.backgroundImage, pointer: /^(-webkit-)?image-set\(url\("data:image\/png/.test(stage.cursor), mark: nib.backgroundImage.slice(0, 5), inside: box.top >= bar.top, old: document.querySelectorAll('.tray-tools canvas').length }
+        return { place: place.backgroundImage.slice(0, 24), small: small.backgroundImage === place.backgroundImage, pointer: /^(-webkit-)?image-set\(url\("data:image\/png/.test(stage.cursor) ? 'picture' : stage.cursor, mark: nib.backgroundImage.slice(0, 4), inside: box.top >= bar.top, old: document.querySelectorAll('.tray-tools canvas').length }
       }, tool)
-      wrong.push(...same(tool, JSON.stringify(seen), JSON.stringify({ place: 'url("data:image/svg+xml,', small: true, pointer: true, mark: 'url("', inside: true, old: 0 })))
+      wrong.push(...same(tool, JSON.stringify(seen), JSON.stringify({ place: 'url("data:image/svg+xml,', small: true, pointer: tool === 'strip' ? 'default' : 'picture', mark: tool === 'strip' ? 'none' : 'url(', inside: true, old: 0 })))
     }
     await page.inside((_window, { reader }) => { if (reader.tool !== 'pen') reader.setTool('pen') })
     const end = Date.now() + SLOW_MS
@@ -473,6 +474,10 @@ async function desktop() {
     const rests = await page.until('the mark of a mouse that rests', (window, _folio, held) => { const { length } = window.getComputedStyle(window.document.getElementById('stage')).cursor; return length < held / 3 && length }, { ms: SLOW_MS, inside: true, values: [held] })
     await stir()
     if (await pointer() <= rests) wrong.push('the pen does not come back')
+    await page.inside((_window, { reader }) => { reader.setTool('yellow') })
+    await stir()
+    await page.until('a plain pointer for a highlighter that rests', (window) => window.getComputedStyle(window.document.getElementById('stage')).cursor === 'default', { ms: SLOW_MS, inside: true })
+    await page.inside((_window, { reader }) => { reader.setTool('pen') })
     await page.picture('tools')
     await page.inside((_window, { reader }) => { reader.setTool('pen'); reader.setTool('pen') })
     return wrong
@@ -493,6 +498,22 @@ async function desktop() {
     const left = await count()
     await page.inside((_window, { reader }) => reader.setTool(reader.tool))
     return [same('strokes', written, before + 1), same('the tool', tool, 'pen'), same('strokes after the eraser', left, before)]
+  })
+  await check('the right button of a mouse erases with each tool and without one, and turns no page', async () => {
+    const see = () => page.inside((_window, { reader }) => [[...reader.ink.marks.values()].flat().length, reader.tool, JSON.stringify(reader.spreadPages())])
+    const hold = (tool) => page.inside((_window, { reader }, tool) => { if (reader.tool !== tool) reader.setTool(tool ?? reader.tool) }, tool)
+    const before = await see()
+    const wrong = []
+    for (const tool of ['pen', null]) {
+      await hold('pen')
+      await page.draw(Array.from({ length: 30 }, (_, k) => [600 + 6 * k, 460 + 25 * Math.sin(k / 5)]))
+      await hold(tool)
+      wrong.push(...same('a line', (await see())[0], before[0] + 1))
+      await page.draw([[690, 400], [690, 520]], 0, 'right')
+      const [left, held, pages] = await see()
+      wrong.push(...same(`strokes after the right button with ${tool}`, left, before[0]), ...same('the tool', held, tool), ...same('the pages', pages, before[2]))
+    }
+    return wrong
   })
   await check('strips lie on their lines and stand out at the edge, Remove takes one off, its label closes, and undo brings it back', async () => {
     const wrong = []
@@ -1449,7 +1470,7 @@ async function phone() {
     await page.picture('phone-epub')
     return wrong
   })
-  await check('on a phone, a new strip shows the edge once, a slow drag shows it again, and a quick one turns the page', async () => {
+  await check('on a phone, a new strip shows the edge once, a slow drag shows it again, a quick one turns the page, and the note at the edge leads back', async () => {
     const looks = (what, on) => page.until(what, (_window, { reader }, on) => reader.isLooking === on && Math.abs(reader.pan.x - reader.panTarget.x) < 0.02, { inside: true, values: [on] })
     await page.inside((_window, { reader }) => reader.goToPage(19))
     await page.until('page 19', (_window, { reader }) => reader.pageHere() === 19, { ms: SLOW_MS, inside: true })
@@ -1471,7 +1492,14 @@ async function phone() {
     const before = await page.inside((_window, { reader }) => reader.pageHere())
     await page.swipe([320, 420], [90, 420], 110)
     await page.until('the next page', (_window, { reader }, before) => reader.pageHere() === before + 1 && !reader.flights.length, { ms: SLOW_MS, inside: true, values: [before] })
-    return [same('the strip', once.films, 'tab'), same('at the edge', [once.tabs, again.tabs], [1, 1]), same('after the turn', (await page.strips()).isLooking, false)]
+    const turned = (await page.strips()).isLooking
+    const notes = (what, place, count) => page.until(what, (window, _folio, place, count) => window.document.querySelectorAll(`#fringe .${place}`).length === count, { ms: SLOW_MS, inside: true, values: [place, count] })
+    await notes('the note of an earlier page at the left edge', 'before', 1)
+    await page.picture('phone-notes')
+    await page.tap('the note at the edge', (window) => window.document.querySelector('#fringe .before'), { inside: true })
+    await page.until('the page of the note', (_window, { reader }) => reader.pageHere() === 19 && !reader.flights.length, { ms: SLOW_MS, inside: true })
+    await notes('the note at the edge of its own page', 'after', 1)
+    return [same('the strip', once.films, 'tab'), same('at the edge', [once.tabs, again.tabs], [1, 1]), same('after the turn', turned, false)]
   })
   await check('original pages open on the other device with their mark, and fill the phone', async () => {
     await page.visit(`/read/${items.designed.id}`)

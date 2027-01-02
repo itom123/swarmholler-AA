@@ -10,9 +10,10 @@ const DEGREE = Math.PI / 180
 const UPRIGHT = Math.PI / 2
 const LARGEST = 120
 const RESTS_MS = 1400
-const [LEAST, THIN] = [2.4, 2.4]
+const LEAST = 2.4
 const ERASER = 0.018
-const STRIP = { wide: 46, least: 9, most: 26 }
+const PLAIN = { isPlain: true }
+const ERASER_STEP = 0.5
 
 const hasNoCursor = /iPad|Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1
 const forceOf = ({ pointerType, pressure }) => (pointerType === 'pen' ? Math.max(0.02, pressure || 0) : null)
@@ -52,25 +53,28 @@ const isDark = ([r, g, b]) => 0.3 * r + 0.59 * g + 0.11 * b < 110
 
 function markOf(tool, wide, isNight, settings) {
   if (tool === 'eraser') return { shape: 'ring', across: 2 * ERASER * settings.get('eraser').size * wide, fill: 'rgba(255,255,255,.26)', line: 0.5 }
-  const { w, c, tip } = makeStroke(tool, settings)
-  if (tip === 'chisel') return { shape: 'edge', across: w * wide, thin: THIN, fill: settings.markerColor(tool).ui, line: 0.18 }
+  if (TOOL_KIND[tool] === 'marker') return null
+  const { w, c } = makeStroke(tool, settings)
   return { shape: 'dot', across: Math.max(LEAST, w * wide), fill: `rgb(${isNight && isDark(c) ? lighter(c, 0.62) : c})`, line: 0.18 }
 }
 
 export function pictureOf(tool, wide, { isAlone = false, isNight = false } = {}, settings = inkSettings) {
-  if (tool === FILM) {
-    const { w } = makeStroke(FILM, settings)
-    const before = STRIP.wide / 2 + 3
-    const mark = { shape: 'film', across: STRIP.wide, thin: Math.min(STRIP.most, Math.max(STRIP.least, w * wide)), fill: `${settings.markerColor(FILM).ui}9e`, line: 0.3 }
-    return { size: 2 * before, before, mark, cell: null }
-  }
   const mark = markOf(tool, wide, isNight, settings)
-  if (mark.across > LARGEST) return null
-  const half = Math.ceil(mark.across / 2 + 2)
+  if (tool === FILM || (!mark && isAlone)) return PLAIN
+  if (mark?.across > LARGEST) return null
+  const half = mark ? Math.ceil(mark.across / 2 + 2) : 0
   if (isAlone) return { size: 2 * half, before: half, mark, cell: null }
   const before = Math.max(BEFORE, half)
   return { size: before + Math.max(REACH, half), before, mark, cell: cellOf(tool, settings) }
 }
+
+export function* between(from, to, step) {
+  const count = Math.max(1, Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / step))
+  for (let k = 1; k <= count; k += 1) yield [from[0] + ((to[0] - from[0]) * k) / count, from[1] + ((to[1] - from[1]) * k) / count]
+}
+
+const isMac = /Mac/.test(navigator.platform)
+export const isSecond = ({ pointerType, button, ctrlKey }) => pointerType === 'mouse' && (button === 2 || (isMac && button === 0 && ctrlKey))
 
 export function holdTheNib(app) {
   const SET = CSS.supports('cursor', 'image-set(url("a") 1x) 0 0, auto') ? 'image-set' : '-webkit-image-set'
@@ -92,8 +96,10 @@ export function holdTheNib(app) {
   let isResting = false
   let rest = 0
   let before = 0
+  let held = null
+  let wiped = null
 
-  function wear(tool = reader.tool) {
+  function wear(tool = held ?? reader.tool) {
     if (!tool || !reader.isOpen) return
     const wide = reader.d.Wp / reader.worldPerPx(reader.zoomTarget)
     const picture = pictureOf(tool, wide, { isAlone: by === 'pen' || isResting, isNight: app.lighting.dark })
@@ -101,10 +107,11 @@ export function holdTheNib(app) {
     const next = JSON.stringify([picture, scale, !!image])
     if (next === worn) return
     worn = next
-    const drawing = picture && `url("${painted(picture, scale, image)}")`
-    style.setProperty('--nib', picture ? `${SET}(${drawing} ${scale}x) ${picture.before} ${picture.before}, crosshair` : 'crosshair')
-    nib.style.setProperty('--mark', drawing ?? 'none')
-    if (!picture) return
+    const isDrawn = !!picture && !picture.isPlain
+    const drawing = isDrawn && `url("${painted(picture, scale, image)}")`
+    style.setProperty('--nib', isDrawn ? `${SET}(${drawing} ${scale}x) ${picture.before} ${picture.before}, crosshair` : picture ? 'default' : 'crosshair')
+    nib.style.setProperty('--mark', drawing || 'none')
+    if (!isDrawn) return
     before = picture.before
     Object.assign(nib.style, { width: `${picture.size}px`, height: `${picture.size}px` })
   }
@@ -127,6 +134,36 @@ export function holdTheNib(app) {
     const { tool: own } = reader
     reader.tool = tool
     try { down(event) } finally { reader.tool = own }
+  }
+
+  function erase(event) {
+    const { clientX, clientY } = event
+    if (reader.eraseTab?.(clientX, clientY) || !reader.hitPage(clientX, clientY)) return
+    wiped = [clientX, clientY]
+    holding('eraser', event)
+    if (event.pointerType !== 'mouse') return
+    held = 'eraser'
+    document.body.toggleAttribute('data-erasing', true)
+    wear()
+  }
+
+  function wipe({ leaf, front }, event) {
+    const step = ERASER_STEP * ERASER * inkSettings.get('eraser').size * (reader.d.Wp / reader.worldPerPx(reader.zoomTarget))
+    for (const { at } of samplesOf(event, 1000 * (reader.ink.clock ?? 0))) {
+      const to = [at.clientX, at.clientY]
+      for (const [x, y] of between(wiped ?? to, to, Math.max(2, step))) {
+        const hit = reader.hitPage(x, y)
+        if (hit?.leaf === leaf && hit.front === front) reader.ink.eraseAt(hit.page, hit.u, hit.v)
+      }
+      wiped = to
+    }
+    app.invalidate()
+  }
+
+  function putBack() {
+    held = wiped = null
+    document.body.toggleAttribute('data-erasing', false)
+    wear()
   }
 
   function wait(event) {
@@ -165,8 +202,10 @@ export function holdTheNib(app) {
     if (!reader.isOpen || reader.phase !== 'reading') return down(event)
     if (reader.ink) Object.assign(reader.ink, { by: pointerType, clock: timeStamp / 1000 })
     if (pointerType === 'mouse' && reader.tool && button === 1) return holding(null, event)
+    if (isSecond(event) || (pointerType === 'pen' && buttons & ERASING)) return erase(event)
     if (pointerType === 'mouse' && reader.tool && button) return
-    if (pointerType === 'pen' && buttons & ERASING) return holding('eraser', event)
+    wiped = [event.clientX, event.clientY]
+    if (reader.tool === 'eraser' && reader.eraseTab?.(...wiped)) return
     if (pointerType === 'pen' && !reader.tool && !reader.pointers.size) return wait(event)
     down(event)
   }
@@ -180,8 +219,9 @@ export function holdTheNib(app) {
     else if (reader.tool && !event.buttons) wear()
     const { drawing, ink } = reader
     const pointer = reader.pointers.get(pointerId)
-    if (drawing?.mode !== 'ink' || pointerId !== drawing.id || !pointer) return move(event)
+    if (!['ink', 'erase'].includes(drawing?.mode) || pointerId !== drawing.id || !pointer) return move(event)
     Object.assign(pointer, { x: clientX, y: clientY })
+    if (drawing.mode === 'erase') return wipe(drawing, event)
     for (const { at, time } of samplesOf(event, 1000 * ink.clock)) {
       const hit = reader.hitPage(at.clientX, at.clientY)
       if (hit?.page === drawing.page) ink.extend(hit.u, hit.v, forceOf(at), leanOf(at), time / 1000)
@@ -195,6 +235,7 @@ export function holdTheNib(app) {
     wanting = null
     if (reader.ink) reader.ink.clock = event.timeStamp / 1000
     up(event)
+    if (held || wiped) putBack()
   }
 
   hand().then((loaded) => { image = loaded; wear() }, (failure) => console.warn('pointer', failure.message))

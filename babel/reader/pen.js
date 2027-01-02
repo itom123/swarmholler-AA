@@ -1,5 +1,6 @@
 import { drawStroke, InkLayer, inkSettings, pointFactors, TOOL_KIND } from '../js/ink.js'
-import { apart, between, lengthOf, resampled, settled, thinned, Trail } from './curves.js'
+import { apart, between, lengthOf, resampled, thinned, Trail } from './curves.js'
+import { Fair, settled } from './fair.js'
 import { drawn, pulled, ruled, shapeIn } from './shapes.js'
 
 const FEEL = { pen: [0.008, 0.02], touch: [0.02, 0.045], mouse: [0.04, 0.06] }
@@ -181,10 +182,10 @@ function factorsAt(live, [, , force, lean], pace, along) {
 
 function finish(layer, live) {
   if (live.ruler) return { stroke: live.stroke }
-  if (live.shape) return { stroke: live.stroke, hand: flowing(layer, { ...live, stroke: live.hand }, settled(live.path, live.strength)) }
+  if (live.shape) return { stroke: live.stroke, hand: flowing(layer, { ...live, stroke: live.hand }, settled(live.path, live.strength, live.by)) }
   const path = pathOf(live.trail.follow())
   if (path.length < 5) return { stroke: flowing(layer, live, laid(layer, live.stroke)) }
-  const smooth = settled(path, live.strength)
+  const smooth = settled(path, live.strength, live.by)
   const shape = live.strength && shapeIn(path, false)
   const hand = flowing(layer, live, smooth)
   return shape ? { stroke: even(layer, live, live.stroke, drawn(shape, path)), hand } : { stroke: hand }
@@ -242,7 +243,7 @@ export function steadyThePen() {
       const first = [u, v / this.aspect, force ?? 0, lean ?? UPRIGHT]
       const [strength, at] = [live.k, this.clock ?? performance.now() / 1000]
       const [quick, slow] = (FEEL[this.by] ?? FEEL.touch).map((seconds) => strength && seconds * (0.4 + 2 * strength))
-      Object.assign(live, { strength, k: 0, raw: first, trail: new Trail(first, at, { quick, slow }), sure: nowhere(), isFelt: force !== null, usual: USUAL[TOOL_KIND[tool]], sens: inkSettings.get(tool).pressure ?? 0 })
+      Object.assign(live, { strength, k: 0, by: this.by, raw: first, trail: new Trail(first, at, { quick, slow }), fair: new Fair(strength, this.by), sure: nowhere(), isFelt: force !== null, usual: USUAL[TOOL_KIND[tool]], sens: inkSettings.get(tool).pressure ?? 0 })
       arm(this, live, at)
     },
 
@@ -273,10 +274,10 @@ export function steadyThePen() {
         Object.assign(live, { ruler: null, stroke: live.hand, hand: null, sure: nowhere() })
       }
       feelTheForce(live)
-      const { stroke, trail } = live
+      const { stroke, trail, fair } = live
       const from = 2 * live.sure.count - 4
       this.touchLive(from)
-      const line = trail.follow()
+      const line = fair.follow(trail.follow(), trail.sure)
       let { next, count, along, pace, last } = live.sure
       stroke.pts.length = 2 * count
       for (const list of [stroke.wf, stroke.gf]) if (list) list.length = count
@@ -291,7 +292,7 @@ export function steadyThePen() {
         stroke.pts.push(five(point[0]), five(point[1] * this.aspect))
         stroke.wf.push(two(wf))
         stroke.gf?.push(two(gf))
-        if (k < trail.sure) live.sure = { next: k + 1, count: stroke.wf.length, along, pace, last }
+        if (k < fair.sure) live.sure = { next: k + 1, count: stroke.wf.length, along, pace, last }
       }
       live.pred = inPage(this, trail.ahead())
       this.touchLive(from)
