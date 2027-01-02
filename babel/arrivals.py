@@ -377,9 +377,9 @@ class JobService:
     def silence(self) -> float:
         return time.monotonic() - (self.silent_since or time.monotonic())
 
-    def open(self, client: str, method: str, path: str, body: dict | None = None, seconds: float | None = None):
+    def open(self, client: str, method: str, path: str, body: dict | None = None, seconds: float | None = None, more: dict[str, str] | None = None):
         origin = self.api.LEGACY_ORIGIN
-        headers = {"Host": urllib.parse.urlsplit(origin).netloc, "Origin": origin, "X-Swarmholler-Client": client}
+        headers = {"Host": urllib.parse.urlsplit(origin).netloc, "Origin": origin, "X-Swarmholler-Client": client, **(more or {})}
         data = None
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -392,8 +392,8 @@ class JobService:
         except (OSError, http.client.HTTPException) as error:
             raise self.away() from error
 
-    def call(self, client: str, method: str, path: str, body: dict | None = None, seconds: float | None = None) -> tuple[int, dict]:
-        with self.open(client, method, path, body, seconds) as answer:
+    def call(self, client: str, method: str, path: str, body: dict | None = None, seconds: float | None = None, more: dict[str, str] | None = None) -> tuple[int, dict]:
+        with self.open(client, method, path, body, seconds, more) as answer:
             try:
                 payload = json.loads(answer.read())
             except (OSError, http.client.HTTPException, ValueError) as error:

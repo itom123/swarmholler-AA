@@ -24,6 +24,11 @@ def listed(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
         for row in conn.execute(LISTED, (user_id,))]
 
 
+def work_named(conn: sqlite3.Connection, user_id: int, name: str) -> dict[str, Any] | None:
+    finds = (find for answer in listed(conn, user_id) for find in answer["finds"])
+    return next((find["kept"] for find in finds if find.get("work") == name), None)
+
+
 def see(conn: sqlite3.Connection, user_id: int, now: str) -> None:
     conn.execute("UPDATE answers SET seen_at=? WHERE user_id=? AND seen_at IS NULL", (now, user_id))
 

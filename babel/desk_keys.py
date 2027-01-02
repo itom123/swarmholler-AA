@@ -19,11 +19,12 @@ MOST_KEYS = 8
 SEEN_EVERY = timedelta(minutes=1)
 CALLS_A_MINUTE = 90
 LETTERS_A_DAY = 600_000
+LEAVES = {"mayLookBeyond": "may_look_beyond", "mayOrder": "may_order"}
 HOLDER = (
-    "SELECT k.id AS key_id, k.name AS agent, k.last_used_at, k.may_look_beyond, u.* FROM agent_keys k JOIN users u ON u.id=k.user_id "
+    "SELECT k.id AS key_id, k.name AS agent, k.last_used_at, k.may_look_beyond, k.may_order, u.* FROM agent_keys k JOIN users u ON u.id=k.user_id "
     "WHERE k.key_hash=? AND k.revoked_at IS NULL AND u.status='active'"
 )
-LISTED = "SELECT id, name, client, may_look_beyond, created_at, last_used_at FROM agent_keys WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at, id"
+LISTED = "SELECT id, name, client, may_look_beyond, may_order, created_at, last_used_at FROM agent_keys WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at, id"
 
 
 class TooMany(Exception):
@@ -34,7 +35,7 @@ def hash_of(key: str) -> str:
     return hashlib.sha256(key.encode("ascii", "replace")).hexdigest()
 
 
-def add(conn: sqlite3.Connection, user_id: int, name: str, may_look_beyond: bool, now: str) -> tuple[str, str]:
+def add(conn: sqlite3.Connection, user_id: int, name: str, may_look_beyond: bool, now: str, may_order: bool = False) -> tuple[str, str]:
     if not NAME.fullmatch(name) or not name.strip():
         raise ValueError("The name must have 1 to 60 characters.")
     conn.execute("BEGIN IMMEDIATE")
@@ -42,7 +43,7 @@ def add(conn: sqlite3.Connection, user_id: int, name: str, may_look_beyond: bool
         if conn.execute("SELECT count(*) FROM agent_keys WHERE user_id=? AND revoked_at IS NULL", (user_id,)).fetchone()[0] >= MOST_KEYS:
             raise TooMany
         key, key_id = f"ba_{secrets.token_urlsafe(32)}", str(uuid.uuid4())
-        conn.execute("INSERT INTO agent_keys(id,user_id,name,key_hash,may_look_beyond,created_at) VALUES(?,?,?,?,?,?)", (key_id, user_id, name.strip(), hash_of(key), int(may_look_beyond), now))
+        conn.execute("INSERT INTO agent_keys(id,user_id,name,key_hash,may_look_beyond,may_order,created_at) VALUES(?,?,?,?,?,?,?)", (key_id, user_id, name.strip(), hash_of(key), int(may_look_beyond), int(may_order), now))
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -51,11 +52,12 @@ def add(conn: sqlite3.Connection, user_id: int, name: str, may_look_beyond: bool
 
 
 def listed(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
-    return [{"id": row["id"], "name": row["name"], "client": row["client"], "mayLookBeyond": bool(row["may_look_beyond"]), "createdAt": row["created_at"], "lastUsedAt": row["last_used_at"]} for row in conn.execute(LISTED, (user_id,))]
+    return [{"id": row["id"], "name": row["name"], "client": row["client"], "mayLookBeyond": bool(row["may_look_beyond"]), "mayOrder": bool(row["may_order"]), "createdAt": row["created_at"], "lastUsedAt": row["last_used_at"]} for row in conn.execute(LISTED, (user_id,))]
 
 
-def change(conn: sqlite3.Connection, user_id: int, key_id: str, may_look_beyond: bool) -> bool:
-    return conn.execute("UPDATE agent_keys SET may_look_beyond=? WHERE id=? AND user_id=? AND revoked_at IS NULL", (int(may_look_beyond), key_id, user_id)).rowcount == 1
+def change(conn: sqlite3.Connection, user_id: int, key_id: str, may: dict[str, bool]) -> bool:
+    sets = ", ".join(f"{LEAVES[name]}=?" for name in may)
+    return conn.execute(f"UPDATE agent_keys SET {sets} WHERE id=? AND user_id=? AND revoked_at IS NULL", (*map(int, may.values()), key_id, user_id)).rowcount == 1
 
 
 def revoke(conn: sqlite3.Connection, user_id: int, key_id: str, now: str) -> bool:

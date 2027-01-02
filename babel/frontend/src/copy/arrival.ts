@@ -9,4 +9,5 @@ export const ARRIVAL: Record<ArrivalError, string> = {
   off: 'Downloads are turned off',
   interrupted: 'The download was interrupted',
   unavailable: 'The source did not answer',
+  silent: 'Nobody sent this file',
 }

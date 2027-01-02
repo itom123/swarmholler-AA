@@ -55,6 +55,7 @@ import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import paper_api  # noqa: E402
 import paper_index  # noqa: E402
+import orders  # noqa: E402
 import page_reports  # noqa: E402
 import precedent_shelf  # noqa: E402
 import reading_shelf  # noqa: E402
@@ -278,6 +279,7 @@ def live_limit_of(conn: sqlite3.Connection, user) -> int | None:
     return -1 if user["role"] == "admin" else user_live_limit(conn, user["id"])
 
 
+AUDITED = re.compile(r"'([a-z_]+(?:\.[a-z_]+)+)'")
 LIVE_MODES = ("zlive", "manycopies", "proquest")
 
 
@@ -342,51 +344,8 @@ def init_db() -> None:
         d.mkdir(parents=True, exist_ok=True)
     conn = db()
     try:
-        row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_log'").fetchone()
-        if row and "'live.fetch.request'" not in (row["sql"] or ""):
-            conn.executescript(
-                """
-                PRAGMA foreign_keys=OFF;
-                BEGIN IMMEDIATE;
-                ALTER TABLE audit_log RENAME TO audit_log_pre_live;
-                CREATE TABLE audit_log (
-                  id             INTEGER PRIMARY KEY,
-                  actor_user_id  INTEGER REFERENCES users(id) ON DELETE SET NULL,
-                  action         TEXT NOT NULL CHECK (action IN (
-                                   'waitlist.submit', 'waitlist.verify', 'waitlist.approve',
-                                   'waitlist.reject', 'waitlist.reopen',
-                                   'invitation.create', 'invitation.resend', 'invitation.revoke',
-                                   'invitation.use', 'registration.complete',
-                                   'session.login', 'session.logout', 'password.change',
-                                   'password.reset.request', 'password.reset.complete',
-                                   'profile.update', 'email.change.request',
-                                   'email.change.verify', 'email.change.apply',
-                                   'item.upload', 'item.update', 'item.publish',
-                                   'item.unpublish', 'item.delete', 'item.restore',
-                                   'item.suggestion.accept', 'worker.retry',
-                                   'user.bootstrap_admin', 'user.suspend', 'user.reactivate', 'user.grant_admin',
-                                   'user.revoke_admin', 'user.send_reset',
-                                   'item.moderate.unpublish', 'item.moderate.restore_public',
-                                   'item.moderate.remove', 'settings.update',
-                                   'outbox.retry', 'outbox.cancel', 'database.backup',
-                                   'database.write',
-                                   'live.fetch.request', 'live.fetch.ready', 'live.fetch.failed',
-                                   'live.settings.update', 'live.cache.clear'
-                                 )),
-                  target_type    TEXT,
-                  target_id      TEXT,
-                  detail_json    TEXT NOT NULL DEFAULT '{}'
-                                 CHECK (json_valid(detail_json) AND json_type(detail_json) = 'object'),
-                  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                );
-                INSERT INTO audit_log(id, actor_user_id, action, target_type, target_id, detail_json, created_at)
-                  SELECT id, actor_user_id, action, target_type, target_id, detail_json, created_at FROM audit_log_pre_live;
-                DROP TABLE audit_log_pre_live;
-                COMMIT;
-                PRAGMA foreign_keys=ON;
-                """
-            )
         schema = SCHEMA_PATH.read_text(encoding="utf-8")
+        _widen_audit_log(conn, schema)
         reading_shelf.move_to_files(conn, schema)
         is_new = not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_cuts'").fetchone()
         conn.executescript(schema)
@@ -398,6 +357,7 @@ def init_db() -> None:
         _add_scan_mark(conn)
         _add_column(conn, "cover_searches", "is_named", "INTEGER NOT NULL DEFAULT 0 CHECK (is_named IN (0, 1))")
         _add_column(conn, "reading_room_remote_files", "resource_key", "TEXT")
+        _add_column(conn, "agent_keys", "may_order", "INTEGER NOT NULL DEFAULT 0 CHECK (may_order IN (0, 1))")
         _add_column(conn, "tablet_keys", "can_send", "INTEGER NOT NULL DEFAULT 0 CHECK (can_send IN (0, 1))")
         _migrate_reading_room_schema(conn)
         conn.executescript(schema)
@@ -534,6 +494,17 @@ def _leave_known_pages(conn: sqlite3.Connection) -> None:
         "INSERT OR IGNORE INTO page_cuts(sha256,status,reason,available_at,created_at,finished_at) "
         "SELECT DISTINCT sha256,'whole','looked at by hand',?1,?1,?1 FROM item_files WHERE extension='pdf'", (now,))
     conn.commit()
+
+
+def _widen_audit_log(conn: sqlite3.Connection, schema: str) -> None:
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_log'").fetchone()
+    wanted = re.search(r"CREATE TABLE IF NOT EXISTS audit_log \(.*?\n\);", schema, re.S)
+    if not row or not wanted or set(AUDITED.findall(wanted[0])) <= set(AUDITED.findall(row["sql"] or "")):
+        return
+    columns = "id, actor_user_id, action, target_type, target_id, detail_json, created_at"
+    conn.executescript(
+        f"PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE; ALTER TABLE audit_log RENAME TO audit_log_before; {wanted[0]} "
+        f"INSERT INTO audit_log({columns}) SELECT {columns} FROM audit_log_before; DROP TABLE audit_log_before; COMMIT; PRAGMA foreign_keys=ON;")
 
 
 def _add_scan_mark(conn: sqlite3.Connection) -> None:
@@ -1347,6 +1318,7 @@ class _ModuleContext:
 
 HERE = _ModuleContext()
 FOLLOWER = arrivals.Follower(HERE)
+ORDERS = orders.Follower(HERE, FOLLOWER)
 STORING_REFUSALS = {
     "unreadable": (415, "unsupported_type", "That file could not be read as the chosen format.", "bad_type"),
     "too_large": (413, "file_too_large", "That file is larger than the limit.", "too_large"),
@@ -2986,11 +2958,13 @@ def run_server():
     port = int(os.environ.get("BABEL_BIND_PORT", "8750"))
     httpd = LibraryServer((host, port), Handler)
     FOLLOWER.start()
+    ORDERS.start()
     print(f"The Library of Babel listening on {host}:{port}", flush=True)
     try:
         httpd.serve_forever()
     finally:
         httpd.server_close()
+        ORDERS.stop()
         FOLLOWER.stop()
         instance_lock.release(lock)
 

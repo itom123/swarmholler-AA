@@ -2288,6 +2288,31 @@ async function own() {
     const at = await settled(page, pdf)
     return [same('the page', at.page, knownPlace.page), same('the address', await page.run(() => location.pathname + location.search), `/read/${pdf.id}`)]
   })
+  await check('a work that can come stands on the shelf as a pale cover, and a press adds it and stops it', async () => {
+    const address = await page.run(async () => {
+      const { viewerId } = (await (await fetch('/api/v2/client-state')).json()).state
+      const csrf = /(?:^|; )babel_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? ''
+      const ask = async (path, body, headers) => (await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })).json()
+      const { key } = await ask('/api/v2/desk/agents', { name: 'Claude Code' }, { 'X-CSRF-Token': decodeURIComponent(csrf), 'X-Library-Account': String(viewerId) })
+      const tool = async (name, said) => (await ask('/api/v2/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: said } }, { Authorization: `Bearer ${key}` })).result.structuredContent
+      const { works } = await tool('search_catalogues', { words: ['night ferries'] })
+      return (await tool('lay_on_the_shelf', { question: 'What is missing?', finds: works.map(({ work }) => ({ work, reason: 'It can come.' })) })).address
+    })
+    await page.visit(new URL(address).pathname + new URL(address).search)
+    const states = () => [...document.querySelectorAll('.answer[data-open="true"] .adds__one')].map((one) => one.dataset.state)
+    const cover = () => { const at = document.querySelector('.answer[data-open="true"] .adds__book'); at?.scrollIntoView({ block: 'center', behavior: 'instant' }); return at }
+    await page.until('the pale covers', () => document.querySelectorAll('.answer[data-open="true"] .adds__one').length === 2, { ms: SLOW_MS })
+    await wait(900)
+    const first = await page.run(states)
+    await page.picture('pale')
+    await page.tap('the pale cover', cover)
+    await page.until('the wait', () => !!document.querySelector('.adds__one[data-state="waits"] .adds__light'), { ms: SLOW_MS })
+    await wait(600)
+    await page.tap('the cover that waits', cover)
+    await page.tap('the way out', () => document.querySelector('[role="menuitem"]'))
+    await page.until('the plus again', () => !document.querySelector('.adds__one[data-state="waits"]'), { ms: SLOW_MS })
+    return [same('at first', first, ['ready', 'ready']), same('after the press and the way out', await page.run(states), ['ready', 'ready']), same('the width', await page.run(() => document.documentElement.scrollWidth <= innerWidth), true)]
+  })
   await check('an agent lays an answer on the shelf, and its line opens the book', async () => {
     const question = 'Which book has this line?'
     const answer = await page.run(async (book, line, question) => {

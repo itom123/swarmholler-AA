@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { GlassButton } from '@/components/liquid-glass'
 import { A, navigate, useRoute } from '@/app/router'
 import { toast } from '@/app/toast'
+import { ARRIVAL } from '@/copy/arrival'
 import { SHELF } from '@/copy/shelf'
-import { addressOf, firstOpen, isFar, type Answer, type DeskFind, type FarFound, type OwnFound } from '@/library/agent-desk'
+import { addressOf, firstOpen, isFar, isOnTheWay, isWork, type Answer, type DeskFind, type FarFound, type OwnFound, type WorkFound } from '@/library/agent-desk'
 import { cardsOf, take } from '@/library/beyond'
-import { markSeen, removeAnswer, useAnswers } from '@/library/desk'
+import { cancelOrder, markSeen, orderWork, removeAnswer, useAnswers } from '@/library/desk'
 import { shortTitle } from '@/library/door-choice'
 import { byline, noteCover, openAtLine, startReader } from '@/library/reader'
 import { bookAt, indexed, isArrival, type Book } from '@/library/user-library'
@@ -13,8 +14,9 @@ import { useVault } from '@/library/useVault'
 import { useStore, type Arrival, type Item } from '@/proto/store'
 import { ConfirmDialog } from '@/ui/ConfirmDialog'
 import { Cover } from '@/ui/Cover'
+import { useKeptFocus } from '@/ui/FoundActions'
 import { Quote } from '@/ui/Hit'
-import { ChevronRightIcon, PlusIcon } from '@/ui/icons'
+import { ChevronRightIcon, PlusIcon, RefreshIcon } from '@/ui/icons'
 import { Meter, Stamp } from '@/ui/parts'
 import { MoreMenu } from '@/ui/MoreMenu'
 import './answers.css'
@@ -28,7 +30,7 @@ const SCRY = 'https://scry.io'
 const at = (index: number) => ({ '--at': index }) as CSSProperties
 const hueOf = (text: string) => [...text].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 360, 7)
 
-function printed({ row }: FarFound, title: string): Arrival {
+function printed({ row }: Pick<FarFound, 'row'>, title: string): Arrival {
   const author = typeof row.author === 'string' ? row.author : ''
   return { id: `far:${row.md5 ?? row.doi ?? title}`, found: '', state: 'offered', kind: 'book', title: shortTitle(title), authors: author ? [author] : [], coverHue: hueOf(title), share: null, error: null, jobId: null, itemId: null, createdAt: 0 }
 }
@@ -38,7 +40,7 @@ function useItem(id: string): Item | null {
   return book && !isArrival(book) ? book : null
 }
 
-function Told({ title, by, find, children }: { title: string; by: string; find: DeskFind; children?: ReactNode }) {
+function Told({ title, by, find, children }: { title: string; by: string; find: OwnFound | FarFound; children?: ReactNode }) {
   return (
     <div className="find__text">
       <h3 className="find__title" dir="auto">{title}</h3>
@@ -87,14 +89,75 @@ function FarFind({ find, index }: { find: FarFound; index: number }) {
   )
 }
 
+const sayWhy = (failure: unknown) => { toast.error((failure instanceof Error && failure.message) || SHELF.failed) }
+
+function EdgeLight({ share, isStill }: { share?: number; isStill: boolean }) {
+  return (
+    <svg className="adds__light" data-still={isStill || undefined} data-known={share !== undefined || undefined} style={{ '--share': share ?? 0 } as CSSProperties} aria-hidden focusable={false}>
+      <rect className="adds__glow" pathLength={1} width="100%" height="100%" rx={3} />
+      <rect pathLength={1} width="100%" height="100%" rx={3} />
+    </svg>
+  )
+}
+
+function WorkFind({ find, index }: { find: WorkFound; index: number }) {
+  const { work, row, state, share, reason, isSlow } = find
+  const item = useItem(find.item ?? '')
+  const title = shortTitle(row.title)
+  const book = useMemo(() => printed({ row }, row.title), [row])
+  const box = useKeptFocus<HTMLLIElement>(state)
+  const before = useRef(state)
+  const [isFresh, setFresh] = useState(false)
+  const why = state === 'failed' ? ARRIVAL[find.why ?? 'unavailable'] ?? ARRIVAL.unavailable : ''
+  const isComing = isOnTheWay(find)
+
+  useEffect(() => {
+    if (state === 'here' && before.current !== 'here') setFresh(true)
+    before.current = state
+  }, [state])
+
+  const words = (
+    <>
+      <span className="adds__title" dir="auto">{title}</span>
+      {row.author && <span className="find__by" dir="auto">{byline([row.author])}</span>}
+      {row.year && <span className="find__by">{row.year}</span>}
+    </>
+  )
+  if (state === 'here') {
+    return (
+      <li className="adds__one" data-state={state} data-fresh={isFresh || undefined} style={at(index)} {...box}>
+        <A to={`/read/${find.item}`} className="adds__open" title={reason} data-main="" onPointerEnter={startReader} onFocus={startReader} onClick={() => { if (item) noteCover(item.id) }}>
+          <span className="adds__book"><Cover book={item ?? book} sizes={COVER} /></span>
+          {words}
+        </A>
+      </li>
+    )
+  }
+  return (
+    <li className="adds__one" data-state={state} style={at(index)} {...box}>
+      <span className="adds__book" title={why || reason}>
+        <Cover book={book} sizes={COVER} aria-hidden />
+        {isComing && <EdgeLight share={share} isStill={state === 'waits'} />}
+        {isComing
+          ? <MoreMenu main label={state === 'waits' ? SHELF.workWaits(title) : SHELF.workComes(title, share)} entries={[{ label: SHELF.cancel, onSelect: () => void cancelOrder(work).catch(sayWhy) }]} />
+          : <GlassButton key={state} className="more" data-main="" icon={why ? <RefreshIcon /> : <PlusIcon />} aria-label={why ? SHELF.addAgain(title, why) : SHELF.addWork(title)} aria-description={reason} onClick={() => void orderWork(work).catch(sayWhy)} />}
+      </span>
+      {words}
+      {isSlow && <span className="find__by">{SHELF.slow}</span>}
+    </li>
+  )
+}
+
 function InPile({ find }: { find: DeskFind }) {
-  const item = useItem(isFar(find) ? '' : find.item)
-  const book: Book | null = isFar(find) ? printed(find, String(find.row.title ?? '')) : item
-  return book && <Cover book={book} sizes="40px" />
+  const item = useItem(isFar(find) ? '' : find.item ?? '')
+  const book: Book | null = item ?? ('row' in find ? printed(find, String(find.row.title ?? '')) : null)
+  return book && <Cover book={book} sizes="40px" data-pale={(isWork(find) && find.state !== 'here') || undefined} />
 }
 
 function AnswerRow({ answer, isOpen, onOpen, onRemove }: { answer: Answer; isOpen: boolean; onOpen: (open: boolean) => void; onRemove: () => void }) {
   const { id, question, createdAt, finds } = answer
+  const works = finds.filter(isWork)
+  const told = finds.filter((find): find is OwnFound | FarFound => !isWork(find))
   return (
     <article className="answer" data-open={isOpen} id={`answer-${id}`}>
       <div className="answer__head">
@@ -110,7 +173,8 @@ function AnswerRow({ answer, isOpen, onOpen, onRemove }: { answer: Answer; isOpe
       <div className="answer__fold" id={`finds-${id}`} inert={!isOpen}>
         <div className="answer__in">
           <p className="answer__when"><Stamp at={Date.parse(createdAt)} /></p>
-          <ul className="finds">{finds.map((find, index) => (isFar(find) ? <FarFind key={index} find={find} index={index} /> : <OwnFind key={index} find={find} index={index} />))}</ul>
+          {told.length > 0 && <ul className="finds">{told.map((find, index) => (isFar(find) ? <FarFind key={index} find={find} index={index} /> : <OwnFind key={index} find={find} index={index} />))}</ul>}
+          {works.length > 0 && <ul className="adds" aria-label={SHELF.works}>{works.map((find, index) => <WorkFind key={find.work} find={find} index={told.length + index} />)}</ul>}
         </div>
       </div>
     </article>

@@ -5,6 +5,8 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,6 +22,10 @@ KEPT_DAYS, MOST_KEPT = 14, 3000
 GOOD, SEEN = 5, 20
 MOST_BODY = 15_000
 HERE, ON_THE_WAY, READY, UNCERTAIN, NOT_AVAILABLE = "here", "on_the_way", "ready", "uncertain", "not_available"
+TORRENT, PACKAGE = "torrent", "package"
+LESSON_DAYS, UNCERTAIN_AFTER, NOT_AFTER = 30, 2, 3
+FAULTS = ("silent", "not_found", "unreadable", "interrupted")
+PROMISE_DAYS, PROMISES, KEPT_SHARE, SEEDS = 60, 20, 0.95, (5, 8, 12, 20)
 NAMES = re.compile(r"\s*(?:;|&|\band\b|\bund\b|\bet\b)\s*")
 TIMES = {"manycopies": "a few seconds", "open": "a few seconds", "file": "a few minutes"}
 HOURS = "can take hours"
@@ -28,9 +34,42 @@ NOBODY = "No source has it now."
 NOTHING = "No catalogue has these words. Use the words of a title, in English, in the language of the topic and in Latin letters, and fewer of them."
 SILENT = "These did not answer in time: {}. Ask again later for the rest."
 MORE = ("title", "author", "year", "lang", "format", "md5", "doi", "filesize", "content_type")
-LISTS = ("words", "languages")
-NUMBERS = ("from_year", "to_year", "limit")
 WORK_ID = re.compile(r"w_[0-9a-f]{12}")
+
+
+def stamp(seconds: float | None = None) -> str:
+    return deep_index.stamp(datetime.fromtimestamp(time.time() if seconds is None else seconds, timezone.utc))
+
+
+def lessons(conn: sqlite3.Connection, now: float | None = None) -> dict[str, int]:
+    since = stamp((now or time.time()) - LESSON_DAYS * 86400)
+    failures: dict[str, int] = defaultdict(int)
+    for row in conn.execute("SELECT place, result FROM way_results WHERE way IN (?,?) AND tried_at>=? ORDER BY tried_at", (TORRENT, PACKAGE, since)):
+        failures[row[0]] = 0 if row[1] == "arrived" else failures[row[0]] + (row[1] in FAULTS)
+    return {place: count for place, count in failures.items() if count >= UNCERTAIN_AFTER}
+
+
+def least_seeds(conn: sqlite3.Connection, now: float | None = None) -> int:
+    since = stamp((now or time.time()) - PROMISE_DAYS * 86400)
+    promised = [row for row in conn.execute("SELECT seeds, result FROM way_results WHERE way=? AND seeds>=? AND tried_at>=?", (TORRENT, SEEDS[0], since)) if row[1] == "arrived" or row[1] in FAULTS]
+    for least in SEEDS:
+        kept = [row[1] == "arrived" for row in promised if row[0] >= least]
+        if len(kept) < PROMISES or sum(kept) >= KEPT_SHARE * len(kept):
+            return least
+    return SEEDS[-1]
+
+
+def learned(work: dict[str, Any], failures: dict[str, int]) -> dict[str, Any]:
+    if not any(edition.get("place") in failures for edition in work["editions"]):
+        return work
+    changed = []
+    for edition in work["editions"]:
+        failed = failures.get(edition.get("place") or "", 0)
+        state = NOT_AVAILABLE if failed >= NOT_AFTER else UNCERTAIN if failed and edition["state"] == READY else edition["state"]
+        changed.append(edition if state == edition["state"] else {**edition, "state": state, "reason": "failed_before"})
+    order = (READY, UNCERTAIN, NOT_AVAILABLE)
+    changed.sort(key=lambda edition: order.index(edition["state"]))
+    return {**work, "editions": changed, "state": changed[0]["state"], "reason": changed[0]["reason"]}
 
 
 def ask(context, user, said: dict[str, Any]) -> dict[str, Any]:
@@ -59,7 +98,7 @@ class Holdings:
         self.shelf = doors.shelf_of(conn, user)
         self.by_isbn = {isbn: name for name, kept in self.books.items() if (isbn := isbn13(kept.row["isbn"]))}
         self.by_sum = {kept.sha256: name for name, kept in self.books.items()}
-        self.coming = {row[0] for row in conn.execute("SELECT found FROM arrivals WHERE user_id=? AND state='coming'", (user["id"],))}
+        self.coming = {row[0] for row in conn.execute("SELECT found FROM arrivals WHERE user_id=?1 AND state='coming' UNION SELECT work_id FROM orders WHERE user_id=?1 AND state='coming'", (user["id"],))}
 
     def book(self, work: dict[str, Any]) -> str | None:
         editions = work["editions"]
@@ -80,7 +119,7 @@ class Holdings:
         return volume_of(row["title"]) == volume_of(work["title"]) and (not own or not tongues or own in tongues)
 
     def is_coming(self, work: dict[str, Any]) -> bool:
-        return any(edition.get("way") and arrivals.identity(edition["way"])[0] in self.coming for edition in work["editions"])
+        return name_of(work) in self.coming or any(edition.get("way") and arrivals.identity(edition["way"])[0] in self.coming for edition in work["editions"])
 
 
 def fitting(work: dict[str, Any], most: int) -> dict[str, Any]:
@@ -133,7 +172,8 @@ def from_the_deep_index(context, conn: sqlite3.Connection, user, said: dict[str,
 
 
 def search(context, conn: sqlite3.Connection, user, said: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[dict[str, Any], str | None]]]:
-    most, wanted = int(context.setting(conn, "upload_max_bytes", context.GiB) or context.GiB), {**said, "limit": max(SEEN, said["limit"])}
+    most, wanted = int(context.setting(conn, "upload_max_bytes", context.GiB) or context.GiB), {**said, "limit": max(SEEN, said["limit"]), "least": least_seeds(conn)}
+    failures = lessons(conn)
     conn.rollback()
     answer = ask(context, user, wanted)
     if user["may_look_beyond"] and sum(map(is_good, answer["works"])) < GOOD:
@@ -142,7 +182,7 @@ def search(context, conn: sqlite3.Connection, user, said: dict[str, Any]) -> tup
             with contextlib.suppress(context.ApiError):
                 answer = ask(context, user, {**wanted, "more": more})
                 answer["asked"] = [*answer["asked"], "deep index"]
-    works = [fitting(work, most) for work in answer["works"]][:said["limit"]]
+    works = [learned(fitting(work, most), failures) for work in answer["works"]][:said["limit"]]
     holdings = Holdings(conn, user)
     found = []
     for work in works:

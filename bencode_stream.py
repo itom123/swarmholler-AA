@@ -139,6 +139,17 @@ def _read_info(reader):
     return name, files
 
 
+def piece_length(path):
+    with open(path, "rb") as stream:
+        reader = Reader(stream)
+        for name in (b"info", b"piece length"):
+            if reader._byte() != b"d":
+                raise BencodeError("Torrent must be a dictionary")
+            while reader.string() != name:
+                reader.skip()
+        return reader.integer()
+
+
 def read_torrent(path):
     with open(path, "rb") as stream:
         reader = Reader(stream)

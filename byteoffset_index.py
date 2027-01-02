@@ -210,6 +210,22 @@ def locate(md5, cache_dir=CACHE, db_path=DB):
     }
 
 
+@lru_cache(maxsize=512)
+def _piece_length(torrent_path, mtime_ns, size):
+    return bencode_stream.piece_length(torrent_path)
+
+
+def load(md5, cache_dir=CACHE, db_path=DB, hint=0):
+    located = locate(md5, cache_dir, db_path)
+    if not located:
+        return 0
+    path = Path(cache_dir) / (located["btih"] + ".torrent")
+    stat = path.stat()
+    length = _piece_length(str(path), stat.st_mtime_ns, stat.st_size)
+    last = located["byte_start"] + max(1, int(located["window"] or hint or 1)) - 1
+    return (last // length - located["byte_start"] // length + 1) * length
+
+
 def status(db_path=DB):
     path = Path(db_path)
     if not path.is_file():

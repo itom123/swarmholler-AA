@@ -804,15 +804,26 @@ test('an excerpt gets the name of its book, and an article its journal', () => {
   assert.equal(choice.keyOf('The  Winter Garden!', ['Tanabe, A.']), choice.keyOf('the winter garden', ['tanabe a']))
 })
 
-test('the command for an agent carries the address and the key, and the settings are valid JSON', () => {
+test('the command for an agent carries the address and the key, and an app that takes both gets the key alone', () => {
   const [origin, key] = ['https://library.example', 'ba_made-up']
   const command = desk.setupFor('code', origin, key)
   assert.match(command, /^claude mcp add .*--transport http library https:\/\/library\.example\/api\/v2\/mcp --header "Authorization: Bearer ba_made-up"$/)
-  const { library } = JSON.parse(desk.setupFor('desktop', origin, key)).mcpServers
-  assert.equal(library.env.LIBRARY_KEY, 'Bearer ba_made-up')
-  assert.ok(library.args.includes(`${origin}/api/v2/mcp`) && library.args.includes('Authorization:${LIBRARY_KEY}'))
-  assert.equal(desk.setupFor('other', origin, key), key)
+  assert.deepEqual(['claude', 'other'].map((app) => desk.setupFor(app, origin, key)), [key, key])
+  assert.equal(desk.serverAt(origin), 'https://library.example/api/v2/mcp')
   assert.ok(!desk.HIDDEN_KEY.match(/ba_[A-Za-z0-9]/))
+})
+
+test('each work on the shelf takes the state of its order, and loses what the order no longer says', () => {
+  const row = { title: 'Notes on the Harbour', author: 'Tobias Achterberg', year: '1981' }
+  const works = [{ work: 'w_1', reason: 'why', row, state: 'ready' }, { work: 'w_2', reason: 'why', row, state: 'coming', share: 0.4, isSlow: true }, { work: 'w_3', reason: 'why', row, state: 'here', item: 'one' }]
+  const answers = [{ id: 'a', finds: [{ item: 'two', reason: 'why' }, ...works] }, { id: 'b', finds: [{ row, line: {}, reason: 'why' }] }]
+  const next = desk.withOrders(answers, { w_1: { state: 'waits' }, w_2: { state: 'failed', why: 'silent' }, w_9: { state: 'coming' } })
+  assert.deepEqual(next[0].finds.slice(1), [{ ...works[0], state: 'waits' }, { work: 'w_2', reason: 'why', row, isSlow: true, state: 'failed', why: 'silent' }, works[2]])
+  assert.equal(next[0].finds[0], answers[0].finds[0])
+  assert.equal(next[1], answers[1])
+  assert.deepEqual(desk.withOrders(next, { w_2: {} })[0].finds[2], { work: 'w_2', reason: 'why', row, isSlow: true, state: 'ready' })
+  assert.deepEqual(next[0].finds.slice(1).map(desk.isOnTheWay), [true, false, false])
+  assert.deepEqual([...answers[0].finds, ...answers[1].finds].map((find) => [desk.isWork(find), desk.isFar(find)]), [[false, false], [true, false], [true, false], [true, false], [false, true]])
 })
 
 test('an address leads to a page and a line of a book, and nonsense leads to its start', () => {

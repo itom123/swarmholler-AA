@@ -12,7 +12,7 @@
   min-width: 0;
 }
 
-.agent__deep {
+.agent__leave {
   --orb: 20px;
   display: grid;
 }
@@ -114,7 +114,25 @@
   font: 400 14px/1.4 var(--font-sans);
 }
 
-.connect__deep {
+.setup,
+.connect__how,
+.connect__leaves {
+  flex: none;
+}
+
+.connect__how a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.connect__leaves {
+  display: grid;
+  gap: 14px;
+}
+
+.connect__leave {
   --orb: 26px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -123,25 +141,25 @@
   min-height: 44px;
 }
 
-.connect__deep > div {
+.connect__leave > div {
   display: contents;
 }
 
-.connect__deep > div > :not(label) {
+.connect__leave > div > :not(label) {
   grid-row: 1 / span 2;
   grid-column: 3;
 }
 
-.connect__deep > .orb {
+.connect__leave > .orb {
   grid-row: 1 / span 2;
 }
 
-.connect__deep > div > label {
+.connect__leave > div > label {
   grid-row: 1;
   grid-column: 2;
 }
 
-.connect__cost {
+.connect__limit {
   grid-row: 2;
   grid-column: 2;
   color: color-mix(in srgb, currentColor 62%, transparent);
@@ -149,7 +167,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.connect__deep label span {
+.connect__leave label span {
   font: 500 15px/1.35 var(--font-sans);
 }
 

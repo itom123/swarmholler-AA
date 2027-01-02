@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import archive_map
+import byteoffset_index
 from book_names import EAST, HANGUL, SMALL_WORDS, YEAR, main_title, names_in, plain, tongue_of, volume_of, words_in
 import federation as fed
 import releases
@@ -318,6 +319,15 @@ def clear_size(way: dict) -> int:
     return _clear_sizes[key]
 
 
+def load_of(way: dict) -> int:
+    if not way.get("byteoffset"):
+        return 0
+    try:
+        return byteoffset_index.load(str(way["md5"]), hint=int(way.get("size") or 0))
+    except (OSError, ValueError):
+        return 0
+
+
 def hoped_seeds(row: dict) -> int:
     places = [str(row["btih"]).lower()] if row.get("btih") else []
     for path in row.get("torrent_paths") or []:
@@ -358,12 +368,13 @@ class Edition:
                 self.ways.append((seeds, way))
             else:
                 self.set(NOT_AVAILABLE, "no_seeds")
-        self.ways.sort(key=lambda pair: -pair[0])
 
     def most_seeds(self) -> int:
-        return self.ways[0][0] if self.ways else 0
+        return max((seeds for seeds, _ in self.ways), default=0)
 
     def prove(self, least: int) -> None:
+        loads = {id(way): load_of(way) for _, way in self.ways}
+        self.ways.sort(key=lambda pair: (pair[0] < least, loads[id(pair[1])] if pair[0] >= least else 0, -pair[0]))
         for seeds, way in self.ways[:2]:
             size = clear_size(way)
             if size < 0:
@@ -372,7 +383,7 @@ class Edition:
                 continue
             own = self.said["size"]
             is_package = bool(own) and size > max(PACKAGE_BYTES, 3 * own)
-            self.said["size"] = own or size
+            self.said |= {"size": own or size, **({"package": size} if is_package else {}), **({"load": load} if (load := loads[id(way)]) else {})}
             state, reason = (READY, "") if size and seeds >= least and not is_package else (UNCERTAIN, "package" if is_package else "few_seeds" if size else "not_checked")
             self.set(state, reason, {"mode": "file", "md5": self.said["md5"], "id": str(way["source_id"]), "name": str(way.get("name") or "")}, way["btih"], seeds)
             return
@@ -399,7 +410,7 @@ def editions_of(work: Work, asked: Asked, book_search: Callable, known: dict[str
         edition.prove(least)
     for edition in found:
         if edition.ways and edition.state == NOT_AVAILABLE:
-            seeds, way = edition.ways[0]
+            seeds, way = max(edition.ways, key=lambda pair: pair[0])
             edition.set(UNCERTAIN, "not_checked" if seeds >= least else "few_seeds", {"mode": "file", "md5": edition.said["md5"], "id": str(way["source_id"]), "name": str(way.get("name") or "")}, way["btih"], seeds)
     return [edition.said for edition in sorted(found, key=Edition.rank)][:MOST_KEPT]
 

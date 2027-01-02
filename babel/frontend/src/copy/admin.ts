@@ -85,6 +85,10 @@ export const AD = {
     'live.fetch.failed': 'Live download failed',
     'live.settings.update': 'settings changed',
     'live.cache.clear': 'saved searches cleared',
+    'order.added': 'Book ordered',
+    'order.ready': 'Ordered book arrived',
+    'order.failed': 'Ordered book did not come',
+    'order.cancelled': 'Order cancelled',
   } as Record<string, string>,
   waitlist: {
     filter: 'Waiting list status',
