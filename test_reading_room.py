@@ -502,6 +502,30 @@ class ReadingRoomQueue(DriveQueue):
         self.assertEqual(self.asset(0)["md5"], hashlib.md5(data).hexdigest())
         self.assert_settled(0, "3")
 
+    def test_an_exchanged_book_is_not_overwritten_by_its_old_file(self):
+        old, better = b"%PDF-1.4 two pages on a sheet\n", b"%PDF-1.4 single pages\n"
+        for index, place in enumerate((server.DATA_DIR, server.READING_ROOM_ROOT, None)):
+            with self.subTest(place=place):
+                self.arrive(index, old)
+                asset = self.asset(index)
+                path = server.READING_ROOM_ROOT / asset["relative_path"]
+                path.write_bytes(better)
+                sha256 = hashlib.sha256(old).hexdigest()
+                self.conn.execute("DELETE FROM file_sums")
+                if place:
+                    (place / "kept").mkdir(exist_ok=True)
+                    (place / "kept" / "old.pdf").write_bytes(old)
+                else:
+                    shutil.rmtree(server.DATA_DIR / "kept")
+                    shutil.rmtree(server.READING_ROOM_ROOT / "kept")
+                    self.conn.execute("INSERT INTO file_sums(sha256,md5) VALUES(?,?)", (sha256, hashlib.md5(old).hexdigest()))
+                self.conn.execute("UPDATE reading_room_assets SET md5=NULL,bytes=?,sha256=? WHERE asset_id=?", (len(better), hashlib.sha256(better).hexdigest(), asset["asset_id"]))
+                self.conn.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps({"replaced_file": {"kept_as": "kept/old.pdf", "sha256": sha256, "size_bytes": len(old)}}), asset["item_id"]))
+                self.conn.commit()
+                self.assertEqual(self.scan(self.remote(index, old, "2"))["changed_pending"], 0)
+                self.assertEqual(path.read_bytes(), better)
+                self.assertEqual(self.scan(self.remote(index, old + b"new", "3"))["changed_pending"], 1)
+
     def test_queued_files_with_the_same_checksum_leave_the_queue(self):
         data = b"%PDF-1.4 queued\n"
         self.arrive(0, data)

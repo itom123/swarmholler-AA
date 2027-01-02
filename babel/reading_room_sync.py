@@ -486,6 +486,21 @@ def file_md5(path: Path) -> str:
     return digest.hexdigest()
 
 
+def checksum_before_the_exchange(conn, root: Path, asset, size: int) -> str | None:
+    item = conn.execute("SELECT extra FROM items WHERE id=?", (asset["item_id"],)).fetchone()
+    try:
+        before = json.loads(item["extra"] or "{}").get("replaced_file") or {}
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if not before.get("sha256") or int(before.get("size_bytes") or 0) != size:
+        return None
+    known = conn.execute("SELECT md5 FROM file_sums WHERE sha256=?", (before["sha256"],)).fetchone()
+    if known and known["md5"]:
+        return known["md5"]
+    places = [folder / str(before["kept_as"]) for folder in (server.DATA_DIR, root) if before.get("kept_as")]
+    return next((file_md5(place) for place in places if os.path.isfile(long_path(place))), None)
+
+
 def store_missing_checksums(conn, remote_files: list[dict[str, Any]], root: Path) -> None:
     for remote in remote_files:
         if not remote.get("md5"):
@@ -496,11 +511,15 @@ def store_missing_checksums(conn, remote_files: list[dict[str, Any]], root: Path
         asset = local_copy(conn, remote["drive_file_id"], row["local_asset_id"])
         if asset is None or asset["md5"]:
             continue
-        if remote.get("size_bytes") and int(remote["size_bytes"]) != int(asset["bytes"]):
-            continue
+        size = int(remote.get("size_bytes") or 0)
         try:
-            md5 = file_md5(root / str(asset["relative_path"]))
+            if size and size != int(asset["bytes"]):
+                md5 = checksum_before_the_exchange(conn, root, asset, size)
+            else:
+                md5 = file_md5(root / str(asset["relative_path"]))
         except OSError:
+            continue
+        if not md5:
             continue
         conn.execute("UPDATE reading_room_assets SET md5=? WHERE asset_id=?", (md5, asset["asset_id"]))
         conn.commit()
