@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import uuid
+import zipfile
 from collections import defaultdict, deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -565,7 +566,7 @@ class ProQuestLive:
             raise ProQuestError("confirm_required")
         return self._row(row)
 
-    def _capture_cli(self, doc_id: str, target: str | os.PathLike[str], *, timeout: float, should_stop: Callable[[], bool] | None = None, progress_cb: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+    def _capture_cli(self, doc_id: str, target: str | os.PathLike[str], *, timeout: float, should_stop: Callable[[], bool] | None = None, progress_cb: Callable[[int, int], None] | None = None, metadata: Mapping[str, str] | None = None) -> dict[str, Any]:
         flags = self.config.flags
         target = Path(target)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -588,6 +589,10 @@ class ProQuestLive:
             str(int(flags.get("dpi") or 262)),
             "--json",
         ]
+        for key, flag in (("title", "--title"), ("author", "--author"), ("publisher", "--publisher"), ("language", "--language"), ("isbn", "--isbn"), ("date", "--date")):
+            value = str((metadata or {}).get(key) or "").strip()
+            if value:
+                command.extend([flag, value])
         if progress_cb is not None:
             progress_cb(0, 0)
         try:
@@ -688,11 +693,20 @@ class ProQuestLive:
                     access = "read"
             if access == "read":
                 scrape_used = True
-                target = stage / "proquest-reader.pdf"
+                target = stage / "proquest-reader.capture"
                 timeout = float(flags.get("download_timeout_seconds") or 3600)
+                isbns = row.get("isbns") or []
+                capture_metadata = {
+                    "title": title,
+                    "author": author,
+                    "publisher": str(row.get("publisher") or ""),
+                    "language": str(row.get("language") or ""),
+                    "isbn": str(isbns[0]) if isbns else "",
+                    "date": str(row.get("year") or ""),
+                }
 
                 def capture() -> dict[str, Any]:
-                    return self.capture(doc_id, target, timeout=timeout, should_stop=should_stop, progress_cb=progress_cb)
+                    return self.capture(doc_id, target, timeout=timeout, should_stop=should_stop, progress_cb=progress_cb, metadata=capture_metadata)
 
                 try:
                     payload = capture()
@@ -712,10 +726,21 @@ class ProQuestLive:
                     raise ProQuestError("cancelled")
                 raw = target.read_bytes() if target.is_file() else b""
                 pages = _integer(payload.get("pages"), 1, 100000)
-                if not raw.startswith(b"%PDF-") or pages is None or int(payload.get("pages") or 0) != pages or len(raw) > int(flags.get("max_download_bytes") or MAX_DOWNLOAD_BYTES):
+                extension = str(payload.get("extension") or "pdf").lower()
+                if extension not in {"pdf", "epub"} or pages is None or int(payload.get("pages") or 0) != pages or len(raw) > int(flags.get("max_download_bytes") or MAX_DOWNLOAD_BYTES):
+                    raise ProQuestError("verification_failed")
+                if extension == "epub":
+                    try:
+                        with zipfile.ZipFile(target) as archive:
+                            names = set(archive.namelist())
+                            if archive.testzip() is not None or "META-INF/container.xml" not in names or "OEBPS/content.opf" not in names or archive.read("mimetype") != b"application/epub+zip":
+                                raise ProQuestError("verification_failed")
+                    except (OSError, zipfile.BadZipFile) as exc:
+                        raise ProQuestError("verification_failed") from exc
+                elif not raw.startswith(b"%PDF-"):
                     raise ProQuestError("verification_failed")
                 got = {
-                    "extension": "pdf",
+                    "extension": extension,
                     "pages": pages,
                     "size": len(raw),
                     "sha256": hashlib.sha256(raw).hexdigest(),

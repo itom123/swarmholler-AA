@@ -377,7 +377,15 @@ def command_scrape(args: argparse.Namespace) -> dict:
             page.wait_for_timeout(1200)
             if page_login_required(page):
                 raise CliError("signed_out", "The ProQuest session is signed out. Run the login or renew command again.")
-            result = capture_reader(context, page, doc_id, output, zoom_steps=zoom_steps, dpi=dpi, title_fallback=fallback)
+            supplied = {
+                "title": str(getattr(args, "title", "") or ""),
+                "author": str(getattr(args, "author", "") or ""),
+                "publisher": str(getattr(args, "publisher", "") or ""),
+                "language": str(getattr(args, "language", "") or ""),
+                "isbn": str(getattr(args, "isbn", "") or ""),
+                "date": str(getattr(args, "date", "") or ""),
+            }
+            result = capture_reader(context, page, doc_id, output, zoom_steps=zoom_steps, dpi=dpi, title_fallback=fallback, metadata=supplied)
             save_storage(context, root)
             return result
         finally:
@@ -418,6 +426,12 @@ def build_parser() -> argparse.ArgumentParser:
     scrape.add_argument("--out", required=True)
     scrape.add_argument("--zoom-steps", type=int, default=DEFAULT_ZOOM_STEPS)
     scrape.add_argument("--dpi", type=float, default=DEFAULT_DPI)
+    scrape.add_argument("--title", default="")
+    scrape.add_argument("--author", default="")
+    scrape.add_argument("--publisher", default="")
+    scrape.add_argument("--language", default="")
+    scrape.add_argument("--isbn", default="")
+    scrape.add_argument("--date", default="")
     scrape.add_argument("--json", action="store_true")
     return parser
 

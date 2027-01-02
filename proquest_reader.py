@@ -3,13 +3,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import posixpath
 import re
 import sys
 import time
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from proquest_client import ClientError as CliError, clean_text
+from proquest_epub import build_epub
 
 VERSION = "0.3.0"
 PREV_SELECTOR = "#tool-pager-prev, #prevPage"
@@ -430,27 +432,141 @@ def epub_goto(page, ppg: int) -> dict:
     return state
 
 
-def capture_epub_reader(page, doc_id: str, output: Path, *, title_fallback: str = "") -> dict:
+EPUB_CHAPTER_JS = """() => {
+  const base = document.baseURI;
+  const clone = document.documentElement.cloneNode(true);
+  clone.querySelectorAll('script').forEach((e) => e.remove());
+  clone.querySelectorAll('style[id^="epubjs-inserted"]').forEach((e) => e.remove());
+  clone.querySelectorAll('meta[name="viewport"], base, link[rel="canonical"]').forEach((e) => e.remove());
+  clone.querySelectorAll('html, body').forEach((e) => e.removeAttribute('style'));
+  const body = clone.querySelector('body');
+  if (body) {
+    const names = String(body.className || '').split(/\\s+/).filter((name) => name && name !== 'epub_iframe_content');
+    if (names.length) body.className = names.join(' '); else body.removeAttribute('class');
+  }
+  const urls = new Set();
+  const add = (value) => {
+    if (!value) return;
+    try {
+      const absolute = new URL(value, base);
+      if (absolute.protocol === 'http:' || absolute.protocol === 'https:') urls.add(absolute.href);
+    } catch (error) {}
+  };
+  clone.querySelectorAll('link[rel~="stylesheet"][href]').forEach((e) => add(e.getAttribute('href')));
+  clone.querySelectorAll('img[src], source[src], video[src], video[poster], audio[src], object[data], embed[src], input[type="image"][src]').forEach((e) => {
+    add(e.getAttribute('src')); add(e.getAttribute('poster')); add(e.getAttribute('data'));
+  });
+  clone.querySelectorAll('image').forEach((e) => { add(e.getAttribute('href')); add(e.getAttributeNS('http://www.w3.org/1999/xlink', 'href')); });
+  clone.querySelectorAll('use').forEach((e) => { const href = e.getAttribute('href') || e.getAttributeNS('http://www.w3.org/1999/xlink', 'href'); if (href && !href.startsWith('#')) add(href); });
+  const metas = Array.from(document.querySelectorAll('meta')).map((m) => ({ name: m.getAttribute('name') || '', property: m.getAttribute('property') || '', content: m.getAttribute('content') || '' })).filter((m) => m.content);
+  return { base: base, title: document.title || '', lang: document.documentElement.getAttribute('lang') || document.documentElement.getAttribute('xml:lang') || '', html: new XMLSerializer().serializeToString(clone), urls: Array.from(urls), metas: metas };
+}"""
+
+
+def epub_relative(url: str, doc_id: str) -> str | None:
+    parts = urlsplit(url)
+    marker = f"/epubfs/{doc_id}/"
+    if marker not in parts.path:
+        return None
+    tail = unquote(parts.path.split(marker, 1)[1])
+    safe = posixpath.normpath(tail).lstrip("/")
+    if not safe or safe == "." or safe.startswith("../") or "/../" in "/" + safe:
+        return None
+    return safe
+
+
+def fetch_epub_resource(context, url: str, doc_id: str, package_dir: str, resources: dict[str, bytes], seen: set[str]) -> None:
+    full = epub_relative(url, doc_id)
+    if not full:
+        return
+    rel = full[len(package_dir) + 1:] if package_dir and full.startswith(package_dir + "/") else full
+    if not rel or rel in resources or full in seen:
+        return
+    seen.add(full)
+    response = context.request.get(url, timeout=30000)
+    if not response.ok:
+        raise CliError("upstream", f"EPUB resource failed: {rel} ({response.status}).")
+    body = response.body()
+    resources[rel] = body
+    if rel.lower().endswith(".css"):
+        text = body.decode("utf-8", "replace")
+        refs = re.findall(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", text, flags=re.I)
+        refs += re.findall(r"@import\s+(?:url\(\s*)?['\"]([^'\"]+)['\"]", text, flags=re.I)
+        for ref in refs:
+            ref = ref.strip()
+            if not ref or ref.startswith(("data:", "#")):
+                continue
+            absolute = urljoin(url, ref)
+            if absolute.startswith(("http://", "https://")):
+                fetch_epub_resource(context, absolute, doc_id, package_dir, resources, seen)
+
+
+def active_epub_frame(page):
+    fallback = None
+    for frame in reversed(page.frames):
+        if not frame.url.startswith("about:srcdoc"):
+            continue
+        try:
+            base = str(frame.evaluate("document.baseURI"))
+            if frame.evaluate("!!(document.body && document.documentElement)"):
+                if "/epubfs/" in base:
+                    return frame
+                fallback = frame
+        except Exception:
+            continue
+    return fallback
+
+
+def capture_epub_reader(context, page, doc_id: str, output: Path, *, title_fallback: str = "", metadata: dict[str, str] | None = None) -> dict:
+    supplied = {str(key): str(value).strip() for key, value in (metadata or {}).items() if str(value or "").strip()}
     first, first_reason = go_first_page(page)
     print(f"PROGRESS first page reached by {first_reason}", file=sys.stderr)
-    page.wait_for_timeout(350)
-    wait_epub_ready(page, 5.0)
+    page.wait_for_timeout(500)
     state = epub_state(page)
     if not state.get("frame") or not state.get("box"):
         raise CliError("upstream", "The EPUB reader container was not found.")
     total_match = re.search(r"of\s+(\d+)", str(state.get("status") or ""))
     reader_total = int(total_match.group(1)) if total_match else None
-    shots: list[bytes] = []
+    chapters: list[dict] = []
+    resources: dict[str, bytes] = {}
+    seen_urls: set[str] = set()
+    seen_chapters: set[str] = set()
+    package_dir: str | None = None
+    metadata: dict[str, str] = {}
+    language = supplied.get("language") or "en"
+
+    def collect_chapter() -> None:
+        nonlocal package_dir, language
+        frame = active_epub_frame(page)
+        if frame is None:
+            return
+        data = frame.evaluate(EPUB_CHAPTER_JS)
+        full = epub_relative(str(data.get("base") or ""), doc_id)
+        if not full:
+            return
+        if package_dir is None:
+            package_dir = full.split("/", 1)[0] if "/" in full else ""
+        rel = full[len(package_dir) + 1:] if package_dir and full.startswith(package_dir + "/") else full
+        if rel in seen_chapters:
+            return
+        seen_chapters.add(rel)
+        for url in data.get("urls") or []:
+            fetch_epub_resource(context, str(url), doc_id, package_dir, resources, seen_urls)
+        chapters.append({"path": rel, "title": str(data.get("title") or ""), "html": str(data.get("html") or "")})
+        for item in data.get("metas") or []:
+            key = str(item.get("name") or item.get("property") or "").strip().lower()
+            value = str(item.get("content") or "").strip()
+            if key and value and key not in metadata:
+                metadata[key] = value
+        if language == "en" and data.get("lang"):
+            language = str(data["lang"])
+
     moves = 0
     end_reason = "page-guard"
     for _ in range(MAX_PAGES):
-        box = state["box"]
-        clip = {"x": max(0.0, float(box["x"])), "y": max(0.0, float(box["y"])), "width": float(box["width"]), "height": float(box["height"])}
-        if clip["width"] <= 0 or clip["height"] <= 0:
-            raise CliError("upstream", "The EPUB reader viewport has no size.")
-        shots.append(page.screenshot(type="jpeg", quality=90, clip=clip))
-        if len(shots) % 25 == 0:
-            print(f"PROGRESS captured {len(shots)} EPUB pages", file=sys.stderr)
+        collect_chapter()
+        if moves % 25 == 0:
+            print(f"PROGRESS reader page {state.get('label')} with {len(chapters)} chapters and {len(resources)} resources", file=sys.stderr)
         if state.get("nextDisabled"):
             end_reason = "next-disabled"
             break
@@ -479,46 +595,68 @@ def capture_epub_reader(page, doc_id: str, output: Path, *, title_fallback: str 
             if not moved:
                 end_reason = "stable-boundary"
                 break
-        page.wait_for_timeout(250)
-        wait_epub_ready(page, 3.0)
+        page.wait_for_timeout(180)
         moves += 1
-    if not shots:
-        raise CliError("upstream", "No EPUB reader pages were captured.")
     last_label = str(state.get("label") or "")
     last_numbers = [int(value) for value in re.findall(r"\d+", last_label)]
     if reader_total is not None and (end_reason not in {"next-disabled", "end-of-reader"} or max(last_numbers, default=0) < reader_total):
         raise CliError("upstream", f"The EPUB reader capture stopped at page {last_label or 'unknown'} of {reader_total}.")
+    if not chapters:
+        raise CliError("upstream", "No EPUB chapters were captured from the reader.")
     title = ""
     try:
         if page.locator(".book-title").count() > 0:
             title = clean_text(page.locator(".book-title").first.inner_text(timeout=1500), 300)
     except Exception:
         title = ""
-    if not title:
-        title = clean_text(title_fallback or f"proquest_{doc_id}", 300)
-    sizes = write_pdf(shots, output, title, dpi=96.0)
-    raw = output.read_bytes()
+    title = title or clean_text(supplied.get("title") or title_fallback or metadata.get("dc.title") or f"proquest_{doc_id}", 300)
+    authors: list[str] = []
+    for part in str(supplied.get("author") or "").split(";"):
+        part = part.strip()
+        if part and part not in authors:
+            authors.append(part)
+    for key in ("author", "dc.creator", "dcterms.creator"):
+        value = metadata.get(key)
+        if value and value not in authors:
+            authors.append(value)
+    isbn = re.sub(r"[^0-9Xx]", "", str(supplied.get("isbn") or ""))
+    for value in metadata.values():
+        if "isbn" in value.lower():
+            match = re.search(r"(?:isbn[: -]*)?([0-9Xx][0-9Xx -]{8,})", value)
+            if match:
+                isbn = re.sub(r"[^0-9Xx]", "", match.group(1))
+                if len(isbn) >= 10:
+                    break
+    extra = {key: metadata[key] for key in ("publisher", "dc.publisher", "date", "dc.date", "rights", "dc.rights", "description") if metadata.get(key)}
+    if supplied.get("publisher"):
+        extra["publisher"] = supplied["publisher"]
+    if supplied.get("date"):
+        extra["date"] = supplied["date"]
+    if "publisher" not in extra and extra.get("dc.publisher"):
+        extra["publisher"] = extra["dc.publisher"]
+    if "date" not in extra and extra.get("dc.date"):
+        extra["date"] = extra["dc.date"]
+    if isbn:
+        extra["isbn"] = isbn
+    built = build_epub(output, doc_id=doc_id, title=title, authors=authors, language=language, chapters=chapters, resources=resources, metadata=extra)
     return {
         "ok": True,
         "source": "proquest",
         "doc_id": doc_id,
         "path": str(output),
-        "pages": len(shots),
-        "image_sizes": [{"width": width, "height": height} for width, height in sizes],
-        "bytes": len(raw),
-        "sha256": hashlib.sha256(raw).hexdigest(),
         "title": title,
+        **built,
         "walked_turns": moves,
         "start_reason": first_reason,
         "end_reason": end_reason,
         "zoom_steps": 0,
-        "capture_mode": "epub-screenshots",
+        "capture_mode": "epub-rebuild",
         "reader_total_pages": reader_total,
         "last_label": last_label,
     }
 
 
-def capture_reader(context, page, doc_id: str, output: Path, *, zoom_steps: int = DEFAULT_ZOOM_STEPS, dpi: float = DEFAULT_DPI, title_fallback: str = "") -> dict:
+def capture_reader(context, page, doc_id: str, output: Path, *, zoom_steps: int = DEFAULT_ZOOM_STEPS, dpi: float = DEFAULT_DPI, title_fallback: str = "", metadata: dict[str, str] | None = None) -> dict:
     pdf_button = page.locator(SWITCH_PDF_SELECTOR).first
     if pdf_button.count() > 0:
         try:
@@ -544,7 +682,7 @@ def capture_reader(context, page, doc_id: str, output: Path, *, zoom_steps: int 
     for _ in range(40):
         epub = page.locator(".epub-container").first
         if epub.count() > 0 and epub.is_visible() and page.locator("iframe[id^='epubjs-view']").count() > 0:
-            return capture_epub_reader(page, doc_id, output, title_fallback=title_fallback)
+            return capture_epub_reader(context, page, doc_id, output, title_fallback=title_fallback, metadata=metadata)
         if page.locator("img[src*='docImage.action']").count() > 0 or page.locator("#tool-pager-next").count() > 0:
             break
         page.wait_for_timeout(200)
