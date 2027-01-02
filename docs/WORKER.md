@@ -22,6 +22,20 @@ Peer requests add `stall_seconds` and optional `expected_size`; the worker refus
 
 At most two workers run at once via non-blocking `flock` slot files. Children run below normal CPU/I/O priority when `nice`/`ionice` exist. Peer upload defaults to 1 MiB/s; override with `SWARMHOLLER_ARIA2_MAX_UPLOAD` (empty disables) and optionally `SWARMHOLLER_ARIA2_MAX_DOWNLOAD`.
 
+## One book from a large release
+
+Mode `range` loads one book out of a large file of a release. A release comes in blocks of up to 128 MB.
+
+- The worker asks only for the blocks that hold the book. Before 2 January 2027 it also took blocks from the rest of the file: 46 MB for a book of 0.3 MB.
+- The progress counts the bytes that arrive inside a block. Thus a slow block is not silent, and the stall window starts again with each new byte.
+- After 30 seconds without a byte, in a transfer that already had some, the worker starts the transfer again. The bytes that arrived stay. With a block of 128 MB, libtorrent can stand still when its disk queue (1 MB by default) is full. The queue has 64 MB now.
+
+## Seed counts
+
+Mode `seeds` takes `count` and then 20 bytes for each release. It asks the public tracker for 70 releases at a time and gives back `{"<release>": [seeders, completed, leechers]}`. It is light, so it does not take one of the two places.
+
+`seed_counts.py` in the job service looks twice a day. If the counts are older than 7 days, it asks for all releases again: 25,505 releases took 64 seconds on 2 January 2027. It changes nothing if fewer than half of the releases with seeds still have some, because then the tracker lost its memory. An older worker does not know this mode; the service writes one warning and keeps the old counts.
+
 ## Update and verify
 
 Never hand-edit the remote copy. From the workstation:

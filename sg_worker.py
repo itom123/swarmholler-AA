@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,15 @@ RESERVE = 512 * 1024**2
 MAX_MANIFEST = 64 * 1024**2
 MIN_FREE_BYTES = 256 * 1024**2
 MAX_WORKERS = 2
+DISK_QUEUE = 64 * 1024**2
+QUIET_SECONDS = 30.0
+TRACKER = ("tracker.opentrackr.org", 1337)
+TRACKER_GREETING = 0x41727101980
+TRACKER_TRIES = 4
+TRACKER_WAIT = 5.0
+TRACKER_SESSION = 55.0
+SEEDS_AT_ONCE = 70
+MAX_RELEASES = 100_000
 
 
 def emit(event, **fields):
@@ -49,10 +59,10 @@ def _read_exact(stream, size):
     return b"".join(chunks)
 
 
-def _public_address(host, port=443):
+def _public_address(host, port=443, family=0):
     """Resolve once and refuse any non-public answer; return the pinned address."""
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
     except OSError as exc:
         raise ValueError(f"Could not resolve public HTTPS host {host}: {exc}") from exc
     addresses = []
@@ -111,6 +121,11 @@ def _request():
         if not re.fullmatch(r"[0-9a-f]{40}", btih):
             raise ValueError("Invalid infohash")
         request["btih"] = btih
+    elif mode == "seeds":
+        count = int(request.get("count") or 0)
+        if not 0 < count <= MAX_RELEASES:
+            raise ValueError("Invalid number of releases")
+        request["hashes"] = _read_exact(sys.stdin.buffer, count * 20)
     elif mode == "http":
         url = request.get("url")
         parts = urlsplit(url) if isinstance(url, str) else None
@@ -269,6 +284,8 @@ def _run_range(request, work, stop):
         priorities = [0] * info.num_files()
         priorities[index] = 4
         params.file_priorities = priorities
+        params.piece_priorities = [7 if first_piece <= piece <= last_piece else 0 for piece in range(info.num_pieces())]
+        load = sum(info.piece_size(piece) for piece in required)
         settings = {
             "listen_interfaces": "0.0.0.0:51413-51420",
             "enable_dht": True,
@@ -276,12 +293,12 @@ def _run_range(request, work, stop):
             "enable_upnp": False,
             "enable_natpmp": False,
             "allow_multiple_connections_per_ip": True,
+            "max_queued_disk_bytes": DISK_QUEUE,
             "upload_rate_limit": int(os.environ.get("SWARMHOLLER_LT_UPLOAD", str(1024**2))),
         }
         session = lt.session(settings)
         handle = session.add_torrent(params)
         for piece in required:
-            handle.piece_priority(piece, 7)
             try:
                 handle.set_piece_deadline(piece, 500 + (piece - first_piece) * 25)
             except Exception:
@@ -289,8 +306,8 @@ def _run_range(request, work, stop):
         handle.resume()
         deadline = time.monotonic() + float(request["timeout"])
         stall_seconds = float(request.get("stall_seconds") or 0)
-        last_done = -1
-        last_change = time.monotonic()
+        last_loaded = -1
+        last_change = last_start = time.monotonic()
         last_emit = 0.0
         last_touch = last_change
         last_space = last_change
@@ -302,16 +319,16 @@ def _run_range(request, work, stop):
             if now >= deadline:
                 emit("error", kind="timeout", message="SG-01 ranged transfer timed out")
                 return 124
-            done = 0
-            for piece in required:
-                if handle.have_piece(piece):
-                    piece_start = piece * piece_len
-                    piece_end = piece_start + piece_len
-                    done += max(0, min(piece_end, absolute_end) - max(piece_start, absolute_start))
-            if done > last_done:
-                last_done = done
+            is_done = all(handle.have_piece(piece) for piece in required)
+            loaded = load if is_done else min(load, handle.status().total_wanted_done)
+            if loaded > last_loaded:
+                last_loaded = loaded
                 last_change = now
-            if stall_seconds > 0 and now - last_change >= stall_seconds and done < wanted:
+            if loaded and not is_done and now - max(last_change, last_start) >= QUIET_SECONDS:
+                handle.pause()
+                handle.resume()
+                last_start = now
+            if stall_seconds > 0 and now - last_change >= stall_seconds and not is_done:
                 emit("error", kind="stalled", message="No data arrived before the stall window elapsed")
                 return 125
             if now - last_space >= 1.0:
@@ -326,9 +343,9 @@ def _run_range(request, work, stop):
                     pass
                 last_touch = now
             if now - last_emit >= 0.25:
-                emit("progress", done=min(done, wanted), total=wanted)
+                emit("progress", done=wanted if is_done else min(wanted - 1, wanted * loaded // load), total=wanted)
                 last_emit = now
-            if done >= wanted:
+            if is_done:
                 break
             time.sleep(0.2)
         part = storage / files.file_path(index)
@@ -434,6 +451,76 @@ def _run_metadata(request, work, stop):
     return 0
 
 
+class _Tracker:
+    def __init__(self, address):
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.connect(address)
+        self.session = b""
+        self.until = 0.0
+
+    def close(self):
+        self.socket.close()
+
+    def _ask(self, head, action, body=b""):
+        ticket = os.urandom(4)
+        self.socket.send(head + struct.pack("!i", action) + ticket + body)
+        deadline = time.monotonic() + TRACKER_WAIT
+        while (left := deadline - time.monotonic()) > 0:
+            self.socket.settimeout(left)
+            reply = self.socket.recv(4096)
+            if len(reply) >= 8 and reply[4:8] == ticket:
+                if struct.unpack("!i", reply[:4])[0] != action:
+                    raise ConnectionError("The tracker refused the request")
+                return reply[8:]
+        raise TimeoutError
+
+    def counts(self, hashes):
+        for _ in range(TRACKER_TRIES):
+            try:
+                if time.monotonic() >= self.until:
+                    self.session = self._ask(struct.pack("!q", TRACKER_GREETING), 0)[:8]
+                    self.until = time.monotonic() + TRACKER_SESSION
+                reply = self._ask(self.session, 2, b"".join(hashes))
+            except OSError:
+                self.until = 0.0
+                continue
+            if len(reply) >= 12 * len(hashes):
+                return list(struct.iter_unpack("!iii", reply[: 12 * len(hashes)]))
+        return None
+
+
+def _run_seeds(request, work, stop):
+    blob = request.pop("hashes")
+    hashes = [blob[at : at + 20] for at in range(0, len(blob), 20)]
+    address = (_public_address(*TRACKER, socket.AF_INET), TRACKER[1])
+    deadline = time.monotonic() + float(request["timeout"])
+    found = {}
+    tracker = _Tracker(address)
+    try:
+        for at in range(0, len(hashes), SEEDS_AT_ONCE):
+            if stop["signal"] is not None:
+                emit("error", kind="interrupted", message="Seed counts interrupted")
+                return 143
+            if time.monotonic() >= deadline:
+                emit("error", kind="timeout", message="Seed counts timed out")
+                return 124
+            some = hashes[at : at + SEEDS_AT_ONCE]
+            counts = tracker.counts(some)
+            if counts is None:
+                emit("error", kind="transfer", message="The tracker does not answer")
+                return 1
+            found.update(zip((name.hex() for name in some), counts))
+            emit("progress", done=len(found), total=len(hashes))
+    finally:
+        tracker.close()
+    payload = work / "payload"
+    payload.write_text(json.dumps(found, separators=(",", ":")), encoding="ascii")
+    payload.chmod(0o600)
+    emit("complete", size=payload.stat().st_size)
+    _stream_file(payload)
+    return 0
+
+
 def _run(request, work):
     log_path = work / "worker.log"
     payload = work / "payload"
@@ -457,6 +544,8 @@ def _run(request, work):
         return _run_range(request, work, stop)
     if mode == "metadata":
         return _run_metadata(request, work, stop)
+    if mode == "seeds":
+        return _run_seeds(request, work, stop)
     if mode == "torrent":
         manifest = work / "manifest.torrent"
         manifest.write_bytes(request.pop("manifest"))
@@ -679,7 +768,7 @@ def main():
         os.makedirs(root, exist_ok=True)
         _sweep_stale(root)
         try:
-            slot = _acquire_slot(root)
+            slot = None if request["mode"] == "seeds" else _acquire_slot(root)
         except RuntimeError as exc:
             emit("error", kind="busy", message=str(exc))
             return 1

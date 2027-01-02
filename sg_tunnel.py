@@ -403,6 +403,22 @@ def fetch_metadata(btih, output_path, timeout, host=None):
     )
 
 
+def fetch_seeds(btihs, output_path, timeout, host=None):
+    host = host or tunnel_host()
+    if not host:
+        raise ValueError("No SG tunnel host configured")
+    blob = b"".join(bytes.fromhex(btih) for btih in btihs)
+    header = {"v": 1, "mode": "seeds", "count": len(blob) // 20, "timeout": float(timeout)}
+    return _run_request(
+        header,
+        blob,
+        output_path,
+        f"Counting seeds via {host} tunnel",
+        timeout,
+        host,
+    )
+
+
 def fetch_http(url, output_path, max_filesize, timeout, host=None):
     host = host or tunnel_host()
     if not host:
