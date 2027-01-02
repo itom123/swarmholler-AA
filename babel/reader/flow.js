@@ -158,7 +158,9 @@ export function inOrder(words) {
   const { lines, str, xs, xe } = words
   if (words.down || lines.some((line, k) => k && line.a < lines[k - 1].b)) return words
   const order = lines.map((_, k) => k)
-  const isTurned = (right, left) => !right.turned && !left.turned && !right.down && !left.down && Math.abs(right.base - left.base) < 0.5 * Math.max(right.h, left.h) && left.x1 <= right.x0 + 0.2 * right.h
+  const place = words.place || 0.66
+  const isBefore = (left, right) => left.x1 <= right.x0 + 0.2 * right.h || left.x0 < right.x0 && left.x1 < right.x1 && (left.x1 - right.x0) * place < SPREAD.lap * Math.min(left.h, right.h)
+  const isTurned = (right, left) => !right.turned && !left.turned && !right.down && !left.down && Math.abs(right.base - left.base) < 0.5 * Math.max(right.h, left.h) && isBefore(left, right)
     && right.x0 - left.x1 < SPREAD.gap * left.h && isCrossed(lines, left.x1, right.x0, left, words.place || 0.66)
   for (let k = 1; k < lines.length; k += 1) if (isTurned(lines[order[k - 1]], lines[order[k]])) [order[k - 1], order[k]] = [order[k], order[k - 1]]
   if (order.every((one, k) => one === k)) return words
@@ -179,6 +181,8 @@ function onOneRow(before, line, lines, words) {
   const [first, next] = [before, line].map(({ a, b }) => words.str.slice(a, b).trim())
   const gap = (line.x0 - before.x1) * (words.place || 0.66)
   const isRaised = Math.min(first.length, next.length) <= RAISED.letters && !LETTER.test(first.length < next.length ? first : next)
+  const isSpeck = !count(next) && line.x0 > before.x0 && line.x1 < before.x1
+  if (isSpeck && Math.abs(before.base - line.base) < 0.35 * high) return true
   const isNext = gap > -0.3 * high && gap < 1.2 * high
   const step = Math.min(...[before.base, ...(isNext ? [before.end ?? before.base] : [])].map((base) => Math.abs(base - line.base)))
   if (step > (isRaised ? RAISED.up : isNext ? 0.55 : 0.35) * high || line.x0 < before.x0) return false
@@ -484,7 +488,9 @@ function withInset(block) {
   const { lines, column, align, h, x1 } = block
   const x0 = Math.min(...lines.map(edgeOf))
   const least = QUOTED * h * lines[0].place
-  if (lines.length < 2 || align !== 'left' || block.kind === 'head' || block.isEntry || x0 - column.left < least) return block
+  const isFar = x0 - column.left > INDENT[1] * h * lines[0].place
+  if (lines.length < 2 && !isFar || align !== 'left' || block.kind === 'head' || block.isEntry || x0 - column.left < least) return block
+  if (lines.length < 2) return { ...block, column: { left: x0, right: column.right }, inset: x0 - column.left, indent: 0 }
   const right = lines.length > 2 && column.right - x1 > least ? x1 : column.right
   return { ...block, column: { left: x0, right }, inset: x0 - column.left }
 }
@@ -632,11 +638,12 @@ export function chain(blocks, before, after) {
       return [one.length, text.length]
     })
     spans.forEach((span, k) => { if (k < spans.length - 1) span[1] = spans[k + 1][0] })
-    group.forEach((block, k) => places.set(block, { whole: text, from: spans[k][0], to: spans[k][1] }))
+    const cuts = group.flatMap((block, k) => (k && own.has(block) && own.has(group[k - 1]) ? [spans[k][0]] : []))
+    group.forEach((block, k) => places.set(block, { whole: text, from: spans[k][0], to: spans[k][1], cuts }))
   }
   return blocks.map((block) => {
-    const { whole, from, to } = places.get(block) ?? { whole: block.text, from: 0, to: block.text.length }
-    return { ...block, whole, from, to, sentences: block.kind === 'verse' ? rowsOf(block) : sentencesIn(whole) }
+    const { whole, from, to, cuts } = places.get(block) ?? { whole: block.text, from: 0, to: block.text.length, cuts: [] }
+    return { ...block, whole, from, to, cuts, sentences: block.kind === 'verse' ? rowsOf(block) : sentencesIn(whole) }
   })
 }
 
@@ -652,7 +659,8 @@ function rowsOf({ lines }) {
 
 export function moveLines(blocks, words, by) {
   const raw = words.lines.filter((line) => by.has(line))
-  const offset = ({ a }) => by.get(raw.find((line) => a >= line.a && a < line.b)) ?? 0
+  const pieceOn = ({ a, b, base }) => raw.filter((line) => line.a < b && line.b > a).sort((one, other) => Math.abs(one.base - base) - Math.abs(other.base - base) || other.b - other.a - one.b + one.a)[0]
+  const offset = (line) => by.get(pieceOn(line)) ?? 0
   const lower = (line, y) => ({ ...line, base: line.base + y, y0: line.y0 + y, y1: line.y1 + y, ...(line.initial ? { initial: { ...line.initial, y0: line.initial.y0 + y, y1: line.initial.y1 + y } } : {}) })
   for (const block of blocks) {
     if (block.isDown) continue
@@ -664,7 +672,7 @@ export function moveLines(blocks, words, by) {
 
 export const pieceOf = ({ kind, whole, sentences }) => ({ kind, text: sentences.map(([from, to]) => whole.slice(from, to).trim()) })
 
-export function cutAt(text, share) {
+export function cutAt(text, share, room = CUT_ROOM) {
   if (share <= 0) return 0
   if (share >= 1) return text.length
   const goal = share * text.length
@@ -674,10 +682,17 @@ export function cutAt(text, share) {
     const isWord = /\s/.test(last) || HAN.test(last) && !/[，。、；：？！）》」』”’…]/.test(next) && !/[（《「『“‘]/.test(last)
     if (!isWord) continue
     const isPause = /[,;:.!?，。、；：？！]["'”’»)」』]*\s?$/u.test(text.slice(Math.max(0, k - 3), k))
-    const far = Math.abs(k - goal) - (isPause ? CUT_ROOM * text.length : 0)
+    const far = Math.abs(k - goal) - (isPause ? room * text.length : 0)
     if (!best || far < best.far) best = { k, far }
   }
   return best && Math.abs(best.k - goal) < 0.5 * text.length ? best.k : Math.round(goal)
+}
+
+function cutterOf({ cuts = [] }, text, from, long) {
+  const inner = cuts.filter((spot) => spot > from && spot < from + long)
+  const made = [from, ...inner, from + long].map((spot) => cutAt(text, (spot - from) / long))
+  const isCrowded = made.some((at, k) => k && at <= made[k - 1])
+  return (spot) => cutAt(text, (spot - from) / long, isCrowded && inner.includes(spot) ? 0 : CUT_ROOM)
 }
 
 export function sharesOf(block, said) {
@@ -687,7 +702,7 @@ export function sharesOf(block, said) {
   const texts = said.length === block.sentences.length ? said.filter((text, k) => text || !k) : [said.join(' ')]
   return spans.map(([from, to], k) => {
     const long = Math.max(1, to - from)
-    const [start, end] = [cutAt(texts[k], (block.from - from) / long), cutAt(texts[k], (block.to - from) / long)]
+    const [start, end] = [block.from, block.to].map(cutterOf(block, texts[k], from, long))
     const [a, b] = [Math.max(from, block.from) - block.from, Math.min(to, block.to) - block.from]
     return { k, span: [from, to], text: texts[k].slice(start, end).trim(), a, b, isWhole: from >= block.from && to <= block.to, isOpen: start > 0, runsOn: end < texts[k].length }
   }).filter(({ text, a, b }) => text && b > a)

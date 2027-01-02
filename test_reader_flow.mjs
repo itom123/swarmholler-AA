@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blocksOf, chain, cutAt, inOrder, isReadable, languageOf, pieceOf, sentencesIn, sharesOf } from './babel/reader/flow.js'
+import { blocksOf, chain, cutAt, inOrder, isReadable, languageOf, moveLines, pieceOf, sentencesIn, sharesOf } from './babel/reader/flow.js'
 import { HIGH, page } from './tools/made_up_page.mjs'
 
 const texts = (rows, how) => blocksOf(page(rows, how)).map(({ text }) => text)
@@ -126,6 +126,58 @@ test('a row whose right half was read first is put in order', () => {
   assert.equal(inOrder(page(LONG)).lines.length, 3)
   const columns = page([...LONG.map((text) => ({ text, x0: 0.53, x1: 0.92 })), ...NEXT.map((text, k) => ({ text, x0: 0.08, x1: 0.47, base: 0.12 + 0.022 * k }))])
   assert.equal(inOrder(columns), columns)
+})
+
+test('a row whose right half was read first is put in order, also if the two halves lie a little over each other', () => {
+  const rows = [...LONG, { text: 'and nobody came to the boats', x0: 0.49, x1: 0.9, base: 0.186 }, { text: 'It was already very late,', x0: 0.1, x1: 0.52, base: 0.187 }, ...NEXT.map((text, k) => ({ text, base: 0.21 + 0.022 * k }))]
+  assert.equal(blocksOf(inOrder(page(rows))).map(({ text }) => text).join(' '), [...LONG, 'It was already very late, and nobody came to the boats', ...NEXT].join(' '))
+})
+
+test('a sign alone inside a row belongs to that row and does not start a paragraph', () => {
+  const rows = [...LONG.slice(0, 2), { text: ',', x0: 0.5, x1: 0.506, base: 0.143 }, LONG[2]].map((row, k) => (typeof row === 'string' ? { text: row, base: 0.12 + 0.022 * (k > 2 ? 2 : k) } : row))
+  const blocks = blocksOf(page(rows))
+  assert.deepEqual(blocks.map(({ lines }) => lines.length), [3])
+})
+
+test('a row in pieces moves onto its ink with its longest piece', () => {
+  const words = page([{ text: '. ', x0: 0.1, x1: 0.106, base: 0.12 }, { text: 'The harbour was quiet that evening', x0: 0.11, x1: 0.6, base: 0.12 }])
+  const blocks = blocksOf(words)
+  const [speck, row] = words.lines
+  const base = blocks[0].lines[0].base
+  moveLines(blocks, words, new Map([[speck, 0], [row, 0.005]]))
+  assert.deepEqual([blocks.length, blocks[0].lines.length], [1, 1])
+  assert.ok(Math.abs(blocks[0].lines[0].base - base - 0.005) < 1e-9)
+})
+
+test('a crooked row in pieces moves with the piece that gave it its height, not with a longer one', () => {
+  const words = page([{ text: 'The old', x0: 0.1, x1: 0.2, base: 0.12 }, { text: 'town', x0: 0.21, x1: 0.27, base: 0.124 }, { text: 'harbours', x0: 0.28, x1: 0.4, base: 0.128 }])
+  const blocks = blocksOf(words)
+  assert.deepEqual(blocks.map(({ lines }) => lines.length), [1])
+  const { base } = blocks[0].lines[0]
+  const own = words.lines.find((line) => line.base === base)
+  moveLines(blocks, words, new Map(words.lines.map((line) => [line, 0.12 - line.base])))
+  assert.notEqual(own.b - own.a, Math.max(...words.lines.map(({ a, b }) => b - a)))
+  assert.ok(Math.abs(blocks[0].lines[0].base - 0.12) < 1e-9)
+})
+
+test('each part of a sentence in pieces gets words, also if two cuts are near the same comma', () => {
+  const parts = ['the harbour was quiet that evening and the boats lay there by the', 'old wall of', 'the town while the water moved a little under them and nobody came'].map((text, k) => blocksOf(page([{ text, x0: k === 1 ? 0.55 : 0.1, x1: k === 1 ? 0.95 : 0.9, base: 0.5 - 0.1 * k }]))[0])
+  const wide = parts.map((block) => ({ ...block, column: { left: block.x0, right: block.x1 } }))
+  const made = chain(wide, null, null)
+  const said = ['港口那天晚上很安静船只靠墙并排停，水在船下轻轻晃动没有人来到这里']
+  const shares = made.map((block) => sharesOf(block, said))
+  assert.equal(made[0].whole, parts.map(({ text }) => text).join(' '))
+  assert.ok(shares.every((own) => own.length === 1))
+  assert.equal(shares.flat().map(({ text }) => text).join(''), said[0])
+})
+
+test('a single line far from the left edge of the column keeps its own left edge', () => {
+  const blocks = blocksOf(page([...LONG, { text: 'and the small boats', x0: 0.6, x1: 0.8, base: 0.25 }]))
+  const { column, indent } = blocks.at(-1)
+  assert.ok(Math.abs(column.left - 0.6) < 0.001)
+  assert.equal(indent, 0)
+  const near = blocksOf(page([...LONG, { text: 'and the small boats', x0: 0.14, x1: 0.4, base: 0.25 }])).at(-1)
+  assert.ok(Math.abs(near.column.left - 0.1) < 0.001)
 })
 
 test('a number after a sentence is raised only if a note of the page has it', () => {
