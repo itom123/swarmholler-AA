@@ -249,6 +249,15 @@ def tablet_files(owner: int | str) -> dict[str, list[str]]:
     return found
 
 
+def files_ever() -> set[str]:
+    place = path()
+    if place is None:
+        raise Unreadable("no index")
+    with _opened(place.with_name(LEDGER_NAME), LEDGER) as conn:
+        tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        return {row["sha256"] for table in ("originals", "listed") if table in tables for row in conn.execute(f"SELECT sha256 FROM {table}")}
+
+
 def sizes(owner: int | str) -> dict[str, dict]:
     place, found = path(), {}
     if place is None:

@@ -19,6 +19,7 @@ from typing import Any, NamedTuple
 import echoes
 import epub_source
 import ocr_engine
+import page_texts
 import precedent
 from translator import CJK, LANGUAGES, TROUBLE_SECONDS, About, Book, Context, Translator, Trouble, WRITTEN, daily_letters, is_clean, stands_in, tidy
 
@@ -198,7 +199,7 @@ def pages_of(stored: Stored, data: Path) -> list[str]:
             ocr_engine.close_job(job)
     if child.returncode or not said:
         raise Trouble("no_text")
-    return json.loads(said)["pages"]
+    return page_texts.put_in(data, stored.sha256, json.loads(said)["pages"])
 
 
 def plainly(text: str) -> str:

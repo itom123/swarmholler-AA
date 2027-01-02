@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -11,9 +12,14 @@ import traceback
 from pathlib import Path
 
 import server  # isort: skip
+import book_pages
 import covers
 import cut_lane
+import noted_files
 import ocr_engine
+import page_texts
+import paper_index
+import recognise
 import text_layer
 import traffic
 from watchdog import Watched
@@ -22,13 +28,20 @@ WRITER = server.ROOT / "text_layer.py"
 WORK = ".full-text"
 ANSWERS = "full-text-answers"
 REASON = "text added to a scan"
-RECIPE = "recipe 4: "
+FOR_THE_SEARCH = "the file has notes: its text is for the search only"
+RECIPE = "recipe 5: "
+RULE = 1
 PAGES_AT_ONCE = 12
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 60
 PAUSE_SECONDS = 300
+LEDGER_SECONDS = 3600
 CROWDED_GPU_MIB = 700
 FILL_SECONDS = 30
+LOOKED_AT_BEFORE = (
+    "SELECT t.sha256, t.made, f.sha256 AS now FROM full_texts t JOIN item_files f ON f.sha256=COALESCE(t.made,t.sha256) JOIN items i ON i.id=f.item_id "
+    "WHERE t.rule<? AND t.status IN ('has_text','done') AND i.deleted_at IS NULL GROUP BY t.sha256"
+)
 OF_BOOKS = "FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=t.sha256 AND i.deleted_at IS NULL"
 IS_SETTLED = (
     f"EXISTS (SELECT 1 {OF_BOOKS}) AND NOT EXISTS (SELECT 1 {OF_BOOKS} AND NOT ({cut_lane.SETTLED})) "
@@ -45,10 +58,10 @@ def is_on() -> bool:
 def fill(conn: sqlite3.Connection) -> None:
     now = server.now_iso()
     conn.execute(
-        "INSERT OR IGNORE INTO full_texts(sha256,available_at,created_at) "
-        "SELECT f.sha256, ?, ? FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.extension='pdf' AND i.deleted_at IS NULL "
+        "INSERT OR IGNORE INTO full_texts(sha256,available_at,created_at,rule) "
+        "SELECT f.sha256, ?, ?, ? FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.extension='pdf' AND i.deleted_at IS NULL "
         f"{'AND ' + cut_lane.IS_KNOWN if cut_lane.is_on() else ''} "
-        "AND NOT EXISTS (SELECT 1 FROM full_texts t WHERE t.sha256=f.sha256) AND NOT EXISTS (SELECT 1 FROM full_texts t WHERE t.made=f.sha256) GROUP BY f.sha256", (now, now))
+        "AND NOT EXISTS (SELECT 1 FROM full_texts t WHERE t.sha256=f.sha256) AND NOT EXISTS (SELECT 1 FROM full_texts t WHERE t.made=f.sha256) GROUP BY f.sha256", (now, now, RULE))
     conn.commit()
 
 
@@ -164,6 +177,7 @@ class Lane(Watched):
         self.data = writer.data
         self.halt = threading.Event()
         self.fills_at = 0.0
+        self.before: list[sqlite3.Row] = []
 
     def silent_for(self) -> float:
         return 0.0 if self.writer.child else super().silent_for()
@@ -175,6 +189,10 @@ class Lane(Watched):
             return False
         try:
             (self.write if row["status"] == "read" else self.look)(conn, row["sha256"])
+        except paper_index.Unreadable as trouble:
+            conn.rollback()
+            conn.execute("UPDATE full_texts SET reason=?, available_at=? WHERE sha256=?", (f"the index of the tablet cannot be read: {trouble}", server.iso_after(seconds=LEDGER_SECONDS), row["sha256"]))
+            conn.commit()
         except Exception as exc:
             conn.rollback()
             sys.stderr.write(traceback.format_exc())
@@ -186,7 +204,8 @@ class Lane(Watched):
         return True
 
     def look(self, conn: sqlite3.Connection, sha256: str) -> None:
-        said = self.writer.ask(WRITER, "look", str(place_of(conn, sha256)))
+        is_read = conn.execute("SELECT 1 FROM full_texts WHERE made=?1 AND sha256<>?1", (sha256,)).fetchone()
+        said = self.writer.ask(WRITER, "look again" if is_read else "look", str(place_of(conn, sha256)))
         if not said["wanted"]:
             conn.execute("UPDATE full_texts SET pages=? WHERE sha256=?", (said["pages"], sha256))
             settle(conn, sha256, "has_text")
@@ -202,12 +221,48 @@ class Lane(Watched):
             (said["pages"], len(said["wanted"]), sum(number in known for number in said["wanted"]), sha256))
         conn.commit()
 
+    @traffic.one_piece
+    def look_again(self, conn: sqlite3.Connection) -> bool:
+        if not self.before or not book_pages.is_made(self.data) or not traffic.may_begin():
+            return False
+        row, pages = self.before.pop(), {}
+        with contextlib.closing(book_pages.connect(self.data, True)) as index:
+            if not recognise.is_read(index, row["now"]):
+                return True
+            for number, text in recognise.pages_of(index, row["now"]):
+                pages[number - 1] = f"{pages.get(number - 1, '')} {text}"
+        now = server.now_iso()
+        conn.execute("UPDATE full_texts SET rule=? WHERE sha256=?", (RULE, row["sha256"]))
+        if text_layer.garbled_pages(max(pages, default=-1) + 1, lambda number: pages.get(number, "")):
+            conn.execute(
+                "INSERT INTO full_texts(sha256,available_at,created_at,rule) VALUES(?1,?2,?2,?3) "
+                "ON CONFLICT(sha256) DO UPDATE SET status='queued', made=NULL, reason=NULL, attempts=0, wanted=0, answered=0, available_at=excluded.available_at", (row["now"], now, RULE))
+        conn.commit()
+        return True
+
+    def stays(self, conn: sqlite3.Connection, sha256: str) -> bool:
+        if not noted_files.is_noted(conn, sha256):
+            return False
+        texts = {number: text for number, answer in answered(self.data, sha256).items() if (text := ocr_engine.plain_text(answer)) and not text_layer.is_garbled(text, text_layer.FEW_SIGNS)}
+        if texts:
+            page_texts.keep(self.data, sha256, texts)
+            if book_pages.is_made(self.data):
+                with contextlib.closing(book_pages.connect(self.data)) as index, book_pages.writing(index):
+                    book_pages.forget(index, sha256)
+        settle(conn, sha256, "done", FOR_THE_SEARCH, sha256)
+        clear(self.data, sha256)
+        return True
+
     def write(self, conn: sqlite3.Connection, sha256: str) -> None:
+        if self.stays(conn, sha256):
+            return
         source, made, started = place_of(conn, sha256), self.writer.folder / "made.pdf", time.monotonic()
         said = self.writer.ask(WRITER, "write", str(source), str(made), str(answers_file(self.data, sha256)))
         if not said["written"]:
             settle(conn, sha256, "has_text", "no words on the pages")
             clear(self.data, sha256)
+            return
+        if self.stays(conn, sha256):
             return
         holders = conn.execute(cut_lane.HOLDERS, (sha256,)).fetchall()
         known = {held["item_id"]: json.loads(held["extra"] or "{}").get("replaced_file") for held in holders}
@@ -242,7 +297,8 @@ class Lane(Watched):
                 if time.monotonic() >= self.fills_at:
                     self.fills_at = time.monotonic() + FILL_SECONDS
                     fill(conn)
-                if self.step(conn):
+                    self.before = self.before or conn.execute(LOOKED_AT_BEFORE, (RULE,)).fetchall()
+                if self.step(conn) or self.look_again(conn):
                     continue
             except Exception:
                 sys.stderr.write(traceback.format_exc())

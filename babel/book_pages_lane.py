@@ -11,6 +11,7 @@ from pathlib import Path
 
 import server  # isort: skip
 import book_pages
+import page_texts
 import traffic
 import xray
 from watchdog import Watched
@@ -54,6 +55,7 @@ class Lane(Watched):
                 with book_pages.writing(index):
                     book_pages.forget(index, row["sha256"])
                 self.beat()
+        page_texts.sweep(self.data, here)
 
     def take(self, index: sqlite3.Connection, sha256: str, storage_key: str, extension: str) -> None:
         try:

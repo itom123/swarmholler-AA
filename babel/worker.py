@@ -44,6 +44,7 @@ import ocr_queue
 import original_pages
 import page_range
 import pages_lane
+import paper_index
 import plain_title
 import reading_room_scans
 import remarkable
@@ -810,6 +811,7 @@ def main():
     from logsetup import setup as setup_logs
     setup_logs("worker")
     server.load_env_file()
+    paper_index.start()
     lock = server.claim_service("worker")
     server.init_db()
     conn = server.db()

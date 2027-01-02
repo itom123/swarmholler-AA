@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import re
 import struct
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -21,12 +23,14 @@ STRIPS = 8
 SPACE = 0.27
 DROP = 0.2
 TALL = 1.2
+LOOKS = {"look": False, "look again": True}
 LOOK_PAGES = 24
+MOST_FORMS = 6
 FEW_LETTERS = 60
 SCAN_SHARE = 0.4
 EDGE = 1600
 CHECK_EDGE = 240
-KEPT_WORDS = 0.9
+KEPT_WORDS, MOST_WORDS = 0.9, 1.02
 MOST_LEFT = 0.25
 MOST_LETTERS = 3.0
 LINE_PITCH = 1.5
@@ -37,6 +41,20 @@ FONT = "/ReadText"
 LOW, HIGH = -220, 780
 MOST_SKEW = 0.03
 SKEW_STEPS = 24
+LEAST_SIGNS, FEW_SIGNS = 200, 20
+OTHER_SCRIPT = 0.3
+MOST_DIGITS = 0.35
+READABLE, DOUBTFUL = 0.08, 0.2
+GARBLED_SHARE = 0.1
+LONGEST_TEXT = 20000
+COMMON_PAIRS = frozenset(
+    """ac ad al am an ar as at be ca ce ch co ct da de di do ea ec ed ee ei el em en er es et ge ha he hi ho ia ic id ie il in io ir is it la le li ll lo ma me mi nd ne ng ni no ns nt of ol om on or ot ou pa pe po pr qu ra re ri ro
+    sc se si so ss st su ta te th ti to tr ts ue un ur us ut ve we wh""".split())
+_OTHER_SCRIPT = re.compile(r"[^\W\d_\x00-\u036f]{2,}")
+_STRANGE = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd]")
+_UNNAMED = re.compile(r"\(cid:\d+\)")
+_REPEATED = re.compile(r"([^\w\s\x00-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd])(?:\s*\1)+")
+_UNCOUNTED = re.compile(r"[\s\d\u00ad\u2000-\u206f\u3000-\u303f\uff00-\uffef]+")
 NARROW, BROAD = set("ijltfrI.,:;'!|()[]’‘-"), set("mwMW—@%")
 
 
@@ -312,6 +330,88 @@ def font_for(writer):
         NameObject("/Encoding"): NameObject("/Identity-H"), NameObject("/DescendantFonts"): ArrayObject([below]), NameObject("/ToUnicode"): writer._add_object(unicode.flate_encode())}))
 
 
+def silent_map(digits: int) -> bytes:
+    highs = [""] if digits == 2 else [f"{high:02X}" for high in range(256)]
+    spaces = " ".join(["<0020>"] * 256)
+    ranges = [f"<{high}00> <{high}FF> [{spaces}]" for high in highs]
+    blocks = [ranges[start:start + 100] for start in range(0, len(ranges), 100)]
+    said = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName /Silent def /CMapType 2 def\n"
+    said += f"1 begincodespacerange <{'0' * digits}> <{'F' * digits}> endcodespacerange\n"
+    said += "".join(f"{len(some)} beginbfrange\n" + "\n".join(some) + "\nendbfrange\n" for some in blocks)
+    return (said + "endcmap CMapName currentdict /CMap defineresource pop end end").encode("ascii")
+
+
+class NotEmbedded(Exception):
+    pass
+
+
+class Silence:
+    def __init__(self, writer):
+        self.writer = writer
+        self.made: dict[int, object] = {}
+        self.maps: dict[int, object] = {}
+
+    def falls_on(self, page) -> bool:
+        from pypdf.generic import NameObject
+
+        try:
+            page[NameObject("/Resources")] = self.resources(inherited(page, "/Resources"))
+        except NotEmbedded:
+            return False
+        return True
+
+    def resources(self, before, deep: int = 0):
+        from pypdf.generic import DictionaryObject, NameObject
+
+        known = DictionaryObject(before or {})
+        for kind, silent in (("/Font", self.font), ("/XObject", self.form)):
+            if kind in known:
+                held = known[kind].get_object()
+                known[NameObject(kind)] = DictionaryObject({name: self.once(held.raw_get(name), silent, deep) for name in held})
+        return known
+
+    def once(self, held, silent, deep: int):
+        key = getattr(held, "idnum", None) or id(held)
+        if key not in self.made:
+            self.made[key] = held
+            try:
+                self.made[key] = silent(held, deep)
+            except NotEmbedded:
+                del self.made[key]
+                raise
+        return self.made[key]
+
+    def font(self, held, _deep: int):
+        from pypdf.generic import DictionaryObject, NameObject
+
+        font = DictionaryObject(held.get_object())
+        is_wide = font.get("/Subtype") == "/Type0"
+        if is_wide and not is_embedded(font["/DescendantFonts"].get_object()[0].get_object()):
+            raise NotEmbedded
+        digits = 4 if is_wide else 2
+        if digits not in self.maps:
+            self.maps[digits] = stream(self.writer, silent_map(digits))
+        font[NameObject("/ToUnicode")] = self.maps[digits]
+        return self.writer._add_object(font)
+
+    def form(self, held, deep: int):
+        from pypdf.generic import NameObject
+
+        before = held.get_object()
+        if before.get("/Subtype") != "/Form" or "/Resources" not in before or deep >= MOST_FORMS:
+            return held
+        made = type(before)()
+        made.update(before)
+        made._data = before._data
+        made[NameObject("/Resources")] = self.resources(before["/Resources"].get_object(), deep + 1)
+        return self.writer._add_object(made)
+
+
+def is_embedded(font) -> bool:
+    about = font["/FontDescriptor"].get_object() if "/FontDescriptor" in font else {}
+    return any(name in about for name in ("/FontFile", "/FontFile2", "/FontFile3"))
+
+
 def inherited(page, name: str):
     at = page
     while at is not None:
@@ -381,24 +481,58 @@ def letters(text: str) -> int:
     return sum(mark.isalnum() for mark in text)
 
 
-def look(document) -> dict:
+def is_garbled(text: str, least: int = LEAST_SIGNS, readable: float = READABLE) -> bool:
+    text = _REPEATED.sub(r"\1", _UNNAMED.sub("\ufffd", text[:LONGEST_TEXT]))
+    latin = _OTHER_SCRIPT.sub(" ", text)
+    signs, digits = len(_UNCOUNTED.sub("", latin)), sum(map(str.isdigit, latin))
+    if signs < least or len(text) - len(latin) > OTHER_SCRIPT * len(text) or digits > MOST_DIGITS * (signs + digits) and not _STRANGE.search(text):
+        return False
+    said = latin.lower()
+    return sum(one + two in COMMON_PAIRS for one, two in zip(said, said[1:])) < readable * signs
+
+
+def sample(count: int) -> list[int]:
+    return list(range(count)) if count <= LOOK_PAGES else [int((step + 0.5) * count / LOOK_PAGES) for step in range(LOOK_PAGES)]
+
+
+def garbled_pages(count: int, text_of: Callable[[int], str]) -> list[int]:
+    if not any(is_garbled(text_of(number)) for number in sample(count)):
+        return []
+    found, with_text = (sum(map(test, map(text_of, range(count)))) for test in (is_garbled, lambda text: len(text) >= FEW_LETTERS))
+    return [number for number in range(count) if is_garbled(text_of(number), FEW_SIGNS, DOUBTFUL)] if found >= GARBLED_SHARE * with_text else []
+
+
+def look(document, is_read: bool = False) -> dict:
     count = len(document)
-    chosen = range(count) if count <= LOOK_PAGES else [int((step + 0.5) * count / LOOK_PAGES) for step in range(LOOK_PAGES)]
+
+    @functools.cache
+    def seen(number: int) -> tuple[int | None, str]:
+        page = loaded(document, number)
+        if page is None:
+            return None, ""
+        words = page.get_textpage()
+        return words.count_chars(), words.get_text_range()
 
     def is_bare(number: int) -> bool:
-        page = loaded(document, number)
-        return page is not None and page.get_textpage().count_chars() < FEW_LETTERS
+        letters_there, _ = seen(number)
+        return letters_there is not None and letters_there < FEW_LETTERS
 
-    if not count or sum(map(is_bare, chosen)) < SCAN_SHARE * len(chosen):
-        return {"pages": count, "wanted": []}
-    return {"pages": count, "wanted": [number for number in range(count) if is_bare(number)]}
+    wanted = set(garbled_pages(count, lambda number: seen(number)[1]))
+    if count and not is_read and sum(map(is_bare, sample(count))) >= SCAN_SHARE * len(sample(count)):
+        wanted.update(filter(is_bare, range(count)))
+    return {"pages": count, "wanted": sorted(wanted)}
+
+
+def has_old_text(page) -> bool:
+    words = page.get_textpage()
+    return words.count_chars() >= FEW_LETTERS or is_garbled(words.get_text_range(), FEW_SIGNS, DOUBTFUL)
 
 
 def write(document, source: Path, target: Path, answers: dict[int, str]) -> dict[int, int]:
     from pypdf import PdfWriter
 
     writer = PdfWriter(clone_from=str(source))
-    font, expected = font_for(writer), {}
+    font, silence, expected = font_for(writer), Silence(writer), {}
     for number, answer in answers.items():
         if not answer.strip() or loaded(document, number) is None:
             continue
@@ -406,6 +540,8 @@ def write(document, source: Path, target: Path, answers: dict[int, str]) -> dict
         words = page_words(answer, ink)
         if words:
             page = writer.pages[number]
+            if has_old_text(document[number]) and (is_garbled("".join(word.text for word in words), FEW_SIGNS) or not silence.falls_on(page)):
+                continue
             put(writer, page, font, drawing(words, len(ink[0]), len(ink), shown_box(page), page.rotation))
             expected[number] = letters("".join(word.text for word in words))
     if expected:
@@ -421,9 +557,13 @@ def check(before, after, expected: dict[int, int]) -> list[int]:
         known, made = loaded(before, number), loaded(after, number)
         if known is None:
             continue
-        if made is None or picture(known, CHECK_EDGE) != picture(made, CHECK_EDGE):
+        is_replaced = number in expected and has_old_text(known)
+        if made is None or not is_replaced and picture(known, CHECK_EDGE) != picture(made, CHECK_EDGE):
             raise ValueError(f"page {number + 1} looks different")
-        if number in expected and letters(made.get_textpage().get_text_range()) < KEPT_WORDS * expected[number]:
+        if number not in expected:
+            continue
+        found = letters(made.get_textpage().get_text_range())
+        if found < KEPT_WORDS * expected[number] or is_replaced and (found > MOST_WORDS * expected[number] or picture(known, EDGE) != picture(made, EDGE)):
             short.append(number)
     return short
 
@@ -442,8 +582,8 @@ def main(library: str, task: str, source: str, target: str = "", said: str = "")
     import pypdfium2
 
     document = pypdfium2.PdfDocument(source)
-    if task == "look":
-        return look(document)
+    if task in LOOKS:
+        return look(document, LOOKS[task])
     answers, left, whole = said_in(Path(said)), [], Path(source)
     if not can_be_written(whole, len(document)):
         whole = repaired(pypdfium2, document, Path(target).with_name("repaired.pdf"))

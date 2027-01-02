@@ -10,6 +10,7 @@ from pathlib import Path
 import ocr_engine
 import server
 import traffic
+from text_layer import is_garbled
 from watchdog import Watched
 
 PARKED = "9999-12-31T23:59:59.000Z"
@@ -19,12 +20,6 @@ IDLE_SECONDS = 60
 PAUSE_SECONDS = (60, 120, 300, 900)
 GIVE_UP_SECONDS = 4 * 3600
 SPARSE_CHARS_PER_PAGE = 50
-LETTERS_IN_TEXT = 0.4
-
-
-def is_garbled(text: str) -> bool:
-    marks = [mark for mark in text[:20000] if not mark.isspace()]
-    return len(marks) >= 200 and sum(mark.isalpha() for mark in marks) < len(marks) * LETTERS_IN_TEXT
 
 
 def needs_reading(extension: str, extracted: dict, scanned_pages: int) -> bool:

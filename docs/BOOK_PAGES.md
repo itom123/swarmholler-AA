@@ -34,7 +34,7 @@ Handwriting and the notes of the tablet are not in this index. They have [their 
 
 ## How a book gets into the index
 
-- `book_pages_lane.py` is a lane of the worker. It reads new books first and then the others. One book needs about half a second. It uses the same text as the [X-ray](XRAY.md), so a scan needs its [text layer](../babel/README.md#full-text-of-a-scan) first.
+- `book_pages_lane.py` is a lane of the worker. It reads new books first and then the others. One book needs about half a second. It uses the same text as the [X-ray](XRAY.md), so a scan needs its [text layer](../babel/README.md#full-text-of-a-scan) first. If a [file with notes](../babel/README.md#a-file-with-notes-stays) has better words in `data/page-texts/`, they take the place of its text.
 - A book without words is remembered and is not read again. A file that cannot be read is tried three times, with one day between.
 - A file that goes away takes its pages with it. A new file, for example a scan that got its text, is read as a new book.
 - The lane stops if the disk has less than 8 GB free.
