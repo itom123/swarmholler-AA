@@ -51,6 +51,10 @@ SHEETS = (
     f"SELECT r.id AS revision, d.id AS document, d.title, d.kind, d.modified_ms, g.number FROM revisions r {ON_TABLET} WHERE {FREE} "
     "AND (:document IS NULL OR d.id = :document) ORDER BY d.modified_ms DESC, d.id, g.number"
 )
+WRITTEN_ON = (
+    "SELECT 1 FROM pages g JOIN documents d ON d.key = g.document AND d.owner = :owner AND d.state = 'present' "
+    "WHERE g.number IS NOT NULL AND g.newest IS NOT NULL AND d.id IN (SELECT value FROM json_each(:documents)) LIMIT 1"
+)
 LEADS = (
     "SELECT r.id AS revision, d.id AS document, d.title, g.number, d.kind FROM ink_candidates c JOIN inks i ON i.key = c.ink AND i.owner = :owner "
     f"JOIN revisions r ON r.ink = i.key AND r.state = 'read' {ON_TABLET} AND g.newest = r.key WHERE c.status = 'candidate' "
@@ -183,6 +187,9 @@ class Index:
     def placed(self, documents: Iterable[str]) -> dict[str, int]:
         return {row["revision"]: row["page"] for row in self.rows(PLACED, documents=json.dumps(sorted(documents)))}
 
+    def has_pages(self, documents: Iterable[str]) -> bool:
+        return bool(self.rows(WRITTEN_ON, documents=json.dumps(sorted(documents))))
+
     def sheets(self, document: str | None = None) -> list[Sheet]:
         return [
             Sheet(row["revision"], row["document"], row["title"], format_of(row["kind"]), row["modified_ms"], row["number"])
@@ -249,13 +256,21 @@ def tablet_files(owner: int | str) -> dict[str, list[str]]:
     return found
 
 
-def files_ever() -> set[str]:
+def _from_the_ledger(query: str, *values: str) -> set[str]:
     place = path()
     if place is None:
         raise Unreadable("no index")
     with _opened(place.with_name(LEDGER_NAME), LEDGER) as conn:
         tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        return {row["sha256"] for table in ("originals", "listed") if table in tables for row in conn.execute(f"SELECT sha256 FROM {table}")}
+        return {row[0] for table in ("originals", "listed") if table in tables for row in conn.execute(query.format(table), values)}
+
+
+def files_ever() -> set[str]:
+    return _from_the_ledger("SELECT sha256 FROM {}")
+
+
+def documents_ever(files: Iterable[str]) -> set[str]:
+    return _from_the_ledger("SELECT document FROM {} WHERE sha256 IN (SELECT value FROM json_each(?))", json.dumps(sorted(files)))
 
 
 def sizes(owner: int | str) -> dict[str, dict]:

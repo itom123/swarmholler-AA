@@ -200,14 +200,27 @@ On 2 January 2027 the rule found 21 of 3,638 PDF files, and a sample of the text
 
 #### A file with notes stays
 
-The notes of a reMarkable show only on exactly the same file. Thus `noted_files.py` stops the exchange in these cases:
+The notes of a reMarkable show only on exactly the same file. Thus `is_noted` in `noted_files.py` stops the exchange in these cases:
 
 - The book came from the tablet, or the file, or an earlier edition of it, is in the list of files of the tablet (`identity.sqlite3`).
 - A member has marks or a bookmark in the file or in an earlier edition.
 
-The worker asks this before the work and again immediately before the exchange. If the list of the tablet cannot be read, the book waits for one hour and nothing changes.
+The worker asks this before the work and again immediately before the exchange. If the list of the tablet cannot be read, the book waits for one hour and nothing changes. This wait does not count as a failed attempt.
 
-The words of such a book go to `data/page-texts/<sha256>.json`. The search in book pages, the agent desk and the X-ray use them in place of the text in the file. The reader cannot select them. They go away with the last entry that has the file.
+| Lane | What it does to a file | What it asks |
+| --- | --- | --- |
+| `full_text.py` | Puts words into the file | `is_noted` |
+| `cut_lane.py` | [Cuts two-page sheets](#two-page-sheets) | `is_noted` |
+| `box_lane.py` | [Makes single books from a set](#sets-of-books) and moves the set to the trash | `is_noted` |
+| `excerpts.py`, `doubles.py` | Move an [excerpt](#excerpts-of-a-book-that-is-here) or a [second copy](#second-copies-of-a-book-that-is-here) to the trash. No file changes | `has_tablet_notes` and the notes of members |
+| `format_lane.py` | [Makes an EPUB or a PDF](#books-in-other-forms) from another form | Nothing: a tablet and the reader cannot open the other form, so it has no notes |
+| `intake.py` | Leaves out a new file from Google Drive if the library has the book, and makes books public | The notes of members. No file changes, and nothing goes that was here before |
+
+`has_tablet_notes` is true only if the tablet has a page with notes in the file or in an earlier edition of it. A file that is on the tablet without notes can go to the trash as an excerpt or a second copy, because the owner decided that these do not stay.
+
+`remarkable_documents.status='added'` is not a protection of notes. A document has this status only while the intake compares it with the library. The lanes use it to wait for the end of this comparison.
+
+The words of a scan or a garbled book with notes go to `data/page-texts/<sha256>.json`. The search in book pages, the agent desk and the X-ray use them in place of the text in the file. The reader cannot select them. They go away with the last entry that has the file.
 
 ### Books in other forms
 
@@ -241,7 +254,7 @@ The reader opens EPUB, PDF and text. `format_lane.py` makes such a file from eac
 
 ### Sets of books
 
-The owner decided on 1 January 2027: a file that holds several books becomes one entry for each book, without a question. `box_lane.py` looks at each EPUB and PDF in the library, from each source: an upload, a download, a reMarkable, Google Drive or a tool. It looks at a MOBI file after it became an EPUB, and at a PDF after its pages are single and have text. The details of an EPUB wait until this is done.
+The owner decided on 1 January 2027: a file that holds several books becomes one entry for each book, without a question. `box_lane.py` looks at each EPUB and PDF in the library, from each source: an upload, a download, Google Drive or a tool. A set that is on a reMarkable [stays whole](#a-file-with-notes-stays). It looks at a MOBI file after it became an EPUB, and at a PDF after its pages are single and have text. The details of an EPUB wait until this is done.
 
 1. **What a set is.** The parts at the top of the contents are books if each was published as a book. `box_set.py` looks for the imprint page of each part: a block of library data, or an ISBN with the signs of a rights page. At least two parts must have different ones, and at least half of the parts and half of the text must have one. A part without an imprint then belongs to the set too, if it is long enough.
 2. **What a file says about itself.** A file can also say how many books it has, with a word for a set (`套装`, `box set`, `omnibus`). If the contents have exactly this number of long parts with different titles, it is a set.
@@ -251,7 +264,7 @@ The owner decided on 1 January 2027: a file that holds several books becomes one
 6. **Into the library.** Each book goes through `vault.store` with the owner and the visibility of the set. It gets its details, its cover and the check for [second copies](#second-copies-of-a-book-that-is-here) as any new book. `items.extra.from_set` names the set.
 7. **The set** goes to the trash for the usual number of days, and a Windows notice names the books. Its file stays in `data/set-originals/<sha256>.<ext>`. If a person restores the set, it stays. If the same set comes again, it makes no second books.
 
-A set with notes, or in the vault of a member, stays whole. A set whose contents do not separate its books stays whole too.
+A set [with notes or on the tablet](#a-file-with-notes-stays), or in the vault of a member, stays whole. A set whose contents do not separate its books stays whole too.
 
 On 46 real sets, the lane found all 385 books and lost no word. On the library of the owner (686 EPUB and 3,624 PDF files), it found two sets, one of five and one of 14 books. It called no other book a set.
 
@@ -264,7 +277,9 @@ On 46 real sets, the lane found all 385 books and lost no word. On the library o
 1. **Decide.** Most pages must be wide, and most of 12 sample sheets must have text on both sides of a clear gap near the middle. A file is left whole if it is not sure: picture books, slides, a wide page with columns, a fold that moves, and languages that can run from right to left.
 2. **Cut.** Each sheet becomes two pages that show the two sides of the same image. No pixel is changed or compressed again. The sides overlap by 0.8% of the sheet. The searchable text goes to the page on which it is printed. A sheet with a picture across the fold stays whole. A slanted shadow at the fold is cut through if the page on one side is empty.
 3. **Check.** The two pages must be as dark as the sheet, and the number of pages must be correct. If not, the file does not change.
-4. **Exchange.** The original goes to `data/uncut-originals/<sha256>.pdf`. `items.extra.replaced_file` and the audit log name it. Notes of readers follow the [rules for a new edition](../docs/READER.md#a-new-edition-of-a-file).
+4. **Exchange.** The original goes to `data/uncut-originals/<sha256>.pdf`. `items.extra.replaced_file` and the audit log name it. If a member makes the first note during the exchange, the [rules for a new edition](../docs/READER.md#a-new-edition-of-a-file) apply.
+
+**A file [with notes or on the tablet](#a-file-with-notes-stays) is not cut.** The program only looks at it. If it has two-page sheets, `page_cuts.reason` says that they stay because of the notes. [Why](../docs/PAPER.md#files-that-were-cut).
 
 The table `page_cuts` has one row for each file: `cut`, `whole` with the reason, or `failed` after 3 attempts. It also knows the cut copy of an original, so the same upload does not make a second entry. Files that were in the library when the table was made are marked `whole` and are not touched.
 
@@ -300,7 +315,7 @@ The owner decided on 28 December 2026 that an excerpt is not kept if the library
 2. **The same pages.** An excerpt has the pages of the book: each page starts and ends at the same words. At least 80% of its words and 70% of its pages must be the same (50% if it has the name of the book). The same text in another print, for example the journal version of a chapter, breaks its pages at other places and stays. On 33 real pairs, true excerpts had 71% to 100% equal pages, and other prints 0% to 27%.
 3. **Named source.** An entry with the keyword `excerpt` that names the book as its source needs 60% of the words only.
    A loose cover or title page (one or two pages, 120 words at most, no ISBN) goes too, if it has the title and the author of a whole book here.
-4. **What stays:** a file with an ISBN, library data, DOI, arXiv number or publisher of its own; a file with more than 60% of the pages of the book; an entry with notes or in the vault of a member; the entries of other members; and an excerpt with page numbers of a book that is here only as EPUB.
+4. **What stays:** a file with an ISBN, library data, DOI, arXiv number or publisher of its own; a file with more than 60% of the pages of the book; an entry with notes, also [notes of the tablet](#a-file-with-notes-stays), or in the vault of a member; the entries of other members; and an excerpt with page numbers of a book that is here only as EPUB.
 5. **To the trash.** The entry goes to the trash for the usual number of days, a Windows notice names it, and the audit log names the book. If a person restores it, it stays for ever.
 
 ### Second copies of a book that is here
@@ -310,7 +325,7 @@ The owner decided on 29 December 2026: no duplicates, except true variations of 
 1. **The same text.** The marks find the books that share words. Then `book_text.py` reads both files. They have the same text if 90% of it is equal, or if 85% of the pages start and end at the same words and the number of pages is the same. Thus two scans that were read differently are found too.
 2. **The same edition.** An ISBN that both files print decides: the entries can be wrong. If the printed ISBNs are different, both stay. Without one, the printed years, ISBN, year, publisher, volume, issue and DOI must agree. An EPUB and a PDF, two volumes, and a preprint and its publication are variations.
 3. **Which copy stays:** the copy with notes, then the copy on the shelf of a reader, the public copy, and the older one. A copy that has more than 3% less text never replaces the fuller one.
-4. **What never goes:** an entry with notes or in the vault of a member, an uploaded PDF with highlights or ink, an entry of another member, and a copy that a person restored. If this applies to both, both stay.
+4. **What never goes:** an entry with notes, also [notes of the tablet](#a-file-with-notes-stays), or in the vault of a member, an uploaded PDF with highlights or ink, an entry of another member, and a copy that a person restored. If this applies to both, both stay.
 5. **To the trash.** The second copy goes to the trash for the usual number of days, and a Windows notice names the book. The entry that stays gets the details that it did not have. It becomes public if the other one was public, but not if it is a thesis. If highlights or ink are in the private file and the other copy is public, both stay.
 
 On the library of the owner (4,013 entries, 18 second copies that a person had confirmed), the check found 16 of the 18. The other two, a draft with other pages and an essay with two different years, stay for a person. It also found one more second copy, and it called no other book a second copy.

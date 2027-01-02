@@ -8,6 +8,7 @@ from typing import Callable
 
 import server  # isort: skip
 import catalogue
+import noted_files
 import reading_shelf
 import vault
 from imprint import imprint
@@ -71,7 +72,8 @@ def on_shelf(conn: sqlite3.Connection, item: sqlite3.Row) -> bool:
 
 
 def has_reader(conn: sqlite3.Connection, item: sqlite3.Row) -> bool:
-    return bool(reading_shelf.noted(conn, item, item["sha256"]) or conn.execute("SELECT 1 FROM kept_books WHERE item_id=?", (item["id"],)).fetchone())
+    is_read_here = reading_shelf.noted(conn, item, item["sha256"]) or conn.execute("SELECT 1 FROM kept_books WHERE item_id=?", (item["id"],)).fetchone()
+    return bool(is_read_here) or noted_files.has_tablet_notes(conn, item["sha256"])
 
 
 def was_restored(conn: sqlite3.Connection, item: sqlite3.Row) -> bool:

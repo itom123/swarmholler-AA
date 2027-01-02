@@ -21,8 +21,10 @@ import catalogue
 import cut_lane
 import doubles
 import full_text
+import noted_files
 import notices
 import ocr_engine
+import paper_index
 import traffic
 import vault
 from imprint import imprint
@@ -34,6 +36,7 @@ REASON = "excerpt of a book in the library"
 RECIPE = "recipe 2: "
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 300
+AGAIN_SECONDS = 3600
 FILL_SECONDS = 30
 NOTICE_SECONDS = 600
 LEAST_MARKS = 4
@@ -181,6 +184,10 @@ class Lane(Watched):
             target.write_bytes(array("I", said["marks"]).tobytes())
             settle(conn, sha256, "done", said["words"], said["pages"])
             self.compare(conn, sha256)
+        except paper_index.Unreadable as trouble:
+            conn.rollback()
+            conn.execute("UPDATE text_marks SET status='queued', reason=?, available_at=? WHERE sha256=?", (f"{noted_files.UNKNOWN}: {trouble}", server.iso_after(seconds=AGAIN_SECONDS), sha256))
+            conn.commit()
         except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as problem:
             conn.rollback()
             sys.stderr.write(traceback.format_exc())
@@ -223,10 +230,10 @@ class Lane(Watched):
     def leave_no_leaf(self, conn: sqlite3.Connection) -> None:
         owner = beta.owner_id(conn)
         for leaf in conn.execute(f"{LEAVES} AND {IS_READY}", (owner, MOST_LEAF, MOST_LEAF_WORDS)).fetchall() if owner else ():
-            if leaf["isbn"] or leaf["doi"] or was_moved(conn, leaf["id"]) or doubles.has_reader(conn, leaf):
+            if leaf["isbn"] or leaf["doi"] or was_moved(conn, leaf["id"]):
                 continue
             wholes = [whole for whole in conn.execute(f"{WHOLES} AND {IS_READY}", (owner, leaf["id"], LEAST_WHOLE)) if not doubles.is_closed(whole) and json.loads(leaf["authors"] or "[]") and catalogue.same_work(names(leaf), names(whole))]
-            if wholes and move_to_trash(conn, leaf, wholes[0]):
+            if wholes and not doubles.has_reader(conn, leaf) and move_to_trash(conn, leaf, wholes[0]):
                 print("a loose page of a book in the library went to the trash", flush=True)
                 self.tells_at = self.tells_at if self.moved or self.doubled else time.monotonic() + NOTICE_SECONDS
                 self.moved.append(leaf["title"])
@@ -274,7 +281,8 @@ class Lane(Watched):
                     if time.monotonic() >= self.fills_at:
                         self.fills_at = time.monotonic() + FILL_SECONDS
                         fill(conn)
-                        self.leave_no_leaf(conn)
+                        with contextlib.suppress(paper_index.Unreadable):
+                            self.leave_no_leaf(conn)
                     if self.step(conn):
                         continue
                 except Exception:

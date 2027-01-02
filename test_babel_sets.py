@@ -31,6 +31,7 @@ import box_set  # noqa: E402
 import cut_lane  # noqa: E402
 import epub_pack  # noqa: E402
 import excerpts  # noqa: E402
+import paper_index  # noqa: E402
 import server  # noqa: E402
 import vault  # noqa: E402
 import worker  # noqa: E402
@@ -365,6 +366,26 @@ class TheLane(Files):
         with mock.patch.object(box_lane.doubles, "has_reader", return_value=True):
             self.work()
         self.assertEqual((self.live(), self.state()[0][0]), (["A Made Set"], "whole"))
+
+    def test_a_set_that_is_on_the_tablet_stays_also_if_the_tablet_gets_it_during_the_work(self):
+        for answers in ([True], [False, True]):
+            with self.subTest(answers), mock.patch.object(box_lane.noted_files, "is_noted", side_effect=answers) as asked:
+                self.add()
+                self.work()
+                self.assertEqual((asked.call_count, self.live(), self.state()[0][0]), (len(answers), ["A Made Set"], "whole"))
+            self.conn.execute("DELETE FROM items")
+            self.conn.execute("DELETE FROM box_sets")
+            self.conn.commit()
+
+    def test_a_set_waits_while_the_index_of_the_tablet_cannot_be_read(self):
+        self.add()
+        with mock.patch.object(box_lane.noted_files, "is_noted", side_effect=paper_index.Unreadable("made up")):
+            self.assertEqual(self.work(), 1)
+        row = self.conn.execute("SELECT * FROM box_sets").fetchone()
+        self.assertEqual((self.live(), row["status"], row["attempts"], self.work()), (["A Made Set"], "queued", 0, 0))
+        self.assertIn("index of the tablet", row["reason"])
+        self.conn.execute("UPDATE box_sets SET available_at=?", (OLD,))
+        self.assertEqual((self.work(), len(self.live())), (1, 3))
 
     def test_work_that_breaks_off_is_done_again_without_second_books(self):
         self.add()

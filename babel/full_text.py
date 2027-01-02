@@ -191,7 +191,7 @@ class Lane(Watched):
             (self.write if row["status"] == "read" else self.look)(conn, row["sha256"])
         except paper_index.Unreadable as trouble:
             conn.rollback()
-            conn.execute("UPDATE full_texts SET reason=?, available_at=? WHERE sha256=?", (f"the index of the tablet cannot be read: {trouble}", server.iso_after(seconds=LEDGER_SECONDS), row["sha256"]))
+            conn.execute("UPDATE full_texts SET reason=?, available_at=? WHERE sha256=?", (f"{noted_files.UNKNOWN}: {trouble}", server.iso_after(seconds=LEDGER_SECONDS), row["sha256"]))
             conn.commit()
         except Exception as exc:
             conn.rollback()

@@ -25,7 +25,6 @@ FORMATS = tuple(sorted(ebook_convert.CONVERT_TO_EPUB | ebook_convert.CONVERT_TO_
 KEPT = "converted-originals"
 WORK = ".converting"
 REASON = "made into a file for reading"
-AGAIN_SECONDS = 3600
 FILL_SECONDS = 5
 BOOK_SECONDS = 900
 FREE_DISK_BYTES = 4 * 1024 ** 3
@@ -66,11 +65,6 @@ def recover(conn: sqlite3.Connection) -> None:
     rows = conn.execute(f"SELECT c.* FROM page_cuts c WHERE c.status='running' AND EXISTS (SELECT 1 FROM item_files f WHERE f.sha256=c.sha256 AND f.extension IN ({_LISTED}))").fetchall()
     for row in rows:
         cut_lane.try_later(conn, row, "the work was broken off")
-
-
-def put_off(conn: sqlite3.Connection, sha256: str, reason: str) -> None:
-    conn.execute("UPDATE page_cuts SET status='queued', attempts=0, reason=?, available_at=? WHERE sha256=?", (reason[:300], server.iso_after(seconds=AGAIN_SECONDS), sha256))
-    conn.commit()
 
 
 def keep_original(data: Path, source: Path, sha256: str, extension: str) -> str:
@@ -160,7 +154,7 @@ class Lane(Watched):
             self.work(conn, row["sha256"])
         except ebook_convert.ConverterMissing as exc:
             conn.rollback()
-            put_off(conn, row["sha256"], str(exc))
+            cut_lane.put_off(conn, row["sha256"], str(exc))
         except ebook_convert.EbookConversionError as exc:
             conn.rollback()
             cut_lane.settle(conn, row["sha256"], "failed", str(exc))

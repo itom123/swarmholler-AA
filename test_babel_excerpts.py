@@ -25,6 +25,7 @@ os.environ["LOCALAPPDATA"] = str(Path(_TMP) / "local")
 
 import book_text  # noqa: E402
 import excerpts  # noqa: E402
+import paper_index  # noqa: E402
 import reading_shelf  # noqa: E402
 import server  # noqa: E402
 
@@ -211,6 +212,38 @@ class Excerpts(unittest.TestCase):
         with mock.patch.object(excerpts.doubles, "has_reader", return_value=True):
             self.work()
         self.assertEqual(self.left(), {old, new})
+
+    def with_tablet_notes(self, *items: str):
+        files = {row["sha256"] for row in self.conn.execute(f"SELECT sha256 FROM item_files WHERE item_id IN ({','.join('?' * len(items))})", items)}
+        return mock.patch.object(excerpts.doubles.noted_files, "has_tablet_notes", side_effect=lambda conn, sha256: sha256 in files)
+
+    def test_notes_of_the_tablet_count_like_notes_of_a_reader(self):
+        old, new = self.add("The Whole Book", BOOK), self.add("The Whole Book", BOOK)
+        with self.with_tablet_notes(new):
+            self.work()
+        self.assertEqual(self.left(), {new})
+        self.setUp()
+        old, new = self.add("The Whole Book", BOOK), self.add("The Whole Book", BOOK)
+        with self.with_tablet_notes(old, new):
+            self.work()
+        self.assertEqual(self.left(), {old, new})
+        for noted in (True, False):
+            self.setUp()
+            whole, part = self.add("The Whole Book", BOOK), self.add("Some Pages", BOOK[4:12])
+            with self.subTest(noted), self.with_tablet_notes(*[part] * noted or [whole]):
+                self.work()
+                self.assertEqual(part in self.left(), noted)
+
+    def test_an_excerpt_waits_while_the_index_of_the_tablet_cannot_be_read(self):
+        whole, part = self.add("The Whole Book", BOOK), self.add("Some Pages", BOOK[4:12])
+        with mock.patch.object(excerpts.doubles.noted_files, "has_tablet_notes", side_effect=paper_index.Unreadable("made up")):
+            self.work()
+        waits = self.conn.execute("SELECT * FROM text_marks WHERE status<>'done'").fetchall()
+        self.assertEqual((self.left(), [(row["status"], row["attempts"]) for row in waits]), ({whole, part}, [("queued", 0)]))
+        self.assertIn("index of the tablet", waits[0]["reason"])
+        self.conn.execute("UPDATE text_marks SET available_at='2000'")
+        self.work()
+        self.assertEqual(self.left(), {whole})
 
     def test_a_file_with_drawings_is_never_deleted(self):
         self.addCleanup(Reader.drawn.clear)

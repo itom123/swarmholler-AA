@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,7 @@ import cut_lane  # noqa: E402
 import details  # noqa: E402
 import library_files  # noqa: E402
 import page_cut  # noqa: E402
+import paper_index  # noqa: E402
 import plain_title  # noqa: E402
 import reading_room  # noqa: E402
 import server  # noqa: E402
@@ -195,17 +197,42 @@ class Sheets(unittest.TestCase):
         self.assertEqual(left, ["a", "b", "c"])
 
 
+class OnlyALook(unittest.TestCase):
+    def test_a_look_says_what_a_cut_would_do_and_writes_nothing(self):
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        source = two_page_book(folder / "a.pdf")
+
+        class Document(list):
+            def __init__(self, path):
+                super().__init__(PdfReader(path).pages)
+
+            def get_page_size(self, number):
+                return float(self[number].mediabox.width), float(self[number].mediabox.height)
+
+        fake = mock.patch.dict(sys.modules, {"pypdfium2": mock.Mock(PdfDocument=Document)})
+        with fake, mock.patch.object(page_cut, "look", return_value=seen()), mock.patch.object(page_cut, "write", side_effect=AssertionError):
+            self.assertEqual(page_cut.cut("", source), {"can_be_cut": 4})
+            with mock.patch.object(page_cut, "fold_of_book", side_effect=page_cut.Unsure("a picture book")), mock.patch.object(page_cut, "words_of_some_pages", return_value=[]):
+                self.assertEqual(page_cut.cut("", source), {"whole": "a picture book", "marks": False})
+        self.assertEqual([path.name for path in folder.iterdir()], ["a.pdf"])
+
+
 class FakeCutter:
     def __init__(self, answer):
         self.data, self.folder, self.child, self.answer = server.DATA_DIR, server.DATA_DIR / cut_lane.WORK, None, answer
+        self.cuts = 0
 
     def cut(self, source, target):
+        self.cuts += 1
         if isinstance(self.answer, Exception):
             raise self.answer
         if "whole" not in self.answer:
             target.parent.mkdir(parents=True, exist_ok=True)
             page_cut.write(source, target, {number: 0.5 for number in range(4)})
         return self.answer
+
+    def look(self, source):
+        return self.answer if "whole" in self.answer else {"can_be_cut": 4}
 
     def interrupt(self):
         pass
@@ -218,8 +245,9 @@ class Cutting(unittest.TestCase):
     def setUp(self):
         self.conn = server.db()
         self.addCleanup(self.conn.close)
-        for table in ("page_cuts", "item_files", "items", "users"):
+        for table in ("remarkable_documents", "reading_shelf", "reading_names", "file_editions", "page_cuts", "item_files", "items", "users"):
             self.conn.execute(f"DELETE FROM {table}")
+        shutil.rmtree(server.DATA_DIR / cut_lane.KEPT, ignore_errors=True)
         self.conn.execute("INSERT INTO users(id,email,username,display_name,password_hash) VALUES(1,'a@example.org','a','A','x')")
         self.conn.commit()
 
@@ -239,9 +267,22 @@ class Cutting(unittest.TestCase):
     def stored(self, item_id: str):
         return self.conn.execute("SELECT f.*, i.extra FROM item_files f JOIN items i ON i.id=f.item_id WHERE i.id=?", (item_id,)).fetchone()
 
+    def row(self):
+        return self.conn.execute("SELECT * FROM page_cuts WHERE made IS NULL OR status='cut'").fetchone()
+
+    def ledger(self, *files: str) -> Path:
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        with contextlib.closing(sqlite3.connect(folder / paper_index.LEDGER_NAME)) as conn:
+            conn.executescript("CREATE TABLE originals(document TEXT, sha256 TEXT); PRAGMA application_id=%d; PRAGMA user_version=%d" % paper_index.LEDGER)
+            conn.executemany("INSERT INTO originals VALUES('made-up',?)", [(one,) for one in files])
+            conn.commit()
+        self.enterContext(mock.patch.object(paper_index, "_place", folder / "notes.sqlite3"))
+        return folder / paper_index.LEDGER_NAME
+
     def step(self, answer) -> bool:
         cut_lane.fill(self.conn)
-        return cut_lane.Lane(FakeCutter(answer)).step(self.conn)
+        self.cutter = FakeCutter(answer)
+        return cut_lane.Lane(self.cutter).step(self.conn)
 
     def test_an_upload_is_cut_and_its_original_is_kept(self):
         item_id = self.add()
@@ -306,6 +347,63 @@ class Cutting(unittest.TestCase):
             self.assertTrue(self.step(DONE))
         self.assertEqual((self.stored(item_id)["sha256"], cut_lane.digest(server.UPLOADS / item_id / "original.pdf")), (old, old))
         self.assertEqual([path.name for path in (server.UPLOADS / item_id).iterdir()], ["original.pdf"])
+
+    def test_a_file_with_notes_or_on_the_tablet_is_never_cut(self):
+        def is_on_the_tablet(item_id, sha256):
+            self.ledger(sha256)
+
+        def came_from_the_tablet_long_ago(item_id, sha256):
+            self.ledger()
+            self.conn.execute("INSERT INTO remarkable_documents(id,status,item_id,available_at,created_at) VALUES('made-up','taken',?,'2000','2000')", (item_id,))
+
+        def has_marks_of_a_member(item_id, sha256):
+            self.conn.execute("INSERT INTO reading_names(user_id,sha256,book_id) VALUES(1,?,?)", (sha256, item_id))
+            self.conn.execute("INSERT INTO reading_shelf(user_id,sha256,book,marks,updated_at) VALUES(1,?,'{}',?,'2000')", (sha256, b"marks"))
+
+        for name, note, stays in (
+                ("on the tablet", is_on_the_tablet, True), ("from the tablet", came_from_the_tablet_long_ago, True),
+                ("marks", has_marks_of_a_member, True), ("another book on the tablet", lambda *_: self.ledger("d" * 64), False)):
+            self.setUp()
+            item_id = self.add()
+            old, place = self.stored(item_id)["sha256"], server.UPLOADS / item_id / "original.pdf"
+            note(item_id, old)
+            self.conn.commit()
+            self.assertTrue(self.step(DONE))
+            with self.subTest(name):
+                self.assertEqual((self.stored(item_id)["sha256"] == old, cut_lane.digest(place) == old, cut_lane.kept_copy(server.DATA_DIR, old).exists()), (stays, stays, not stays))
+                self.assertEqual((self.cutter.cuts, self.row()["status"], self.row()["reason"]), (0, "whole", cut_lane.NOTED) if stays else (1, "cut", None))
+                self.assertFalse(self.step(DONE))
+
+    def test_a_database_export_with_notes_is_still_named(self):
+        item_id = self.add()
+        self.ledger(self.stored(item_id)["sha256"])
+        self.assertTrue(self.step({"whole": "single pages", "marks": True}))
+        item = self.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        self.assertEqual((self.row()["reason"], backlog.attention(item, "succeeded", None, None)["why"]), ("single pages", "pages"))
+
+    def test_notes_that_come_during_the_cut_keep_the_file(self):
+        item_id = self.add()
+        old = self.stored(item_id)["sha256"]
+        with mock.patch.object(cut_lane.noted_files, "is_noted", side_effect=[False, True]) as asked:
+            self.assertTrue(self.step(DONE))
+        self.assertEqual((asked.call_count, self.row()["status"], self.row()["made"], self.stored(item_id)["sha256"]), (2, "whole", None, old))
+        self.assertEqual((cut_lane.digest(server.UPLOADS / item_id / "original.pdf"), cut_lane.kept_copy(server.DATA_DIR, old).exists()), (old, False))
+
+    def test_a_cut_waits_while_the_index_of_the_tablet_cannot_be_read(self):
+        item_id = self.add()
+        old = self.stored(item_id)["sha256"]
+        self.ledger().write_bytes(b"no database" * 500)
+        for _ in range(cut_lane.MAX_ATTEMPTS + 1):
+            self.conn.execute("UPDATE page_cuts SET available_at='2000'")
+            self.assertTrue(self.step(DONE))
+        self.assertEqual((self.row()["status"], self.row()["attempts"], self.stored(item_id)["sha256"]), ("queued", 0, old))
+        self.assertIn("index of the tablet", self.row()["reason"])
+        self.assertGreater(self.row()["available_at"], server.iso_after(seconds=cut_lane.AGAIN_SECONDS / 2))
+        self.assertFalse(self.step(DONE))
+        self.ledger()
+        self.conn.execute("UPDATE page_cuts SET available_at='2000'")
+        self.assertTrue(self.step(DONE))
+        self.assertEqual(self.row()["status"], "cut")
 
     def test_known_books_are_left_when_the_table_is_new(self):
         first, second = self.add(), self.add()
