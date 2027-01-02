@@ -113,6 +113,10 @@ In a list with a name at the left and a text at the right, a long name comes nea
 
 A label in a drawing can stand near the right edge of the page. `alignOf` in `flow.js` calls a text right-aligned only if its right edge is at least as even as its left edge, or almost straight (`STRAIGHT`). If not, a label with one indented line gets the width of the whole page, and its translation goes over the texts at its left.
 
+### Texts beside each other
+
+A short paragraph can get the column of the whole page, and the paragraphs that are set with it get the same width. If a different text stands on the same rows at its right, the translation went over that text. `endBeside` in `fit.js` ends the paragraph one letter height before that text, but never before the end of its own print. A text above or below the rows changes nothing.
+
 ### Lists of books
 
 A line that the reader does not translate stays on the page, and the text around it can move onto it. Two rules in `flow.js` keep the lines of a list of books together:
