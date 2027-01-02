@@ -13,7 +13,7 @@ const SHORT = 28
 const ICON: Record<Deed, ReactElement> = { read: <BookIcon />, add: <PlusIcon />, download: <DownloadIcon /> }
 
 export const useRoom = () => useMedia('(min-width: 1200px)')
-export const comingLabel = (title: string) => `${title}, ${T.statusLabel.downloading}`
+export const comingLabel = (title: string, word: string = T.statusLabel.downloading) => `${title}, ${word}`
 
 type Props = {
   title: string
@@ -25,6 +25,7 @@ type Props = {
   off?: boolean
   busy?: boolean
   trouble?: string
+  words?: Partial<Record<Deed | 'coming', string>>
   entries?: readonly MenuEntry[]
   entryBusy?: boolean
   onDeed: (deed: Deed) => unknown
@@ -45,7 +46,7 @@ export function useKeptFocus<E extends HTMLElement = HTMLDivElement>(state: stri
   }
 }
 
-export function FoundActions({ title, tone, place, deeds, room, row, off, busy, trouble, entries = [], entryBusy, onDeed, onAgain, onWarm }: Props) {
+export function FoundActions({ title, tone, place, deeds, room, row, off, busy, trouble, words, entries = [], entryBusy, onDeed, onAgain, onWarm }: Props) {
   const settled = place.at === 'here' || place.at === 'coming'
   const why = settled ? '' : trouble ?? (place.at === 'failed' ? place.why : '')
   const box = useKeptFocus(why ? 'failed' : place.at)
@@ -55,13 +56,13 @@ export function FoundActions({ title, tone, place, deeds, room, row, off, busy, 
   const more = (inside: readonly MenuEntry[], insideBusy = false) => inside.length + entries.length > 0 && (
     <MoreMenu label={fill(T.moreA11y, { title })} entries={[...inside, '-', ...entries]} busy={entryBusy || insideBusy} />
   )
-  const entry = (deed: Deed): MenuEntry => ({ label: T.vault[deed], onSelect: () => void onDeed(deed), disabled: off || (busy && deed === 'download') })
+  const entry = (deed: Deed): MenuEntry => ({ label: words?.[deed] ?? T.vault[deed], onSelect: () => void onDeed(deed), disabled: off || (busy && deed === 'download') })
   const behind = (list: readonly Deed[]) => more(list.map(entry), busy && list.includes('download'))
 
   if (place.at === 'coming') {
     return (
       <div className="found" {...box}>
-        <Meter label={comingLabel(title)} share={place.share} tabIndex={-1} {...main} />
+        <Meter label={comingLabel(title, words?.coming)} share={place.share} tabIndex={-1} {...main} />
         <GlassButton key="stop" size="md" className="more" aria-label={fill(T.vault.cancelA11y, { title })} title={T.cancel} disabled={!place.stop} onClick={place.stop}><CloseIcon /></GlassButton>
         {more([])}
       </div>
@@ -110,7 +111,7 @@ export function FoundActions({ title, tone, place, deeds, room, row, off, busy, 
           {...(deed === 'read' && { onPointerEnter: onWarm, onFocus: onWarm })}
           {...(!i && main)}
         >
-          {T.vault[deed]}
+          {words?.[deed] ?? T.vault[deed]}
         </GlassButton>
       ))}
       {behind(deeds.slice(shown.length))}

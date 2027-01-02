@@ -1,8 +1,9 @@
 import { CLIENT_ID } from './client-id.ts'
 import { csrfHeader } from './csrf.ts'
+import type { Place } from './found.ts'
 import { languageName, plainTitle } from './names.ts'
 import { formatSize } from './size.ts'
-import type { QueueResult } from './types.ts'
+import type { Job, QueueResult } from './types.ts'
 
 export type ProQuestGroup = 'all' | 'downloadable'
 export type ProQuestStatus = { search: boolean; downloads: boolean }
@@ -33,6 +34,7 @@ export type ProQuestApi = {
 
 const PATH = '/api/live/proquest'
 const WAIT_MS = 240_000
+const STOPPED = 'Cancelled'
 const text = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\s+/g, ' ').trim() : '')
 
 function failure(code: string): ProQuestError {
@@ -62,6 +64,14 @@ export function rowOf(raw: unknown): ProQuestRow | null {
     detail_url: text(said.detail_url),
     reader_url: text(said.reader_url),
   }
+}
+
+export function placeOfOrder(job: Job | undefined, silent: string, stop: (jobId: string) => void): Place {
+  if (!job || job.status === 'expired' || (job.status === 'failed' && job.error === STOPPED)) return { at: 'nowhere', jobId: null }
+  const { id, status, error, file_url: file, total, loaded } = job
+  if (status === 'failed') return { at: 'failed', why: error ?? silent, found: null, kept: false, again: 'add' }
+  if (status !== 'ready') return { at: 'coming', share: total ? Math.min(1, loaded / total) : null, stop: () => stop(id) }
+  return file ? { at: 'here', file, link: null, open: () => window.location.assign(file) } : { at: 'nowhere', jobId: id }
 }
 
 async function ask(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {

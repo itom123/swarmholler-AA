@@ -123,7 +123,9 @@ class BalanceTests(unittest.TestCase):
         rail = self.sheets()["rail.css"]
         light = "".join(re.findall(r"--white-[a-z]+:[^;]+;", rail))
         self.assertEqual(len(re.findall(r"--white-[a-z]+:", light)), 6)
-        for part in (orb.split("function WhiteOrb", 1)[1], light, *re.findall(r"\.rec--proquest \{([^}]*)\}", self.sheets()["results.css"])):
+        cards = [rule for rule in re.findall(r"\.rec--proquest \{([^}]*)\}", self.sheets()["results.css"]) if re.search(r"color|background|border|shadow", rule)]
+        self.assertEqual(len(cards), 2)
+        for part in (orb.split("function WhiteOrb", 1)[1], light, *cards):
             greys = re.findall(r"#([0-9a-f]{3,6})\b", part) + re.findall(r"rgba\((\d+, \d+, \d+),", part)
             self.assertTrue(greys)
             for grey in greys:
@@ -145,6 +147,9 @@ class BalanceTests(unittest.TestCase):
         lane = (FRONTEND / "ui" / "ProQuest.tsx").read_text(encoding="utf-8")
         card = lane.split("function ProQuestCard", 1)[1]
         self.assertIn('className="signpost" role="img" aria-label={PQ.sign}', card)
+        self.assertLess(card.index('className="rec__n">{n}</span>'), card.index('className="signpost"'))
+        self.assertLess(card.index('className="signpost"'), card.index('className="rec__body"'))
+        self.assertRegex(self.sheets()["rail.css"], r"\n\.signpost \{[^}]*grid-area: sign;")
         self.assertIn("'sec-copies': { label: 'Copies', name: 'Many Copies', icon: CopiesIcon, tone: 'copies', deep: PROQUEST_ORB }", (FRONTEND / "ui" / "section-look.tsx").read_text(encoding="utf-8"))
         for other in ("ManyCopies", "Results", "LiveZ"):
             self.assertNotIn("signpost", (FRONTEND / "ui" / f"{other}.tsx").read_text(encoding="utf-8").lower())

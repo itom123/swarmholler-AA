@@ -189,6 +189,52 @@
     linear-gradient(145deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.04));
 }
 
+.rec.rec--proquest {
+  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-areas: 'sign body' '. side';
+  column-gap: 16px;
+}
+
+.rec--proquest > .sk--sign {
+  grid-area: sign;
+  align-self: start;
+  height: 32px;
+  margin-top: 6px;
+  border-radius: 50%;
+}
+
+@media (max-width: 767px) {
+  .rec--proquest > :is(.rec__n, .sk--n) {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .rec.rec--proquest {
+    grid-template-columns: 22px 32px minmax(0, 1fr) auto;
+    grid-template-areas: 'n sign body side';
+  }
+}
+
+.rec--proquest .found:not(:has(> .found__why)) > :is(a, button)[data-main] {
+  min-width: 148px;
+}
+
+.rec--proquest .found > button[data-main]:only-child {
+  min-width: 196px;
+}
+
+@media (max-width: 359px) {
+  .rec.rec--proquest {
+    grid-template-areas: 'sign body' 'side side';
+  }
+
+  .orb--proquest ~ .count {
+    flex-basis: 100%;
+    margin: -8px 0 0 calc(26px + var(--icon-gap-lg));
+  }
+}
+
 .rec__code {
   display: grid;
   gap: 2px;

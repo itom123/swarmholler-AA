@@ -437,7 +437,7 @@ export function SearchScreen({ adapter, liveApi, find: findLocal, onTyped, shelf
             copiesSlot={hasCopies ? (
               <div className="copies-stage" data-copies-stage={copiesDeep ? 'deep' : 'on'}>
                 <ManyCopies copies={copies} vault={vault} onQueued={onLiveQueued} />
-                {copiesDeep && <ProQuest lookup={proquest} onQueued={onLiveQueued} />}
+                {copiesDeep && <ProQuest lookup={proquest} jobs={lib.jobs} onQueued={onLiveQueued} onCancelJob={onCancelJob} />}
               </div>
             ) : undefined}
             onPage={onPage}

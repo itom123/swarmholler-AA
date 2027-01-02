@@ -18,11 +18,13 @@ svg.orb.orb {
 }
 
 .signpost {
-  --orb: 24px;
+  --orb: 32px;
 
   display: block;
+  grid-area: sign;
+  align-self: start;
   width: var(--orb);
-  margin-top: 12px;
+  margin-top: 6px;
   border-radius: 50%;
   box-shadow: var(--white-sign);
 }

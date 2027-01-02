@@ -1,6 +1,16 @@
 # ProQuest results UIUX handover
 
-Status: functional implementation is in place; this is the visual/layout brief for the next UXUI agent.
+Status: done on 2 January 2027. The brief below stays as the contract. The rules for later changes are in [UI.md](UI.md#10-design-rules).
+
+## What was made
+
+- **The sign leads the result.** The white pearl is 32 px wide and stands between the number and the title. On a phone it takes the place of the number, as the cover does in Local.
+- **One toolbar for each result.** The reference picture shows the actions of a Many Copies result: a main button, then the other actions, then a circle with three dots. It does not show the head of the list. Each ProQuest result now has this form: one black button and the circle, with one width and one right edge in all rows. Below 360 px the toolbar starts at the edge of the card.
+- **The head** has the same parts, places and heights as the head of Many Copies. Below 360 px the range goes below the title.
+- **The row knows its job.** `placeOfOrder` in `library/proquest.ts` reads the jobs that the page already has. The button turns while the order goes out, then a bar with Cancel takes its place. At the end the row has the file, or the reason and "Try again". A cancelled job is not a fault.
+- **No false action.** Without a reader address, the row has only "Open on ProQuest".
+
+**Read** and **Add to vault** are in the picture but not in the rows. `identity` in `babel/arrivals.py` does not know ProQuest, so the vault refuses these books. This is a change of the server and not of the interface.
 
 ## Problem
 
@@ -63,11 +73,11 @@ After changing shared interface files, run `python tools/shared_ui.py` so `live-
 
 ## Acceptance checklist
 
-- [ ] Every ProQuest result shows the reused scry signpost icon beside its title/meta area.
-- [ ] The deep Copies chip and ProQuest result signpost use the same white monochrome glow language.
-- [ ] The toolbar matches the owner's attached picture and retains source identity, range, All/Downloadable, saved/stale, loading/empty/error, retry and pager controls.
-- [ ] The toolbar and cards match Many Copies spacing and work at 320, 390, 820 and 1440 px without clipping or overlap.
-- [ ] Direct-download rows show Download; read-only rows show Capture PDF plus a Read online entry; unavailable rows show no false capture action.
-- [ ] Busy, captured, failed and retry states are readable and accessible.
-- [ ] Reduced-motion and keyboard/focus checks pass.
-- [ ] `npm run typecheck` and a live build pass in `babel/frontend` and `live-ui`; `node --test test_page_logic.mjs test_proquest_client.mjs` passes; `python tools/shared_ui.py --check` reports no differences.
+- [x] Every ProQuest result shows the reused scry signpost icon beside its title/meta area.
+- [x] The deep Copies chip and ProQuest result signpost use the same white monochrome glow language.
+- [x] The toolbar matches the owner's attached picture and retains source identity, range, All/Downloadable, saved/stale, loading/empty/error, retry and pager controls.
+- [x] The toolbar and cards match Many Copies spacing and work at 320, 390, 820 and 1440 px without clipping or overlap.
+- [x] Direct-download rows show Download; read-only rows show Capture PDF plus a Read online entry; unavailable rows show no false capture action.
+- [x] Busy, captured, failed and retry states are readable and accessible.
+- [x] Reduced-motion and keyboard/focus checks pass.
+- [x] `npm run typecheck` and a live build pass in `babel/frontend` and `live-ui`; `node --test test_page_logic.mjs test_proquest_client.mjs` passes; `python tools/shared_ui.py --check` reports no differences.

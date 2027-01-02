@@ -4,7 +4,7 @@ Status: done on 1 January 2027. The brief below stays as the contract. The rules
 
 ## What was made
 
-- **One sign.** A white pearl with a signpost (`SignpostIcon`, tone `proquest` in `ui/SourceOrb.tsx`). It stands in the chip, in the rail, at the head of the ProQuest results and below the number of each result. The chip changes its sign as well as its light, so the stage does not depend on the glow.
+- **One sign.** A white pearl with a signpost (`SignpostIcon`, tone `proquest` in `ui/SourceOrb.tsx`). It stands in the chip, in the rail, at the head of the ProQuest results and, since 2 January 2027, at the left of the title of each result ([PROQUEST_RESULTS_UIUX_HANDOVER.md](PROQUEST_RESULTS_UIUX_HANDOVER.md)). The chip changes its sign as well as its light, so the stage does not depend on the glow.
 - **One light.** The tokens `--white-*` in `rail.css` hold the glow for light and dark pages. It is steady at rest and breathes only while a search runs.
 - **The cards** (`rec--proquest`) are white and grey. Their main button is black on a light page and white on a dark page. Many Copies keeps its colour.
 - **Words.** They are in `PQ` in `library/live-copy.ts` and `copiesStage` in `library/copy.ts`. The chip is named "Copies with library results" in the deep stage, and a hidden status tells each stage after a press.

@@ -9,7 +9,7 @@ ProQuest is the white stage of Copies. It searches the catalogue of the library 
 - **Download**, with the format and the size: ProQuest gives the complete file without a lock (`drmFree`), as PDF or EPUB.
 - **Capture PDF**: ProQuest gives only the reader. The library opens the reader in headless Chrome, walks every page image and writes the captured pages into a PDF. Read online stays available beside the capture action.
 - **All / Downloadable**: the second list has only books to download. ProQuest makes this list, thus the pages are full.
-- A download shows its size, its speed and the time that is left, as each other source does.
+- A download shows its size, its speed and the time that is left, as each other source does. The row of the book shows the same job: a bar with Cancel, then the file, or the reason and Try again.
 
 ## Parts
 

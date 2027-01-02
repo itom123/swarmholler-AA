@@ -16,6 +16,7 @@ export function useProQuest(api: ProQuestApi, query: string) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [orders, setOrders] = useState<Record<string, string>>({})
+  const [made, setMade] = useState<Record<string, QueueResult>>({})
   const request = useRef<AbortController | null>(null)
   const known = useRef(new Map<string, ProQuestPage>())
 
@@ -74,9 +75,10 @@ export function useProQuest(api: ProQuestApi, query: string) {
   const fetchNow = useCallback(async (row: ProQuestRow): Promise<QueueResult | null> => {
     mark(row, 'busy')
     try {
-      const made = await api.queue(row)
+      const answer = await api.queue(row)
+      setMade((all) => ({ ...all, [row.doc_id]: answer }))
       mark(row)
-      return made
+      return answer
     } catch (failure) {
       mark(row, (failure as ProQuestError).code === 'busy' ? 'full' : (failure as ProQuestError).code)
       return null
@@ -84,8 +86,8 @@ export function useProQuest(api: ProQuestApi, query: string) {
   }, [api, mark])
 
   return useMemo(() => ({
-    status, query: asked, started: !!asked, group, page, loading, error, orders, begin, reset, show, goTo, refresh, mark, fetchNow,
-  }), [status, asked, group, page, loading, error, orders, begin, reset, show, goTo, refresh, mark, fetchNow])
+    status, query: asked, started: !!asked, group, page, loading, error, orders, made, begin, reset, show, goTo, refresh, mark, fetchNow,
+  }), [status, asked, group, page, loading, error, orders, made, begin, reset, show, goTo, refresh, mark, fetchNow])
 }
 
 export type ProQuestLookup = ReturnType<typeof useProQuest>
