@@ -132,6 +132,7 @@ The sync and CI block known book formats and common secrets. They can't recognis
 - [TRANSLATION.md](docs/TRANSLATION.md): how the reader translates a book in the lines of its pages.
 - [BOOK_PAGES.md](docs/BOOK_PAGES.md): how the library finds a book by the words on its pages.
 - [AGENT_DESK.md](docs/AGENT_DESK.md): how an agent such as Claude uses the books of a member.
+- [TRAFFIC.md](docs/TRAFFIC.md): when background work runs, and which work comes first.
 - [XRAY.md](docs/XRAY.md): the people, places and terms of a book, on its pages and in a list.
 - [READER.md](docs/READER.md): the reader of the library, and why its engine is not in this repository.
 

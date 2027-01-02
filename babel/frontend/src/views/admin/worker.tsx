@@ -8,12 +8,12 @@ import { FILES } from '@/copy/files'
 import { countReasons, isStuck, reasonsOf, retryHelps } from '@/library/backlog'
 import { trashItems, useSelection, type Selection } from '@/library/file-actions'
 import { isBusy, WORKER_LOOK } from '@/library/worker-state'
-import { actions, useStore, type Item } from '@/proto/store'
+import { actions, useStore, type Item, type Traffic } from '@/proto/store'
 import { SelectBox } from '@/ui/FileActions'
 import { CloseIcon } from '@/ui/icons'
 import { FinderRange, ItemFinder, NothingFound, useItemFinder, type ItemFinderState } from '@/ui/ItemFinder'
 import { ItemCell } from '@/ui/ItemCell'
-import { Chip, Empty, Facts, Panel, Rows, Stamp } from '@/ui/kit'
+import { Chip, Empty, Facts, Panel, Rows, Stamp, SwitchRow } from '@/ui/kit'
 import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
 import { NumberOf, SwitchOf } from './settings'
@@ -133,10 +133,23 @@ function Working({ items }: { items: readonly Item[] }) {
   )
 }
 
+const clock = (at: number) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+
+function nowOf({ state, reason, amount, freeUntil }: Traffic) {
+  if (freeUntil && state !== 'protect') return AD.worker.until(clock(freeUntil))
+  const why = state === 'quiet' ? undefined : AD.worker.why[reason]?.(amount ?? 0)
+  return why ? `${AD.worker.states[state]}: ${why}` : AD.worker.states[state]
+}
+
+const queueOf = ({ queues }: Traffic) => Object.entries(queues).flatMap(([name, n]) => AD.worker.queues[name]?.(n) ?? []).join(', ')
+
+const runEverything = (on: boolean) => void actions.runEverything(on).catch((failure: Error) => void toast.error(failure.message))
+
 export function WorkerPage() {
   const items = useStore((s) => s.items)
   const worker = useStore((s) => s.worker)
   const settings = useStore((s) => s.settings)
+  const traffic = worker.online ? worker.traffic : null
   const live = useMemo(() => items.filter((item) => item.deletedAt === null), [items])
   const working = useMemo(() => live.filter((item) => isBusy(item.job.state)).sort((a, b) => Number(a.job.state === 'queued') - Number(b.job.state === 'queued')), [live])
   const waiting = useMemo(() => live.filter((item) => item.attention), [live])
@@ -148,8 +161,12 @@ export function WorkerPage() {
           <Rows>
             <SwitchOf name="llmEnabled" label={AD.settings.modelCalls} disabled={!settings.hasModel} />
             <NumberOf name="workerConcurrency" />
+            {traffic && !traffic.controlsFrom && <SwitchRow label={AD.worker.everything} checked={!!traffic.freeUntil} onChange={runEverything} />}
           </Rows>
           <Facts rows={[
+            ...(traffic ? [[AD.worker.now, nowOf(traffic)] as const] : []),
+            ...(traffic && queueOf(traffic) ? [[AD.worker.queue, queueOf(traffic)] as const] : []),
+            ...(traffic?.controlsFrom ? [[AD.worker.controlsFrom, <Stamp at={traffic.controlsFrom} />] as const] : []),
             [AD.worker.model, settings.hasModel ? worker.model : AD.worker.noKey],
             [AD.worker.version, worker.version],
             ...(worker.online ? [] : [[AD.worker.heartbeat, <Stamp at={worker.lastHeartbeat} />] as const]),

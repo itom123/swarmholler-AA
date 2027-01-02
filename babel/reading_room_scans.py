@@ -18,6 +18,7 @@ import ocr_engine
 import ocr_queue
 import reading_room
 import server
+import traffic
 from watchdog import Watched
 
 MAX_ATTEMPTS = 3
@@ -186,6 +187,8 @@ class Pass:
         if row["attempts"] >= MAX_ATTEMPTS:
             self.settle(conn, row["item_id"], "failed", row["last_error"] or "the worker stopped")
             return True
+        if not traffic.may_begin(is_heavy=True, is_alone=row["attempts"] > 0):
+            return False
         conn.execute("UPDATE reading_room_scans SET attempts=attempts+1 WHERE item_id=?", (row["item_id"],))
         conn.commit()
         try:
@@ -246,11 +249,13 @@ class Sorter(Watched):
             try:
                 if not server.READING_ROOM_ROOT.is_dir():
                     self.rest(self.halt, PAUSE_SECONDS)
-                elif not self.background.sort_one(conn):
+                elif self.wait_for_a_ticket(self.halt) and not self.background.sort_one(conn):
                     self.finished = True
                     break
             except Exception:
                 sys.stderr.write(traceback.format_exc())
                 conn.rollback()
                 self.rest(self.halt, 5)
+            finally:
+                traffic.give_back()
         conn.close()

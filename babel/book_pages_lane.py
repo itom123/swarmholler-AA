@@ -11,11 +11,14 @@ from pathlib import Path
 
 import server  # isort: skip
 import book_pages
+import traffic
 import xray
 from watchdog import Watched
 
 IDLE_SECONDS = 20
+WAIT_SECONDS = 2
 PAUSE_SECONDS = 0.05
+MOST_IN_A_ROUND = 25
 AGAIN_SECONDS = 24 * 3600
 MAX_TRIES = 3
 FREE_BYTES = 8 * 1024 ** 3
@@ -29,7 +32,7 @@ def is_on() -> bool:
 def wanted(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
     rows = conn.execute(
         "SELECT f.sha256, MIN(f.storage_key) AS storage_key, f.extension, MAX(i.created_at) AS since FROM item_files f JOIN items i ON i.id=f.item_id "
-        f"WHERE f.extension IN ({KINDS}) GROUP BY f.sha256 ORDER BY since DESC").fetchall()
+        f"WHERE f.extension IN ({KINDS}) GROUP BY f.sha256 ORDER BY {traffic.WANTED_FIRST.format('f.sha256')}, since DESC").fetchall()
     return {row["sha256"]: (row["storage_key"], row["extension"]) for row in rows}
 
 
@@ -43,6 +46,7 @@ class Lane(Watched):
         super().__init__("book pages")
         self.data, self.read = data, read
         self.halt = threading.Event()
+        self.is_done = True
 
     def sweep(self, index: sqlite3.Connection, here: dict[str, tuple[str, str]]) -> None:
         for row in index.execute("SELECT sha256 FROM books").fetchall():
@@ -64,14 +68,20 @@ class Lane(Watched):
         here = wanted(conn)
         conn.rollback()
         self.sweep(index, here)
-        count = 0
-        for sha256 in waiting(index, here, time.time()):
+        count, left = 0, waiting(index, here, time.time())
+        for sha256 in left[:MOST_IN_A_ROUND]:
             if self.halt.is_set() or server.shutil.disk_usage(self.data).free < FREE_BYTES:
                 break
             self.beat()
-            self.take(index, sha256, *here[sha256])
+            if not traffic.may_begin(traffic.rank_of(conn, sha256)):
+                break
+            try:
+                self.take(index, sha256, *here[sha256])
+            finally:
+                traffic.give_back()
             count += 1
             self.halt.wait(PAUSE_SECONDS)
+        self.is_done = count == len(left)
         if count:
             print(f"book pages: {count} books read", flush=True)
         return count
@@ -84,7 +94,7 @@ class Lane(Watched):
                     index.execute("PRAGMA synchronous=NORMAL")
                     while not self.halt.is_set():
                         self.round(conn, index)
-                        self.rest(self.halt, IDLE_SECONDS)
+                        self.rest(self.halt, IDLE_SECONDS if self.is_done else WAIT_SECONDS)
             except Exception:
                 sys.stderr.write(traceback.format_exc())
                 self.rest(self.halt, IDLE_SECONDS)

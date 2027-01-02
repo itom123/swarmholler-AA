@@ -12,6 +12,7 @@ from pathlib import Path
 
 import server  # isort: skip
 import doors
+import traffic
 from watchdog import Watched
 
 IDLE_SECONDS = 60
@@ -60,8 +61,11 @@ class Lane(Watched):
                 if self.halt.is_set():
                     return count
                 self.beat()
-                if self.known.rows(work) is None:
-                    self.known.look(work)
+                if self.known.rows(work) is None and self.wait_for_a_ticket(self.halt, traffic.GROWS):
+                    try:
+                        self.known.look(work)
+                    finally:
+                        traffic.give_back()
                     count += 1
                     self.halt.wait(PAUSE_SECONDS)
             self.seen[file] = changed

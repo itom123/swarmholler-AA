@@ -13,6 +13,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+sys.path.append(str(ROOT / "babel"))
+import traffic
 from police import coach, darkroom, eye, gate, judge, ledger, patrol, release, repair
 
 MOST_READ, MOST_PATROLLED = 12, 8
@@ -283,7 +285,7 @@ def work() -> dict[str, str]:
                 said[stage.__name__] = "stopped"
                 break
             try:
-                said[stage.__name__] = stage()
+                said[stage.__name__] = stage() if stage not in (look, confirm, mend) or traffic.may_run(darkroom.library_data(), traffic.BETTER) else "waits for a calmer hour"
             except Exception as trouble:
                 said[stage.__name__] = f"{type(trouble).__name__}: {trouble}"[:300]
                 ledger.log("trouble", ok=False, stage=stage.__name__, trouble=said[stage.__name__])

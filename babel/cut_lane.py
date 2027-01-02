@@ -16,6 +16,7 @@ import server  # isort: skip
 import backlog
 import editions
 import ocr_engine
+import traffic
 import vault
 from watchdog import Watched
 
@@ -53,12 +54,12 @@ def fill(conn: sqlite3.Connection) -> None:
 
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     row = conn.execute(
-        "SELECT c.sha256 FROM page_cuts c WHERE c.status='queued' AND c.available_at<=? "
+        "SELECT c.sha256, c.attempts FROM page_cuts c WHERE c.status='queued' AND c.available_at<=? "
         "AND EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=c.sha256 AND f.extension='pdf' AND i.deleted_at IS NULL) "
         f"AND NOT EXISTS (SELECT 1 FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.sha256=c.sha256 AND NOT ({SETTLED})) "
         "AND NOT EXISTS (SELECT 1 FROM item_files f JOIN remarkable_documents r ON r.item_id=f.item_id WHERE f.sha256=c.sha256 AND r.status='added') "
-        "ORDER BY c.created_at LIMIT 1", (server.now_iso(),)).fetchone()
-    if not row:
+        f"ORDER BY {traffic.WANTED_FIRST.format('c.sha256')}, c.created_at LIMIT 1", (server.now_iso(),)).fetchone()
+    if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"]), is_heavy=True, is_alone=row["attempts"] > 0):
         return None
     conn.execute("UPDATE page_cuts SET status='running', attempts=attempts+1 WHERE sha256=?", (row["sha256"],))
     conn.commit()
@@ -189,6 +190,7 @@ class Lane(Watched):
     def silent_for(self) -> float:
         return 0.0 if self.cutter.child else super().silent_for()
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = claim(conn)
         if not row:

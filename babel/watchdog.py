@@ -6,6 +6,8 @@ import threading
 import time
 import traceback
 
+import traffic
+
 CHECK_SECONDS = 15
 SILENT_SECONDS = 600
 RESTART_CODE = 75
@@ -29,6 +31,13 @@ class Watched(threading.Thread):
             self.beat()
             halt.wait(min(5.0, max(0.01, until - time.monotonic())))
         self.beat()
+
+    def wait_for_a_ticket(self, halt: threading.Event, rank: int = traffic.BETTER, seconds: float = 2.0) -> bool:
+        while not halt.is_set():
+            if traffic.may_begin(rank):
+                return True
+            self.rest(halt, seconds)
+        return False
 
     def interrupt(self) -> None:
         pass

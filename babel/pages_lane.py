@@ -19,6 +19,7 @@ import ocr_engine
 import original_pages
 import reader_engine
 import server
+import traffic
 from watchdog import Watched
 
 PRINTER = server.ROOT / "epub_print.py"
@@ -55,10 +56,10 @@ def fill(conn: sqlite3.Connection) -> None:
 
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     row = conn.execute(
-        f"{LAST_SERVED} SELECT o.sha256 FROM original_pages o LEFT JOIN served ON served.member=o.wanted_by AND o.wanted_at IS NOT NULL "
+        f"{LAST_SERVED} SELECT o.sha256, o.attempts, o.wanted_at FROM original_pages o LEFT JOIN served ON served.member=o.wanted_by AND o.wanted_at IS NOT NULL "
         f"WHERE o.status='queued' AND o.available_at<=? AND EXISTS ({IN_LIBRARY}) "
-        "ORDER BY o.wanted_at IS NULL, served.at, o.wanted_at, o.task='look', o.created_at DESC LIMIT 1", (server.now_iso(),)).fetchone()
-    if not row:
+        f"ORDER BY o.wanted_at IS NULL, served.at, o.wanted_at, {traffic.WANTED_FIRST.format('o.sha256')}, o.task='look', o.created_at DESC LIMIT 1", (server.now_iso(),)).fetchone()
+    if not row or not traffic.may_begin(traffic.WAITED_FOR if row["wanted_at"] else traffic.rank_of(conn, row["sha256"]), is_heavy=True, is_alone=row["attempts"] > 0):
         return None
     conn.execute("UPDATE original_pages SET status='running', attempts=attempts+1 WHERE sha256=? AND status='queued'", (row["sha256"],))
     conn.commit()
@@ -207,6 +208,7 @@ class Lane(Watched):
         self.fills_at = 0.0
         self.sweeps_at = time.monotonic() + SWEEP_SECONDS
 
+    @traffic.one_piece
     def step(self, conn: sqlite3.Connection) -> bool:
         row = claim(conn)
         if not row:

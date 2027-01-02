@@ -48,6 +48,7 @@ import reading_room_scans
 import remarkable
 import repository_lane
 import scholarly_lookup
+import traffic
 from imprint import imprint
 from watchdog import Watchdog
 import server
@@ -763,9 +764,9 @@ def claim_job(conn):
     can_begin = f"AND NOT {format_lane.WAITS_FOR_A_FORM} " if format_lane.is_on() else ""
     can_begin += f"AND NOT {box_lane.WAITS_FOR_ITS_BOOKS} " if box_lane.is_on() else ""
     row = conn.execute(
-        f"{server.LAST_SERVED} SELECT j.* FROM enrichment_jobs j JOIN items i ON i.id=j.item_id LEFT JOIN served ON served.owner_id=i.owner_id "
-        f"WHERE j.status='queued' AND j.available_at<=? {can_begin}ORDER BY served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
-    if not row:
+        f"{server.LAST_SERVED} SELECT j.*, f.sha256 FROM enrichment_jobs j JOIN items i ON i.id=j.item_id LEFT JOIN item_files f ON f.item_id=i.id LEFT JOIN served ON served.owner_id=i.owner_id "
+        f"WHERE j.status='queued' AND j.available_at<=? {can_begin}ORDER BY {traffic.WANTED_FIRST.format('f.sha256')}, served.at, j.available_at, j.id LIMIT 1", (now,)).fetchone()
+    if not row or not traffic.may_begin(traffic.rank_of(conn, row["sha256"])):
         return None
     lease = server.iso_after(seconds=int(os.environ.get("BABEL_WORKER_LEASE_SECONDS", "300")))
     cur = conn.execute("UPDATE enrichment_jobs SET status='running', phase='extract', progress=5, attempts=attempts+1, worker_id=?, started_at=COALESCE(started_at,?), last_heartbeat_at=?, lease_expires_at=? WHERE id=? AND status='queued'", (WORKER_ID, now, now, lease, row["id"]))
@@ -781,13 +782,19 @@ def lanes_wanted(conn) -> int:
     return max(1, min(MOST_LANES, int(server.setting(conn, "worker_concurrency", 1) or 1)))
 
 
+@traffic.one_piece
+def take_one(conn) -> bool:
+    row = claim_job(conn)
+    if row:
+        process_job(conn, row)
+    return row is not None
+
+
 def extra_lane(number: int) -> None:
     conn = server.db()
     while True:
         try:
-            row = claim_job(conn) if number < lanes_wanted(conn) else None
-            if row:
-                process_job(conn, row)
+            if number < lanes_wanted(conn) and take_one(conn):
                 continue
         except Exception:
             sys.stderr.write(traceback.format_exc())
@@ -840,6 +847,7 @@ def main():
         lanes["doors"] = doors_lane.make_lane
     if repository_lane.is_on():
         lanes["repositories"] = repository_lane.Lane
+    print("the control of the work is " + traffic.start(server.db, server.DATA_DIR), flush=True)
     if lanes:
         Watchdog(lanes).start()
     print("scan reading is " + ("on" if OCR else "off"), flush=True)
@@ -863,10 +871,8 @@ def main():
             if time.monotonic() - last_reclaim >= 30:
                 last_reclaim = time.monotonic()
                 reclaim_orphans(conn)
-            row = claim_job(conn)
-            if not row:
-                time.sleep(1.0); continue
-            process_job(conn, row)
+            if not take_one(conn):
+                time.sleep(1.0)
         except KeyboardInterrupt:
             try:
                 heartbeat(conn, "offline", None); conn.commit()
