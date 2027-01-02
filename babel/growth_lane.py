@@ -50,8 +50,17 @@ class Lane(Watched):
         for user in growth.readers(conn, datetime.now(timezone.utc)):
             if time.monotonic() - self.looked.get(user["id"], -AGAIN_SECONDS) < AGAIN_SECONDS:
                 continue
-            count += growth.suggest(self.context, conn, user, self.piece) is not None
-            conn.rollback()
+            try:
+                count += growth.suggest(self.context, conn, user, self.piece) is not None
+            except (server.ApiError, OSError) as trouble:
+                print(f"growth: the catalogues did not answer: {type(trouble).__name__}", flush=True)
+                continue
+            except Stopped:
+                raise
+            except Exception:
+                sys.stderr.write(traceback.format_exc())
+            finally:
+                conn.rollback()
             self.looked[user["id"]] = time.monotonic()
         return count
 

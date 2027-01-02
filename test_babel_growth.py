@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import sqlite3
 import threading
@@ -218,6 +219,26 @@ class TheLane(Growing):
             lane.halt.set()
             with self.assertRaises(growth_lane.Stopped), lane.piece():
                 self.fail("no ticket")
+
+    def test_trouble_with_one_member_does_not_stop_the_others(self):
+        import growth_lane
+        lane = growth_lane.Lane(self.mod.HERE)
+        asked = []
+
+        def suggest(_context, _conn, user, _piece):
+            asked.append(user["id"])
+            if user["id"] == 1:
+                raise KeyError("a strange book")
+            if user["id"] == 2:
+                raise growth_lane.server.ApiError(503, "silent", "The catalogues do not answer.")
+            return "a suggestion"
+
+        people = [{"id": number} for number in (1, 2, 3)]
+        with patch.object(growth_lane.growth, "readers", lambda *_: people), patch.object(growth_lane.growth, "suggest", suggest), \
+                contextlib.redirect_stderr(io.StringIO()) as trouble, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual([lane.round(self.conn), lane.round(self.conn)], [1, 0])
+        self.assertEqual(asked, [1, 2, 3, 2])
+        self.assertIn("a strange book", trouble.getvalue())
 
 
 if __name__ == "__main__":
