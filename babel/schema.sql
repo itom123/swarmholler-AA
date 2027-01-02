@@ -916,6 +916,14 @@ CREATE TABLE IF NOT EXISTS agent_keys (
 
 CREATE INDEX IF NOT EXISTS agent_keys_user ON agent_keys(user_id);
 
+CREATE TABLE IF NOT EXISTS found_works (
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id       TEXT NOT NULL,
+  work     TEXT NOT NULL CHECK (json_valid(work) AND json_type(work) = 'object'),
+  found_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS answers (
   id         TEXT PRIMARY KEY,
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

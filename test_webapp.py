@@ -151,6 +151,42 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual((quotes.call_args.args[:3], quotes.call_args.args[4]), ((line, "The Harbour Book", ""), True))
         self.assertEqual(enrich.call_count, 2)
 
+    def test_the_wide_search_answers_the_library_server_only(self):
+        found = {"works": [{"title": "Glass Towns", "reason": ""}], "count": 1, "asked": ["local index"], "silent": [], "seconds": 0.1}
+
+        def ask(headers=None, **said):
+            status, _, raw = self.request("POST", "/wide", said, headers)
+            return status, json.loads(raw)
+
+        with patch.object(webapp.wide_search, "wide", return_value=found) as asked:
+            self.assertEqual(ask({"X-Forwarded-For": "203.0.113.7"}, words=["glass towns"])[0], 404)
+            self.assertEqual(ask(words=[])[0], 400)
+            self.assertFalse(asked.called)
+            self.assertEqual(ask(words=["glass towns"]), (200, found))
+            self.assertEqual(ask(words=["glass  towns"]), (200, found))
+            self.assertEqual(asked.call_count, 1)
+            self.assertEqual(asked.call_args.args[2].wordings, ("glass towns",))
+        with patch.object(webapp.wide_search, "wide", side_effect=webapp.wide_search.Busy):
+            self.assertEqual(ask(words=["other"])[0], 429)
+
+    def test_an_answer_with_a_silent_source_is_not_kept(self):
+        for number, more in enumerate(({"silent": ["copies"], "works": []}, {"silent": [], "works": [{"reason": "not_checked"}]})):
+            with patch.object(webapp.wide_search, "wide", return_value={"count": 0, "asked": [], "seconds": 0.1} | more) as asked:
+                for _ in range(2):
+                    self.assertEqual(self.request("POST", "/wide", {"words": [f"glass {number}"]})[0], 200)
+                self.assertEqual(asked.call_count, 2)
+
+    def test_copies_is_asked_if_it_is_on(self):
+        copies = self.server.app.manycopies
+        with patch.object(copies, "search", return_value={"rows": ["a row"]}) as search, patch.dict(copies.config._flags, {"search_enabled": True}), patch.object(
+                webapp.wide_search, "wide", side_effect=lambda _search, ask, asked, _least: {"works": [], "count": 0, "asked": [], "silent": [], "seconds": 0, "rows": ask(asked.wordings[0])}):
+            status, _, raw = self.request("POST", "/wide", {"words": ["glass"], "kind": "article"}, {"X-Swarmholler-Client": "member"})
+        self.assertEqual((status, json.loads(raw)["rows"]), (200, ["a row"]))
+        search.assert_called_once_with("glass", "articles", 0, "member")
+        with patch.dict(copies.config._flags, {"search_enabled": False}), patch.object(webapp.wide_search, "wide", return_value={"works": [], "count": 0, "asked": [], "silent": [], "seconds": 0}) as asked:
+            self.request("POST", "/wide", {"words": ["glass towns"]})
+        self.assertIsNone(asked.call_args.args[1])
+
     def test_a_short_line_says_so(self):
         status, _, raw = self.request("POST", "/archive/quotes", {"text": "The lantern"})
         self.assertEqual((status, json.loads(raw)), (400, {"error": "Select a whole line."}))

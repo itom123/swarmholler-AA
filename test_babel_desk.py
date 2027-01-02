@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -20,6 +22,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.append(str(ROOT / "babel"))
 import beyond
 import book_pages
+import catalogues
 import deep_index
 import desk
 import desk_books
@@ -78,8 +81,10 @@ class Members(unittest.TestCase):
     def setUp(self):
         self.asked = []
         self.enterContext(patch.object(beyond, "ask_index", self.answer))
+        self.enterContext(patch.object(beyond, "ask_service", self.catalogues))
+        self.works, self.silent = [], []
         self.enterContext(patch.object(desk, "GATE", desk_keys.Gate()))
-        for table in ("agent_keys", "answers", "deep_searches", "reading_shelf"):
+        for table in ("agent_keys", "answers", "deep_searches", "reading_shelf", "found_works", "arrivals", "file_sums"):
             self.conn.execute(f"DELETE FROM {table}")
         self.conn.commit()
         desk._rows.clear()
@@ -88,6 +93,10 @@ class Members(unittest.TestCase):
     def answer(self, _context, _user, part, asked):
         self.asked.append((part, asked))
         return 200, [{"title": "On Maps", "author": "Marek Dvorsky", "year": "1991", "lang": "en", "md5": "a" * 32, "format": "epub", "line": {"before": "He wrote: ", "hit": asked.get("text", ""), "after": " And slept.", "share": 1.0}}, {"title": "No line", "author": "X", "md5": "b" * 32}], "8000000"
+
+    def catalogues(self, _context, _user, path, asked):
+        self.asked.append((path, asked))
+        return 200, {"works": self.works, "count": 40, "asked": ["local index"], "silent": self.silent, "seconds": 0.5}, None
 
     def send(self, method, path, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=15)
@@ -338,6 +347,107 @@ class Shelf(Members):
             for number in range(3):
                 self.call("lay_on_the_shelf", question=f"Question {number}", finds=[self.FIND])
         self.assertEqual(len(self.page("GET", "/answers")[1]["answers"]), 2)
+
+
+def work(title, author, state="ready", reason="", way=None, **more):
+    edition = {"title": title, "year": 1987, "format": "pdf", "size": 41_000_000, "language": "en", "md5": hashlib.md5(title.encode()).hexdigest(), "state": state, "reason": reason, "place": "a" * 40, "seeds": 9}
+    edition["way"] = way or {"mode": "file", "md5": edition["md5"], "id": f"md5:{edition['md5']}", "name": "made-up.pdf"}
+    return {"name": title.lower(), "title": title, "author": author, "year": 1987, "language": "en", "kind": "book", "found_by": ["lantern"], "points": 2.0, "copies": 3, "state": state, "reason": reason, "at_source_z": False, "editions": [edition | more]}
+
+
+class Catalogues(Members):
+    def states(self, **said):
+        return {one["title"]: one["state"] for one in self.call("search_catalogues", **{"words": ["lantern"], **said})["works"]}
+
+    def test_each_work_says_what_can_be_done_with_it(self):
+        self.works = [
+            work("The Winter Harbour", "Tanabe, Aiko"), work("Lantern Making", "Tom Pike"), work("Lantern Songs", "Ada Verrell", "uncertain", "few_seeds"),
+            work("Lantern Law", "Iva Brandt", "not_available", "no_seeds", doi="10.5555/lantern"), work("Lantern Light", "Ada Verrell", way={"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:7"})]
+        found = self.call("search_catalogues", words=["lantern", "lantern "], author="", languages=["en"], from_year=1980, limit=5)
+        self.assertEqual(self.asked, [("wide", {"words": ["lantern"], "author": "", "kind": "book", "languages": ["en"], "from_year": 1980, "to_year": 0, "limit": 20})])
+        self.assertEqual([(one["state"], one.get("time"), one.get("reason")) for one in found["works"]], [
+            ("here", None, None), ("ready", "a few minutes", None), ("uncertain", "can take hours", None), ("not_available", None, "No source has it now."), ("ready", "a few seconds", None)])
+        here, ready, *_ = found["works"]
+        self.assertEqual((here["book"], here["address"].endswith(f"/read/{HARBOUR}"), "work" in here), (HARBOUR, True, False))
+        self.assertEqual((ready["size_mb"], found["works"][3]["link"]), (41.0, "https://doi.org/10.5555/lantern"))
+        self.assertEqual(self.call("search_catalogues", words=["lantern"])["works"][1]["work"], ready["work"])
+
+    def test_no_sum_no_place_and_no_way_is_told(self):
+        self.works = [work("Lantern Making", "Tom Pike"), work("Lantern Law", "Iva Brandt", "not_available", "no_way")]
+        said = json.dumps(self.call("search_catalogues", words=["lantern"]))
+        for secret in ("md5", "a" * 40, "made-up.pdf", "seeds", "way"):
+            self.assertNotIn(secret, said.replace("no_way", ""))
+
+    def test_a_book_is_known_by_its_file_its_number_or_its_name(self):
+        self.conn.execute("UPDATE items SET isbn='0-306-40615-2' WHERE id=?", (HARBOUR,))
+        self.conn.execute("INSERT INTO file_sums(sha256,md5) VALUES(?,?)", ("3" * 64, "3" * 32))
+        self.conn.commit()
+        self.addCleanup(lambda: (self.conn.execute("UPDATE items SET isbn=NULL"), self.conn.commit()))
+        self.works = [
+            work("Another Name of It", "Nobody", isbns=["9780306406157"]), work("Quay Nights", "Nobody", md5="3" * 32), work("Evenings on the Quay: A Novel", "Aiko Tanabe"), work("Evenings on the Quay, vol. 2", "Aiko Tanabe"), work("Evenings on the Quay", "Tom Pike")]
+        self.assertEqual(list(self.states().values()), ["here", "here", "here", "ready", "ready"])
+        self.works = [{**work("Evenings on the Quay", "Aiko Tanabe"), "language": "de"}]
+        self.conn.execute("UPDATE items SET language='en' WHERE id=?", (CHAPTERS,))
+        self.conn.commit()
+        self.assertEqual(self.states(), {"Evenings on the Quay": "ready"})
+
+    def test_private_books_of_others_and_private_papers_are_never_named(self):
+        self.works = [work("A Book of Somebody Else", "Aiko Tanabe"), work("My own letter", "Aiko Tanabe")]
+        self.assertEqual(self.states(), {"A Book of Somebody Else": "ready", "My own letter": "ready"})
+
+    def test_what_is_on_its_way_says_so(self):
+        self.works = [work("Lantern Making", "Tom Pike")]
+        found = f"md5:{self.works[0]['editions'][0]['md5']}"
+        self.conn.execute("INSERT INTO arrivals(id,user_id,found,result,details,state,created_at) VALUES('x',1,?,'{}','{\"kind\":\"book\"}','coming','2027-01-01')", (found,))
+        self.conn.commit()
+        self.assertEqual(self.states(), {"Lantern Making": "on_the_way"})
+        self.assertEqual(self.call("search_catalogues", self.connect(2)["key"], words=["lantern"])["works"][0]["state"], "ready")
+
+    def test_a_file_that_is_too_large_is_not_offered(self):
+        self.works = [work("Lantern Making", "Tom Pike", size=3 * 1024 ** 3)]
+        [one] = self.call("search_catalogues", words=["lantern"])["works"]
+        self.assertEqual((one["state"], one["reason"]), ("not_available", "The file is too large for the vault."))
+
+    def test_the_works_are_kept_for_their_member_for_two_weeks(self):
+        self.works = [work("Lantern Making", "Tom Pike"), work("The Winter Harbour", "Aiko Tanabe")]
+        name = self.call("search_catalogues", words=["lantern"])["works"][0]["work"]
+        self.assertEqual(catalogues.work_named(self.conn, 1, name)["title"], "Lantern Making")
+        self.assertIsNone(catalogues.work_named(self.conn, 2, name))
+        self.assertIsNone(catalogues.work_named(self.conn, 1, "w_x' OR 1=1"))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM found_works").fetchone()[0], 1)
+        catalogues.keep(self.conn, 1, [], datetime.now(timezone.utc) + timedelta(days=15))
+        self.assertIsNone(catalogues.work_named(self.conn, 1, name))
+
+    def test_the_deep_index_is_asked_once_if_little_is_found_and_the_member_allows_it(self):
+        self.works = [work("Lantern Making", "Tom Pike")]
+        self.call("search_catalogues", words=["lantern", "lamp"])
+        self.assertEqual([path for path, _ in self.asked], ["wide"])
+        self.asked.clear()
+        found = self.call("search_catalogues", self.connect(mayLookBeyond=True)["key"], words=["lantern", "lamp"])
+        self.assertEqual([path for path, _ in self.asked], ["wide", "", "wide"])
+        self.assertEqual(self.asked[1][1], {"q": "lantern", "author": ""})
+        self.assertEqual(self.asked[2][1]["more"][0], {"title": "On Maps", "author": "Marek Dvorsky", "year": "1991", "lang": "en", "format": "epub", "md5": "a" * 32})
+        self.assertEqual(found["asked"], ["local index", "deep index"])
+        self.works = [work(f"Lantern {number}", "Tom Pike") for number in range(5)]
+        self.asked.clear()
+        self.call("search_catalogues", self.connect(mayLookBeyond=True)["key"], words=["lantern"])
+        self.assertEqual([path for path, _ in self.asked], ["wide"])
+
+    def test_silence_and_nothing_are_said(self):
+        self.silent = ["copies"]
+        found = self.call("search_catalogues", words=["lantern"])
+        self.assertIn("No catalogue has these words", found["note"])
+        self.assertIn("copies", found["note"])
+
+    def test_odd_requests_are_refused_in_words(self):
+        for said in ({}, {"words": []}, {"words": [3]}, {"words": ["x"], "limit": "many"}, {"words": ["x"], "from_year": 1.5}, {"author": ["x"]}):
+            self.refused("search_catalogues", **said)
+        self.assertEqual(self.asked, [])
+
+    def test_a_service_that_does_not_answer_is_told(self):
+        for answer in (lambda *_: (_ for _ in ()).throw(OSError()), lambda *_: (429, {"error": "The library is searching for others."}, None), lambda *_: (200, ["no works"], None)):
+            with patch.object(beyond, "ask_service", answer):
+                self.assertRegex(self.refused("search_catalogues", words=["lantern"]), "did not answer|for others")
 
 
 class Beyond(Members):

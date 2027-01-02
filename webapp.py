@@ -25,6 +25,7 @@ import site_icons
 import scry_lines
 import scry_lookup
 import sg_tunnel
+import wide_search
 from download_jobs import (
     DEFAULT_RETENTION_SECONDS,
     DEFAULT_SWEEP_INTERVAL,
@@ -45,6 +46,7 @@ MAX_JSON_BODY = 16384
 LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa")
 DEFAULT_ALL_STATUS_OFFSET = 2000
 SINGLE_CATALOG_MAX_OFFSET = 100000
+WIDE_ANSWERS, WIDE_SECONDS = 64, 3600
 LOG = logging.getLogger(__name__)
 
 
@@ -316,6 +318,7 @@ class Application:
         self._lookup_lock = threading.Lock()
         self._lookup_calls = defaultdict(deque)
         self.deep = Remembered(DEEP_ANSWERS, scry_lookup.SAME_ANSWER_SECONDS)
+        self.wide = Remembered(WIDE_ANSWERS, WIDE_SECONDS)
         self.page = served_page.ServedPage()
 
     def set_port(self, port):
@@ -491,12 +494,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
+    def _is_on_this_pc(self):
+        return self._is_loopback_client() and not any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "Via", "X-Real-IP"))
+
     def _is_live_admin_client(self):
-        if not self._is_loopback_client():
-            return False
-        if any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "Via", "X-Real-IP")):
-            return False
-        return self.headers.get("X-Swarmholler-Admin") == "1"
+        return self._is_on_this_pc() and self.headers.get("X-Swarmholler-Admin") == "1"
 
     def _same_origin(self):
         site = self.headers.get("Sec-Fetch-Site")
@@ -594,13 +596,17 @@ class Handler(BaseHTTPRequestHandler):
         if content_type.lower() != "application/json":
             return self._json_error(415, "Expected application/json")
         path = urlsplit(self.path).path
-        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions", "/archive/precedent") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies") and not path.startswith("/api/admin/proquest"):
+        if path not in ("/api/jobs", "/archive", "/archive/quotes", "/archive/editions", "/archive/precedent", "/wide") and not path.startswith("/api/admin/live") and not path.startswith("/api/admin/manycopies") and not path.startswith("/api/admin/proquest"):
+            return self._json_error(404, "Not found")
+        if path == "/wide" and not self._is_on_this_pc():
             return self._json_error(404, "Not found")
         try:
             args = self._read_json()
         except ValueError as exc:
             return self._json_error(400, str(exc))
 
+        if path == "/wide":
+            return self._wide(args)
         if path.startswith("/api/admin/manycopies"):
             if not self._is_live_admin_client():
                 return self._json_error(403, "Admin routes are local-only")
@@ -748,6 +754,31 @@ class Handler(BaseHTTPRequestHandler):
     def _deeper(self, args):
         terms = [" ".join(str(args.get(name) or "").split()) for name in ("q", "title", "author")]
         self._from_deep_index("search", tuple(term.lower() for term in terms), lambda: fed.deeper(self.app.search, *terms, count=_how_common()))
+
+    def _wide(self, args):
+        try:
+            asked = wide_search.asked_from(args)
+        except ValueError as exc:
+            return self._json_error(400, str(exc))
+        least = args.get("least")
+        least = least if isinstance(least, int) and 1 <= least <= 50 else wide_search.READY_SEEDS
+        found = self.app.wide.get((asked, least))
+        if found is None:
+            try:
+                found = wide_search.wide(self.app.search, self._copies_of(asked), asked, least)
+            except wide_search.Busy:
+                return self._json_error(429, "The library is searching for others. Try again in a moment.")
+            LOG.info("wide search works=%s silent=%s seconds=%s", found["count"], ",".join(found["silent"]), found["seconds"])
+            if not found["silent"] and all(work["reason"] != "not_checked" for work in found["works"]):
+                self.app.wide.put((asked, least), found)
+        return self._json(found)
+
+    def _copies_of(self, asked):
+        if not self.app.manycopies.config.flags.get("search_enabled"):
+            return None
+        group = "articles" if asked.kind == "article" else "books"
+        client = self.headers.get("X-Swarmholler-Client") or "wide"
+        return lambda words: self.app.manycopies.search(words, group, 0, client)["rows"]
 
     def _quotes(self, args):
         text, title, author = (" ".join(str(args.get(name) or "").split()) for name in ("text", "title", "author"))
