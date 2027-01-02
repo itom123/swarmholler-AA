@@ -999,6 +999,12 @@ CREATE TABLE IF NOT EXISTS suggestions (
 
 CREATE INDEX IF NOT EXISTS suggestions_user ON suggestions(user_id, made_at);
 
+CREATE TABLE IF NOT EXISTS measures (
+  month   TEXT PRIMARY KEY CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+  made_at TEXT NOT NULL,
+  topics  TEXT NOT NULL CHECK (json_valid(topics) AND json_type(topics) = 'array')
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS traffic (
   id            INTEGER PRIMARY KEY CHECK (id = 1),
   state         TEXT NOT NULL CHECK (state IN ('quiet', 'normal', 'busy', 'protect')),

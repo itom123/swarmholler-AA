@@ -24,6 +24,7 @@ import { ListPager } from '@/ui/ListPager'
 import { MoreMenu } from '@/ui/MoreMenu'
 import { INK } from '@/ui/tones'
 import { DatabaseStudio } from '@/views/studio'
+import { GrowthPanel } from './growth'
 import { MailPage, TransportChip } from './mail'
 import { Repositories } from './repositories'
 import { SettingsPage } from './settings'
@@ -202,6 +203,7 @@ function Overview() {
           )}
         </Panel>
       </div>
+      <GrowthPanel />
     </>
   )
 }

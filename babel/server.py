@@ -51,6 +51,7 @@ from data_home import data_root  # noqa: E402
 import deep_index  # noqa: E402
 from library_feed import OF_FILES, LibraryFeed, as_kept  # noqa: E402
 import jackets
+import measure  # noqa: E402
 import metadata_quality  # noqa: E402
 import original_pages  # noqa: E402
 import paper_api  # noqa: E402
@@ -2389,6 +2390,8 @@ class Handler(BaseHTTPRequestHandler):
                 account = {"has_key": True, "credit": None, "error": silent.message}
             credit = account.get("credit")
             self.send_json(200, {**deep_index.overview(conn), "has_key": account.get("has_key"), "credit": None if credit is None else deep_index.dollars(credit), "error": account.get("error")}); return
+        if path == "/admin/growth" and method == "GET":
+            self.send_json(200, measure.told(conn)); return
         if path == "/admin/manycopies" and method == "GET":
             self.send_json(200, legacy_admin_call("GET", "/api/admin/manycopies")); return
         if path == "/admin/manycopies" and method == "POST":

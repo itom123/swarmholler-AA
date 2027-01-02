@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 import server  # isort: skip
 import growth
+import measure
 import traffic
 from watchdog import Watched
 
@@ -62,6 +63,8 @@ class Lane(Watched):
             finally:
                 conn.rollback()
             self.looked[user["id"]] = time.monotonic()
+        if measure.month(self.context, conn, self.piece):
+            print("growth: the topics of this month are measured", flush=True)
         return count
 
     def run(self) -> None:

@@ -128,6 +128,23 @@ A suggestion has two to six pale covers. Nothing comes without a press. The same
 
 In a try with the real shelves on 2 January 2027, the 21 books that one member had read gave four works that two of them cite, and all four could come. The reader of bibliographies needs 0.1 to 1.4 seconds for a book.
 
+## The monthly measure
+
+Once a month, in the quiet time, the library measures itself with the thirty questions of `babel/questions.json`. **Admin → Overview** shows the result in the panel **Growth**:
+
+| Number | What it is |
+| --- | --- |
+| Orders that arrived | Of the orders that ended in the last 60 days, without the cancelled ones |
+| Promises kept | Of the releases that were `ready` by their seeds and were tried in the last 60 days. Below 95 of 100, [the limit goes up](#how-a-book-comes) |
+| Time to arrive | The middle time from the order to the book on the shelf |
+| Search | The middle time of one search of all catalogues |
+| Books | The public books that treat the topic on ten or more pages, and how many more than one month before. The bar is full at 20 books |
+| Can come | The works for the topic that the library does not have and that can come now, from the first 20 |
+
+The thinnest topics come first. They are the best place for the next books. On 2 January 2027, four topics had no book: Korean art of the 1980s, Ayoung Kim, monochrome painting in Korea, and contemporary art in Southeast Asia. For each of them, three to six good works could come. The deepest were the dreams in Freud (61) and biennials (59).
+
+The topics are fixed, and come from no member. In `questions.json`, `topic` has the words that count books, and `words` the wordings of the search.
+
 ## The rules
 
 - **A line must stand in its book.** The library looks for each line of an answer in the book before it takes the answer. If one line does not stand there, it refuses the whole answer and tells the agent which one. A book from outside needs a line that `look_beyond` gave.
@@ -151,6 +168,7 @@ A key has the form `ba_` and 43 signs. The library shows it once, and keeps only
 | `babel/catalogues.py` | The search of all catalogues: what is here, what is on its way, and the works that are kept (table `found_works`) |
 | `babel/orders.py` | The orders: the copies of a work in their order, the follower that tries one after the other, and the limits (tables `orders` and `way_results`) |
 | `babel/growth.py`, `babel/growth_lane.py` | The suggestions: gaps, footnotes, and their rhythm (tables `topics` and `suggestions`). `BABEL_GROWTH=0` stops them. |
+| `babel/measure.py` | The monthly measure (table `measures`) and its numbers for the admin page |
 | `babel/citations.py` | The works that a book cites, from the usual forms of bibliographies and footnotes in Latin letters, Chinese and Korean. It reads books, not articles. |
 | `babel/web_pages.py` | The kept web pages: the text of a page, its details, and the article |
 | `web_page.py` | The load in the catalogue service: address, `robots.txt`, limits. Its address `/page` answers this computer only. |
@@ -169,4 +187,4 @@ claude mcp add --scope user --transport http library https://<library>/api/v2/mc
 claude mcp list
 ```
 
-Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_babel_web_pages.py`, `test_babel_growth.py`, `test_babel_citations.py`, `test_web_page.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.
+Tests: `test_babel_desk.py`, `test_babel_orders.py`, `test_babel_web_pages.py`, `test_babel_growth.py`, `test_babel_measure.py`, `test_babel_citations.py`, `test_web_page.py`, `test_wide_search.py`, `test_page_logic.mjs`, and the part `own` of `tools/reader_check.py`.
