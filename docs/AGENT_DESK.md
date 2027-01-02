@@ -85,17 +85,19 @@ The ranking looks at the words of the title and the author, at whole phrases, at
 
 ## How a book comes
 
-A work often has several copies in different places. An order goes through them in this order, and takes the first one that arrives:
+A work often has several copies in different places. An order goes through them in this order, and takes the first good one that arrives:
 
 1. [Copies](MANYCOPIES.md): one file, in seconds.
 2. Source Z, if it has the book and at least three downloads of the day are left. It sends a file in seconds. If it is busy, the order waits up to ten minutes for it. If the member asked for more than three books at a time, it goes after the releases, because then nobody waits for one of them.
-3. A release with sufficient seeds. The copy that loads least comes first: a small book in a block of 256 MB costs 256 MB, and few seeds make each megabyte slower. A PDF or an EPUB in the language of the work goes before all others.
+3. A release with sufficient seeds. A PDF or an EPUB in the language of the work goes before all others, and a copy with a year goes before one without. Then the copy that loads least comes first: a small book in a block of 256 MB costs 256 MB, and few seeds make each megabyte slower.
 4. Copies and papers that are less certain, then a part of a large package up to 1 GB.
 
-The library tries at most three copies, and the live search of Source Z only if a book with the same title, author, volume and language is there.
+The library tries at most three copies, and the live search of Source Z only if a book with the same title, author, volume and language is there. At Source Z, a copy with a year and a publisher goes first.
 
+- **A good copy is better than a quick one.** On 2 January 2027 the library brought a *Grundrisse* that somebody had printed from a website: small, quick and poor. Since then, it looks into each book that an order brings (`babel/home_made.py`). A book is home-made if an address of a website and a date stand on its pages, if it is office paper without an imprint, if Calibre or a similar program made it on office paper, or if an EPUB has no imprint at all. Then the library tries the next copy, and at Source Z one more. If nothing better arrives, the first one comes back without a second download. Scans without words, files of InDesign and papers are not judged, and a file that a member chose stays.
+- **What the rule finds.** In the 2,874 PDF books of the library, it found 228: websites in print, files of a word processor and conversions, but also 47 parts of one official report. A wrong verdict costs one more try, and no book. In the catalogue, 19 of 100 home-made copies have no year, and only 2 of 100 of the others.
 - **A copy that sends nothing gives its place to the next one.** A release has its files in blocks, and a block counts only when it is complete. The block is often 256 MB, also for a small book. So the library waits one minute, and one more second for each quarter of a megabyte of the block: about 18 minutes for 256 MB. In the trial, such books needed 5 to 10 minutes.
-- **A slow copy gives its place too.** If a release still needs more than ten minutes after its first minute and a half, and a different release has the book, the library tries that one. If no other copy is better, the slow one comes back and stays.
+- **A slow copy gives its place too.** If a release still needs more than ten minutes after its first minute and a half, and a different release has the book, the library tries that one. If no other copy is better, the slow one comes back and stays. A release that stood still for a minute and a half gives its place at once, also shortly before its end.
 - **The quickest order goes first.** Each member has a turn, and in a turn the order that loads least starts. A large one does not hold the small ones.
 - **A companion is not the book.** A workbook, a study guide, a book of solutions or a documentary collection often has the title of the book itself. It is a work of its own, and it never arrives in the place of the book.
 - **The last copy gets more time** if no other book waits. If one waits, it steps aside and has one more turn after six hours. After three days, the order ends.

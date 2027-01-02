@@ -29,7 +29,7 @@ MOST_COPIES = 3
 SILENT_SECONDS, LAST_SECONDS, LOOK_SECONDS, IDLE_SECONDS = 60.0, 180.0, 2.0, 30.0
 SLOWEST_LOAD = 256 * 1024
 LEAST_LOAD, MANY_SEEDS, UNPROVEN = 32 * 1024 ** 2, 10, 1.5
-SLOW_AFTER, SLOW_LEFT, LONGEST_PAUSE, LONGEST_BUSY = 90.0, 600, 60.0, 600.0
+SLOW_AFTER, SLOW_LEFT, STILL_SECONDS, LONGEST_PAUSE, LONGEST_BUSY = 90.0, 600, 90.0, 60.0, 600.0
 AGAIN_SECONDS, LATER_SECONDS, PATIENCE_SECONDS = 600.0, 6 * 3600.0, 12 * 3600.0
 MOST_RETRIES, LATE_SECONDS, LONGEST_SECONDS = 3, 1800.0, 3 * 86400.0
 KEEP_LEFT = 3
@@ -45,7 +45,8 @@ NO_ROOM = "The library has no room for new books now."
 ENOUGH = f"The limit is {A_DAY} books a day. It starts again at midnight."
 REASONS = {
     "no_space": "The vault of the member is full.", "too_large": "The file is too large for the vault.", "no_downloads_left": "The downloads of today are used up.", "cancelled": "The member cancelled it.",
-    "not_found": "No source has it now.", "silent": "No source sent it.", "unreadable": "The files that came were damaged.", "unavailable": "The sources did not answer.", "off": "The source is switched off.", "interrupted": "The download broke off."}
+    "not_found": "No source has it now.", "silent": "No source sent it.", "unreadable": "The files that came were damaged.", "unavailable": "The sources did not answer.", "off": "The source is switched off.", "interrupted": "The download broke off.",
+    "poor": "No source has a good copy now."}
 
 
 def is_proven(edition: dict[str, Any]) -> bool:
@@ -65,7 +66,7 @@ def quickest(ways: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def place(way: dict[str, Any]) -> tuple:
         edition = way["edition"]
         own = set(str(edition.get("language") or "").split(",")) - {""}
-        return bool(tongues and own and not tongues & own), FORMS.get(str(edition.get("format") or ""), 0) > 1, cost_of(way)
+        return bool(tongues and own and not tongues & own), FORMS.get(str(edition.get("format") or ""), 0) > 1, not edition.get("year"), cost_of(way)
 
     return sorted(ways, key=place)
 
@@ -218,8 +219,8 @@ def best_live(rows: list[dict[str, Any]], work: dict[str, Any], most: int) -> di
         authors = [str(name) for name in row.get("authors") or ()]
         is_it = doors.is_titled(doors.names_of_title(title), names) and doors.is_by(wanted, authors) and volume_of(title) == volume_of(work["title"]) and companion_of(title) == companion_of(work["title"])
         if form in FORMS and size <= most and is_it and (not tongue or not tongues or tongue in tongues):
-            fitting.append((size > doors.HEAVY, FORMS[form], place, {**row, "size": size, "form": form}))
-    return min(fitting, key=lambda one: one[:3])[3] if fitting else None
+            fitting.append((size > doors.HEAVY, not row.get("year") or not row.get("publisher"), FORMS[form], place, {**row, "size": size, "form": form}))
+    return min(fitting, key=lambda one: one[:4])[4] if fitting else None
 
 
 class Follower:
@@ -227,6 +228,7 @@ class Follower:
         self.api, self.arrivals, self.clock = api, follower, clock
         self.service = arrivals.JobService(api)
         self._bell = threading.Event()
+        self._heard: dict[str, tuple[int, float]] = {}
         self._is_stopped = False
         self._thread: threading.Thread | None = None
 
@@ -298,7 +300,8 @@ class Follower:
         elif arrival["state"] == "failed":
             conn.execute("DELETE FROM arrivals WHERE id=? AND state='failed'", (arrival["id"],))
             conn.commit()
-            self.failed(conn, row, arrival["error"] or "unavailable")
+            is_poor = json.loads(arrival["details"]).get(arrivals.HOME_MADE)
+            self.failed(conn, row, "poor" if is_poor else arrival["error"] or "unavailable", arrival["job_id"])
         elif arrival["job_id"] and (trouble := self.trouble(conn, user, row, arrival["job_id"])):
             if job := arrivals.drop(self.api, conn, user["id"], arrival["id"]):
                 self.arrivals.cancel(user["id"], job)
@@ -314,15 +317,25 @@ class Follower:
             return None
         _, answer = self.service.call(self.api.legacy_client_id(user), "GET", f"/api/jobs/{job_id}")
         job = answer.get("job") or {}
-        began = float(job.get("started_at") or 0)
+        began, came = float(job.get("started_at") or 0), int(job.get("bytes_downloaded") or 0)
         if job.get("status") not in ("resolving", "downloading") or not began:
             return None
-        if not job.get("bytes_downloaded"):
+        if not came:
             return "silent" if self.clock() - began > patience else None
+        if self._heard.get(row["id"], (0, 0.0))[0] != came:
+            self._heard[row["id"]] = came, self.clock()
+        if ways and self.clock() - self._heard[row["id"]][1] > STILL_SECONDS:
+            return "silent" if way.get("again") else "slow"
         has_other = any(other["by"] == TORRENT for other in ways)
         return "slow" if has_other and not way.get("again") and self.clock() - began > SLOW_AFTER and (job.get("eta_seconds") or 0) > SLOW_LEFT else None
 
-    def failed(self, conn: sqlite3.Connection, row: sqlite3.Row, error: str) -> None:
+    def second_turn(self, row: sqlite3.Row, later: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float | None]:
+        if not later or row["created_at"] <= catalogues.stamp(self.clock() - LONGEST_SECONDS):
+            return [], later, None
+        ways = sorted(later, key=lambda way: (not way.get("is_slow"), not way.get("is_poor")))
+        return ways, [], None if ways[0].get("is_slow") or ways[0].get("is_poor") else self.clock() + LATER_SECONDS
+
+    def failed(self, conn: sqlite3.Connection, row: sqlite3.Row, error: str, job_id: str | None = None) -> None:
         way, ways = json.loads(row["way"]), json.loads(row["ways"])
         self.note(conn, row, error)
         if error == "no_space":
@@ -337,10 +350,13 @@ class Follower:
         elif error in ("silent", "not_found") and way["by"] == TORRENT and not way.get("again"):
             later.append({**way, "again": True})
         elif error == "slow":
-            later.insert(0, {**way, "again": True, "is_slow": True})
-        if not ways and later and row["created_at"] > catalogues.stamp(self.clock() - LONGEST_SECONDS):
-            ways, later = later, []
-            values["not_before"] = values.get("not_before") or (None if ways[0].get("is_slow") else self.clock() + LATER_SECONDS)
+            later.append({**way, "again": True, "is_slow": True})
+        elif error == "poor":
+            later.append({**way, "again": True, "is_poor": True, "job": job_id})
+            if way["by"] == SOURCE_Z and not way.get("without"):
+                ways.insert(0, {"by": SOURCE_Z, "without": way["edition"]["way"]["id"]})
+        if not ways:
+            ways, later, values["not_before"] = self.second_turn(row, later)
         self.change(conn, row, **values, ways=json.dumps(ways, ensure_ascii=False), later=json.dumps(later, ensure_ascii=False))
         if not ways:
             self.end(conn, row, "failed", error)
@@ -351,15 +367,19 @@ class Follower:
         if state == traffic.PROTECT:
             return
         if not ways:
-            return self.end(conn, row, "failed", row["reason"] or "not_found")
+            ways, later, pause = self.second_turn(row, json.loads(row["later"]))
+            if not ways:
+                return self.end(conn, row, "failed", row["reason"] or "not_found")
+            self.change(conn, row, ways=json.dumps(ways, ensure_ascii=False), later=json.dumps(later), not_before=pause)
+            return
         way, rest = ways[0], ways[1:]
         if way["by"] == PACKAGE and state != traffic.QUIET and catalogues.stamp(self.clock() - PATIENCE_SECONDS) < row["created_at"]:
             return
         if way["by"] in (TORRENT, PACKAGE) and self.transfers(conn) >= TRANSFERS:
             return
         work = json.loads(row["work"])
-        if way["by"] == SOURCE_Z:
-            found = self.at_source_z(conn, user, work)
+        if way["by"] == SOURCE_Z and not way.get("is_poor"):
+            found = self.at_source_z(conn, user, work, way.get("without"))
             if isinstance(found, float) and row["created_at"] > catalogues.stamp(self.clock() - LONGEST_BUSY):
                 self.change(conn, row, not_before=self.clock() + found)
                 return
@@ -371,11 +391,10 @@ class Follower:
                     return self.failed(conn, conn.execute("SELECT * FROM orders WHERE id=?", (row["id"],)).fetchone(), found)
                 self.change(conn, row, ways=json.dumps(rest, ensure_ascii=False), reason=found)
                 return self.next_way(conn, user, conn.execute("SELECT * FROM orders WHERE id=?", (row["id"],)).fetchone())
-            result, edition = {"mode": "zlive", "id": found["id"]}, {"year": found.get("year"), "language": tongue_of(found.get("language")), "size": found["size"] or None, "isbns": []}
-        else:
-            result, edition = way["edition"]["way"], way["edition"]
+            way = {**way, "edition": {"way": {"mode": "zlive", "id": found["id"]}, "year": found.get("year"), "language": tongue_of(found.get("language")), "size": found["size"] or None, "isbns": []}}
+        edition, is_choosy = way["edition"], work["kind"] != "article" and not way.get("is_poor")
         try:
-            arrival = arrivals.ask(self.api, conn, user, {"result": result, "details": details_of(work, edition)})
+            arrival = arrivals.ask(self.api, conn, user, {"result": edition["way"], "details": details_of(work, edition)}, way.get("job"), is_choosy)
         except self.api.ApiError as refused:
             if refused.status == 429:
                 self.change(conn, row, not_before=self.clock() + AGAIN_SECONDS / 10)
@@ -391,7 +410,7 @@ class Follower:
     def transfers(self, conn: sqlite3.Connection) -> int:
         return conn.execute("SELECT count(*) FROM orders WHERE state='coming' AND arrival_id IS NOT NULL AND json_extract(way,'$.by') IN (?,?)", (TORRENT, PACKAGE)).fetchone()[0]
 
-    def at_source_z(self, conn: sqlite3.Connection, user, work: dict[str, Any]) -> dict[str, Any] | str | float:
+    def at_source_z(self, conn: sqlite3.Connection, user, work: dict[str, Any], without: str | None = None) -> dict[str, Any] | str | float:
         client, limit = self.api.legacy_client_id(user), self.api.live_limit_of(conn, user)
         most = int(self.api.setting(conn, "upload_max_bytes", self.api.GiB) or self.api.GiB)
         conn.rollback()
@@ -410,7 +429,7 @@ class Follower:
         rows = answer.get("rows")
         if status != 200 or not isinstance(rows, list):
             return "unavailable"
-        return best_live(rows, work, most) or "not_found"
+        return best_live([one for one in rows if one.get("id") != without], work, most) or "not_found"
 
     def note(self, conn: sqlite3.Connection, row: sqlite3.Row, result: str) -> None:
         way = json.loads(row["way"] or "{}")
@@ -425,6 +444,7 @@ class Follower:
         LOG.info("order %s: %s %s after %.0f s", row["id"][:8], way["by"], result, now - way.get("began", now))
 
     def end(self, conn: sqlite3.Connection, row: sqlite3.Row, state: str, reason: str | None, item: str | None = None) -> None:
+        self._heard.pop(row["id"], None)
         if self.change(conn, row, state=state, reason=reason, item_id=item, arrival_id=None, changed_at=catalogues.stamp(self.clock())):
             with vault.writing(conn):
                 self.api.audit(conn, row["user_id"], f"order.{state}", "work", row["work_id"], {"reason": reason} if reason else {"item": item})

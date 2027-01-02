@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator
 
 import doi_form
+import home_made
 import library_files
 import upload_pieces
 import vault
@@ -34,9 +35,9 @@ MOST_TRIES = 4
 MOST_ERRORS = 5
 MOST_LISTED = 100
 
-THREADS = 4
-AT_THE_SERVICE = 3
-JOBS_AT_ONCE = 3
+THREADS = 5
+AT_THE_SERVICE = 4
+JOBS_AT_ONCE = 4
 LOOK_SECONDS = 0.5
 QUEUE_SECONDS = 2.0
 PAUSE_SECONDS = 3.0
@@ -55,6 +56,7 @@ LANGUAGE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 UNSEEN = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
 NO_JOB = "0" * 32
+CHOOSY, HOME_MADE = "is_choosy", "is_home_made"
 MADE_FROM = re.compile(r"([0-9a-f]{64}) ([0-9a-f]{32})")
 RUNNING = ("queued", "resolving", "downloading", "verifying", "converting")
 BROKEN, BUSY = "broken", "busy"
@@ -200,7 +202,7 @@ def _no_room(api, conn: sqlite3.Connection, user_id: int, found: str, size: int)
     return None
 
 
-def ask(api, conn: sqlite3.Connection, user, said: dict) -> sqlite3.Row:
+def ask(api, conn: sqlite3.Connection, user, said: dict, job_id: str | None = None, is_choosy: bool = False) -> sqlite3.Row:
     named = {"job": "job_id", "arrival": "id"}
     name = next((name for name in named if name in said), None)
     if name is None:
@@ -217,8 +219,11 @@ def ask(api, conn: sqlite3.Connection, user, said: dict) -> sqlite3.Row:
             found, result, details = earlier["found"], json.loads(earlier["result"]), json.loads(earlier["details"])
         elif earlier:
             details = {**json.loads(earlier["details"]), **details}
+        details = {name: value for name, value in details.items() if name not in (CHOOSY, HOME_MADE)} | ({CHOOSY: True} if is_choosy else {})
         if earlier is None or not _still_there(api, conn, user, earlier):
-            _begin(api, conn, user["id"], found, result, details, earlier, by_name=name is not None)
+            _begin(api, conn, user["id"], found, result, details, earlier, by_name=name is not None, job_id=job_id)
+        elif not is_choosy:
+            conn.execute("UPDATE arrivals SET details=json_remove(details,?) WHERE id=? AND state='coming'", (f"$.{CHOOSY}", earlier["id"]))
         return _own(conn, user["id"], "found", found)
 
 
@@ -243,12 +248,13 @@ def _still_there(api, conn: sqlite3.Connection, user, row: sqlite3.Row) -> bool:
     return True
 
 
-def _begin(api, conn, user_id: int, found: str, result: dict, details: dict, earlier: sqlite3.Row | None, by_name: bool) -> None:
+def _begin(api, conn, user_id: int, found: str, result: dict, details: dict, earlier: sqlite3.Row | None, by_name: bool, job_id: str | None = None) -> None:
     if conn.execute("SELECT COUNT(*) FROM arrivals WHERE user_id=? AND state='coming'", (user_id,)).fetchone()[0] >= MOST_COMING:
         raise api.ApiError(429, "too_many", "Too many books are on their way. Wait until some of them are there.")
     is_public = any(item["visibility"] == "public" for item in _holders(conn, found))
     error = None if is_public else _no_room(api, conn, user_id, found, details.get("size", 1))
     state = earlier["state"] if earlier else None
+    job_id = earlier["job_id"] if earlier else job_id
     stamp = api.now_iso()
     conn.execute("DELETE FROM arrivals WHERE user_id=? AND found=?", (user_id, found))
     vault.put(conn, "arrivals", {
@@ -256,7 +262,7 @@ def _begin(api, conn, user_id: int, found: str, result: dict, details: dict, ear
         "user_id": user_id, "found": found,
         "result": json.dumps(result, ensure_ascii=False), "details": json.dumps(details, ensure_ascii=False),
         "state": "failed" if error else "coming", "error": error,
-        "job_id": earlier["job_id"] if earlier else None, "tries": int(bool(earlier and earlier["job_id"])),
+        "job_id": job_id, "tries": int(bool(job_id)),
         "spent": int(by_name and state != "failed"), "sent_at": earlier["sent_at"] if earlier else None,
         "created_at": earlier["created_at"] if state == "failed" else stamp, "changed_at": stamp,
     })
@@ -736,8 +742,15 @@ class Follower:
             if file.size != size:
                 raise OSError("The file did not arrive in full")
             name = self._file_name(details, str(job.get("filename") or ""))
+            if details.get(CHOOSY) and home_made.is_home_made(path, self.api.ext_of(name)) and self._is_choosy(conn, row):
+                self._fail(conn, row, "unreadable", details=json.dumps({**details, HOME_MADE: True}, ensure_ascii=False))
+                return True
             vault.store(self.api, conn, user, row["id"], file, name, self._first_values(row, details, name), by="arrival", done=self._arrived(row, origin))
         return True
+
+    def _is_choosy(self, conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+        said = conn.execute("SELECT json_extract(details,?) FROM arrivals WHERE id=?", (f"$.{CHOOSY}", row["id"])).fetchone()
+        return bool(said and said[0])
 
     def _blocks(self, answer) -> Iterator[bytes]:
         while block := answer.read(vault.BLOCK_BYTES):
