@@ -7,6 +7,7 @@ Only local files are read. A name containing a hash is a candidate until the
 actual downloaded bytes have also been verified.
 """
 
+import functools
 import argparse
 import json
 import os
@@ -211,6 +212,26 @@ def size(md5):
     return row[0] if row else 0
 
 
+def _state_of(path):
+    found = []
+    for name in (path, path.with_name(path.name + "-wal")):
+        try:
+            stat = name.stat()
+        except OSError:
+            found.append(None)
+        else:
+            found.append((stat.st_mtime_ns, stat.st_size))
+    return tuple(found)
+
+
+@functools.lru_cache(maxsize=30_000)
+def _release_meta(btih, path, _state):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute("select * from release_stats where btih=?", (btih,)).fetchone()
+    return dict(row) if row else None
+
+
 def release_meta(btih, db_path=DB):
     if not btih:
         return None
@@ -218,14 +239,10 @@ def release_meta(btih, db_path=DB):
     if not path.is_file():
         return None
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            db.row_factory = sqlite3.Row
-            row = db.execute(
-                "select * from release_stats where btih=?", (str(btih).lower(),)
-            ).fetchone()
-        return dict(row) if row else None
+        found = _release_meta(str(btih).lower(), path, _state_of(path))
     except sqlite3.Error:
         return None
+    return dict(found) if found else None
 
 
 def is_parked_btih(btih, db_path=DB):

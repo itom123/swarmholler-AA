@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 
 import beyond
 import book_pages
+import catalogues
 import deep_index
 import desk_answers
 import desk_books
@@ -29,7 +30,7 @@ MOST_BODY, MOST_SETTINGS = 64 * 1024, 2048
 LONGEST_QUESTION, LONGEST_REASON, LONGEST_LINE = 200, 280, 1200
 LEAST_LINE = 12
 MOST_FINDS, MOST_LINES, MOST_BOOKS, MOST_WORDINGS = 12, 20, 60, 6
-MOST_LANGUAGES = 8
+MOST_LANGUAGES, MOST_WORKS = 8, 30
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z -]{1,30}")
 KEPT_ROWS = 400
 SEARCH_SECONDS = 2 * book_pages.SECONDS
@@ -202,6 +203,23 @@ def marks(call: Call, said: dict[str, Any]) -> dict[str, Any]:
     return {"marks": desk_books.marks(one_of_each.values(), desk_books.reading(call.conn, call.user["id"]), text_in(said, "words", 200), number_in(said, "limit", 30, 1, desk_books.MOST_MARKS))}
 
 
+def texts_in(said: dict[str, Any], name: str, most: int, letters: int) -> list[str]:
+    given = said.get(name) or []
+    return list(dict.fromkeys(filter(None, (text_in({name: one}, name, letters) for one in (given if isinstance(given, list) else [given])))))[:most]
+
+
+def search_catalogues(call: Call, said: dict[str, Any]) -> dict[str, Any]:
+    asked = {
+        "words": texts_in(said, "words", MOST_WORDINGS, 200), "author": text_in(said, "author", 120), "kind": "article" if said.get("kind") == "article" else "book", "languages": texts_in(said, "languages", 6, 20),
+        "from_year": number_in(said, "from_year", 0, 0, 2100), "to_year": number_in(said, "to_year", 0, 0, 2100), "limit": number_in(said, "limit", 12, 1, MOST_WORKS)}
+    if not asked["words"] and not asked["author"]:
+        raise Missing('Give "words" or "author".')
+    answer, found = catalogues.search(call.context, call.conn, call.user, asked)
+    works = [catalogues.told(work, {"book": book, "address": address(call, book)} if book else None) for work, book in found]
+    note = catalogues.note_of(answer, works)
+    return {"works": works, "count": answer["count"], "asked": answer["asked"], "silent": answer["silent"], **({"note": note} if note else {})}
+
+
 def keep_row(user_id: int, row: dict[str, Any]) -> str:
     name = hashlib.sha256(json.dumps([row.get("md5"), row.get("title"), row.get("line")], ensure_ascii=False).encode()).hexdigest()[:12]
     with _lock:
@@ -289,6 +307,10 @@ TOOLS = {
         "words": words("Words of the title"), "author": words("The name of the author"), "limit": count("20 if it is not there", MOST_BOOKS), "after": count("Skip this many, for the next part of a long list", 100_000)}),
     "find_lines": Tool(find_lines, "Search inside the books", f"Searches all pages of all books. A page must have all words of a wording, so use one to three telling words in each, and up to {MOST_WORDINGS} wordings in one call. A star stands for each ending: fail*. A whole sentence in quotation marks finds the books that have it. One line for each book, the best first.", {
         "words": {"type": "array", "minItems": 1, "maxItems": MOST_WORDINGS, "items": {"type": "string"}, "description": "The wordings, for example [\"lantern fail*\", \"lamp went out\", \"lanterne éteint*\"]"}, "book": words("The id of a book, to search only there"), "limit": count("10 if it is not there", MOST_LINES)}, ("words",)),
+    "search_catalogues": Tool(search_catalogues, "Search all catalogues", f"Searches the titles and authors of millions of books and papers outside the library. It is free and needs about two seconds. Each work says if it is here, and if it can come into the library: \"ready\", \"uncertain\" or \"not_available\". Use the words that stand in titles, and up to {MOST_WORDINGS} wordings in one call.", {
+        "words": {"type": "array", "maxItems": MOST_WORDINGS, "items": {"type": "string"}, "description": "The wordings, the most telling first, for example [\"minjung misul\", \"민중 미술\", \"contemporary korean art\"]"}, "author": words("An author, for only their works"),
+        "kind": {"type": "string", "enum": ["book", "article"], "description": "book if it is not there"}, "languages": {"type": "array", "maxItems": 6, "items": {"type": "string"}, "description": "These come first, for example [\"en\", \"ko\"]"},
+        "from_year": count("Works from this year on come first", 2100), "to_year": count("Works up to this year come first", 2100), "limit": count("12 if it is not there", MOST_WORKS)}, hints=LOOKS | {"openWorldHint": True}),
     "read_pages": Tool(read_pages, "Read pages", f"Gives the text of 1 to {desk_books.MOST_PAGES} pages, {desk_books.MOST_LETTERS} letters at most. A book that is not a PDF has chapters in place of pages. If a page has \"more\", ask again with \"after\" set to that number.", {
         "book": BOOK, "page": count("The number that find_lines gave as page or chapter", 100_000), "count": count("1 if it is not there", desk_books.MOST_PAGES), "after": count("Start after this many letters of the page", 10_000_000)}, ("book", "page")),
     "names": Tool(names, "Names in a book", "The people, places, groups, works and terms of a book, with what the book says about them. It shows nothing that comes after the place where the member reads.", {

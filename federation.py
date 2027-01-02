@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 
 import aa_dois
+from book_names import MAIN_TITLE
 from data_home import data_root
 
 ROOT = data_root()
@@ -13,7 +14,6 @@ COMPANION = re.compile(
     r"\b(?:solutions?|answers?|summary|workbook|instructors?|manual|guide|errata|lösungen|corrigés|solucionario)\b"
     "|решебник|习题|習題|题解|題解|答案|解答|辅导|輔導|해설|풀이|解説"
 )
-MAIN_TITLE = re.compile(r"[:;,.=(\[/：；，。（［【〔·]| [-–—] ")
 LOCAL = {
     "native": "native_aa",
     "books": "swarmholler",
