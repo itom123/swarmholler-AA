@@ -4,9 +4,11 @@ import json
 import sqlite3
 from collections.abc import Iterable
 
+import beta
 import paper_index
 import paper_sheets
 
+UNKNOWN = "the index of the tablet cannot be read"
 FROM_THE_TABLET = ("remarkable_id", "remarkable_parts")
 FILES_BEFORE = ("replaced_file", "replaced_file_before", "source_sha256", "marked_file")
 MARKED = (
@@ -28,13 +30,30 @@ def line_of(conn: sqlite3.Connection, sha256: str, extras: Iterable[dict]) -> se
     return found.union(*({row[0] for row in conn.execute(paper_sheets.BEFORE, (one,))} for one in found))
 
 
+def has_a_tablet(conn: sqlite3.Connection) -> bool:
+    return paper_index.path() is not None or conn.execute("SELECT 1 FROM remarkable_documents LIMIT 1").fetchone() is not None
+
+
+def extras_of(items: Iterable[sqlite3.Row]) -> list[dict]:
+    return [json.loads(row["extra"] or "{}") for row in items]
+
+
+def has_tablet_notes(conn: sqlite3.Connection, sha256: str) -> bool:
+    if not has_a_tablet(conn):
+        return False
+    documents = paper_index.documents_ever(line_of(conn, sha256, extras_of(conn.execute(ITEMS, (sha256,)))))
+    if not documents:
+        return False
+    with paper_index.reading(beta.owner_id(conn)) as index:
+        return index.has_pages(documents)
+
+
 def is_noted(conn: sqlite3.Connection, sha256: str) -> bool:
     items = conn.execute(ITEMS, (sha256,)).fetchall()
-    extras = [json.loads(row["extra"] or "{}") for row in items]
+    extras = extras_of(items)
     line = line_of(conn, sha256, extras)
     if any(extra.get(key) for extra in extras for key in FROM_THE_TABLET) or conn.execute(OF_THE_TABLET, (json.dumps([row["id"] for row in items]),)).fetchone():
         return True
     if conn.execute(MARKED, (json.dumps(sorted(line)),)).fetchone():
         return True
-    has_a_tablet = paper_index.path() is not None or conn.execute("SELECT 1 FROM remarkable_documents LIMIT 1").fetchone()
-    return bool(has_a_tablet and line & paper_index.files_ever())
+    return has_a_tablet(conn) and bool(line & paper_index.files_ever())

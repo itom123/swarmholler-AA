@@ -370,7 +370,7 @@ def words_of_some_pages(book) -> list[str]:
     return texts
 
 
-def cut(library: str, source: Path, target: Path) -> dict:
+def cut(library: str, source: Path, target: Path | None = None) -> dict:
     if library:
         sys.path.append(library)
     import pypdfium2
@@ -385,6 +385,8 @@ def cut(library: str, source: Path, target: Path) -> dict:
         usual = fold_of_book(sizes, [look(before[number]) for number in chosen])
     except Unsure as reason:
         return {"whole": str(reason), "marks": is_full_of_marks(words_of_some_pages(before))}
+    if target is None:
+        return {"can_be_cut": len(wide)}
     folds = {}
     for number in wide:
         page = before[number]
@@ -400,4 +402,4 @@ def cut(library: str, source: Path, target: Path) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(cut(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))), flush=True)
+    print(json.dumps(cut(sys.argv[1], *map(Path, sys.argv[2:]))), flush=True)

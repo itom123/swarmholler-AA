@@ -16,9 +16,11 @@ import cover_lane
 import cut_lane
 import doubles
 import full_text
+import noted_files
 import notices
 import ocr_engine
 import pages_lane
+import paper_index
 import remarkable
 import traffic
 import vault
@@ -162,6 +164,9 @@ class Lane(Watched):
         except pages_lane.Later as exc:
             conn.rollback()
             put_off(conn, row["sha256"], str(exc))
+        except paper_index.Unreadable as trouble:
+            conn.rollback()
+            put_off(conn, row["sha256"], f"{noted_files.UNKNOWN}: {trouble}")
         except Exception as exc:
             conn.rollback()
             sys.stderr.write(traceback.format_exc())
@@ -171,11 +176,16 @@ class Lane(Watched):
             self.beat()
         return True
 
+    def stays(self, conn: sqlite3.Connection, sha256: str, holders: list[sqlite3.Row]) -> bool:
+        if not noted_files.is_noted(conn, sha256) and not any(doubles.has_reader(conn, held) for held in holders):
+            return False
+        settle(conn, sha256, "whole", "a reader has it, it has notes, or it is on the tablet")
+        conn.commit()
+        return True
+
     def work(self, conn: sqlite3.Connection, sha256: str) -> None:
         holders, started = conn.execute(HOLDERS, (sha256,)).fetchall(), time.monotonic()
-        if any(doubles.has_reader(conn, held) for held in holders):
-            settle(conn, sha256, "whole", "a reader has it or has notes in it")
-            conn.commit()
+        if self.stays(conn, sha256, holders):
             return
         first, folder = holders[0], self.maker.folder / BOOKS
         source = cut_lane.place_of(first["storage_key"])
@@ -187,6 +197,8 @@ class Lane(Watched):
         if "whole" in said:
             settle(conn, sha256, "whole", said["whole"])
             conn.commit()
+            return
+        if self.stays(conn, sha256, holders):
             return
         keep_original(self.maker.folder, source, sha256, first["extension"])
         books = said["books"]

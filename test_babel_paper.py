@@ -1086,6 +1086,30 @@ class Books(PaperCase):
         self.pdf_file(place, [(400, 600)] * 5)
         self.assertEqual(self.ask("/paper/layer", {"book": item}), {"enabled": True, "pages": {}})
 
+    def test_an_entry_has_notes_of_the_tablet_only_if_a_page_of_its_file_was_written_on(self):
+        import noted_files
+        self.original(self.document, self.sum)
+        plain, other, novel = self.notes.document("No notes", "pdf"), self.notes.document("Of another account", "pdf", MEMBER), self.notes.document("Novel", "epub")
+        for document, name, kind in ((plain, "1", "pdf"), (other, "2", "pdf"), (novel, "3", "epub")):
+            self.original(document, name * 64, kind)
+        self.notes.page(other, ("highlight", "not ours"), source_page=1)
+        unread = self.notes.page(novel, ("highlight", "a line"), ink=True, state="pending")
+        self.conn.execute("INSERT INTO page_cuts(sha256,status,made,available_at,created_at) VALUES(?,'cut',?,?,?)", (self.sum, "4" * 64, WHEN, WHEN))
+        files = {"with notes": self.sum, "without": "1" * 64, "of another account": "2" * 64, "not read yet": "3" * 64, "cut from a file with notes": "4" * 64, "not on the tablet": "5" * 64}
+        self.assertTrue(unread)
+        self.assertEqual({name for name, one in files.items() if noted_files.has_tablet_notes(self.conn, one)}, {"with notes", "not read yet", "cut from a file with notes"})
+        self.notes.state(self.document, "trashed")
+        self.assertFalse(noted_files.has_tablet_notes(self.conn, self.sum))
+        for name in ("notes.sqlite3", "identity.sqlite3"):
+            with self.subTest(name), patch.object(paper_index, "_place", self.folder / "elsewhere" / "notes.sqlite3"):
+                with self.assertRaises(paper_index.Unreadable):
+                    noted_files.has_tablet_notes(self.conn, self.sum)
+        with self.setting(""):
+            with self.assertRaises(paper_index.Unreadable):
+                noted_files.has_tablet_notes(self.conn, self.sum)
+            self.conn.execute("DELETE FROM remarkable_documents")
+            self.assertFalse(noted_files.has_tablet_notes(self.conn, self.sum))
+
     def test_nobody_else_gets_a_layer(self):
         item, first, _ = self.drawn_book()
         self.conn.execute("UPDATE items SET visibility='public'")

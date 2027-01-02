@@ -15,7 +15,9 @@ from pathlib import Path
 import server  # isort: skip
 import backlog
 import editions
+import noted_files
 import ocr_engine
+import paper_index
 import traffic
 import vault
 from watchdog import Watched
@@ -24,8 +26,10 @@ CUTTER = server.ROOT / "page_cut.py"
 KEPT = "uncut-originals"
 WORK = ".cutting"
 REASON = "two-page sheets cut into single pages"
+NOTED = "two-page sheets stay: the file has notes or is on the tablet"
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 300
+AGAIN_SECONDS = 3600
 CUT_SECONDS = 1800
 FILL_SECONDS = 5
 FREE_DISK_BYTES = 4 * 1024 ** 3
@@ -75,6 +79,11 @@ def try_later(conn: sqlite3.Connection, row: sqlite3.Row, reason: str) -> None:
         settle(conn, row["sha256"], "failed", reason)
     else:
         conn.execute("UPDATE page_cuts SET status='queued', reason=?, available_at=? WHERE sha256=?", (reason[:300], server.iso_after(seconds=RETRY_SECONDS * row["attempts"]), row["sha256"]))
+    conn.commit()
+
+
+def put_off(conn: sqlite3.Connection, sha256: str, reason: str) -> None:
+    conn.execute("UPDATE page_cuts SET status='queued', attempts=0, reason=?, available_at=? WHERE sha256=?", (reason[:300], server.iso_after(seconds=AGAIN_SECONDS), sha256))
     conn.commit()
 
 
@@ -145,6 +154,9 @@ class Cutter:
     def cut(self, source: Path, target: Path) -> dict:
         return self.ask(CUTTER, str(source), str(target))
 
+    def look(self, source: Path) -> dict:
+        return self.ask(CUTTER, str(source))
+
     def ask(self, script: Path, *words: str) -> dict:
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True)
@@ -197,6 +209,9 @@ class Lane(Watched):
             return False
         try:
             self.work(conn, row["sha256"])
+        except paper_index.Unreadable as trouble:
+            conn.rollback()
+            put_off(conn, row["sha256"], f"{noted_files.UNKNOWN}: {trouble}")
         except Exception as exc:
             conn.rollback()
             sys.stderr.write(traceback.format_exc())
@@ -212,13 +227,17 @@ class Lane(Watched):
             conn.commit()
             return
         source, made = place_of(holders[0]["storage_key"]), self.cutter.folder / "made.pdf"
-        started = time.monotonic()
-        answer = self.cutter.cut(source, made)
+        started, is_noted = time.monotonic(), noted_files.is_noted(conn, sha256)
+        answer = self.cutter.look(source) if is_noted else self.cutter.cut(source, made)
         if "whole" in answer:
             settle(conn, sha256, "whole", answer["whole"])
             if answer.get("marks"):
                 for held in holders:
                     backlog.set_export_marks(conn, held["item_id"])
+            conn.commit()
+            return
+        if is_noted or noted_files.is_noted(conn, sha256):
+            settle(conn, sha256, "whole", NOTED)
             conn.commit()
             return
         keep_original(self.cutter.data, source, sha256)
