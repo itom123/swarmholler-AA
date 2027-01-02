@@ -2306,12 +2306,17 @@ async function own() {
     const first = await page.run(states)
     await page.picture('pale')
     await page.tap('the pale cover', cover)
-    await page.until('the wait', () => !!document.querySelector('.adds__one[data-state="waits"] .adds__light'), { ms: SLOW_MS })
+    await page.until('the wait', () => !!document.querySelector('.adds__one[data-state="waits"] .adds__ring'), { ms: SLOW_MS })
     await wait(600)
+    const stage = await page.run(() => document.querySelector('.adds__one[data-state="waits"] .adds__stage')?.textContent)
+    const offLine = await page.run(() => {
+      const middle = (name) => { const box = document.querySelector(`.answer[data-open="true"] .answer__head ${name}`).getBoundingClientRect(); return box.top + box.height / 2 }
+      return Math.round(Math.abs(middle('.answer__ask > svg') - middle('> .more')))
+    })
     await page.tap('the cover that waits', cover)
     await page.tap('the way out', () => document.querySelector('[role="menuitem"]'))
     await page.until('the plus again', () => !document.querySelector('.adds__one[data-state="waits"]'), { ms: SLOW_MS })
-    return [same('at first', first, ['ready', 'ready']), same('after the press and the way out', await page.run(states), ['ready', 'ready']), same('the width', await page.run(() => document.documentElement.scrollWidth <= innerWidth), true)]
+    return [same('at first', first, ['ready', 'ready']), same('the stage', stage, 'Waiting'), same('from the arrow to the line of its button', offLine, 0), same('after the press and the way out', await page.run(states), ['ready', 'ready']), same('the width', await page.run(() => document.documentElement.scrollWidth <= innerWidth), true)]
   })
   await check('an agent lays an answer on the shelf, and its line opens the book', async () => {
     const question = 'Which book has this line?'

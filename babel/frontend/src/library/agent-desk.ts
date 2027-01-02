@@ -5,7 +5,7 @@ export type DeskLine = FoundLine & { seek?: string }
 export type OwnFound = { item: string; page?: number; printed_page?: number; chapter?: number; line: DeskLine; reason: string }
 export type FarFound = { row: Record<string, unknown>; line: DeskLine; reason: string }
 export type WorkState = 'ready' | 'waits' | 'coming' | 'failed' | 'here'
-export type OrderTold = { state?: WorkState; share?: number; why?: ArrivalError; item?: string }
+export type OrderTold = { state?: WorkState; share?: number; left?: number; why?: ArrivalError; item?: string }
 export type WorkFound = { work: string; reason: string; isSlow?: boolean; row: { title: string; author: string; year: string; lang?: string } } & OrderTold & { state: WorkState }
 export type LinkFound = { link: string; title: string; reason: string }
 export type Leave = { mayLookBeyond: boolean; mayOrder: boolean }
@@ -37,7 +37,7 @@ export function withOrders(answers: readonly Answer[], orders: Readonly<Record<s
   const told = (find: DeskFind): DeskFind => {
     const order = isWork(find) ? orders[find.work] : undefined
     if (!isWork(find) || !order) return find
-    const { share: _, why: __, item: ___, ...work } = find
+    const { share: _, left: __, why: ___, item: ____, ...work } = find
     return { ...work, state: 'ready', ...order }
   }
   return answers.map((answer) => (answer.finds.some((find) => isWork(find) && find.work in orders) ? { ...answer, finds: answer.finds.map(told) } : answer))

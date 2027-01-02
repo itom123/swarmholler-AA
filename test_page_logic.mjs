@@ -815,7 +815,7 @@ test('the command for an agent carries the address and the key, and an app that 
 
 test('each work on the shelf takes the state of its order, and loses what the order no longer says', () => {
   const row = { title: 'Notes on the Harbour', author: 'Tobias Achterberg', year: '1981' }
-  const works = [{ work: 'w_1', reason: 'why', row, state: 'ready' }, { work: 'w_2', reason: 'why', row, state: 'coming', share: 0.4, isSlow: true }, { work: 'w_3', reason: 'why', row, state: 'here', item: 'one' }]
+  const works = [{ work: 'w_1', reason: 'why', row, state: 'ready' }, { work: 'w_2', reason: 'why', row, state: 'coming', share: 0.4, left: 95, isSlow: true }, { work: 'w_3', reason: 'why', row, state: 'here', item: 'one' }]
   const answers = [{ id: 'a', finds: [{ item: 'two', reason: 'why' }, ...works] }, { id: 'b', finds: [{ row, line: {}, reason: 'why' }] }]
   const next = desk.withOrders(answers, { w_1: { state: 'waits' }, w_2: { state: 'failed', why: 'silent' }, w_9: { state: 'coming' } })
   assert.deepEqual(next[0].finds.slice(1), [{ ...works[0], state: 'waits' }, { work: 'w_2', reason: 'why', row, isSlow: true, state: 'failed', why: 'silent' }, works[2]])
@@ -824,6 +824,12 @@ test('each work on the shelf takes the state of its order, and loses what the or
   assert.deepEqual(desk.withOrders(next, { w_2: {} })[0].finds[2], { work: 'w_2', reason: 'why', row, isSlow: true, state: 'ready' })
   assert.deepEqual(next[0].finds.slice(1).map(desk.isOnTheWay), [true, false, false])
   assert.deepEqual([...answers[0].finds, ...answers[1].finds].map((find) => [desk.isWork(find), desk.isFar(find)]), [[false, false], [true, false], [true, false], [true, false], [false, true]])
+})
+
+test('the time that is left is told in whole minutes, and in hours when it is long', async () => {
+  const { SHELF } = await import(new URL('./babel/frontend/src/copy/shelf.ts', import.meta.url))
+  assert.deepEqual([4, 95, 1_481, 5_400, 7_300, 20_000].map(SHELF.left), ['1 min left', '2 min left', '25 min left', '90 min left', '2 h left', '6 h left'])
+  assert.deepEqual([0.002, 0.08, 1].map(SHELF.share), ['1 %', '8 %', '100 %'])
 })
 
 test('a page that could not be kept is a link with the name of its site', () => {

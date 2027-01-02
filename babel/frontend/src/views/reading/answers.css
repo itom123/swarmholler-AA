@@ -63,10 +63,6 @@
   -webkit-line-clamp: 6;
 }
 
-.answer[data-open='true'] .answer__ask {
-  padding-bottom: 8px;
-}
-
 .answer__ask > svg {
   width: 18px;
   height: 18px;
@@ -124,11 +120,12 @@
 .answer__fold {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.46s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: grid-template-rows 0.46s cubic-bezier(0.2, 0.8, 0.2, 1), margin-top 0.46s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .answer[data-open='true'] .answer__fold {
   grid-template-rows: 1fr;
+  margin-top: -10px;
 }
 
 .answer__in {
@@ -310,8 +307,8 @@
 
 .adds__one:not([data-state='here']) .cover,
 .answer__pile > [data-pale] {
-  opacity: 0.42;
-  filter: saturate(0.55);
+  opacity: calc(0.42 + 0.4 * var(--share, 0));
+  filter: saturate(calc(0.55 + 0.45 * var(--share, 0)));
 }
 
 .adds__book > .more.more {
@@ -337,36 +334,53 @@
   height: 18px;
 }
 
-.adds__light {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  fill: none;
-  pointer-events: none;
+.adds__ring {
+  display: grid;
+  place-items: center;
 }
 
-.adds__light rect {
-  stroke: #fff;
-  stroke-width: 2;
+.adds__ring > *,
+.adds__ring::after {
+  grid-area: 1 / 1;
+}
+
+.adds__ring::after {
+  width: 7px;
+  height: 7px;
+  border-radius: 1.6px;
+  background: currentColor;
+  content: '';
+}
+
+.adds__book > .more .adds__ring svg {
+  width: 32px;
+  height: 32px;
+  rotate: -90deg;
+}
+
+.adds__ring circle {
+  fill: none;
+  stroke: color-mix(in srgb, currentColor 20%, transparent);
+  stroke-width: 2.5;
+}
+
+.adds__ring .adds__arc {
+  stroke: currentColor;
   stroke-linecap: round;
-  stroke-dasharray: max(var(--share), 0.14) 1;
+  stroke-dasharray: max(var(--share), 0.02) 1;
   transition: stroke-dasharray 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.adds__light .adds__glow {
-  stroke: var(--accent);
-  stroke-width: 7;
-  filter: blur(3.5px);
+.adds__ring[data-still] .adds__arc {
+  opacity: 0;
 }
 
-.adds__light:not([data-still], [data-known]) rect {
-  animation: light-round 2.6s linear infinite;
+.adds__ring:not([data-still], [data-known]) .adds__arc {
+  stroke-dasharray: 0.25 1;
 }
 
-.adds__light[data-still] {
-  opacity: 0.7;
+.answer[data-open='true'] .adds__ring:not([data-still], [data-known]) svg {
+  animation: spin 1.1s linear infinite;
 }
 
 .adds__title {
@@ -388,14 +402,13 @@
   margin-top: 0;
 }
 
-.adds__one[data-fresh] .adds__book {
-  animation: book-comes 1.1s cubic-bezier(0.3, 0.9, 0.3, 1);
+.adds .adds__stage {
+  color: var(--ink);
+  font-weight: 500;
 }
 
-@keyframes light-round {
-  to {
-    stroke-dashoffset: -1;
-  }
+.adds__one[data-fresh] .adds__book {
+  animation: book-comes 1.1s cubic-bezier(0.3, 0.9, 0.3, 1);
 }
 
 @keyframes book-comes {
@@ -484,7 +497,8 @@
 @media (prefers-reduced-motion: reduce) {
   .answer *,
   .answer[data-open='true'] .find,
-  .answer[data-open='true'] .adds__one {
+  .answer[data-open='true'] .adds__one,
+  .answer[data-open='true'] .adds__ring:not([data-still], [data-known]) svg {
     animation: none;
     transition: none;
   }

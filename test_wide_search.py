@@ -67,6 +67,17 @@ class Works(Catalogues):
         [work] = self.wide("lantern coast")["works"]
         self.assertEqual((work["title"], work["copies"]), ("The Lantern Coast", 4))
 
+    def test_a_companion_is_a_work_of_its_own(self):
+        self.rows = [
+            row("The Lantern Coast", "Ada Verrell"), row("The Lantern Coast", "Ada Verrell", "2005"), row("The Lantern Coast : a documentary collection", "Ada Verrell"),
+            row("The Lantern Coast: Student's Workbook", "Ada Verrell"), row("The Lantern Coast. Study Guide", "Ada Verrell")]
+        self.assertEqual(sorted(work["copies"] for work in self.wide("lantern coast")["works"]), [1, 1, 1, 2])
+
+    def test_a_catalogue_that_names_the_author_twice_is_read_once(self):
+        self.rows = [row("The Lantern Coast", "Verrell, Ada Verrell")]
+        self.assertEqual(self.wide("lantern coast")["works"][0]["author"], "Ada Verrell")
+        self.assertEqual([wide.said_once(name) for name in ("Verrell, Ada", "Verrell, Ada; Pike, Tom", "Ada Verrell", "Verrell, Verrell", "")], ["Verrell, Ada", "Verrell, Ada; Pike, Tom", "Ada Verrell", "Verrell, Verrell", ""])
+
     def test_a_work_that_fits_several_wordings_comes_first_and_companions_last(self):
         self.rows = [row("Solutions manual for lantern coast engineering", "A"), row("Lantern making for everybody", "B"), row("Lantern coast engineering and harbour light", "C"), row("Harbour light", "D")]
         found = self.wide("lantern coast", "harbour light")["works"]

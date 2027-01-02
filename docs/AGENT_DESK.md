@@ -22,9 +22,11 @@ Books that are not here but can come stand in a row of pale covers below the ans
 | Cover | Meaning | A press |
 | --- | --- | --- |
 | Pale, with a plus | The book can come | adds it |
-| Pale, with a light that stands still | It waits its turn | opens a menu with **Cancel** |
-| Pale, with a light on its edge | It is on its way. The light goes as far round the cover as the file is | opens a menu with **Cancel** |
-| Pale, with a circular arrow | It did not come. The reason shows under the pointer | tries again |
+| Pale, with an empty ring, "Waiting" | It waits its turn | opens a menu with **Cancel** |
+| Pale, with a ring that turns, "Connecting" | The library looks for a source that sends it | opens a menu with **Cancel** |
+| With a ring that fills, "6 min left" | It loads. The ring shows how much is here, and the cover gets its colour with it | opens a menu with **Cancel** |
+| With a full ring, "Adding" | The file is here. The vault checks it | opens a menu with **Cancel** |
+| Pale, with a circular arrow and the reason | It did not come | tries again |
 | Full colour | It is here | opens the book |
 
 The switch **Add to vault** lets the agent do this itself, up to 20 books a day. The agent can then also keep web pages for you: a page of a museum or an article of a magazine becomes a private article in your vault, and you can read and mark it like a book. It is off at first. Without it, the agent can only lay the covers there, and the member decides.
@@ -86,13 +88,16 @@ The ranking looks at the words of the title and the author, at whole phrases, at
 A work often has several copies in different places. An order goes through them in this order, and takes the first one that arrives:
 
 1. [Copies](MANYCOPIES.md): one file, in seconds.
-2. A release with sufficient seeds.
-3. Source Z, if it has the book and at least three downloads of the day are left. It goes before the releases if the member asked for three books or fewer, because then a person waits.
+2. Source Z, if it has the book and at least three downloads of the day are left. It sends a file in seconds. If it is busy, the order waits up to ten minutes for it. If the member asked for more than three books at a time, it goes after the releases, because then nobody waits for one of them.
+3. A release with sufficient seeds. The copy that loads least comes first: a small book in a block of 256 MB costs 256 MB, and few seeds make each megabyte slower. A PDF or an EPUB in the language of the work goes before all others.
 4. Copies and papers that are less certain, then a part of a large package up to 1 GB.
 
 The library tries at most three copies, and the live search of Source Z only if a book with the same title, author, volume and language is there.
 
 - **A copy that sends nothing gives its place to the next one.** A release has its files in blocks, and a block counts only when it is complete. The block is often 256 MB, also for a small book. So the library waits one minute, and one more second for each quarter of a megabyte of the block: about 18 minutes for 256 MB. In the trial, such books needed 5 to 10 minutes.
+- **A slow copy gives its place too.** If a release still needs more than ten minutes after its first minute and a half, and a different release has the book, the library tries that one. If no other copy is better, the slow one comes back and stays.
+- **The quickest order goes first.** Each member has a turn, and in a turn the order that loads least starts. A large one does not hold the small ones.
+- **A companion is not the book.** A workbook, a study guide, a book of solutions or a documentary collection often has the title of the book itself. It is a work of its own, and it never arrives in the place of the book.
 - **The last copy gets more time** if no other book waits. If one waits, it steps aside and has one more turn after six hours. After three days, the order ends.
 - **A day has 20 books** for each member, counted over all their agents and their own presses on the covers. One book at a time uses the releases, and two while [nobody uses the library](TRAFFIC.md). Nothing starts if the disk has less than 50 GB free.
 - **The library learns.** It notes what each release did (table `way_results`). If a release failed two times in 30 days with no success after that, its books are `uncertain`. After three times, they are not offered. If fewer than 95 of 100 books that were `ready` arrive, the number of seeds for `ready` goes up by itself: 5, 8, 12, then 20.

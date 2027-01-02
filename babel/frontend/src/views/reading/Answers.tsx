@@ -111,13 +111,23 @@ function LinkFind({ find, index }: { find: LinkFound; index: number }) {
 
 const sayWhy = (failure: unknown) => { toast.error((failure instanceof Error && failure.message) || SHELF.failed) }
 
-function EdgeLight({ share, isStill }: { share?: number; isStill: boolean }) {
+function Ring({ share, isStill }: { share?: number; isStill: boolean }) {
   return (
-    <svg className="adds__light" data-still={isStill || undefined} data-known={share !== undefined || undefined} style={{ '--share': share ?? 0 } as CSSProperties} aria-hidden focusable={false}>
-      <rect className="adds__glow" pathLength={1} width="100%" height="100%" rx={3} />
-      <rect pathLength={1} width="100%" height="100%" rx={3} />
-    </svg>
+    <span className="adds__ring" data-still={isStill || undefined} data-known={share !== undefined || undefined} style={{ '--share': share ?? 0 } as CSSProperties} aria-hidden>
+      <svg viewBox="0 0 32 32" focusable={false}>
+        <circle cx={16} cy={16} r={11.5} />
+        <circle className="adds__arc" cx={16} cy={16} r={11.5} pathLength={1} />
+      </svg>
+    </span>
   )
+}
+
+function stageOf({ state, share, left }: WorkFound, why: string): string {
+  if (why) return why
+  if (state === 'waits') return SHELF.stage.waits
+  if (!share) return SHELF.stage.connects
+  if (share >= 1) return SHELF.stage.adds
+  return left === undefined ? SHELF.share(share) : SHELF.left(left)
 }
 
 function WorkFind({ find, index }: { find: WorkFound; index: number }) {
@@ -130,6 +140,7 @@ function WorkFind({ find, index }: { find: WorkFound; index: number }) {
   const [isFresh, setFresh] = useState(false)
   const why = state === 'failed' ? ARRIVAL[find.why ?? 'unavailable'] ?? ARRIVAL.unavailable : ''
   const isComing = isOnTheWay(find)
+  const stage = isComing || why ? stageOf(find, why) : ''
 
   useEffect(() => {
     if (state === 'here' && before.current !== 'here') setFresh(true)
@@ -140,7 +151,7 @@ function WorkFind({ find, index }: { find: WorkFound; index: number }) {
     <>
       <span className="adds__title" dir="auto">{title}</span>
       {row.author && <span className="find__by" dir="auto">{byline([row.author])}</span>}
-      {row.year && <span className="find__by">{row.year}</span>}
+      {stage ? <span className="find__by adds__stage">{stage}</span> : row.year && <span className="find__by">{row.year}</span>}
     </>
   )
   if (state === 'here') {
@@ -154,16 +165,15 @@ function WorkFind({ find, index }: { find: WorkFound; index: number }) {
     )
   }
   return (
-    <li className="adds__one" data-state={state} style={at(index)} {...box}>
+    <li className="adds__one" data-state={state} style={{ ...at(index), '--share': share ?? 0 } as CSSProperties} {...box}>
       <span className="adds__book" title={why || reason}>
         <Cover book={book} sizes={COVER} aria-hidden />
-        {isComing && <EdgeLight share={share} isStill={state === 'waits'} />}
         {isComing
-          ? <MoreMenu main label={state === 'waits' ? SHELF.workWaits(title) : SHELF.workComes(title, share)} entries={[{ label: SHELF.cancel, onSelect: () => void cancelOrder(work).catch(sayWhy) }]} />
+          ? <MoreMenu main icon={<Ring share={share || undefined} isStill={state === 'waits'} />} label={SHELF.workComes(title, stage)} entries={[{ label: SHELF.cancel, onSelect: () => void cancelOrder(work).catch(sayWhy) }]} />
           : <GlassButton key={state} className="more" data-main="" icon={why ? <RefreshIcon /> : <PlusIcon />} aria-label={why ? SHELF.addAgain(title, why) : SHELF.addWork(title)} aria-description={reason} onClick={() => void orderWork(work).catch(sayWhy)} />}
       </span>
       {words}
-      {isSlow && <span className="find__by">{SHELF.slow}</span>}
+      {isSlow && !share && <span className="find__by">{SHELF.slow}</span>}
     </li>
   )
 }

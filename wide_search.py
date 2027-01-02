@@ -15,7 +15,7 @@ from typing import Any, NamedTuple
 
 import archive_map
 import byteoffset_index
-from book_names import EAST, HANGUL, SMALL_WORDS, YEAR, main_title, names_in, plain, tongue_of, volume_of, words_in
+from book_names import EAST, HANGUL, SMALL_WORDS, YEAR, companion_of, main_title, names_in, plain, said_once, tongue_of, volume_of, words_in
 import federation as fed
 import releases
 import retrieval
@@ -157,7 +157,7 @@ class Work:
 
     @property
     def author(self) -> str:
-        often = Counter(str(row.get("author") or "").strip() for row in self.rows)
+        often = Counter(said_once(str(row.get("author") or "").strip()) for row in self.rows)
         often.pop("", None)
         return max(often, key=lambda name: (often[name], -len(name))) if often else ""
 
@@ -166,7 +166,8 @@ class Work:
 
 
 def key_of(row: dict) -> tuple[str, str]:
-    return main_title(str(row["title"]), str(row.get("author") or "")), volume_of(str(row["title"]))
+    title = str(row["title"])
+    return main_title(title, str(row.get("author") or "")), " ".join(filter(None, (volume_of(title), companion_of(title))))
 
 
 def works_of(rows: Iterable[dict]) -> list[Work]:

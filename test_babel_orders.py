@@ -9,6 +9,8 @@ from unittest.mock import patch
 import test_babel_vault as vault_tests
 from test_babel_vault import ADMIN, MEMBER, OTHER, pdf
 
+import zlib_live
+
 PLACE, SECOND, THIRD = "a" * 40, "b" * 40, "c" * 40
 
 
@@ -16,7 +18,7 @@ class Orders(vault_tests.VaultTests):
     def setUp(self):
         super().setUp()
         self.orders, self.catalogues, self.now = self.mod.orders, self.mod.orders.catalogues, time.time()
-        self.live, self.left, self.asked_live = [], 7, []
+        self.live, self.left, self.asked_live, self.pause = [], 7, [], None
         self.enterContext(patch.object(self.orders, "has_room", lambda *_: True))
         self.enterContext(patch.object(self.orders, "TRANSFERS", 9))
         self.make_follower()
@@ -37,9 +39,16 @@ class Orders(vault_tests.VaultTests):
             return 200, {"available": "ready", "downloads_enabled": True, "allowance": {"remaining": self.left}}
         if path.startswith("/api/live/search"):
             self.asked_live.append(path)
+            if self.pause:
+                return 429, {"error": {"code": "rate_limited"}, "retry_after": self.pause}
             return 200, {"rows": self.live}
         more.pop("more", None)
         return self.call(client, method, path, *args, **more)
+
+    def at_z(self, result=None, title="Lantern Making", author="Ada Verrell", extension="pdf", language="English", size="2 MB"):
+        if isinstance(result, str):
+            result, title = None, result
+        return zlib_live.normalize_book({"id": (result or self.zlive())["id"], "name": title, "authors": [author], "extension": extension, "language": language, "size": size})
 
     def edition(self, state="ready", place=PLACE, reason=None, seeds=9, **plan):
         result = self.file(**plan)
@@ -132,7 +141,7 @@ class Orders(vault_tests.VaultTests):
 
     def test_a_book_in_a_large_block_gets_more_time(self):
         heavy = self.edition(held=True) | {"load": 256 * 1024 ** 2}
-        name = self.work(heavy, self.edition(place=SECOND, data=pdf("second")))
+        name = self.work(heavy, self.edition(place=SECOND, data=pdf("second")) | {"load": 512 * 1024 ** 2})
         self.order(name)
         [job] = self.until(lambda: self.jobs.jobs_for(heavy["way"]))
         job.update(status="downloading", started_at=self.now, bytes_downloaded=0)
@@ -169,26 +178,27 @@ class Orders(vault_tests.VaultTests):
         self.order(name)
         row = self.until(lambda: (row := self.row(name))["not_before"] and row)
         self.assertEqual((row["state"], round(row["not_before"] - self.now)), ("coming", self.orders.LATER_SECONDS))
-        self.assertTrue(self.orders.listed(self.conn, MEMBER, lambda _: None)[name]["is_late"])
+        self.assertTrue(self.orders.listed(self.conn, MEMBER, lambda _: (None, None))[name]["is_late"])
         self.turn()
         self.assertEqual(len(self.jobs.posts), 1)
         self.now += self.orders.LATER_SECONDS + 1
         self.assertEqual(self.over(name), ("failed", "not_found"))
         self.assertEqual(len(self.jobs.posts), 2)
-        self.assertEqual(self.orders.listed(self.conn, MEMBER, lambda _: None)[name]["reason"], "No source has it now.")
+        self.assertEqual(self.orders.listed(self.conn, MEMBER, lambda _: (None, None))[name]["reason"], "No source has it now.")
 
     def test_source_z_comes_first_if_a_member_waits_and_is_asked_one_time(self):
         good = self.zlive(pdf("live"))
-        self.live = [{"id": self.zlive()["id"], "title": "Lantern Making", "author": "Tom Pike", "extension": "pdf"}, {"id": self.zlive()["id"], "title": "Lantern Making, vol. 2", "author": "Ada Verrell", "extension": "pdf"},
-                     {"id": self.zlive()["id"], "title": "Lantern Making", "author": "Ada Verrell", "extension": "zip"}, {"id": good["id"], "title": "Lantern Making", "author": "Verrell, Ada", "extension": "pdf", "language": "English", "filesize": 5000}]
-        name = self.work(self.edition(), at_source_z=True)
+        self.live = [
+            self.at_z(author="Tom Pike"), self.at_z("Lantern Making, vol. 2"), self.at_z("Lantern Making: Study Guide"), self.at_z("Lantern Making: a documentary collection"), self.at_z(extension="zip"),
+            self.at_z(language="French"), self.at_z(size="557 MB"), self.at_z(good, author="Verrell, Ada", size="5 KB"), self.at_z(extension="mobi", size="1 MB")]
+        name = self.work(self.edition())
         self.order(name)
         self.assertEqual(self.over(name), ("ready", None))
         self.assertEqual(([post["mode"] for post in self.jobs.posts], self.jobs.downloads, len(self.asked_live)), (["zlive"], 1, 1))
         self.assertEqual(self.results(), [("source z", "source z", "arrived")])
 
     def test_source_z_is_left_alone_if_few_downloads_are_left_or_many_books_come(self):
-        self.live = [{"id": self.zlive()["id"], "title": "Lantern Making", "author": "Ada Verrell", "extension": "pdf"}]
+        self.live = [self.at_z()]
         self.left = 2
         name = self.work(self.edition(data=pdf("a")), at_source_z=True)
         self.order(name)
@@ -202,11 +212,11 @@ class Orders(vault_tests.VaultTests):
 
     def test_an_order_without_a_download_for_today_waits_for_the_next_day(self):
         good = self.zlive(pdf("live"))
-        self.live, self.left = [{"id": good["id"], "title": "Lantern Making", "author": "Ada Verrell", "extension": "epub"}], 0
+        self.live, self.left = [self.at_z(good, extension="epub")], 0
         name = self.work(at_source_z=True)
         self.order(name)
         self.until(lambda: self.row(name)["not_before"])
-        self.assertEqual(self.orders.listed(self.conn, MEMBER, lambda _: None)[name]["state"], "waits")
+        self.assertEqual(self.orders.listed(self.conn, MEMBER, lambda _: (None, None))[name]["state"], "waits")
         self.left, self.now = 10, self.now + self.orders.LATER_SECONDS + 1
         self.assertEqual(self.over(name), ("ready", None))
 
@@ -218,8 +228,84 @@ class Orders(vault_tests.VaultTests):
         work = {"at_source_z": True, "editions": [ready, copies, paper, few]}
         self.assertEqual([way["by"] for way in self.orders.ways_of(work, True)], ["copies", "source z", "torrent", "paper"])
         self.assertEqual([way["by"] for way in self.orders.ways_of(work, False)], ["copies", "torrent", "source z", "paper"])
-        self.assertEqual([way["by"] for way in self.orders.ways_of({"editions": [ready, package]}, True)], ["torrent", "package"])
+        self.assertEqual([way["by"] for way in self.orders.ways_of({"editions": [ready, package]}, True)], ["source z", "torrent", "package"])
+        self.assertEqual([way["by"] for way in self.orders.ways_of({"editions": [ready, package]}, False)], ["torrent", "package"])
+        self.assertEqual([way["by"] for way in self.orders.ways_of({"kind": "article", "editions": [ready]}, True)], ["torrent"])
         self.assertEqual([way["by"] for way in self.orders.ways_of({"editions": [self.edition("not_available"), few]}, False)], ["source z", "torrent"])
+
+    def test_the_copy_that_loads_least_comes_first(self):
+        def copy(name, size, load=0, **more):
+            return self.edition(place=name * 40, **more) | {"size": size * 10 ** 6, "load": load * 1024 ** 2}
+        block, whole = copy("a", 25, 256, seeds=13), copy("b", 52, seeds=7)
+        small, rare = copy("c", 30, seeds=11), copy("d", 2, seeds=5)
+        unchecked = copy("e", 66, state="uncertain", reason="not_checked", seeds=13)
+        foreign, kindle = copy("f", 1, seeds=20) | {"language": "fr"}, copy("1", 1, seeds=20) | {"format": "mobi"}
+        def places(*editions):
+            return [way["edition"]["place"][0] for way in self.orders.ways_of({"title": "Lantern Making", "editions": list(editions)}, False)]
+        self.assertEqual(places(block, whole, unchecked), ["b", "e", "a"])
+        self.assertEqual(places(block, small, rare), ["c", "d", "a"])
+        self.assertEqual(places(block, foreign, kindle), ["a", "1", "f"])
+
+    def test_a_companion_is_not_the_book(self):
+        book, companion = self.edition(), {**self.edition(), "title": "Lantern Making : a documentary collection"}
+        self.assertEqual([way["edition"]["title"] for way in self.orders.ways_of({"title": "Lantern Making", "editions": [companion, book]}, False)], ["Lantern Making"])
+        self.assertEqual([way["edition"]["title"] for way in self.orders.ways_of({"title": companion["title"], "editions": [companion, book]}, False)], [companion["title"]])
+
+    def test_a_slow_transfer_gives_its_place_and_comes_back_if_nothing_is_better(self):
+        slow, second = self.edition(held=True, data=pdf("slow")), self.edition(place=SECOND, error="MD5 mismatch")
+        name = self.work(slow, second)
+        self.order(name)
+        [job] = self.until(lambda: self.jobs.jobs_for(slow["way"]))
+        job.update(status="downloading", started_at=self.now, bytes_downloaded=900_000, eta_seconds=1481)
+        self.until(lambda: self.conn.execute("SELECT job_id FROM arrivals").fetchone()[0])
+        self.now += 80
+        self.turn()
+        self.assertIsNotNone(self.row(name)["arrival_id"])
+        self.now += 11
+        self.until(lambda: ("torrent", SECOND, "unreadable") in self.results())
+        self.assertIn(("torrent", PLACE, "slow"), self.results())
+        self.until(lambda: len(self.jobs.jobs_for(slow["way"])) == 2)
+        job = self.jobs.jobs_for(slow["way"])[1]
+        job.update(status="downloading", started_at=self.now, bytes_downloaded=900_000, eta_seconds=1481)
+        self.now += 500
+        for _ in range(3):
+            self.turn()
+        self.assertEqual(self.row(name)["state"], "coming")
+        self.jobs.let_go(slow["way"])
+        self.assertEqual(self.over(name), ("ready", None))
+
+    def test_a_short_pause_of_source_z_is_waited_for_and_a_long_one_is_not(self):
+        good = self.zlive(pdf("live"))
+        self.live, self.pause = [self.at_z(good)], 12
+        name = self.work(self.edition(held=True))
+        self.order(name)
+        self.turn()
+        self.assertEqual((round(self.row(name)["not_before"] - self.now), self.jobs.posts), (12, []))
+        self.now, self.pause = self.now + 13, None
+        self.assertEqual(self.over(name), ("ready", None))
+        self.pause = 3000
+        second = self.work(self.edition(data=pdf("second")), title="Second Lantern")
+        self.order(second)
+        self.assertEqual(self.over(second), ("ready", None))
+        self.assertEqual([post["mode"] for post in self.jobs.posts], ["zlive", "file"])
+
+    def test_a_source_z_that_stays_busy_does_not_hold_an_order(self):
+        self.pause = 12
+        name = self.work(self.edition(data=pdf("second")))
+        self.order(name)
+        self.turn()
+        self.assertEqual(self.jobs.posts, [])
+        self.now += 620
+        self.assertEqual(self.over(name), ("ready", None))
+        self.assertEqual([post["mode"] for post in self.jobs.posts], ["file"])
+
+    def test_the_page_hears_the_share_and_the_time_that_is_left(self):
+        name = self.work(self.edition(held=True))
+        self.order(name)
+        self.until(lambda: self.row(name)["arrival_id"])
+        arrival = self.row(name)["arrival_id"]
+        told = self.orders.listed(self.conn, MEMBER, lambda one: (0.08, 95) if one == arrival else (None, None))[name]
+        self.assertEqual((told["state"], told["share"], told["left"]), ("coming", 0.08, 95))
 
     def test_three_copies_at_most_and_then_the_reason(self):
         name = self.work(*(self.edition(place=place * 40, error="MD5 mismatch") for place in "abcde"))
@@ -243,7 +329,7 @@ class Orders(vault_tests.VaultTests):
 
     def test_orders_go_on_after_a_restart_without_a_second_download(self):
         good = self.zlive(pdf("live"), held=True)
-        self.live = [{"id": good["id"], "title": "Lantern Making", "author": "Ada Verrell", "extension": "pdf"}]
+        self.live = [self.at_z(good)]
         name = self.work(at_source_z=True)
         self.order(name)
         self.until(lambda: self.jobs.jobs_for(good))
@@ -277,8 +363,9 @@ class Orders(vault_tests.VaultTests):
     def test_members_take_turns(self):
         names = [self.work(self.edition(held=True), title=f"Lantern {number}") for number in range(4)]
         late = self.work(self.edition(held=True), title="Of another member", uid=OTHER)
-        self.order(*names)
-        self.order(late, uid=OTHER)
+        with patch.object(self.orders, "ways_of", lambda work, _: [{"by": "torrent", "edition": work["editions"][0]}]):
+            self.order(*names)
+            self.order(late, uid=OTHER)
         seen, plain = [], self.follower.step
         self.follower.step = lambda conn, row: (seen.append(row["user_id"]), plain(conn, row))
         self.turn()

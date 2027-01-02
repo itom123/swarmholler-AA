@@ -25,6 +25,7 @@ import growth
 import orders
 import traffic
 import web_pages
+from book_names import said_once
 from desk_books import Kept, Missing
 from translator import Trouble
 
@@ -348,12 +349,12 @@ def keep_page(call: Call, said: dict[str, Any]) -> dict[str, Any]:
 def order_told(call: Call, name: str, order: dict[str, Any], is_readable: bool) -> dict[str, Any]:
     state = {"ready": catalogues.HERE, "failed": "did_not_come"}.get(order["state"], catalogues.ON_THE_WAY if order["state"] in ("coming", "waits") else "removed")
     return {
-        "work": name, "title": orders.title_of(order["work"]), "author": order["work"]["author"], "state": state, **({"percent": round(100 * order["share"])} if "share" in order else {}), **({"time": "by tomorrow"} if order.get("is_late") else {}),
+        "work": name, "title": orders.title_of(order["work"]), "author": said_once(order["work"]["author"]), "state": state, **({"percent": round(100 * order["share"])} if "share" in order else {}), **({"time": "by tomorrow"} if order.get("is_late") else {}),
         **({"book": order["item"], "address": address(call, order["item"]), "is_readable": is_readable} if order["item"] else {}), **({"reason": order["reason"]} if "reason" in order else {})}
 
 
 def on_the_way(call: Call, said: dict[str, Any]) -> dict[str, Any]:
-    found = orders.listed(call.conn, call.user["id"], call.context.FOLLOWER.share_of)
+    found = orders.listed(call.conn, call.user["id"], call.context.FOLLOWER.progress_of)
     read = orders.readable(call.data, {one["sha256"] for one in found.values() if one["item"]})
     return {"works": [order_told(call, name, one, one["sha256"] in read) for name, one in found.items()], "left_today": max(0, orders.A_DAY - orders.ordered_today(call.conn, call.user["id"]))}
 
@@ -496,12 +497,12 @@ def speak(handler, conn: sqlite3.Connection, method: str, context) -> None:
 def shown_order(order: dict[str, Any]) -> dict[str, Any]:
     if order["state"] == "failed" and order["why"] == "cancelled" or order["state"] == "gone":
         return {}
-    return {"state": catalogues.HERE if order["item"] else order["state"], **{name: order[name] for name in ("share", "why", "item") if order.get(name) is not None}}
+    return {"state": catalogues.HERE if order["item"] else order["state"], **{name: order[name] for name in ("share", "left", "why", "item") if order.get(name) is not None}}
 
 
 def shown_work(find: dict[str, Any], order: dict[str, Any] | None, book_of: Callable[[dict[str, Any]], str | None]) -> dict[str, Any]:
     work = find["kept"]
-    row = {"title": orders.title_of(work), "author": work["author"], "year": str(work.get("year") or ""), "lang": work["language"]}
+    row = {"title": orders.title_of(work), "author": said_once(work["author"]), "year": str(work.get("year") or ""), "lang": work["language"]}
     shown = {"work": find["work"], "reason": find["reason"], "row": row, "state": catalogues.READY, **({"isSlow": True} if work["state"] == catalogues.UNCERTAIN else {})}
     if told := order and shown_order(order):
         return {**shown, **told}
@@ -509,9 +510,9 @@ def shown_work(find: dict[str, Any], order: dict[str, Any] | None, book_of: Call
     return {**shown, "state": catalogues.HERE, "item": book} if book else shown
 
 
-def shown_answers(conn: sqlite3.Connection, user, share_of: Callable[[str], float | None]) -> list[dict[str, Any]]:
+def shown_answers(conn: sqlite3.Connection, user, progress_of: Callable[[str], tuple[float | None, int | None]]) -> list[dict[str, Any]]:
     answers = desk_answers.listed(conn, user["id"])
-    ordered = orders.listed(conn, user["id"], share_of, KEPT_HOURS) if any("work" in find for one in answers for find in one["finds"]) else {}
+    ordered = orders.listed(conn, user["id"], progress_of, KEPT_HOURS) if any("work" in find for one in answers for find in one["finds"]) else {}
     holdings = functools.cache(lambda: catalogues.Holdings(conn, user))
     return [{**one, "finds": [
         shown_work(find, ordered.get(find["work"]), lambda work: holdings().book(work)) if "work" in find else {**find, "row": beyond.shown(find["row"])} if "row" in find else find for find in one["finds"]]} for one in answers]
@@ -525,10 +526,10 @@ def handle(handler, conn: sqlite3.Connection, user, method: str, path: str, cont
     if name and not (catalogues.WORK_ID if what == "orders" else ID).fullmatch(name):
         raise missing
     if (method, what, bool(name)) == ("GET", "answers", False):
-        handler.send_json(200, {"answers": shown_answers(conn, user, context.FOLLOWER.share_of), "isHeard": bool(desk_keys.listed(conn, user["id"]))})
+        handler.send_json(200, {"answers": shown_answers(conn, user, context.FOLLOWER.progress_of), "isHeard": bool(desk_keys.listed(conn, user["id"]))})
         return
     if (method, what, bool(name)) == ("GET", "orders", False):
-        handler.send_json(200, {"orders": {name: shown_order(order) for name, order in orders.listed(conn, user["id"], context.FOLLOWER.share_of, KEPT_HOURS).items()}})
+        handler.send_json(200, {"orders": {name: shown_order(order) for name, order in orders.listed(conn, user["id"], context.FOLLOWER.progress_of, KEPT_HOURS).items()}})
         return
     if (method, what, bool(name)) == ("GET", "agents", False):
         handler.send_json(200, {"agents": desk_keys.listed(conn, user["id"])})
