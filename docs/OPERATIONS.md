@@ -41,7 +41,9 @@ Start-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)'
 Get-ScheduledTask -TaskName 'Swarmholler Library (loopback 8743)' | Select-Object State
 ```
 
-Keep the pause. A new process that starts before the old one has let go of its port exits, and Task Scheduler does not try again.
+Keep the pause. A new process that starts before the old one has let go of its port exits, and Task Scheduler does not try again. The go-live tool starts it again within 2 minutes, unless its task is disabled or the tool is off.
+
+If another program still holds the jobs database, the service tries again for 60 seconds. SQLite then often says `disk I/O error`, although the disk is good: on Windows it cannot shorten `swarmholler-jobs.db-shm` while a program has that file in memory. `logs\swarmholler-server.log` has the exact SQLite error name.
 
 This works from the owner's normal account, without an administrator window. The service is back within a few seconds; confirm with `http://127.0.0.1:8743/api/info`.
 

@@ -1048,6 +1048,28 @@ def try_again_later(state: dict[str, Any], reason: str) -> str:
     return "WAITING: " + reason
 
 
+def bring_back(site: Site, state: dict[str, Any]) -> list[str]:
+    before, down, lines = state.pop("down", None) or {}, {}, []
+    for service in SERVICES:
+        if service.periodic or site.running(service):
+            continue
+        tries = int(before.get(service.name) or 0)
+        try:
+            if site.tasks.state(site.task(service)) == "ready":
+                site.tasks.start(site.task(service))
+                tries += 1
+                lines.append("%s was not running; started it again (%d)" % (service.name, tries))
+                if tries == FAILED_LIMIT:
+                    tell(state, "down-%s-%d" % (service.name, time.time()), "%s does not keep running: started again %d times.\nEach run starts it again. launch.log tells why it ends." % (service.name, tries))
+        except Disturbance as exc:
+            lines.append(str(exc))
+        if tries:
+            down[service.name] = tries
+    if down:
+        state["down"] = down
+    return lines
+
+
 def count_trouble(state: dict[str, Any], result: str) -> None:
     kind = result.split(":")[0]
     limit = {"REVIEW": base.ALERT_AFTER, "ERROR": TROUBLE_RUNS, "PAUSED": TROUBLE_RUNS}.get(kind)
@@ -1083,6 +1105,12 @@ def take_lock(home: Path, seconds: float):
 
 
 def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False) -> tuple[str, list[str]]:
+    back = bring_back(site, state) if state.get("mode") in ("on", "stopped") and state.get("verified") else []
+    result, lines = next_version(site, state, even_if_busy)
+    return result, back + lines
+
+
+def next_version(site: Site, state: dict[str, Any], even_if_busy: bool) -> tuple[str, list[str]]:
     mode = state.get("mode")
     if mode == "off":
         return "OFF", []
@@ -1118,6 +1146,10 @@ def scheduled_run(site: Site, state: dict[str, Any], even_if_busy: bool = False)
         state.pop("waitingSince", None)
         if not plan.stuck and (plan.disturbed or not plan.trying or isinstance(exc, Disturbance)):
             return try_again_later(state, str(exc)), lines
+        if plan.stuck and int((state.get("disturbed") or {}).get("count") or 0) + 1 < FAILED_LIMIT:
+            result = try_again_later(state, str(exc))
+            tell(state, "stuck-%s-%d" % (short(plan.target), time.time()), result)
+            return result, lines
         count = int((state.pop("failed", None) or {}).get("count") or 0) + 1
         if plan.stuck or count >= FAILED_LIMIT:
             state.update(mode="stopped", reason=str(exc))

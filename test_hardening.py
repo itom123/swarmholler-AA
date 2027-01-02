@@ -1,11 +1,16 @@
 import io
 import json
+import mmap
 import os
+import shutil
 import socket
+import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -193,6 +198,77 @@ class FilesystemTests(unittest.TestCase):
             fsutil.remove_with_retry(target, total_seconds=1, interval=0.001)
         self.assertFalse(target.exists())
         self.assertEqual(calls["n"], 3)
+
+
+class BlockedDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.enterContext(patch.object(download_jobs, "DATABASE_RETRY_SECONDS", 0.05))
+
+    def start(self):
+        manager = download_jobs.JobManager(
+            lambda *args, **kwargs: [], self.root / "downloads", self.root / "jobs.db", workers=1, retention_seconds=0,
+        )
+        self.addCleanup(manager.shutdown)
+        return manager
+
+    def blocked(self, code, times):
+        connect, calls = sqlite3.connect, []
+
+        def refuse(*args, **options):
+            calls.append(args)
+            if len(calls) > times:
+                return connect(*args, **options)
+            error = sqlite3.OperationalError("made-up error")
+            error.sqlite_errorcode, error.sqlite_errorname = code, "MADE_UP"
+            raise error
+
+        self.enterContext(patch.object(download_jobs.sqlite3, "connect", refuse))
+        return calls
+
+    def test_a_short_block_at_the_start_is_waited_out(self):
+        calls = self.blocked(sqlite3.SQLITE_IOERR_TRUNCATE, 3)
+        with self.assertLogs(download_jobs.LOG, "WARNING") as logs:
+            self.assertEqual(self.start().list_jobs("client-123"), [])
+        self.assertGreater(len(calls), 3)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("MADE_UP", logs.output[0])
+
+    def test_a_block_that_stays_ends_the_start_and_frees_the_instance_lock(self):
+        self.blocked(sqlite3.SQLITE_BUSY, 1000)
+        with patch.object(download_jobs, "DATABASE_WAIT_SECONDS", 0.2), self.assertLogs(download_jobs.LOG, "WARNING"):
+            for _ in range(2):
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.start()
+
+    def test_another_error_is_not_tried_again(self):
+        calls = self.blocked(sqlite3.SQLITE_ERROR, 1000)
+        with self.assertRaises(sqlite3.OperationalError):
+            self.start()
+        self.assertEqual(len(calls), 1)
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to shorten a file that is in memory")
+    def test_a_helper_file_that_another_program_still_holds_is_waited_out(self):
+        source = self.root / "source.db"
+        with closing(sqlite3.connect(source)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE kept (value TEXT)")
+            db.execute("INSERT INTO kept VALUES ('safe')")
+            db.commit()
+            for suffix in ("", "-wal", "-shm"):
+                shutil.copyfile(str(source) + suffix, str(self.root / "jobs.db") + suffix)
+        with open(self.root / "jobs.db-shm", "rb") as handle:
+            view = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+        release = threading.Timer(0.5, view.close)
+        release.start()
+        self.addCleanup(release.join)
+        with self.assertLogs(download_jobs.LOG, "WARNING") as logs:
+            self.start()
+        self.assertIn("SQLITE_IOERR", logs.output[0])
+        with closing(sqlite3.connect(self.root / "jobs.db")) as db:
+            self.assertEqual(db.execute("SELECT value FROM kept").fetchall(), [("safe",)])
 
 
 class JobErrorTests(unittest.TestCase):

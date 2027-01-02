@@ -71,7 +71,11 @@ The pages are built without the previous built page in the folder. Tailwind scan
 
 **Errors of the PC do not count against a version.** Examples are a Task Scheduler command that hangs, a service that does not stop, or a file that is locked. The previous version comes back if something had already changed, and the tool tries the same version again after 10 minutes. The wait doubles each time, up to 6 hours. The third error in a row raises a notice.
 
-The tool stops completely, until you run `--mode on`, after three failed versions in a row or when going back fails too. `--mode on` also tries a failed commit again, for example when the PC was only too slow.
+**When going back fails too**, the cause is probably the PC. You get a notice, and the tool tries the same version again after 10 and then 20 minutes.
+
+**A service that ended is started again.** Each run looks at the Library, Babel, the worker and the mail connector, and starts the task of a service that does not run. This also works after the tool stopped. After the third start in a row you get a notice. To keep a service down, disable its task or use `--mode off`.
+
+The tool takes no new version live, until you run `--mode on`, after three failed versions in a row or when going back failed for the third time. `--mode on` also tries a failed commit again, for example when the PC was only too slow.
 
 `Babel Reading Room Sync` is not a permanent service. It uses the new commit at its next run and has no health check here.
 
@@ -157,7 +161,7 @@ To return to the live folder completely, run the installer with `-Remove`. It wa
 | `HELD` | Waits for the owner's approval |
 | `REVIEW` | A task no longer uses the launcher, a release copy was edited, or the history of `main` was rewritten; 3 in a row raise a notice |
 | `FAILED` | The previous version is back; waiting for a commit that changes the part named |
-| `STOPPED` | Three failures in a row, or going back failed; `--mode on` starts it again |
+| `STOPPED` | Three failures in a row, or going back failed three times; services are still started again, and `--mode on` takes versions live again |
 | `ERROR`, `PAUSED` | The run itself failed, for example without a network. The next run tries again; 15 in a row raise a notice |
 
 `--even-if-busy` skips the waiting for one run, for example when the mail connector is broken and its own fix is waiting for the mail queue to empty. It can interrupt work.
@@ -166,7 +170,7 @@ To return to the live folder completely, run the installer with `-Remove`. It wa
 
 - After a reboot, going live starts with Windows, without a signed-in user. [AUTO_SYNC.md](AUTO_SYNC.md#start-with-windows) tells how. Before the installer has set this up, nothing new goes live until the owner signs in.
 - A page of a disabled service is deployed once the service is enabled and running again.
-- Nothing here watches a service after it went live. The three permanent Babel tasks start again within 2 minutes; the Library task only starts at boot.
+- A service that runs but does not answer is not restarted. Only a service that ended is started again.
 - A job that starts between the last idle check and the restart can be interrupted.
 - The page check compares bytes. It does not open the page in a browser.
 - The tracked `index.html` and `babel/frontend/dist-live/index.html` are the pages of a fresh clone. Going live does not update them.
