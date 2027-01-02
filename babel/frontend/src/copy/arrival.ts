@@ -10,4 +10,5 @@ export const ARRIVAL: Record<ArrivalError, string> = {
   interrupted: 'The download was interrupted',
   unavailable: 'The source did not answer',
   silent: 'Nobody sent this file',
+  poor: 'No good copy was found',
 }

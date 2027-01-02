@@ -139,7 +139,7 @@ export type Item = {
   jacket?: NonNullable<ItemFile['cover']>
 }
 
-export type ArrivalError = 'no_downloads_left' | 'not_found' | 'no_space' | 'too_large' | 'unreadable' | 'off' | 'interrupted' | 'unavailable' | 'silent'
+export type ArrivalError = 'no_downloads_left' | 'not_found' | 'no_space' | 'too_large' | 'unreadable' | 'off' | 'interrupted' | 'unavailable' | 'silent' | 'poor'
 
 export type Arrival = {
   id: string

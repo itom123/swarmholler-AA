@@ -193,6 +193,19 @@ class States(Catalogues):
         [work] = self.wide("lantern art", languages=["de"])["works"]
         self.assertEqual(work["editions"][0]["language"], "de,en")
 
+    def test_a_copy_without_a_year_goes_after_the_others(self):
+        self.rows = [row("Lantern art", "One", "", "1" * 32), row("Lantern art", "One", "1962", "2" * 32), row("Lantern art", "One", "2001", "3" * 32, format="epub")]
+        [work] = self.wide("lantern art")["works"]
+        self.assertEqual([edition["year"] for edition in work["editions"]], [2001, 1962, None])
+
+    def test_the_answers_keep_the_order_of_the_questions(self):
+        gates = [threading.Event() for _ in range(4)]
+        with wide.ThreadPoolExecutor(4) as pool:
+            jobs = {pool.submit(lambda number=number: gates[number].wait(5) and number): str(number) for number in range(4)}
+            for gate in reversed(gates):
+                gate.set()
+            self.assertEqual(wide.finished(jobs, 5)[0], [(str(number), number) for number in range(4)])
+
 
 if __name__ == "__main__":
     unittest.main()

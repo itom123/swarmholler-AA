@@ -276,7 +276,7 @@ def choice(row: dict, work: Work, asked: Asked) -> tuple:
         form = 2
     return (
         bool(asked.languages) and not languages_of(row) & frozenset(asked.languages),
-        form == 9, bool(usual) and size > 10 * usual, bool(usual) and 0 < size < usual / 20, form, -year)
+        form == 9, bool(usual) and size > 10 * usual, bool(usual) and 0 < size < usual / 20, not year, form, -year)
 
 
 def seeds_of(place: str) -> tuple[int, dict]:
@@ -428,7 +428,7 @@ def told(work: Work, editions: list[dict], asked: Asked) -> dict[str, Any]:
 def finished(jobs: dict[Future, str], seconds: float) -> tuple[list[tuple[str, Any]], set[str]]:
     done, late = wait(jobs, timeout=max(0.0, seconds))
     silent, answers = {jobs[job] for job in late}, []
-    for job in done:
+    for job in filter(done.__contains__, jobs):
         try:
             answers.append((jobs[job], job.result()))
         except Exception:
