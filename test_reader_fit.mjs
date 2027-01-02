@@ -413,6 +413,18 @@ test('labels beside a list whose first rows are wide are all set with the list',
   assert.ok(made.blocks.every((block) => made.lines.some((line) => line.block === block)))
 })
 
+test('a paragraph with a wide column ends before the text that stands beside its rows', () => {
+  const short = 'Le port était calme ce soir et les bateaux dormaient'
+  const endsAt = (from) => {
+    const left = chained(ENGLISH.slice(0, 2).map((text, k) => ({ text, x0: 0.1, x1: 0.45, base: 0.2 + 0.04 * k }))).map((block) => ({ ...block, column: { left: 0.1, right: 0.9 } }))
+    const right = chained(ENGLISH.slice(0, 2).map((text, k) => ({ text, x0: 0.55, x1: 0.9, base: from + 0.04 * k })))
+    const made = laid([...left, ...right], { say: (block) => block.sentences.map(() => short) })
+    return Math.max(...made.lines.filter(({ block }) => left.some(({ text }) => text === block.text) && block.x0 < 0.5).map(({ x1 }) => x1))
+  }
+  assert.ok(endsAt(0.22) < 0.55 * 660, String(endsAt(0.22)))
+  assert.ok(endsAt(0.5) > 0.55 * 660, String(endsAt(0.5)))
+})
+
 test('a page with room for each paragraph is set as before', () => {
   const made = laid(chained([...ENGLISH.slice(0, 3), ...ENGLISH.slice(0, 3).map((text, k) => ({ text, base: 0.3 + 0.022 * k }))]), { say: (block) => block.sentences.map(([from, to]) => block.whole.slice(from, to)) })
   assert.deepEqual([made.left.length, collisions(made).length, new Set(made.lines.map(({ size }) => size)).size], [0, 0, 1])

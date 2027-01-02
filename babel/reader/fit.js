@@ -99,6 +99,13 @@ export function isRagged(blocks, { W, H }, kind = 'body') {
   return beside < RAGGED.share * gaps.length
 }
 
+function endBeside({ blocks }, { x1, first, last, h }, { W, H, beside = [] }) {
+  const own = Math.max(...blocks.flatMap(({ lines }) => lines.map((line) => W * line.x1)))
+  const isLevel = ({ base }) => H * base > first - 0.5 * h && H * base < last + 0.5 * h
+  const starts = beside.filter((other) => !blocks.includes(other) && !other.isDown && W * other.x0 >= own && W * other.x0 < x1 && other.lines.some(isLevel)).map(({ x0 }) => W * x0)
+  return starts.length ? Math.max(own, Math.min(...starts) - h) : x1
+}
+
 function itemOf(region, how) {
   const { W, to, hyphens } = how
   const [first] = region.blocks
@@ -111,7 +118,10 @@ function itemOf(region, how) {
   if (!isSet) {
     at.x0 = Math.min(at.x0, W * first.column.left)
     at.x1 = Math.max(at.x1, W * first.column.right)
-  } else if (isHead) at.x1 = Math.max(at.x1, W * first.column.right)
+  } else {
+    if (isHead) at.x1 = Math.max(at.x1, W * first.column.right)
+    at.x1 = endBeside(region, at, how)
+  }
   const isNarrow = !isEast(to) && at.x1 - at.x0 < NARROW * base
   const isRag = isVerse || !isHead && isSet && (!isEast(to) || to === 'ko') && (isNarrow || !!how.ragged?.[region.kind])
   return {
@@ -742,7 +752,7 @@ export function setPage(blocks, how) {
   const em = evenScales(set, how.em)
   const ragged = { body: isRagged(blocks, how), note: isRagged(blocks, how, 'note'), caption: isRagged(blocks, how, 'caption') }
   const isBoth = ({ blocks: [first] }) => how.layout === 'both' && !first.isDown && !first.lines.some(({ left }) => left)
-  const own = { ...how, ragged }
+  const own = { ...how, ragged, beside: set }
   const parts = flowsOf(regionsOf(set), how).flatMap((regions) => {
     if (regions.some(isBoth)) return regions.map((region) => ({ region, both: true }))
     const [first] = regions[0].blocks
