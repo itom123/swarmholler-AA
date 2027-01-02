@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { fill, pad, T } from '@/library/copy'
 import { LZ, PQ } from '@/library/live-copy'
-import type { ProQuestRow } from '@/library/proquest.ts'
+import { shortAuthors } from '@/library/names.ts'
+import type { ProQuestGroup, ProQuestRow } from '@/library/proquest.ts'
 import { ageStamp } from '@/library/time.ts'
 import type { QueueResult } from '@/library/types.ts'
 import type { ProQuestLookup } from '@/library/useProQuest.ts'
 import { FoundActions } from './FoundActions.tsx'
+import { GlassStrip } from './GlassStrip.tsx'
 import { Hit, wordsOf } from './Hit.tsx'
 import { AlertIcon, ExternalIcon } from './icons.tsx'
 import { revealSection } from './ListPager.tsx'
@@ -20,15 +22,19 @@ import { INK, SOFT } from './tones.ts'
 type Queued = (made: QueueResult, title: string, offer?: boolean) => void
 type Props = { lookup: ProQuestLookup; onQueued: Queued }
 
+const GROUPS: { value: ProQuestGroup; label: string }[] = [
+  { value: 'all', label: PQ.all },
+  { value: 'downloadable', label: PQ.downloadable },
+]
 const NOWHERE = { at: 'nowhere', jobId: null } as const
 const saying = (codes: Record<string, string>, code: string) => codes[code] ?? codes.silent
 const quiet = () => {}
 
 export function ProQuest({ lookup, onQueued }: Props) {
-  const { page, loading, error } = lookup
+  const { page, loading, error, group } = lookup
   const lane = useRef<HTMLElement>(null)
   const words = useMemo(() => wordsOf({ q: lookup.query, title: '', author: '' }), [lookup.query])
-  const place = page ? String(page.page) : ''
+  const place = page ? `${page.group} ${page.page}` : ''
   const shown = useRef(place)
   useEffect(() => {
     const moved = shown.current && place && shown.current !== place
@@ -45,6 +51,7 @@ export function ProQuest({ lookup, onQueued }: Props) {
       <SectionHead {...PROQUEST_ORB} title={PQ.title} id="proquest-title" from={from} count={rows.length}>
         {empty && <span className="lane-head__none">{T.none}</span>}
         {page?.savedAt != null && <Chip tone="warn">{LZ.saved(ageStamp(Date.now() - page.savedAt))}</Chip>}
+        {lookup.status.downloads && <GlassStrip aria-label={PQ.title} value={group} onValueChange={lookup.show} size="md" options={GROUPS} className="copies-groups" />}
       </SectionHead>
       {error && (
         <div className="sz-note" role="status">
@@ -75,9 +82,9 @@ function ProQuestCard({ row, n, words, lookup, onQueued }: Props & { row: ProQue
   const order = lookup.orders[row.doc_id]
   const busy = order === 'busy'
   const trouble = order && !busy ? saying(PQ.why, order) : undefined
-  const byline = [row.author, row.publisher].filter(Boolean).join(' · ')
-  const site = row.detail_url || row.reader_url
-  const leave = () => { window.open(site, '_blank', 'noopener') }
+  const byline = [shortAuthors(row.author, words), row.publisher].filter(Boolean).join(' · ')
+  const canDownload = row.canDownload && lookup.status.downloads
+  const leave = (to: string) => { window.open(to, '_blank', 'noopener') }
   const fetchNow = () => {
     if (!busy) void lookup.fetchNow(row).then((made) => { if (made) onQueued(made, row.title, false) })
   }
@@ -91,15 +98,16 @@ function ProQuestCard({ row, n, words, lookup, onQueued }: Props & { row: ProQue
         <h4 className="rec__title"><Hit text={row.title} words={words} /></h4>
         {byline && <p className="rec__by"><Hit text={byline} words={words} /></p>}
         <ul className="chips">
-          {row.format && <li className="chip chip--format">{row.format}</li>}
+          {canDownload && <li className="chip chip--format">{row.format}</li>}
           {row.year && <li className="chip">{row.year}</li>}
           {row.language && <li className="chip">{row.language}</li>}
+          {canDownload && row.size && <li className="chip">{row.size}</li>}
         </ul>
       </div>
       <div className="rec__side">
-        {lookup.status.downloads
-          ? <FoundActions row title={row.title} tone={INK} place={NOWHERE} deeds={['download']} room busy={busy} trouble={trouble} entries={site ? [{ label: PQ.openSite, onSelect: leave }] : []} onDeed={fetchNow} onAgain={fetchNow} onWarm={quiet} />
-          : site && <GlassButton size="md" material="tinted" className={INK} icon={<ExternalIcon />} iconPosition="start" data-row="" aria-label={PQ.openRecord(row.title)} onClick={leave}>{LZ.open}</GlassButton>}
+        {canDownload
+          ? <FoundActions row title={row.title} tone={INK} place={NOWHERE} deeds={['download']} room busy={busy} trouble={trouble} entries={[{ label: PQ.openSite, onSelect: () => leave(row.detail_url) }]} onDeed={fetchNow} onAgain={fetchNow} onWarm={quiet} />
+          : <GlassButton size="md" material="tinted" className={SOFT} icon={<ExternalIcon />} iconPosition="start" data-row="" aria-label={PQ.readBook(row.title)} onClick={() => leave(row.reader_url)}>{PQ.read}</GlassButton>}
       </div>
     </li>
   )

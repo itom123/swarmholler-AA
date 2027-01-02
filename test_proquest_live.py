@@ -1,207 +1,120 @@
 from __future__ import annotations
 
-import json
+import hashlib
 import os
-import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import proquest_cli
-import proquest_live
-from proquest_live import Config, ProQuestError, ProQuestLive, normalize_query, validate_doc_id
+from proquest_live import Config, ProQuestError, ProQuestLive, normalize_query, normalize_row, validate_doc_id
+from test_proquest_client import SignedInTestCase
 
 
-class FakeRunner:
-    def __init__(self):
-        self.calls = []
-        self.fail = None
-        self.rows = [
-            {
-                "source": "proquest",
-                "doc_id": "6234902",
-                "title": "A Synthetic Book",
-                "authors": ["Ada Example", "Ben Fixture"],
-                "author": "Ada Example, Ben Fixture",
-                "publisher": "Example Press",
-                "year": 2024,
-                "language": "English",
-                "isbns": ["9780000000001"],
-                "abstract": "Synthetic abstract",
-                "format": "pdf",
-                "detail_url": "https://ebookcentral.proquest.com/lib/test/detail.action?docID=6234902",
-                "reader_url": "https://ebookcentral.proquest.com/lib/test/reader.action?docID=6234902",
-            }
-        ]
-
-    def __call__(self, command, args, timeout):
-        self.calls.append((command, list(args), timeout))
-        if self.fail:
-            return self.fail(command, args)
-        if command == "status":
-            return 0, json.dumps({"ok": True, "signed_in": True, "library": "test", "verified": "--verify" in args}), ""
-        if command == "search":
-            return 0, json.dumps({"ok": True, "rows": self.rows, "has_more": True}), ""
-        if command == "detail":
-            return 0, json.dumps({"ok": True, "row": self.rows[0]}), ""
-        if command == "download":
-            output = Path(args[args.index("--out") + 1])
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(b"%PDF-1.4\nsynthetic\n%%EOF\n")
-            return 0, json.dumps({"ok": True, "pages": 3, "bytes": output.stat().st_size}), ""
-        return 1, "", "unexpected command"
-
-
-class ProQuestLiveTestCase(unittest.TestCase):
+class ProQuestLiveTests(SignedInTestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
-        self.runner = FakeRunner()
-        self.config = Config(
-            self.root,
-            flags_path=self.root / "proquest_live.json",
-            cache_path=self.root / "proquest_live.db",
-            stage_path=self.root / "stage",
-            data_dir=self.root / "data",
-            binary=["proquest_cli.py"],
-        )
-        self.live = ProQuestLive(self.config, runner=self.runner)
+        super().setUp()
+        self.config = Config(self.root, flags_path=self.root / "flags.json", cache_path=self.root / "cache.db", stage_path=self.root / "stage", data_dir=self.data)
+        self.live = ProQuestLive(self.config)
 
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def real(self):
-        return ProQuestLive(Config(self.root, flags_path=self.config.flags_path, cache_path=self.config.cache_path, stage_path=self.config.stage_path, data_dir=self.config.data_dir))
-
-    def test_the_real_command_line_tells_who_is_signed_in(self):
-        self.assertEqual(self.real().status()["available"], "signed_out")
-        proquest_cli.atomic_json(proquest_cli.state_path(self.config.data_dir), {"library": "bibliothèque-图书馆", "base_url": "https://ebookcentral.proquest.com/lib/example/"})
-        status = self.real().status()
-        self.assertEqual((status["available"], status["library"]), ("ready", "bibliothèque-图书馆"))
-
-    def test_the_command_line_accepts_each_call_of_the_adapter(self):
-        self.live.search("-- help")
-        self.live.search("-x", page=2)
-        self.live.detail("6234902")
-        self.live.download("6234902", self.root / "stage")
-        self.live.status()
-        self.live.admin_check()
-        seen = []
-        for command, args, _ in self.runner.calls:
-            line = self.real()._command_line(command, args)
-            self.assertEqual(Path(line[1]), Path(proquest_cli.__file__).resolve())
-            seen.append(proquest_cli.build_parser().parse_args(line[2:]))
-        self.assertEqual([call.command for call in seen], ["search", "search", "detail", "download", "status", "status"])
-        self.assertEqual([call.query for call in seen[:2]], ["-- help", "-x"])
-        self.assertEqual({call.data_dir for call in seen}, {str(self.config.data_dir)})
-
-    def test_a_page_counts_as_the_site_shows_it_and_a_subtitle_follows_its_colon(self):
-        self.runner.rows[0]["title"] = "A Synthetic Book : Notes ; Letters"
-        page = self.live.search("synthetic")
-        self.assertEqual((page["page_size"], page["rows"][0]["title"]), (10, "A Synthetic Book: Notes; Letters"))
+    def refused(self, code, call, *args, **more):
+        with self.assertRaises(ProQuestError) as caught:
+            call(*args, **more)
+        self.assertEqual(caught.exception.code, code)
+        return caught.exception
 
     def test_the_login_is_read_where_the_login_command_saves_it(self):
         kept = {name: value for name, value in os.environ.items() if not name.startswith("SWARMHOLLER_PROQUEST_")}
         with patch.dict(os.environ, kept, clear=True):
             self.assertEqual(Config(self.root).data_dir, proquest_cli.data_dir(None))
 
-    def test_a_running_search_holds_up_neither_the_status_nor_a_download(self):
-        entered, leave, answer = threading.Event(), threading.Event(), self.runner.__call__
-        self.live.search("known")
-        def slow(command, args, timeout):
-            if command == "search" and "--query=slow" in args:
-                entered.set()
-                leave.wait(10)
-            return answer(command, args, timeout)
-        self.live.runner = slow
-        search = threading.Thread(target=self.live.search, args=("slow",))
-        search.start()
-        try:
-            self.assertTrue(entered.wait(10))
-            self.assertEqual(self.live.status()["available"], "ready")
-            self.assertEqual(self.live.download("6234902", self.root / "stage")["pages"], 3)
-            with patch.object(proquest_live, "CLI_WAIT_SECONDS", 0.05):
-                with self.assertRaises(ProQuestError) as caught:
-                    self.live.search("other")
-                self.assertEqual(caught.exception.code, "busy")
-                self.assertEqual(self.live.search("known", refresh=True)["state"], "stale")
-        finally:
-            leave.set()
-            search.join(10)
+    def test_the_status_asks_nobody(self):
+        self.assertEqual([self.live.status()[name] for name in ("enabled", "downloads_enabled", "available", "signed_in", "library")], [True, True, "ready", True, "example"])
+        self.config.data_dir = self.root / "nobody"
+        self.assertEqual([self.live.status()[name] for name in ("available", "signed_in", "library")], ["signed_out", False, None])
+        self.assertEqual(self.site.asked, [])
 
-    def test_defaults_are_enabled_and_status_reports_ready(self):
-        self.assertTrue(self.config.flags["search_enabled"])
-        status = self.live.status()
-        self.assertEqual(status["available"], "ready")
-        self.assertTrue(status["signed_in"])
-
-    def test_disabled_source_rejects_search(self):
+    def test_a_switched_off_source_answers_nothing(self):
         self.config.save_flags({"search_enabled": False, "downloads_enabled": False})
-        with self.assertRaises(ProQuestError) as caught:
-            self.live.search("synthetic")
-        self.assertEqual(caught.exception.code, "disabled")
+        self.refused("disabled", self.live.search, "synthetic")
+        self.refused("disabled", self.live.download, "2001", self.root / "got")
+        self.assertEqual(self.live.status()["available"], "off")
 
-    def test_search_normalizes_ris_row_and_uses_cache(self):
-        first = self.live.search("synthetic", client="client-a")
-        self.assertEqual(first["state"], "fresh")
-        self.assertEqual(first["rows"][0]["doc_id"], "6234902")
-        self.assertEqual(first["rows"][0]["authors"], ["Ada Example", "Ben Fixture"])
-        self.assertEqual(first["rows"][0]["year"], 2024)
-        self.assertTrue(first["has_more"])
-        self.assertTrue(first["next_page"] == 2)
-        calls_after_first = len(self.runner.calls)
-        second = self.live.search("synthetic", client="client-a")
-        self.assertEqual(second["state"], "cached")
-        self.assertEqual(len(self.runner.calls), calls_after_first)
-        third = self.live.search("synthetic", client="client-a", refresh=True)
-        self.assertEqual(third["state"], "fresh")
-        self.assertEqual(len(self.runner.calls), calls_after_first + 1)
+    def test_a_page_of_results_is_kept_for_a_while(self):
+        first = self.live.search("synthetic", client="one")
+        self.assertEqual((first["state"], first["page_size"], first["has_more"], first["next_page"]), ("fresh", 20, False, None))
+        self.assertEqual([(row["title"], row["access"]) for row in first["rows"]], [("A Synthetic Book: Notes", "download"), ("Only for Readers", "read"), ("A Flowing Book", "download"), ("Closed", "read")])
+        self.assertEqual((first["rows"][0]["author"], first["rows"][0]["language"], first["rows"][2]["extension"]), ("Example, Ada; Fixture, Ben", "eng", "epub"))
+        asked = len(self.site.asked)
+        self.assertEqual(self.live.search("Synthetic", client="one")["state"], "cached")
+        self.assertEqual(len(self.site.asked), asked)
+        self.assertEqual(self.live.search("synthetic", client="one", refresh=True)["state"], "fresh")
 
-    def test_stale_cache_survives_signed_out_error(self):
-        self.live.search("synthetic", client="client-a")
-        self.runner.fail = lambda command, args: (3, json.dumps({"ok": False, "error": {"code": "signed_out", "message": "Sign in again."}}), "")
-        stale = self.live.search("synthetic", client="client-b", refresh=True)
-        self.assertEqual(stale["state"], "stale")
-        self.assertEqual(stale["notice"], "signed_out")
-        self.assertEqual(len(stale["rows"]), 1)
-        with self.assertRaises(ProQuestError) as caught:
-            self.live.search("other-query", client="client-b")
-        self.assertEqual(caught.exception.code, "signed_out")
-
-    def test_book_and_detail_use_cache(self):
+    def test_books_to_download_are_a_list_of_their_own(self):
         self.live.search("synthetic")
-        book = self.live.book("6234902")
-        self.assertEqual(book["title"], "A Synthetic Book")
-        detail = self.live.detail("6234902")
-        self.assertEqual(detail["author"], "Ada Example, Ben Fixture")
+        found = self.live.search("synthetic", downloadable=True)
+        self.assertEqual((found["state"], [row["doc_id"] for row in found["rows"]]), ("fresh", ["2001", "2003"]))
+
+    def test_saved_results_stand_in_for_a_fault(self):
+        self.live.search("synthetic")
+        for answer, notice in (((500, b""), "upstream"), ((401, b""), "signed_out")):
+            self.site.answer = answer
+            stale = self.live.search("synthetic", refresh=True)
+            self.assertEqual((stale["state"], stale["notice"], len(stale["rows"])), ("stale", notice, 4))
+            self.refused(notice, self.live.search, "other")
+        self.assertEqual(self.live.admin_status()["health"]["error"], "signed_out")
+
+    def test_one_member_cannot_ask_without_end(self):
+        self.config.save_flags({"per_client_searches_per_minute": 2})
+        self.live.search("one", client="a")
+        self.live.search("two", client="a")
+        self.assertGreater(self.refused("rate_limited", self.live.search, "three", client="a").retry_after, 0)
+        self.live.search("three", client="b")
+
+    def test_a_detail_adds_the_pages_and_keeps_what_is_known(self):
+        self.live.search("synthetic")
+        row = self.live.detail("2001")
+        self.assertEqual((row["pages"], row["publisher"], row["access"]), (12, "Example Press", "download"))
+        self.assertEqual(self.live.book("2001")["pages"], 12)
+        self.assertEqual(self.live.detail("2004")["title"], "Closed")
         self.assertIsNone(self.live.book("999999"))
 
-    def test_download_requires_confirmation_and_writes_pdf(self):
+    def test_a_download_needs_a_known_free_book_and_a_yes(self):
+        self.refused("not_found", self.live.check_download_admission, "2001", confirm=True)
         self.live.search("synthetic")
-        with self.assertRaises(ProQuestError) as caught:
-            self.live.check_download_admission("6234902", confirm=False)
-        self.assertEqual(caught.exception.code, "confirm_required")
-        row = self.live.check_download_admission("6234902", confirm=True)
-        self.assertEqual(row["doc_id"], "6234902")
-        result = self.live.download("6234902", self.root / "stage-job")
-        self.assertEqual(result["extension"], "pdf")
-        self.assertEqual(result["pages"], 3)
-        self.assertTrue(Path(result["path"]).is_file())
-        self.assertTrue(Path(result["path"]).read_bytes().startswith(b"%PDF-"))
-        self.assertEqual(result["sha256"], __import__("hashlib").sha256(Path(result["path"]).read_bytes()).hexdigest())
+        self.refused("confirm_required", self.live.check_download_admission, "2001", confirm=False)
+        self.assertIn("read this book online", self.refused("read_only", self.live.check_download_admission, "2002", confirm=True).message)
+        self.assertEqual(self.live.check_download_admission("2001", confirm=True)["doc_id"], "2001")
 
-    def test_admin_check_records_event(self):
-        status = self.live.admin_check()
-        self.assertEqual(status["health"]["error"], None)
-        self.assertTrue(any(event["op"] == "check" for event in status["events"]))
+    def test_a_download_has_a_plain_name_and_true_sums(self):
+        self.live.search("synthetic")
+        for doc_id, name in (("2001", "A Synthetic Book_ Notes - Example, Ada; Fixture, Ben.pdf"), ("2003", "A Flowing Book - Example, Ada; Fixture, Ben.epub")):
+            got = self.live.download(doc_id, self.root / "got" / doc_id)
+            file = Path(got["path"]).read_bytes()
+            self.assertEqual((got["name"], got["size"], got["pages"]), (name, len(file), 12))
+            self.assertEqual((got["sha256"], got["md5"]), (hashlib.sha256(file).hexdigest(), hashlib.md5(file).hexdigest()))
+            self.assertEqual([path.name for path in Path(got["path"]).parent.iterdir()], [name])
+
+    def test_a_failed_download_makes_room_for_the_next(self):
+        self.live.search("synthetic")
+        self.refused("cancelled", self.live.download, "2001", self.root / "got", progress_cb=lambda *_: None, should_stop=iter([False, True]).__next__)
+        self.assertEqual(self.live.download("2001", self.root / "got")["pages"], 12)
+        self.assertEqual([(event["op"], event["exit_class"]) for event in self.live.admin_status()["events"]][:2], [("download", "ok"), ("download", "cancelled")])
+
+    def test_the_admin_check_asks_the_site(self):
+        self.assertIsNone(self.live.admin_check()["health"]["error"])
+        self.site.session = "two"
+        checked = self.live.admin_check()
+        self.assertEqual((checked["health"]["error"], checked["events"][0]["op"]), ("signed_out", "check"))
+
+    def test_titles_are_plain(self):
+        for raw, title in (("Library: : Approaches", "Library: Approaches"), ("A : B ; C", "A: B; C"), ("Re:Vision 3:2", "Re:Vision 3:2"), ("\u666e \u5929 : \u300a \u7261 \u4e39 \u300b A", "\u666e\u5929: \u300a\u7261\u4e39\u300b A"), ("\uac00 \ub098", "\uac00 \ub098")):
+            self.assertEqual(normalize_row({"doc_id": "1", "title": raw})["title"], title)
 
     def test_validation(self):
-        with self.assertRaises(ValueError):
-            normalize_query("   ")
-        with self.assertRaises(ProQuestError) as caught:
-            validate_doc_id("../6234902")
-        self.assertEqual(caught.exception.code, "invalid_id")
+        self.assertRaises(ValueError, normalize_query, "   ")
+        self.refused("invalid_id", validate_doc_id, "../6234902")
+        self.assertIsNone(normalize_row({"doc_id": "x"}))
 
 
 if __name__ == "__main__":

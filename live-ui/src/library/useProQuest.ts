@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ProQuestApi, ProQuestError, ProQuestPage, ProQuestRow, ProQuestStatus } from './proquest.ts'
+import type { ProQuestApi, ProQuestError, ProQuestGroup, ProQuestPage, ProQuestRow, ProQuestStatus } from './proquest.ts'
 import type { QueueResult } from './types.ts'
 
 const OFF: ProQuestStatus = { search: false, downloads: false }
@@ -9,6 +9,9 @@ export function useProQuest(api: ProQuestApi, query: string) {
   typed.current = query.replace(/\s+/g, ' ').trim()
   const [status, setStatus] = useState(OFF)
   const [asked, setAsked] = useState('')
+  const [group, setGroup] = useState<ProQuestGroup>('all')
+  const chosen = useRef(group)
+  chosen.current = group
   const [page, setPage] = useState<ProQuestPage | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -18,19 +21,20 @@ export function useProQuest(api: ProQuestApi, query: string) {
 
   useEffect(() => { void api.status().then(setStatus, () => {}) }, [api])
 
-  const run = useCallback((q: string, wanted: number, refresh = false) => {
+  const run = useCallback((q: string, among: ProQuestGroup, wanted: number, refresh = false) => {
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
-    const place = `${q} ${wanted}`
+    const place = `${among} ${q} ${wanted}`
     if (refresh) known.current.clear()
     const ready = known.current.get(place)
     setAsked(q)
+    setGroup(among)
     setError(null)
     setOrders({})
     setLoading(!ready)
     if (ready) return setPage(ready)
-    api.search({ q, page: wanted, refresh, signal: controller.signal }).then(
+    api.search({ q, group: among, page: wanted, refresh, signal: controller.signal }).then(
       (found) => {
         if (controller.signal.aborted) return
         if (found.savedAt === null) known.current.set(place, found)
@@ -39,7 +43,7 @@ export function useProQuest(api: ProQuestApi, query: string) {
       },
       (failure: ProQuestError) => {
         if (controller.signal.aborted) return
-        setPage((shown) => (shown?.page === wanted ? shown : null))
+        setPage((shown) => (shown?.group === among && shown.page === wanted ? shown : null))
         setError(failure.code)
         setLoading(false)
       },
@@ -50,7 +54,7 @@ export function useProQuest(api: ProQuestApi, query: string) {
     if (!typed.current) return
     known.current.clear()
     setPage(null)
-    run(typed.current, 1)
+    run(typed.current, chosen.current, 1)
   }, [run])
   const reset = useCallback(() => {
     request.current?.abort()
@@ -60,8 +64,9 @@ export function useProQuest(api: ProQuestApi, query: string) {
     setError(null)
     setLoading(false)
   }, [])
-  const goTo = useCallback((wanted: number) => run(asked, Math.max(1, wanted)), [asked, run])
-  const refresh = useCallback(() => run(asked, page?.page ?? 1, true), [asked, page, run])
+  const goTo = useCallback((wanted: number) => run(asked, group, Math.max(1, wanted)), [asked, group, run])
+  const show = useCallback((wanted: ProQuestGroup) => run(asked, wanted, 1), [asked, run])
+  const refresh = useCallback(() => run(asked, group, page?.group === group ? page.page : 1, true), [asked, group, page, run])
 
   const mark = useCallback((row: ProQuestRow, order?: string) => {
     setOrders(({ [row.doc_id]: _, ...rest }) => (order ? { ...rest, [row.doc_id]: order } : rest))
@@ -79,8 +84,8 @@ export function useProQuest(api: ProQuestApi, query: string) {
   }, [api, mark])
 
   return useMemo(() => ({
-    status, query: asked, started: !!asked, page, loading, error, orders, begin, reset, goTo, refresh, mark, fetchNow,
-  }), [status, asked, page, loading, error, orders, begin, reset, goTo, refresh, mark, fetchNow])
+    status, query: asked, started: !!asked, group, page, loading, error, orders, begin, reset, show, goTo, refresh, mark, fetchNow,
+  }), [status, asked, group, page, loading, error, orders, begin, reset, show, goTo, refresh, mark, fetchNow])
 }
 
 export type ProQuestLookup = ReturnType<typeof useProQuest>

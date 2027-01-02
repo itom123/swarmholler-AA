@@ -71,6 +71,7 @@ def _proquest_http_status(code):
         "too_large": 413,
         "rate_limited": 429,
         "busy": 409,
+        "read_only": 403,
         "signed_out": 403,
     }.get(code, 503)
 
@@ -936,6 +937,7 @@ class Handler(BaseHTTPRequestHandler):
                         page=int(param("page", "1") or "1"),
                         client=(self.headers.get("X-Swarmholler-Client") or param("client") or self.client_address[0])[:128],
                         refresh=param("refresh", "0") in ("1", "true", "yes"),
+                        downloadable=param("downloadable", "0") == "1",
                     )
                 )
             except ProQuestError as exc:
