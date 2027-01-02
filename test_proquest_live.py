@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import os
+import subprocess
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import proquest_cli
+import proquest_live
 from proquest_live import Config, ProQuestError, ProQuestLive, normalize_query, normalize_row, validate_doc_id
 from test_proquest_client import SignedInTestCase
 
@@ -15,7 +18,15 @@ class ProQuestLiveTests(SignedInTestCase):
     def setUp(self):
         super().setUp()
         self.config = Config(self.root, flags_path=self.root / "flags.json", cache_path=self.root / "cache.db", stage_path=self.root / "stage", data_dir=self.data)
-        self.live = ProQuestLive(self.config)
+        self.renewed = []
+        self.can_renew = False
+        self.live = ProQuestLive(self.config, renew=self.renew)
+
+    def renew(self, root):
+        self.renewed.append(root)
+        if self.can_renew:
+            self.site.sign_in(root, "two")
+        return self.can_renew
 
     def refused(self, code, call, *args, **more):
         with self.assertRaises(ProQuestError) as caught:
@@ -106,6 +117,46 @@ class ProQuestLiveTests(SignedInTestCase):
         self.site.session = "two"
         checked = self.live.admin_check()
         self.assertEqual((checked["health"]["error"], checked["events"][0]["op"]), ("signed_out", "check"))
+
+    def test_an_ended_session_is_renewed_once_for_all_who_wait(self):
+        self.live.search("synthetic")
+        self.can_renew, self.site.session, states = True, "two", []
+        asking = [threading.Thread(target=lambda n=n: states.append(self.live.search(f"book {n}")["state"])) for n in range(5)]
+        for one in asking:
+            one.start()
+        for one in asking:
+            one.join(20)
+        self.assertEqual((states, self.renewed), (["fresh"] * 5, [self.data]))
+        self.assertEqual(self.live.download("2001", self.root / "got")["pages"], 12)
+        self.assertIsNone(self.live.admin_check()["health"]["error"])
+
+    def test_a_download_renews_an_ended_session_too(self):
+        self.live.search("synthetic")
+        self.can_renew, self.site.session = True, "two"
+        self.assertEqual(self.live.download("2001", self.root / "got")["pages"], 12)
+
+    def test_a_refused_renewal_is_not_repeated_at_once(self):
+        self.site.session = "two"
+        for query in ("one", "two"):
+            self.refused("signed_out", self.live.search, query)
+        self.assertEqual(len(self.renewed), 1)
+        with patch.object(proquest_live.time, "monotonic", return_value=self.live._renew_after + 1):
+            self.refused("signed_out", self.live.search, "three")
+        self.assertEqual(len(self.renewed), 2)
+        self.site.sign_in(self.data, "two")
+        self.assertEqual(self.live.search("four")["state"], "fresh")
+
+    def test_without_a_login_and_for_other_faults_nothing_is_renewed(self):
+        self.site.answer = (500, b"")
+        self.refused("upstream", self.live.search, "synthetic")
+        self.config.data_dir = self.root / "nobody"
+        self.refused("signed_out", self.live.search, "synthetic")
+        self.assertEqual(self.renewed, [])
+
+    def test_the_command_line_accepts_the_renewal(self):
+        done = subprocess.run(proquest_live.renewal(self.root / "nobody"), capture_output=True, timeout=60)
+        self.assertEqual(done.returncode, proquest_cli.EXIT_CODES["signed_out"], done.stderr)
+        self.assertFalse(proquest_live.renew_login(self.root / "nobody"))
 
     def test_titles_are_plain(self):
         for raw, title in (("Library: : Approaches", "Library: Approaches"), ("A : B ; C", "A: B; C"), ("Re:Vision 3:2", "Re:Vision 3:2"), ("\u666e \u5929 : \u300a \u7261 \u4e39 \u300b A", "\u666e\u5929: \u300a\u7261\u4e39\u300b A"), ("\uac00 \ub098", "\uac00 \ub098")):

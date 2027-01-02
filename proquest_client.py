@@ -107,6 +107,9 @@ class ProQuestClient:
         except OSError:
             return 0
 
+    def is_outdated(self) -> bool:
+        return self._stamp() != self._loaded
+
     def _keep(self, cookie: dict) -> None:
         domain = str(cookie.get("domain") or "")
         wide = domain.startswith(".")
@@ -121,7 +124,7 @@ class ProQuestClient:
 
     def save(self) -> None:
         fresh = self._cookies()
-        if fresh == self._known or self._stamp() != self._loaded:
+        if fresh == self._known or self.is_outdated():
             return
         storage = read_json(storage_path(self.root))
         cookies = [cookie for cookie in storage.get("cookies") or [] if isinstance(cookie, dict)]
