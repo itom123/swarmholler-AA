@@ -46,6 +46,35 @@ class SiteWithPages(ProQuestSite):
             if not signed:
                 handler.send(200, SIGN_IN, "text/html")
                 return
+            if (query.get("docID") or [""])[0] == "2004":
+                epub_html = """<!doctype html><title>EPUB Reader fixture</title>
+<style>html,body{margin:0}.epub-container{width:1040px;height:842px;overflow:hidden;background:#fff}iframe{width:1040px;height:842px;border:0;display:block}</style>
+<div id="pageInfo"><span class="pageno-status">Page 1 of 3</span><span class="current ga_reader_toolbar_page_location_btn">1</span><span class="endPage"> / 3</span></div>
+<button id="prevPage" disabled>Previous</button><button id="nextPage">Next</button>
+<div class="epub-container"><iframe id="epubjs-view-fixture"></iframe></div>
+<script>
+const labels = ['EPUB fixture page 1', 'EPUB fixture page 2', 'EPUB fixture page 3'];
+let current = 0;
+const info = document.querySelector('.current');
+const status = document.querySelector('.pageno-status');
+const previous = document.getElementById('prevPage');
+const next = document.getElementById('nextPage');
+const frame = document.getElementById('epubjs-view-fixture');
+function render() {
+  info.textContent = String(current + 1);
+  status.textContent = 'Page ' + (current + 1) + ' of 3';
+  previous.disabled = current === 0;
+  next.disabled = current === labels.length - 1;
+  previous.className = previous.disabled ? 'disabled' : '';
+  next.className = next.disabled ? 'disabled' : '';
+  frame.srcdoc = '<!doctype html><body style="margin:0;padding:80px;background:#fff;font:40px sans-serif"><h1>' + labels[current] + '</h1></body>';
+}
+previous.addEventListener('click', () => { if (current > 0) { current -= 1; render(); } });
+next.addEventListener('click', () => { if (current < labels.length - 1) { current += 1; render(); } });
+render();
+</script>"""
+                handler.send(200, epub_html.encode(), "text/html")
+                return
             html = f"""<!doctype html><title>Reader fixture</title>
 <div class="book-title">Only for Readers</div>
 <button id="tool-viewlarger" aria-label="Zoom In">Zoom In</button>
@@ -141,6 +170,12 @@ def main() -> int:
                     obj = reference.get_object()
                     dimensions.add((obj.get("/Width"), obj.get("/Height")))
             assert dimensions == {(900, 1350)}, dimensions
+            epub_capture = run(folder, "scrape", "--id", "2004", "--out", str(folder / "epub.pdf"))
+            assert epub_capture["pages"] == 3, epub_capture
+            assert epub_capture["capture_mode"] == "epub-screenshots", epub_capture
+            assert epub_capture["last_label"] == "3" and epub_capture["end_reason"] == "next-disabled", epub_capture
+            epub_reader = PdfReader(str(folder / "epub.pdf"))
+            assert len(epub_reader.pages) == 3, len(epub_reader.pages)
             site.session = "two"
             run(folder, "search", "--query", "synthetic", code=3)
             assert run(folder, "renew")["signed_in"]

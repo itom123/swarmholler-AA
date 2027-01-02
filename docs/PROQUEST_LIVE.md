@@ -47,6 +47,8 @@ The direct file is the default. It has a known size, real text, speed and time l
 
 When ProQuest gives no free file (`access: read`), the library falls back to the Chrome page walk. `proquest_live.py` starts `proquest_cli.py scrape` in a subprocess. The CLI opens the reader with the saved cookies in a fresh headless Chrome, switches EPUB to PDF, zooms four steps by default and walks from the first page to the last. Page images are ordered by their reader containers and written into a PDF at 262 DPI. The result is verified as `%PDF-` before the job publishes it.
 
+Some read-only books open in ProQuest's EPUB reader instead of the PDF page reader. That reader has no `docImage.action` images: it renders paginated content inside an `epubjs` iframe. `proquest_reader.py` detects the `.epub-container` and `iframe[id^='epubjs-view']`, captures only the clipped reader viewport page by page, turns pages through `#nextPage`, and falls back to the direct `ppg` page URL at chapter boundaries. EPUB screenshots are written as a 96 DPI PDF. The capture records `capture_mode: "epub-screenshots"`, `reader_total_pages` and `last_label`; it refuses to return a PDF unless it reaches the reader's final page with `end_reason: "next-disabled"`.
+
 The fallback keeps the reader's page images and does not remove the ProQuest session and library marks. A capture is slower than a direct file, and the PDF is image-only; the reader page count, image sizes and SHA-256 are recorded for verification. The old 457-page failure was in the page copier; large captures still need memory and can take minutes.
 
 ## Login
