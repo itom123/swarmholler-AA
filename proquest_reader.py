@@ -7,6 +7,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from proquest_client import ClientError as CliError, clean_text
 
@@ -361,6 +362,162 @@ def write_pdf(images: list[bytes], output: Path, title: str, dpi: float = DEFAUL
     return sizes
 
 
+def epub_state(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const info = document.querySelector('#pageInfo');
+          const next = document.querySelector('#nextPage');
+          const container = document.querySelector('.epub-container');
+          const box = container ? container.getBoundingClientRect() : null;
+          const status = info && info.querySelector('.pageno-status') ? String(info.querySelector('.pageno-status').textContent || '').trim() : '';
+          return {
+            label: info && info.querySelector('.current') ? String(info.querySelector('.current').textContent || '').trim() : status,
+            status,
+            nextDisabled: !next || next.disabled === true || next.getAttribute('aria-disabled') === 'true' || next.classList.contains('disabled'),
+            frame: !!document.querySelector("iframe[id^='epubjs-view']"),
+            box: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
+          };
+        }"""
+    )
+
+
+def wait_epub_label_change(page, before: str, timeout: float = 6.0) -> dict:
+    started = time.monotonic()
+    state = epub_state(page)
+    while time.monotonic() - started < timeout:
+        page.wait_for_timeout(120)
+        state = epub_state(page)
+        if str(state.get("label") or "") != before:
+            return state
+    return state
+
+
+def epub_images_ready(page) -> bool:
+    for frame in page.frames:
+        try:
+            if not str(frame.url).startswith("about:"):
+                continue
+            ready = frame.evaluate("() => Array.from(document.images).every((image) => image.complete && image.naturalWidth > 0)")
+            if ready is False:
+                return False
+        except Exception:
+            continue
+    return True
+
+
+def wait_epub_ready(page, timeout: float = 4.0) -> None:
+    started = time.monotonic()
+    while time.monotonic() - started < timeout:
+        if epub_images_ready(page):
+            return
+        page.wait_for_timeout(120)
+
+
+def epub_goto(page, ppg: int) -> dict:
+    parts = urlsplit(page.url)
+    pairs = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "ppg"]
+    pairs.append(("ppg", str(int(ppg))))
+    url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), ""))
+    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+    state = epub_state(page)
+    started = time.monotonic()
+    while time.monotonic() - started < 10.0:
+        page.wait_for_timeout(200)
+        state = epub_state(page)
+        if state.get("status") and state.get("frame") and state.get("box") and str(state.get("label") or ""):
+            page.wait_for_timeout(300)
+            return epub_state(page)
+    return state
+
+
+def capture_epub_reader(page, doc_id: str, output: Path, *, title_fallback: str = "") -> dict:
+    first, first_reason = go_first_page(page)
+    print(f"PROGRESS first page reached by {first_reason}", file=sys.stderr)
+    page.wait_for_timeout(350)
+    wait_epub_ready(page, 5.0)
+    state = epub_state(page)
+    if not state.get("frame") or not state.get("box"):
+        raise CliError("upstream", "The EPUB reader container was not found.")
+    total_match = re.search(r"of\s+(\d+)", str(state.get("status") or ""))
+    reader_total = int(total_match.group(1)) if total_match else None
+    shots: list[bytes] = []
+    moves = 0
+    end_reason = "page-guard"
+    for _ in range(MAX_PAGES):
+        box = state["box"]
+        clip = {"x": max(0.0, float(box["x"])), "y": max(0.0, float(box["y"])), "width": float(box["width"]), "height": float(box["height"])}
+        if clip["width"] <= 0 or clip["height"] <= 0:
+            raise CliError("upstream", "The EPUB reader viewport has no size.")
+        shots.append(page.screenshot(type="jpeg", quality=90, clip=clip))
+        if len(shots) % 25 == 0:
+            print(f"PROGRESS captured {len(shots)} EPUB pages", file=sys.stderr)
+        if state.get("nextDisabled"):
+            end_reason = "next-disabled"
+            break
+        before = str(state.get("label") or "")
+        numbers = [int(value) for value in re.findall(r"\d+", before)]
+        next_target = (max(numbers) if numbers else 0) + 1
+        if reader_total is not None and next_target > reader_total:
+            end_reason = "end-of-reader"
+            break
+        page.locator("#nextPage").first.click(force=True, timeout=5000)
+        state = wait_epub_label_change(page, before, 4.0)
+        if str(state.get("label") or "") == before:
+            page.locator("#nextPage").first.click(force=True, timeout=5000)
+            state = wait_epub_label_change(page, before, 3.0)
+        if str(state.get("label") or "") == before:
+            moved = False
+            for candidate in range(next_target, next_target + 8):
+                if reader_total is not None and candidate > reader_total:
+                    break
+                state = epub_goto(page, candidate)
+                new_label = str(state.get("label") or "")
+                new_numbers = [int(value) for value in re.findall(r"\d+", new_label)]
+                if state.get("frame") and new_label and new_label != before and max(new_numbers, default=0) > max(numbers, default=0):
+                    moved = True
+                    break
+            if not moved:
+                end_reason = "stable-boundary"
+                break
+        page.wait_for_timeout(250)
+        wait_epub_ready(page, 3.0)
+        moves += 1
+    if not shots:
+        raise CliError("upstream", "No EPUB reader pages were captured.")
+    last_label = str(state.get("label") or "")
+    last_numbers = [int(value) for value in re.findall(r"\d+", last_label)]
+    if reader_total is not None and (end_reason not in {"next-disabled", "end-of-reader"} or max(last_numbers, default=0) < reader_total):
+        raise CliError("upstream", f"The EPUB reader capture stopped at page {last_label or 'unknown'} of {reader_total}.")
+    title = ""
+    try:
+        if page.locator(".book-title").count() > 0:
+            title = clean_text(page.locator(".book-title").first.inner_text(timeout=1500), 300)
+    except Exception:
+        title = ""
+    if not title:
+        title = clean_text(title_fallback or f"proquest_{doc_id}", 300)
+    sizes = write_pdf(shots, output, title, dpi=96.0)
+    raw = output.read_bytes()
+    return {
+        "ok": True,
+        "source": "proquest",
+        "doc_id": doc_id,
+        "path": str(output),
+        "pages": len(shots),
+        "image_sizes": [{"width": width, "height": height} for width, height in sizes],
+        "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "title": title,
+        "walked_turns": moves,
+        "start_reason": first_reason,
+        "end_reason": end_reason,
+        "zoom_steps": 0,
+        "capture_mode": "epub-screenshots",
+        "reader_total_pages": reader_total,
+        "last_label": last_label,
+    }
+
+
 def capture_reader(context, page, doc_id: str, output: Path, *, zoom_steps: int = DEFAULT_ZOOM_STEPS, dpi: float = DEFAULT_DPI, title_fallback: str = "") -> dict:
     pdf_button = page.locator(SWITCH_PDF_SELECTOR).first
     if pdf_button.count() > 0:
@@ -384,6 +541,13 @@ def capture_reader(context, page, doc_id: str, output: Path, *, zoom_steps: int 
         except Exception:
             break
     page.wait_for_timeout(1500)
+    for _ in range(40):
+        epub = page.locator(".epub-container").first
+        if epub.count() > 0 and epub.is_visible() and page.locator("iframe[id^='epubjs-view']").count() > 0:
+            return capture_epub_reader(page, doc_id, output, title_fallback=title_fallback)
+        if page.locator("img[src*='docImage.action']").count() > 0 or page.locator("#tool-pager-next").count() > 0:
+            break
+        page.wait_for_timeout(200)
     first, first_reason = go_first_page(page)
     print(f"PROGRESS first page reached by {first_reason}", file=sys.stderr)
     current = snapshot(page)
