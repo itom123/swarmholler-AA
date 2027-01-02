@@ -71,7 +71,7 @@ REFUSALS = {
 }
 VERDICTS = tuple((re.compile(pattern, re.I), verdict) for pattern, verdict in (
     (r"^cancelled$|^the server restarted", BROKEN),
-    (r"download is already in progress", BUSY),
+    (r"download is already (in progress|running)|worker is busy", BUSY),
     (r"outcome (is )?uncertain|request was cancelled", "interrupted"),
     (r"allowance is used up|today's live download limit", "no_downloads_left"),
     (r"disabled by the operator", "off"),

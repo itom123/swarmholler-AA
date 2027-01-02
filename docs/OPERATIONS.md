@@ -80,7 +80,7 @@ Runtime jobs default to the unprivileged `swarmholler-worker` forced-command ali
 | Symptom | Check first |
 |---|---|
 | `Download failed` with SSH text | `/api/health`, SSH alias, jump host, worker node reachability, public-key permissions |
-| Worker reports busy | Two workers already hold the two slot locks; wait or investigate stuck children |
+| Worker reports busy | All four places are taken, or two are taken and the host has less than 192 MiB of free memory. The arrivals ask again by themselves. If it stays, look for stuck children |
 | Peer job stalls | `stall_seconds` / `--timeout`, peer count, firewall TCP+UDP worker listen range, seed availability |
 | Peer job times out | Expected-size/timeout budget in job row, `SWARMHOLLER_MAX_TRANSFER_SECONDS`, worker temp disk |
 | Open-file job times out | Base `--timeout`, publisher response, allowed URL/host, TLS certificate, redirect limit |

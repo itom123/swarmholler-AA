@@ -268,5 +268,52 @@ class Seeds(unittest.TestCase):
         slot.assert_not_called()
 
 
+class Places(unittest.TestCase):
+    def setUp(self):
+        self.held, self.free = set(), 1024 ** 3
+        lock = types.SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=self.flock)
+        folder = tempfile.TemporaryDirectory()
+        self.root = folder.name
+        self.streams = []
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(lambda: [stream.close() for stream in self.streams])
+        for context in (patch.dict("sys.modules", fcntl=lock), patch.object(sg_worker, "_free_memory", lambda: self.free)):
+            self.enterContext(context)
+
+    def flock(self, number, _how):
+        name = os.fstat(number).st_ino
+        if name in self.held:
+            raise BlockingIOError("held")
+        self.held.add(name)
+
+    def take(self):
+        self.streams.append(sg_worker._acquire_slot(self.root))
+
+    def test_four_transfers_have_a_place_and_the_fifth_is_told_to_wait(self):
+        for _ in range(4):
+            self.take()
+        with self.assertRaisesRegex(RuntimeError, "worker is busy"):
+            self.take()
+
+    def test_with_little_memory_only_two_have_a_place(self):
+        self.free = sg_worker.MEMORY_FOR_MORE - 1
+        self.take()
+        self.take()
+        with self.assertRaisesRegex(RuntimeError, "worker is busy"):
+            self.take()
+        self.free = sg_worker.MEMORY_FOR_MORE
+        self.take()
+
+
+class Memory(unittest.TestCase):
+    def test_the_free_memory_is_read_in_bytes_and_unknown_is_none(self):
+        with tempfile.TemporaryDirectory() as folder:
+            told = Path(folder, "meminfo")
+            told.write_text("MemTotal:  972800 kB\nMemFree:  46312 kB\nMemAvailable:  480512 kB\n", encoding="ascii")
+            self.assertEqual(sg_worker._free_memory(told), 480512 * 1024)
+            told.write_text("MemTotal:  972800 kB\n", encoding="ascii")
+            self.assertEqual([sg_worker._free_memory(told), sg_worker._free_memory(Path(folder, "none"))], [0, 0])
+
+
 if __name__ == "__main__":
     unittest.main()

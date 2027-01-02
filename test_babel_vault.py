@@ -781,11 +781,12 @@ class VaultTests(unittest.TestCase):
                 self.assertEqual(len(self.jobs.jobs_for(result)), 2)
 
     def test_the_live_source_that_is_busy_is_asked_again_without_a_cost_to_the_tries(self):
-        result = self.zlive(error="A live download is already in progress.")
-        arrival = self.ask(result)
-        self.wait(lambda: len(self.jobs.jobs_for(result)) > self.arrivals.MOST_TRIES + 1)
-        self.jobs.files[self.jobs.key(result)]["error"] = None
-        self.arrived(arrival)
+        for result in (self.zlive(error="A live download is already in progress."), self.file(error="worker is busy: no place is free for one more transfer")):
+            with self.subTest(result["mode"]):
+                arrival = self.ask(result)
+                self.wait(lambda: len(self.jobs.jobs_for(result)) > self.arrivals.MOST_TRIES + 1)
+                self.jobs.files[self.jobs.key(result)]["error"] = None
+                self.arrived(arrival)
 
     def test_a_book_of_many_copies_comes_into_the_vault_and_is_confirmed(self):
         result = {"mode": "manycopies", "kind": "book", "key": "libgenrs:nonfiction:77"}

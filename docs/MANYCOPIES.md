@@ -72,7 +72,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8743/api/admin/manycopies -
 
 - Key validation: `book` → `^libgenrs:[a-z0-9_-]{1,32}:[0-9]{1,12}$`; `article` → `^PMC[0-9]{4,12}$`; `pg` is read-only and refused for download.
 - Staging: `downloads/.manycopies-staging/<job id>/download.<ext>`.
-- Limits: 2 active downloads. The two workers of the queue already keep this limit, so a second download of one member waits in the queue and does not fail.
+- Limits: 2 active downloads. The queue has four workers, so a third download waits up to 30 seconds for a place. If none is free, the arrivals ask again by themselves.
 - Verification: expected size from the row, else the response total; `Content-Range` total must agree with `bytes`; extension allowlist `epub|pdf|mobi|azw3|azw|fb2|djvu|txt`; magic bytes for PDF, EPUB, MOBI family, DjVu and TXT; SHA-256 and MD5 recorded.
 - The MD5 must be the one that `libgen.db` gives for the key. A file with a different MD5 is refused as `verification_failed`. A key that the index does not know changes nothing.
 - A transfer that brings less than 512 KB in 120 seconds stops with `timeout`.
