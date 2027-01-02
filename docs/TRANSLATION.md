@@ -157,6 +157,16 @@ Some files have the whole text layer of a page twice. `onlyOnce` in `flow.js` th
 
 Some text layers give each word of a crooked row at its own height. `onOneRow` in `flow.js` thus compares a word with the word before it, and not only with the start of the row. If not, the end of a long row becomes a paragraph of its own, and old print stays between the new lines.
 
+Some text layers give one row in pieces that lie a little over each other, or with specks between them. Then old print stays between the new lines, because two paragraphs cannot share one row. These rules in `flow.js` prevent it:
+
+- `inOrder` also changes the order of two halves that lie over each other by less than `SPREAD.lap` letter heights.
+- `onOneRow` keeps a sign without letters and digits in the row that it stands in. If not, the sign starts a new paragraph.
+- `moveLines` moves a row by the distance of the piece that gave the row its height. If more than one piece has this height, the longest one counts. In a crooked row each piece has its own height and its own distance. The height of one piece with the distance of another puts the row beside its ink, and the eraser misses it.
+
+A row whose part of the translation is empty also stays in the original. `cutAt` prefers a cut at a comma, so two cuts can come to the same comma. `sharesOf` then makes the cuts of this sentence between paragraphs of the page without this preference (`cutterOf`), and each row gets its words.
+
+A single line that starts very far from the left edge of its column (`INDENT`) keeps its own left edge (`withInset`). If not, a row of a narrow text at the side is set over the text at its left.
+
 A page of a scan shows its translation about 0.4 seconds after the words are there. Work is cut into parts of 7 ms, so the book still moves.
 
 ## The typeface
